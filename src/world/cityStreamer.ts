@@ -60,6 +60,22 @@ export class CityStreamer {
     return this.activeCells.size;
   }
 
+  /** Applies live shader/material uniforms across all active chunks without rebuilding geometry. */
+  applyLiveConfig(): void {
+    this.builder.applyLiveConfig();
+  }
+
+  /** Clears and rebuilds all active cells using the latest CITY_CONFIG parameters. */
+  rebuildAll(worldX: number, worldZ: number): void {
+    for (const cellGroup of this.activeCells.values()) {
+      this.group.remove(cellGroup);
+      this.builder.disposeCell(cellGroup);
+    }
+    this.activeCells.clear();
+    this.lastCenterKey = null;
+    this.update(worldX, worldZ);
+  }
+
   dispose(): void {
     for (const cellGroup of this.activeCells.values()) {
       this.group.remove(cellGroup);

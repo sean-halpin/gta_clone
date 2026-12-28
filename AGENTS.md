@@ -67,6 +67,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Exclusive Grid Slots:** Every `(tier, face, bayIndex)` grid cell may hold only **one** primary structural module (entrance, storefront, rusticated wall, window bay, or solid pier). Never layer an entrance frame over an un-cut solid wall bay; track slots with `SlotOccupancyTracker`.
 - **Mandatory Overlap Verification:** Whenever modifying building facade, corner, or entrance geometry, run `detectOverlappingGeometry()` (`src/debug/overlapDetector.ts`, or `window.checkBuildingOverlaps()` in dev mode) to confirm zero coplanar triangle collisions (`< 2mm` plane distance) and catch unexpected 3D bounding-box volume intersections (`> 5mm` penetration).
 
+## Debug Menu & Configuration Standards
+
+- **Single Source of Truth (`CITY_CONFIG`):** Every new architectural feature, shader effect, or performance optimization added to the project **must** register its enable toggle and tunable parameters inside `CITY_CONFIG` (`src/config/cityConfig.ts`) and expose a corresponding expandable row in `src/debug/debugMenu.ts`.
+- **Input Isolation:** The RHS debug drawer must isolate pointer, wheel, and keyboard events (`stopPropagation()`) so interacting with sliders or buttons never rotates the camera or triggers pointer-lock.
+- **Zero Overhead When Closed:** Do not run per-frame DOM updates inside `requestAnimationFrame` when the debug drawer is collapsed.
+
 ## Documentation Index
 
 | Document | Purpose |

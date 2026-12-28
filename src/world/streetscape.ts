@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY_CONFIG } from '../config/cityConfig';
 import { type CityConfig, getCellSize } from './config';
 import {
   createBoxPart,
@@ -689,10 +690,13 @@ export class StreetscapeLibrary {
       [lampEdge, 0, Math.PI / 2], // +X roadward
       [-lampEdge, 0, -Math.PI / 2], // -X roadward
     ];
-    for (const [lx, lz, rotY] of lampPlacements) {
-      lampMats.push(makeMat(lx, sy, lz, rotY));
-      // Ground light-pool decal positioned beneath the globe over the road edge (y = 0.015m).
-      poolMats.push(makeMat(lx + Math.sin(rotY) * 0.84, 0.015, lz + Math.cos(rotY) * 0.84, 0));
+    if (CITY_CONFIG.streetscape.enabled) {
+      for (const [lx, lz, rotY] of lampPlacements) {
+        lampMats.push(makeMat(lx, sy, lz, rotY));
+        if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
+          poolMats.push(makeMat(lx + Math.sin(rotY) * 0.84, 0.015, lz + Math.cos(rotY) * 0.84, 0));
+        }
+      }
     }
 
     // Corner traffic signals: Avenue pole = GREEN lit, Cross-street pole = RED lit.
@@ -725,11 +729,13 @@ export class StreetscapeLibrary {
       [curb - 1.05, 6.2],
       [-curb + 1.05, -6.2],
     ];
-    for (const [tx, tz] of treeCandidates) {
-      if (rand() < 0.65) {
-        const s = 0.85 + rand() * 0.32;
-        treePitMats.push(makeMat(tx, sy, tz, 0, 1));
-        treeCanopyMats.push(makeMat(tx, sy, tz, rand() * Math.PI * 2, s));
+    if (CITY_CONFIG.streetscape.treesEnabled) {
+      for (const [tx, tz] of treeCandidates) {
+        if (rand() < 0.65) {
+          const s = 0.85 + rand() * 0.32;
+          treePitMats.push(makeMat(tx, sy, tz, 0, 1));
+          treeCanopyMats.push(makeMat(tx, sy, tz, rand() * Math.PI * 2, s));
+        }
       }
     }
 
@@ -742,11 +748,13 @@ export class StreetscapeLibrary {
       [carLaneOffset, -1.8, 0],
       [-carLaneOffset, 2.2, Math.PI],
     ];
-    for (const [cx, cz, rotY] of carCandidates) {
-      if (rand() < 0.55) {
-        carMats.push(makeMat(cx, 0.0, cz, rotY, 1));
-        const hex = PARKED_CAR_COLORS[Math.floor(rand() * PARKED_CAR_COLORS.length)];
-        carColors.push(new THREE.Color(hex));
+    if (CITY_CONFIG.streetscape.parkedCarsEnabled) {
+      for (const [cx, cz, rotY] of carCandidates) {
+        if (rand() < 0.55) {
+          carMats.push(makeMat(cx, 0.0, cz, rotY, 1));
+          const hex = PARKED_CAR_COLORS[Math.floor(rand() * PARKED_CAR_COLORS.length)];
+          carColors.push(new THREE.Color(hex));
+        }
       }
     }
 
@@ -807,6 +815,12 @@ export class StreetscapeLibrary {
     addInst('prop-parked-car-wheels', this.carWheelsGeometry, this.tireMaterial, carMats);
 
     return group;
+  }
+
+  applyLiveConfig(): void {
+    this.lightPoolMaterial.opacity = CITY_CONFIG.streetscape.lightPoolIntensity;
+    this.lightPoolMaterial.visible =
+      CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
   }
 
   dispose(): void {

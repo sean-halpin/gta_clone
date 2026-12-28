@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FlyCameraController } from './controls/flyCamera';
+import { DebugMenu } from './debug/debugMenu';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG } from './world/config';
@@ -47,13 +48,30 @@ cityStreamer.update(camera.position.x, camera.position.z);
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 
+const runOverlapCheck = () => {
+  const firstCell = cityStreamer.group.children.find((c) => c.name.startsWith('city-cell-'));
+  if (!firstCell) {
+    return { totalTriangles: 0, overlapCount: 0, overlaps: [], volumeOverlapCount: 0, volumeOverlaps: [] };
+  }
+  return detectOverlappingGeometry(firstCell, { logWarnings: true });
+};
+
+const debugMenu = new DebugMenu({
+  onLiveUpdate: () => {
+    environment.applyLiveConfig(renderer);
+    cityStreamer.applyLiveConfig();
+  },
+  onRebuildCity: () => {
+    cityStreamer.rebuildAll(camera.position.x, camera.position.z);
+    environment.applyLiveConfig(renderer);
+    renderer.shadowMap.needsUpdate = true;
+  },
+  onRunOverlapCheck: runOverlapCheck,
+});
+
 // Expose dev-mode overlap detector helper for console diagnostics.
 if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).checkBuildingOverlaps = () => {
-    const firstCell = cityStreamer.group.children.find((c) => c.name.startsWith('city-cell-'));
-    if (!firstCell) return { totalTriangles: 0, overlapCount: 0, overlaps: [] };
-    return detectOverlappingGeometry(firstCell, { logWarnings: true });
-  };
+  (window as unknown as Record<string, unknown>).checkBuildingOverlaps = runOverlapCheck;
 }
 
 function handleResize(): void {
@@ -101,6 +119,7 @@ rafId = requestAnimationFrame(animate);
 window.addEventListener('beforeunload', () => {
   cancelAnimationFrame(rafId);
   window.removeEventListener('resize', handleResize);
+  debugMenu.dispose();
   flyCamera.dispose();
   cityStreamer.dispose();
   environment.dispose();

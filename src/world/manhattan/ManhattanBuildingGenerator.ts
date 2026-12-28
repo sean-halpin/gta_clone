@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY_CONFIG } from '../../config/cityConfig';
 import { SlotOccupancyTracker } from '../../debug/overlapDetector';
 import {
   type FacadePropGeometries,
@@ -745,6 +746,20 @@ export class ManhattanBuildingGenerator {
     }
 
     return group;
+  }
+
+  applyLiveConfig(): void {
+    this.storefrontMaterial.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
+    this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
+    this.storefrontMaterial.visible = CITY_CONFIG.interiors.enabled;
+
+    for (const style of ARCHITECTURAL_STYLES) {
+      const matSet = this.materials.get(style);
+      matSet.wall.bumpScale = CITY_CONFIG.materials.bumpScale;
+      matSet.wall.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
+      matSet.trim.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
+      matSet.accent.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
+    }
   }
 
   dispose(): void {

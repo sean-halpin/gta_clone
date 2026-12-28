@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY_CONFIG } from '../config/cityConfig';
 import { type CityConfig } from './config';
 import type { CityCellData } from './cityLayout';
 import {
@@ -96,6 +97,16 @@ export class CityCellBuilder {
         obj.dispose();
       }
     });
+  }
+
+  applyLiveConfig(): void {
+    for (const assets of this.windowAssets.values()) {
+      assets.material.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
+      assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
+      assets.material.visible = CITY_CONFIG.interiors.enabled;
+    }
+    this.streetscape.applyLiveConfig();
+    this.buildingGenerator.applyLiveConfig();
   }
 
   dispose(): void {

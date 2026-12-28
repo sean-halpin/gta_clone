@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY_CONFIG } from '../config/cityConfig';
 import { type CityConfig, getCellSize } from '../world/config';
 
 export interface EnvironmentController {
@@ -9,6 +10,8 @@ export interface EnvironmentController {
    * Returns true if the light target actually moved (so the caller can trigger shadowMap.needsUpdate).
    */
   updateShadowTarget: (worldX: number, worldZ: number) => boolean;
+  /** Applies live CITY_CONFIG.fogSync and CITY_CONFIG.lighting changes with zero rebuild. */
+  applyLiveConfig: (renderer?: THREE.WebGLRenderer) => void;
   dispose: () => void;
 }
 
@@ -121,8 +124,59 @@ export function setupEnvironment(
     pmrem.dispose();
   }
 
-  let lastSnapX = Number.NaN;
-  let lastSnapZ = Number.NaN;
+  let lastSnapX = 0;
+  let lastSnapZ = 0;
+
+  const updateSunVector = () => {
+    const az = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunAzimuth);
+    const el = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunElevation);
+    sunOffset.set(
+      Math.cos(el) * Math.sin(az) * SUN_DISTANCE,
+      Math.sin(el) * SUN_DISTANCE,
+      Math.cos(el) * Math.cos(az) * SUN_DISTANCE,
+    );
+  };
+
+  const applyLiveConfig = (targetRenderer?: THREE.WebGLRenderer): void => {
+    // Fog sync
+    if (CITY_CONFIG.fogSync.enabled) {
+      const fogCol = new THREE.Color(CITY_CONFIG.fogSync.fogColor);
+      scene.background = fogCol;
+      if (scene.fog instanceof THREE.Fog) {
+        scene.fog.color.copy(fogCol);
+        scene.fog.near = CITY_CONFIG.fogSync.fogNear;
+        scene.fog.far = Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar);
+      } else {
+        scene.fog = new THREE.Fog(
+          fogCol,
+          CITY_CONFIG.fogSync.fogNear,
+          Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar),
+        );
+      }
+    } else {
+      scene.fog = null;
+    }
+
+    // Lighting & shadows
+    const l = CITY_CONFIG.lighting;
+    sunLight.visible = l.enabled;
+    hemiLight.visible = l.enabled;
+    sunLight.intensity = l.sunIntensity;
+    hemiLight.intensity = l.hemiIntensity;
+    sunLight.castShadow = l.shadowsEnabled;
+
+    updateSunVector();
+    sunLight.position.set(lastSnapX + sunOffset.x, sunOffset.y, lastSnapZ + sunOffset.z);
+    sunLight.target.position.set(lastSnapX, 0, lastSnapZ);
+    sunLight.target.updateMatrixWorld();
+
+    if (targetRenderer) {
+      targetRenderer.shadowMap.enabled = l.shadowsEnabled;
+      targetRenderer.shadowMap.autoUpdate = l.shadowAutoUpdate;
+      targetRenderer.shadowMap.needsUpdate = true;
+      targetRenderer.setPixelRatio(Math.min(window.devicePixelRatio, l.pixelRatioCap));
+    }
+  };
 
   const updateShadowTarget = (worldX: number, worldZ: number): boolean => {
     const snapX = Math.round(worldX / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
@@ -143,6 +197,7 @@ export function setupEnvironment(
     sunLight,
     hemiLight,
     updateShadowTarget,
+    applyLiveConfig,
     dispose: () => {
       if (envRenderTarget) {
         envRenderTarget.dispose();
