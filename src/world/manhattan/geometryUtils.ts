@@ -1,8 +1,133 @@
 import * as THREE from 'three';
 
+export interface VertexAOOptions {
+  /** Apply street-level contact grime gradient (0.0m -> grimeHeight). */
+  groundGrime?: boolean;
+  /** Height in meters where street grime fades out to 1.0 (default 3.5m). */
+  grimeHeight?: number;
+  /** Brightness factor at y = 0 (default 0.55). */
+  grimeMin?: number;
+  /** Darken vertices underneath overhangs/ledges (e.g. 0.68). */
+  overhangDarken?: number;
+  /** Darken vertices near inner window recesses (z <= recessMaxZ). */
+  recessDarken?: number;
+  /** Z threshold for window recess shading (default 0.14m). */
+  recessMaxZ?: number;
+}
+
 /**
- * Creates a translated BoxGeometry whose local position is baked into its vertices.
- * Useful for composing modular parts into a single instanced BufferGeometry.
+ * Scales BoxGeometry UVs proportionally to real-world meters (default 1 repeat = 2.0m x 2.0m)
+ * so masonry blocks and mortar lines stay consistent across narrow piers, wide walls, and tall towers.
+ */
+export function applyMetricBoxUVs(
+  geometry: THREE.BufferGeometry,
+  width: number,
+  height: number,
+  depth: number,
+  repeatMeters = 2.0,
+): void {
+  const uvAttr = geometry.getAttribute('uv');
+  const normAttr = geometry.getAttribute('normal');
+  if (!uvAttr || !normAttr) return;
+
+  for (let i = 0; i < uvAttr.count; i++) {
+    const nx = Math.abs(normAttr.getX(i));
+    const ny = Math.abs(normAttr.getY(i));
+    const nz = Math.abs(normAttr.getZ(i));
+
+    let uScale = width / repeatMeters;
+    let vScale = height / repeatMeters;
+    if (nx > 0.5) {
+      // ±X faces: spanned by Z (width) and Y (height)
+      uScale = depth / repeatMeters;
+      vScale = height / repeatMeters;
+    } else if (ny > 0.5) {
+      // ±Y faces: spanned by X (width) and Z (depth)
+      uScale = width / repeatMeters;
+      vScale = depth / repeatMeters;
+    } else if (nz > 0.5) {
+      // ±Z faces: spanned by X (width) and Y (height)
+      uScale = width / repeatMeters;
+      vScale = height / repeatMeters;
+    }
+
+    uvAttr.setXY(i, uvAttr.getX(i) * uScale, uvAttr.getY(i) * vScale);
+  }
+  uvAttr.needsUpdate = true;
+}
+
+/**
+ * Bakes zero-cost Ambient Occlusion into a vertex `color` attribute:
+ * - Street-level grime gradient (0.0m -> 3.5m, 0.55 -> 1.0)
+ * - Overhang / underside contact shadow (0.65–0.75)
+ * - Window recess shading (0.7)
+ */
+export function applyBuildingVertexAO(
+  geometry: THREE.BufferGeometry,
+  options: VertexAOOptions = {},
+): THREE.BufferGeometry {
+  const posAttr = geometry.getAttribute('position');
+  const normAttr = geometry.getAttribute('normal');
+  if (!posAttr) return geometry;
+
+  const {
+    groundGrime = false,
+    grimeHeight = 3.5,
+    grimeMin = 0.55,
+    overhangDarken = 1.0,
+    recessDarken = 1.0,
+    recessMaxZ = 0.14,
+  } = options;
+
+  const colors = new Float32Array(posAttr.count * 3);
+  for (let i = 0; i < posAttr.count; i++) {
+    let ao = 1.0;
+
+    if (groundGrime) {
+      const y = posAttr.getY(i);
+      const t = Math.max(0, Math.min(1, y / grimeHeight));
+      // Smoothstep-like curve for natural street dirt falloff
+      const smooth = t * t * (3 - 2 * t);
+      ao *= grimeMin + smooth * (1.0 - grimeMin);
+    }
+
+    if (overhangDarken < 1.0 && normAttr && normAttr.getY(i) < -0.5) {
+      ao *= overhangDarken;
+    }
+
+    if (recessDarken < 1.0) {
+      const z = posAttr.getZ(i);
+      if (z <= recessMaxZ) {
+        ao *= recessDarken;
+      }
+    }
+
+    const idx = i * 3;
+    colors[idx] = ao;
+    colors[idx + 1] = ao;
+    colors[idx + 2] = ao;
+  }
+
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
+/**
+ * Ensures a geometry has a white vertex `color` attribute so materials with
+ * `vertexColors: true` render correctly even on simple core boxes.
+ */
+export function ensureVertexColors(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (geometry.getAttribute('color')) return geometry;
+  const posAttr = geometry.getAttribute('position');
+  if (!posAttr) return geometry;
+  const colors = new Float32Array(posAttr.count * 3);
+  colors.fill(1.0);
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
+/**
+ * Creates a translated BoxGeometry with metric-scaled UVs baked into its vertices.
  */
 export function createBoxPart(
   width: number,
@@ -11,9 +136,14 @@ export function createBoxPart(
   x: number,
   y: number,
   z: number,
+  aoOptions?: VertexAOOptions,
 ): THREE.BufferGeometry {
   const geom = new THREE.BoxGeometry(width, height, depth);
+  applyMetricBoxUVs(geom, width, height, depth, 2.0);
   geom.translate(x, y, z);
+  if (aoOptions) {
+    applyBuildingVertexAO(geom, aoOptions);
+  }
   return geom;
 }
 
@@ -28,15 +158,19 @@ export function createCylinderPart(
   x: number,
   y: number,
   z: number,
+  aoOptions?: VertexAOOptions,
 ): THREE.BufferGeometry {
   const geom = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, radialSegments);
   geom.translate(x, y, z);
+  if (aoOptions) {
+    applyBuildingVertexAO(geom, aoOptions);
+  }
   return geom;
 }
 
 /**
  * Merges multiple indexed or non-indexed BufferGeometries with matching
- * position/normal/uv attributes into a single non-indexed BufferGeometry
+ * position/normal/uv/color attributes into a single non-indexed BufferGeometry
  * so they can be rendered via one THREE.InstancedMesh draw call.
  * Disposes the input part geometries after merging.
  */
@@ -55,12 +189,15 @@ export function mergeBufferGeometries(parts: THREE.BufferGeometry[]): THREE.Buff
   const positions = new Float32Array(totalVertices * 3);
   const normals = new Float32Array(totalVertices * 3);
   const uvs = new Float32Array(totalVertices * 2);
+  const colors = new Float32Array(totalVertices * 3);
+  colors.fill(1.0);
 
   let vOffset = 0;
   for (const g of normalized) {
     const posAttr = g.attributes.position;
     const normAttr = g.attributes.normal;
     const uvAttr = g.attributes.uv;
+    const colorAttr = g.attributes.color;
     const count = posAttr.count;
 
     positions.set(posAttr.array as Float32Array, vOffset * 3);
@@ -69,6 +206,9 @@ export function mergeBufferGeometries(parts: THREE.BufferGeometry[]): THREE.Buff
     }
     if (uvAttr) {
       uvs.set(uvAttr.array as Float32Array, vOffset * 2);
+    }
+    if (colorAttr) {
+      colors.set(colorAttr.array as Float32Array, vOffset * 3);
     }
 
     vOffset += count;
@@ -83,6 +223,7 @@ export function mergeBufferGeometries(parts: THREE.BufferGeometry[]): THREE.Buff
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.computeBoundingSphere();
   return merged;
 }

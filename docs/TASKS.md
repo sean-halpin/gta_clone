@@ -34,3 +34,4 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 - [x] Refine Art Deco roof crowns and skyline hierarchy (flat parapet + bulkhead ~75%, stepped ziggurat cap ~15%, height-gated `>= 28` floors rare `<= 15%` varied-height needle spire, documented in `AGENTS.md`).
 - [x] Upgrade lighting, soft shadows (`PCFSoftShadowMap`), snapped directional sun frustum, hemisphere sky/ground bounce, and procedural `PMREMGenerator` environment reflections (`src/scene/environment.ts`, documented in `AGENTS.md`).
 - [x] Optimize shadow map rendering for 120 FPS (on-demand `autoUpdate = false`, `PCFShadowMap`, tight `±95m` frustum snapped to `16m`, DPR cap `1.5`, selective primary-massing casters only).
+- [x] Add procedural once-per-style masonry/brushed-metal surface maps (`albedo`, `bump`, `roughness`), metric `2.0m` UV scaling, and baked vertex AO (ground grime, overhang contact shadows, window recesses).

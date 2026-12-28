@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { createBoxPart, createCylinderPart, mergeBufferGeometries } from './geometryUtils';
+import {
+  applyBuildingVertexAO,
+  createBoxPart,
+  createCylinderPart,
+  mergeBufferGeometries,
+} from './geometryUtils';
 import type { StyleMaterialSet } from './materials';
 import { type ArchitecturalStyle, METRIC } from './types';
 
@@ -172,7 +177,15 @@ export function createWindowBay(
     buckets.trim!.push(createBoxPart(0.18, h, 0.14, w / 2 - 0.18, h / 2, 0.43));
   }
 
-  return finalizeSlots(buckets);
+  const result = finalizeSlots(buckets);
+  // Bake inner window recess crevice shading (0.7) for depth without runtime SSAO.
+  if (result.wall) {
+    applyBuildingVertexAO(result.wall, { recessDarken: 0.72, recessMaxZ: 0.16 });
+  }
+  if (result.spandrel) {
+    applyBuildingVertexAO(result.spandrel, { recessDarken: 0.7, recessMaxZ: 0.16 });
+  }
+  return result;
 }
 
 /**
@@ -284,7 +297,12 @@ export function createEntranceBay(style: ArchitecturalStyle): ModuleGeometrySet 
     buckets.metal!.push(createBoxPart(w + 0.2, 0.18, 1.65, 0, 3.0, 0.82));
   }
 
-  return finalizeSlots(buckets);
+  const result = finalizeSlots(buckets);
+  // Bake street-level grime gradient (0.0m–3.5m) on ground-floor entrance modules.
+  for (const geom of Object.values(result)) {
+    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight: 3.5, grimeMin: 0.55 });
+  }
+  return result;
 }
 
 /**
@@ -324,7 +342,12 @@ export function createStorefrontBay(style: ArchitecturalStyle): ModuleGeometrySe
     buckets.trim!.push(createBoxPart(w - 0.1, 0.14, 0.55, 0, h - headerH, 0.28));
   }
 
-  return finalizeSlots(buckets);
+  const result = finalizeSlots(buckets);
+  // Bake street-level grime gradient (0.0m–3.5m) on ground-floor storefronts.
+  for (const geom of Object.values(result)) {
+    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight: 3.5, grimeMin: 0.55 });
+  }
+  return result;
 }
 
 /**
@@ -355,7 +378,12 @@ export function createRusticatedWall(style: ArchitecturalStyle): ModuleGeometryS
     buckets.trim!.push(createBoxPart(w, 0.14, 0.42, 0, h - 0.07, 0.21));
   }
 
-  return finalizeSlots(buckets);
+  const result = finalizeSlots(buckets);
+  // Bake street-level grime gradient (0.0m–3.5m) on rusticated ground-floor stonework.
+  for (const geom of Object.values(result)) {
+    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight: 3.5, grimeMin: 0.55 });
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -382,7 +410,12 @@ export function createBeltCourse(style: ArchitecturalStyle): ModuleGeometrySet {
     buckets.trim!.push(createBoxPart(w, 0.2, 0.32, 0, 0.1, 0.16));
   }
 
-  return finalizeSlots(buckets);
+  const result = finalizeSlots(buckets);
+  // Darken underside of belt courses for crisp overhang contact shadow.
+  for (const geom of Object.values(result)) {
+    if (geom) applyBuildingVertexAO(geom, { overhangDarken: 0.68 });
+  }
+  return result;
 }
 
 /**
@@ -462,7 +495,12 @@ export function createCrownModule(style: ArchitecturalStyle): ModuleGeometrySet 
     buckets.trim!.push(createBoxPart(w, 0.16, 0.44, 0, 1.18, 0.17));
   }
 
-  return finalizeSlots(buckets);
+  const result = finalizeSlots(buckets);
+  // Darken underside of overhanging cornices and setback ledges for contact AO.
+  if (result.trim) {
+    applyBuildingVertexAO(result.trim, { overhangDarken: 0.65 });
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------------------

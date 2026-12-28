@@ -44,6 +44,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Shadow Caster Budget:** Only primary building massing meshes (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire) may set `castShadow = true`. All small architectural trim, mullions, piers, belt courses, instanced windows, water-tower legs, and breakup props must set `castShadow = false` (with `receiveShadow = true`).
 - **Fill-Rate Cap:** Clamp `renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))` (never above `2`) and cap shadow maps at `2048x2048` using `THREE.PCFShadowMap` to maintain 120 FPS.
 
+## Procedural Materials & Vertex AO Standards
+
+- **Shared Texture Cache:** All procedural `CanvasTexture` maps (albedo, bump, roughness) must be generated once per architectural style (`createStyleSurfaceMaps(style)` in `src/world/manhattan/surfaceMaps.ts`) with mipmaps enabled (`RepeatWrapping`, `LinearMipmapLinearFilter`) and cached globally—never created per building or chunk.
+- **Metric UV Mapping:** Scale wall and pier UVs in metric world units (`1 repeat = 2.0m`) via `applyMetricBoxUVs` so masonry grain and mortar lines never stretch on varying bay sizes.
+- **Baked Vertex AO:** Enable `vertexColors: true` on primary masonry/trim/metal materials and bake ground-contact grime (`0.0m–3.5m`), overhang contact shadows, and window recess shading into vertex colors at geometry creation time (`applyBuildingVertexAO`) for zero per-frame GPU cost.
+
 ## Documentation Index
 
 | Document | Purpose |

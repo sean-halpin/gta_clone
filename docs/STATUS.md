@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-28
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 17 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 21 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
@@ -15,7 +15,9 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 - **Procedural Manhattan Modular Facade Generator (`src/world/manhattan/`):**
   - `types.ts` — Metric constants (`4.0m` bay, `5.0m` base, `3.5m` shaft), style palettes, `createSeededRandom`.
   - `geometryUtils.ts` — Geometry part builders and `mergeBufferGeometries`.
-  - `materials.ts` — Standalone procedural `DataTexture` bump maps + cached `MeshStandardMaterial`/`MeshPhysicalMaterial` sets per style.
+  - `materials.ts` — Shared `MeshStandardMaterial`/`MeshPhysicalMaterial` sets per style wired with `surfaceMaps.ts` (tileable mipmapped albedo/bump/roughness maps), `vertexColors: true`, brushed brass Art Deco accents, and brushed anodized aluminum International mullions.
+  - `surfaceMaps.ts` — Procedural once-per-style tileable `CanvasTexture` (with `DataTexture` fallback for Node) albedo, bump, and roughness maps.
+  - `geometryUtils.ts` — `applyMetricBoxUVs` (`1 repeat = 2.0m`), `applyBuildingVertexAO` (ground grime `0–3.5m`, overhang shadows, window recess shading), `ensureVertexColors`, and color-preserving `mergeBufferGeometries`.
   - `facadeFactories.ts` — All 11 required factory functions (`createWindowBay`, `createSolidPier`, `createCornerModule`, `createEntranceBay`, `createStorefrontBay`, `createRusticatedWall`, `createBeltCourse`, `createSetbackCap`, `createCrownModule`, `createFacadeProps`, `createRoofProps`).
   - `ManhattanBuildingGenerator.ts` — Tripartite Base → Shaft → Setbacks → Crown layout with `THREE.InstancedMesh` rendering for repeating modules, facade props, and roof props.
   - `interiorWindows.ts` — Procedural perspective room atlas (`createStyleInteriorTexture`), fog-synced GLSL tangent-space parallax interior raycast shader (`createInteriorWindowMaterial` with `fog: true`, `UniformsLib.fog`, and fog shader chunks), and chunk-local `StyleWindowBatch` reusing `SharedWindowStyleAssets` (`frustumCulled = true`, `computeBoundingSphere()`, `castShadow = false`, `receiveShadow = true`).
@@ -27,7 +29,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.
-- **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, and `tests/interiorWindows.test.ts`.
+- **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, `tests/interiorWindows.test.ts`, and `tests/surfaceMaps.test.ts`.
 
 ## What Works
 

@@ -17,6 +17,7 @@ import {
   createWindowBay,
   disposeModuleSet,
 } from './facadeFactories';
+import { ensureVertexColors } from './geometryUtils';
 import {
   StyleWindowBatch,
   getWindowCenterY,
@@ -231,7 +232,7 @@ function addInstancedModule(
 export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
-  private readonly unitBoxGeometry = new THREE.BoxGeometry(1, 1, 1);
+  private readonly unitBoxGeometry = ensureVertexColors(new THREE.BoxGeometry(1, 1, 1));
   private readonly dummy = new THREE.Object3D();
 
   constructor(materials?: ManhattanMaterialLibrary) {
