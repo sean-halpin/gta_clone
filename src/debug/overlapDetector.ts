@@ -10,10 +10,21 @@ export interface OverlapFinding {
   point: [number, number, number];
 }
 
+export interface VolumeOverlapFinding {
+  meshA: string;
+  meshB: string;
+  instanceA: number;
+  instanceB: number;
+  point: [number, number, number];
+  volume: number;
+}
+
 export interface OverlapReport {
   totalTriangles: number;
   overlapCount: number;
   overlaps: OverlapFinding[];
+  volumeOverlapCount: number;
+  volumeOverlaps: VolumeOverlapFinding[];
 }
 
 export interface DetectOverlapOptions {
@@ -21,6 +32,8 @@ export interface DetectOverlapOptions {
   planeEpsilon?: number;
   /** Minimum interior overlap margin in meters to ignore edge-to-edge touching seams (default 0.02m). */
   edgeMargin?: number;
+  /** Shrink epsilon for 3D AABB volume intersection testing in meters (default 0.005m = 5mm). */
+  volumeEpsilon?: number;
   /** Maximum overlap findings collected before stopping (default 200). */
   maxFindings?: number;
   /** Whether to log warnings to console when overlaps are found (default true). */
@@ -122,6 +135,7 @@ export function detectOverlappingGeometry(
   const {
     planeEpsilon = 0.002,
     edgeMargin = 0.02,
+    volumeEpsilon = 0.005,
     maxFindings = 200,
     logWarnings = true,
     ignorePrefixes = ['prop-lamp-pool'],
@@ -130,6 +144,12 @@ export function detectOverlappingGeometry(
   rootObject.updateMatrixWorld(true);
 
   const buckets = new Map<string, WorldTriangle[]>();
+  const partBoxes: Array<{
+    meshName: string;
+    instanceIndex: number;
+    box: THREE.Box3;
+  }> = [];
+  const localBox = new THREE.Box3();
   const vA = new THREE.Vector3();
   const vB = new THREE.Vector3();
   const vC = new THREE.Vector3();
@@ -204,12 +224,30 @@ export function detectOverlappingGeometry(
     const isInstanced = obj instanceof THREE.InstancedMesh;
     const instanceCount = isInstanced ? obj.count : 1;
 
+    if (!geom.boundingBox) {
+      geom.computeBoundingBox();
+    }
+
     for (let inst = 0; inst < instanceCount; inst++) {
       if (isInstanced) {
         obj.getMatrixAt(inst, instMat);
         worldMat.multiplyMatrices(obj.matrixWorld, instMat);
       } else {
         worldMat.copy(obj.matrixWorld);
+      }
+
+      if (geom.boundingBox) {
+        localBox.copy(geom.boundingBox).applyMatrix4(worldMat);
+        // Shrink AABB slightly on all sides so touching flush surfaces don't false-positive.
+        localBox.min.addScalar(volumeEpsilon);
+        localBox.max.subScalar(volumeEpsilon);
+        if (
+          localBox.min.x < localBox.max.x &&
+          localBox.min.y < localBox.max.y &&
+          localBox.min.z < localBox.max.z
+        ) {
+          partBoxes.push({ meshName, instanceIndex: inst, box: localBox.clone() });
+        }
       }
 
       for (let t = 0; t < triCount; t++) {
@@ -278,12 +316,52 @@ export function detectOverlappingGeometry(
     }
   }
 
-  if (logWarnings && overlapCount > 0) {
+  // 2. Shrunk AABB 3D volume intersection check between distinct sibling parts/instances.
+  const volumeOverlaps: VolumeOverlapFinding[] = [];
+  let volumeOverlapCount = 0;
+  const interBox = new THREE.Box3();
+  const interCenter = new THREE.Vector3();
+  const interSize = new THREE.Vector3();
+
+  for (let i = 0; i < partBoxes.length; i++) {
+    const a = partBoxes[i];
+    for (let j = i + 1; j < partBoxes.length; j++) {
+      const b = partBoxes[j];
+      if (a.meshName === b.meshName && a.instanceIndex === b.instanceIndex) {
+        continue;
+      }
+      if (!a.box.intersectsBox(b.box)) continue;
+
+      interBox.copy(a.box).intersect(b.box);
+      interBox.getSize(interSize);
+      const volume = interSize.x * interSize.y * interSize.z;
+      if (volume <= 0) continue;
+
+      interBox.getCenter(interCenter);
+      volumeOverlapCount += 1;
+      if (volumeOverlaps.length < maxFindings) {
+        volumeOverlaps.push({
+          meshA: a.meshName,
+          meshB: b.meshName,
+          instanceA: a.instanceIndex,
+          instanceB: b.instanceIndex,
+          point: [
+            Number(interCenter.x.toFixed(2)),
+            Number(interCenter.y.toFixed(2)),
+            Number(interCenter.z.toFixed(2)),
+          ],
+          volume: Number(volume.toFixed(4)),
+        });
+      }
+    }
+  }
+
+  if (logWarnings && (overlapCount > 0 || volumeOverlapCount > 0)) {
     console.warn(
-      `[overlapDetector] Found ${overlapCount} coplanar triangle overlaps across ${totalTriangles} triangles.`,
-      overlaps.slice(0, 12),
+      `[overlapDetector] Found ${overlapCount} coplanar overlaps and ${volumeOverlapCount} 3D volume intersections across ${totalTriangles} triangles.`,
+      { coplanar: overlaps.slice(0, 8), volume: volumeOverlaps.slice(0, 8) },
     );
   }
 
-  return { totalTriangles, overlapCount, overlaps };
+  return { totalTriangles, overlapCount, overlaps, volumeOverlapCount, volumeOverlaps };
 }

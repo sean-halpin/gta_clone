@@ -5,14 +5,17 @@ import {
   type MaterialSlot,
   type ModuleGeometrySet,
   type RoofPropGeometries,
+  createBeltCornerCap,
   createBeltCourse,
   createCornerModule,
+  createCrownCornerCap,
   createCrownModule,
   createEntranceBay,
   createFacadeProps,
   createRoofProps,
   createRusticatedWall,
   createSetbackCap,
+  createSetbackCornerCap,
   createSolidPier,
   createStorefrontBay,
   createWindowBay,
@@ -110,8 +113,11 @@ interface StyleAssetCache {
   storefrontBay: ModuleGeometrySet;
   rusticatedWall: ModuleGeometrySet;
   beltCourse: ModuleGeometrySet;
+  beltCornerCap: ModuleGeometrySet;
   setbackCap: ModuleGeometrySet;
+  setbackCornerCap: ModuleGeometrySet;
   crownModule: ModuleGeometrySet;
+  crownCornerCap: ModuleGeometrySet;
   facadeProps: FacadePropGeometries;
   roofProps: RoofPropGeometries;
 }
@@ -273,8 +279,11 @@ export class ManhattanBuildingGenerator {
         storefrontBay: createStorefrontBay(style),
         rusticatedWall: createRusticatedWall(style),
         beltCourse: createBeltCourse(style),
+        beltCornerCap: createBeltCornerCap(style),
         setbackCap: createSetbackCap(style),
+        setbackCornerCap: createSetbackCornerCap(style),
         crownModule: createCrownModule(style),
+        crownCornerCap: createCrownCornerCap(style),
         facadeProps: createFacadeProps(style),
         roofProps: createRoofProps(style),
       });
@@ -310,11 +319,14 @@ export class ManhattanBuildingGenerator {
     const awningColors: THREE.Color[] = [];
     const rusticatedMatrices: THREE.Matrix4[] = [];
     const beltMatrices: THREE.Matrix4[] = [];
+    const beltCornerMatrices: THREE.Matrix4[] = [];
     const windowMatrices: THREE.Matrix4[] = [];
     const pierMatrices: THREE.Matrix4[] = [];
     const cornerMatrices: THREE.Matrix4[] = [];
     const setbackCapMatrices: THREE.Matrix4[] = [];
+    const setbackCornerMatrices: THREE.Matrix4[] = [];
     const crownMatrices: THREE.Matrix4[] = [];
+    const crownCornerMatrices: THREE.Matrix4[] = [];
     const windowPlacements: WindowPlacement[] = [];
     const fireEscapeMatrices: THREE.Matrix4[] = [];
     const acMatrices: THREE.Matrix4[] = [];
@@ -402,6 +414,14 @@ export class ManhattanBuildingGenerator {
       // Belt course separating Base from Shaft
       beltMatrices.push(makeMatrix(x, layout.baseHeight, z, rotY));
     });
+
+    // Closed 90-degree corner caps for the base belt course.
+    const baseHalfW = baseW / 2;
+    const baseHalfD = baseD / 2;
+    beltCornerMatrices.push(makeMatrix(-baseHalfW, layout.baseHeight, baseHalfD, 0));
+    beltCornerMatrices.push(makeMatrix(baseHalfW, layout.baseHeight, baseHalfD, 0));
+    beltCornerMatrices.push(makeMatrix(-baseHalfW, layout.baseHeight, -baseHalfD, 0));
+    beltCornerMatrices.push(makeMatrix(baseHalfW, layout.baseHeight, -baseHalfD, 0));
 
     // ------------------------------------------------------------------
     // 2. Shaft Tiers & Optional Setbacks
@@ -496,6 +516,25 @@ export class ManhattanBuildingGenerator {
           setbackCapMatrices.push(makeMatrix(x, topY, z, rotY));
         }
       });
+
+      // Closed 90-degree corner caps for periodic belt courses on taller shafts.
+      if (style !== 'international') {
+        for (let f = 6; f < tier.floors; f += 6) {
+          const fy = tier.startY + f * floorH;
+          beltCornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ + halfD, 0));
+          beltCornerMatrices.push(makeMatrix(tier.offsetX + halfW, fy, tier.offsetZ + halfD, 0));
+          beltCornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ - halfD, 0));
+          beltCornerMatrices.push(makeMatrix(tier.offsetX + halfW, fy, tier.offsetZ - halfD, 0));
+        }
+      }
+
+      // Closed 90-degree corner miter blocks for crown cornice or setback parapet.
+      const tierTopY = tier.startY + tier.height;
+      const targetCornerList = isTopTier ? crownCornerMatrices : setbackCornerMatrices;
+      targetCornerList.push(makeMatrix(tier.offsetX - halfW, tierTopY, tier.offsetZ + halfD, 0));
+      targetCornerList.push(makeMatrix(tier.offsetX + halfW, tierTopY, tier.offsetZ + halfD, 0));
+      targetCornerList.push(makeMatrix(tier.offsetX - halfW, tierTopY, tier.offsetZ - halfD, 0));
+      targetCornerList.push(makeMatrix(tier.offsetX + halfW, tierTopY, tier.offsetZ - halfD, 0));
     });
 
     // ------------------------------------------------------------------
@@ -507,11 +546,14 @@ export class ManhattanBuildingGenerator {
     addInstancedModule(group, 'storefront', assets.storefrontBay, matSet, storefrontMatrices, false, true);
     addInstancedModule(group, 'rusticated', assets.rusticatedWall, matSet, rusticatedMatrices, false, true);
     addInstancedModule(group, 'belt', assets.beltCourse, matSet, beltMatrices, false, true);
+    addInstancedModule(group, 'belt-corner', assets.beltCornerCap, matSet, beltCornerMatrices, false, true);
     addInstancedModule(group, 'window', assets.windowBay, matSet, windowMatrices, false, true);
     addInstancedModule(group, 'pier', assets.solidPier, matSet, pierMatrices, false, true);
     addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, true, true);
     addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices, false, true);
+    addInstancedModule(group, 'setback-corner', assets.setbackCornerCap, matSet, setbackCornerMatrices, false, true);
     addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, true, true);
+    addInstancedModule(group, 'crown-corner', assets.crownCornerCap, matSet, crownCornerMatrices, true, true);
 
     if (storefrontWindowMatrices.length > 0) {
       const storeGeom = new THREE.BufferGeometry();
@@ -720,8 +762,11 @@ export class ManhattanBuildingGenerator {
       disposeModuleSet(assets.storefrontBay);
       disposeModuleSet(assets.rusticatedWall);
       disposeModuleSet(assets.beltCourse);
+      disposeModuleSet(assets.beltCornerCap);
       disposeModuleSet(assets.setbackCap);
+      disposeModuleSet(assets.setbackCornerCap);
       disposeModuleSet(assets.crownModule);
+      disposeModuleSet(assets.crownCornerCap);
       disposeModuleSet(assets.facadeProps.fireEscape);
       disposeModuleSet(assets.facadeProps.acUnit);
       disposeModuleSet(assets.facadeProps.wallSconce);

@@ -66,6 +66,32 @@ describe('overlapDetector', () => {
     materials.dispose();
   });
 
+  it('detects 3D bounding-box volume intersections between crossing perpendicular blocks', () => {
+    const group = new THREE.Group();
+    const geomA = new THREE.BoxGeometry(2.0, 0.5, 0.6);
+    const geomB = new THREE.BoxGeometry(0.6, 0.5, 2.0);
+    const mat = new THREE.MeshBasicMaterial();
+
+    const a = new THREE.Mesh(geomA, mat);
+    a.name = 'quoin-x';
+    const b = new THREE.Mesh(geomB, mat);
+    b.name = 'quoin-z';
+    group.add(a, b);
+
+    const report = detectOverlappingGeometry(group, { logWarnings: false });
+    expect(report.volumeOverlapCount).toBeGreaterThan(0);
+    expect(report.volumeOverlaps[0].volume).toBeGreaterThan(0);
+
+    // Separating them along X clears the 3D volume intersection.
+    b.position.x = 2.0;
+    const clean = detectOverlappingGeometry(group, { logWarnings: false });
+    expect(clean.volumeOverlapCount).toBe(0);
+
+    geomA.dispose();
+    geomB.dispose();
+    mat.dispose();
+  });
+
   it('mounts wall sconces symmetrically on the flanking outer piers (±1.63m), not doorway center', () => {
     const props = createFacadeProps('art-deco');
     const metalGeom = props.wallSconce.metal!;

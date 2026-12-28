@@ -59,11 +59,13 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Ground-Floor Realism:** Ground-floor retail bays must use fog-synced interior parallax shaders (never flat solid quads) with varied awning presence (`~55%` coverage) and classic NYC fabric colors.
 - **Prop Performance Budget:** All street furniture (lamps, pools, hydrants, traffic signals, street signs, manholes, grates, trash bins, parked cars/taxis, tree pits, trunks, and multi-cluster canopies) must use shared `InstancedMesh` batches with `castShadow = false` (and `receiveShadow = true`).
 
-## Zero Z-Fighting & Coplanar Geometry Standards
+## Zero Z-Fighting & Corner Joinery Standards
 
 - **Minimum Separation Offset (`>= 0.01m`):** Two distinct surfaces must never share the exact same world plane (`0.0m` offset). Any trim, jamb reveal, decal, or attachment must be offset by at least `0.01m` (1 cm) along its surface normal or recessed cleanly without overlapping backing geometry.
+- **Dedicated Corner Ownership:** Building corners must be owned by a single unified 90-degree corner module/column (`createCornerModule`). Never allow adjacent perpendicular wall panels or quoins to cross through each other at corners.
+- **Closed Corner Ledges:** All projecting belt courses, setback parapets, and overhanging cornices must wrap continuously around 90-degree corners with closed corner cap/miter blocks (`createBeltCornerCap`, `createSetbackCornerCap`, `createCrownCornerCap`) with no hollow corner notches.
 - **Exclusive Grid Slots:** Every `(tier, face, bayIndex)` grid cell may hold only **one** primary structural module (entrance, storefront, rusticated wall, window bay, or solid pier). Never layer an entrance frame over an un-cut solid wall bay; track slots with `SlotOccupancyTracker`.
-- **Mandatory Overlap Verification:** Whenever modifying building facade or entrance geometry, run `detectOverlappingGeometry()` (`src/debug/overlapDetector.ts`, or `window.checkBuildingOverlaps()` in dev mode) on a sample building to confirm zero coplanar triangle collisions before finishing.
+- **Mandatory Overlap Verification:** Whenever modifying building facade, corner, or entrance geometry, run `detectOverlappingGeometry()` (`src/debug/overlapDetector.ts`, or `window.checkBuildingOverlaps()` in dev mode) to confirm zero coplanar triangle collisions (`< 2mm` plane distance) and catch unexpected 3D bounding-box volume intersections (`> 5mm` penetration).
 
 ## Documentation Index
 

@@ -499,6 +499,95 @@ export function createCrownModule(style: ArchitecturalStyle): ModuleGeometrySet 
   return result;
 }
 
+/**
+ * Closed 90-degree corner cap block for horizontal belt courses.
+ * Origin sits at the building corner (0, 0, 0) so all 4 corners close without hollow notches.
+ */
+export function createBeltCornerCap(style: ArchitecturalStyle): ModuleGeometrySet {
+  const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
+    trim: [],
+    accent: [],
+  };
+
+  if (style === 'beaux-arts') {
+    buckets.trim!.push(createBoxPart(1.16, 0.38, 1.16, 0, 0.19, 0));
+    buckets.trim!.push(createBoxPart(0.8, 0.24, 0.8, 0, -0.12, 0));
+  } else if (style === 'art-deco') {
+    buckets.trim!.push(createBoxPart(0.96, 0.36, 0.96, 0, 0.18, 0));
+    buckets.accent!.push(createBoxPart(1.12, 0.14, 1.12, 0, 0.18, 0));
+  } else {
+    buckets.trim!.push(createBoxPart(0.68, 0.22, 0.68, 0, 0.11, 0));
+  }
+
+  const result = finalizeSlots(buckets);
+  for (const geom of Object.values(result)) {
+    if (geom) applyBuildingVertexAO(geom, { overhangDarken: 0.68 });
+  }
+  return result;
+}
+
+/**
+ * Closed 90-degree corner cap block for setback terrace parapets.
+ */
+export function createSetbackCornerCap(style: ArchitecturalStyle): ModuleGeometrySet {
+  const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
+    trim: [],
+    accent: [],
+    metal: [],
+  };
+
+  const parapetH = style === 'international' ? 0.9 : 1.05;
+  buckets.trim!.push(createBoxPart(0.76, parapetH, 0.76, 0, parapetH / 2, 0));
+
+  if (style === 'beaux-arts') {
+    buckets.trim!.push(createBoxPart(0.96, 0.22, 0.96, 0, parapetH + 0.11, 0));
+  } else if (style === 'art-deco') {
+    buckets.accent!.push(createBoxPart(0.88, 0.18, 0.88, 0, parapetH + 0.09, 0));
+    buckets.trim!.push(createBoxPart(0.48, 0.62, 0.48, 0, parapetH + 0.49, 0));
+  } else {
+    buckets.metal!.push(createBoxPart(0.84, 0.14, 0.84, 0, parapetH + 0.07, 0));
+  }
+
+  return finalizeSlots(buckets);
+}
+
+/**
+ * Closed 90-degree corner miter block for overhanging cornices and roofline crowns.
+ * Extends cleanly out to the corner projection bounds with a solid underside.
+ */
+export function createCrownCornerCap(style: ArchitecturalStyle): ModuleGeometrySet {
+  const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
+    trim: [],
+    accent: [],
+    wall: [],
+  };
+
+  if (style === 'beaux-arts') {
+    // Corner parapet post
+    buckets.wall!.push(createBoxPart(0.78, 0.97, 0.78, 0, 1.635, 0));
+    // Lower bed molding miter
+    buckets.trim!.push(createBoxPart(1.18, 0.48, 1.18, 0, 0.24, 0));
+    // Corner dentil block
+    buckets.trim!.push(createBoxPart(1.52, 0.36, 1.52, 0, 0.66, 0));
+    // Solid overhanging classical cornice corner cap (closes full ~1.32m projection)
+    buckets.trim!.push(createBoxPart(2.68, 0.42, 2.68, 0, 1.03, 0));
+  } else if (style === 'art-deco') {
+    buckets.wall!.push(createBoxPart(0.84, 1.37, 0.84, 0, 0.685, 0));
+    buckets.accent!.push(createBoxPart(1.08, 0.24, 1.08, 0, 0.43, 0));
+    buckets.trim!.push(createBoxPart(1.16, 2.38, 1.16, 0, 1.19, 0));
+    buckets.accent!.push(createBoxPart(1.22, 0.56, 1.22, 0, 2.66, 0));
+  } else {
+    buckets.wall!.push(createBoxPart(0.64, 1.12, 0.64, 0, 0.56, 0));
+    buckets.trim!.push(createBoxPart(0.9, 0.18, 0.9, 0, 1.19, 0));
+  }
+
+  const result = finalizeSlots(buckets);
+  if (result.trim) {
+    applyBuildingVertexAO(result.trim, { overhangDarken: 0.65 });
+  }
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // 4. Secondary Breakup Props (Instanced Attachments)
 // ---------------------------------------------------------------------------

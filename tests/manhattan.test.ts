@@ -8,14 +8,17 @@ import {
 } from '../src/world/manhattan/ManhattanBuildingGenerator';
 import {
   type ModuleGeometrySet,
+  createBeltCornerCap,
   createBeltCourse,
   createCornerModule,
+  createCrownCornerCap,
   createCrownModule,
   createEntranceBay,
   createFacadeProps,
   createRoofProps,
   createRusticatedWall,
   createSetbackCap,
+  createSetbackCornerCap,
   createSolidPier,
   createStorefrontBay,
   createWindowBay,
@@ -45,8 +48,11 @@ describe('Manhattan modular facade factories', () => {
       expectNonEmptyModule(createStorefrontBay(style));
       expectNonEmptyModule(createRusticatedWall(style));
       expectNonEmptyModule(createBeltCourse(style));
+      expectNonEmptyModule(createBeltCornerCap(style));
       expectNonEmptyModule(createSetbackCap(style));
+      expectNonEmptyModule(createSetbackCornerCap(style));
       expectNonEmptyModule(createCrownModule(style));
+      expectNonEmptyModule(createCrownCornerCap(style));
 
       const fProps = createFacadeProps(style);
       expectNonEmptyModule(fProps.fireEscape);
@@ -227,6 +233,18 @@ describe('ManhattanBuildingGenerator', () => {
     }
     expect(crownBox.max.z).toBeGreaterThanOrEqual(1.0);
     disposeModuleSet(beauxCrown);
+
+    // Closed 90-degree corner caps must be emitted on Beaux-Arts buildings.
+    const beaux = generator.generate({
+      widthBays: 6,
+      depthBays: 6,
+      floorCount: 10,
+      setbackSteps: 0,
+      style: 'beaux-arts',
+      seed: 11,
+    });
+    expect((beaux.getObjectByName('belt-corner-trim') as THREE.InstancedMesh).count).toBeGreaterThanOrEqual(4);
+    expect((beaux.getObjectByName('crown-corner-trim') as THREE.InstancedMesh).count).toBe(4);
 
     generator.dispose();
   });
