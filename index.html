@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GTA Clone — Infinite Grid City</title>
+    <style>
+      html,
+      body,
+      #app {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #87ceeb;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+
+      #hud {
+        position: fixed;
+        top: 12px;
+        left: 12px;
+        padding: 8px 12px;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.55);
+        color: #f8fafc;
+        font-size: 12px;
+        line-height: 1.5;
+        pointer-events: none;
+        user-select: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">
+      <strong>Controls</strong><br />
+      WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; C / Q: Down<br />
+      Drag or Click: Look &nbsp;•&nbsp; Shift: Fast &nbsp;•&nbsp; Esc: Release cursor
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

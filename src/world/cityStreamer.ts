@@ -1,0 +1,61 @@
+import * as THREE from 'three';
+import { CityCellBuilder } from './cityBuilder';
+import type { CityConfig } from './config';
+import { cellKey, diffCells, generateCell, getVisibleCoords, worldToCell } from './cityLayout';
+
+/**
+ * Streams a bounded window of procedurally generated city cells around a world position.
+ */
+export class CityStreamer {
+  readonly group = new THREE.Group();
+  private readonly config: CityConfig;
+  private readonly builder: CityCellBuilder;
+  private readonly activeCells = new Map<string, THREE.Group>();
+  private lastCenterKey: string | null = null;
+
+  constructor(config: CityConfig) {
+    this.config = config;
+    this.builder = new CityCellBuilder(config);
+    this.group.name = 'city-streamer';
+  }
+
+  update(worldX: number, worldZ: number): void {
+    const center = worldToCell(worldX, worldZ, this.config);
+    const centerKey = cellKey(center.cx, center.cz);
+    if (centerKey === this.lastCenterKey) {
+      return;
+    }
+    this.lastCenterKey = centerKey;
+
+    const desiredCoords = getVisibleCoords(worldX, worldZ, this.config);
+    const activeKeys = new Set(this.activeCells.keys());
+    const { toAdd, toRemove } = diffCells(activeKeys, desiredCoords);
+
+    for (const key of toRemove) {
+      const cellGroup = this.activeCells.get(key);
+      if (cellGroup) {
+        this.group.remove(cellGroup);
+        this.activeCells.delete(key);
+      }
+    }
+
+    for (const coord of toAdd) {
+      const cellData = generateCell(coord.cx, coord.cz, this.config);
+      const cellGroup = this.builder.build(cellData);
+      this.group.add(cellGroup);
+      this.activeCells.set(cellData.key, cellGroup);
+    }
+  }
+
+  getActiveCellCount(): number {
+    return this.activeCells.size;
+  }
+
+  dispose(): void {
+    for (const cellGroup of this.activeCells.values()) {
+      this.group.remove(cellGroup);
+    }
+    this.activeCells.clear();
+    this.builder.dispose();
+  }
+}
