@@ -9,7 +9,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 ## What Exists
 
 - **City streaming (`src/world/`):**
-  - `streetscape.ts` — Shared procedural charcoal asphalt maps (`y=0.0m`), road markings overlay (`y=0.01m`, `polygonOffset`, zebra crosswalks, stop bars, double yellow centerlines, dashed lane dividers), raised chamfered concrete sidewalks (`y=0.15m`, `2.0m × 2.0m` expansion joints), and instanced street furniture (`castShadow = false`, no `PointLight`s): NYC cast-iron streetlamps, fire hydrants, traffic signals, and street trees in `1.2m × 1.2m` pits.
+  - `streetscape.ts` — Subtle charcoal asphalt with tire-wear tracks (`y=0.0m`), road markings overlay (`y=0.01m`, `polygonOffset`, lane lines stopping at stop bars), raised chamfered concrete sidewalks (`y=0.15m`), curb-oriented streetlamps (`0.45m`) with additive light pools, exclusive traffic signal heads + `#1c5e3a` street name signs, hydrants, multi-cluster vertex-shaded trees, manholes/grates, trash bins, and instanced parked sedans/yellow cabs (`castShadow = false`, zero `PointLight`s).
   - `config.ts` — Metric grid (`buildingSize: 24m` = 6 × 4.0m bays, `streetWidth: 14m`, `viewRadius: 4` -> `9 × 9 = 81` active buildings).
   - `cityLayout.ts` — Deterministic style/floor/setback/seed assignment per cell, with all three hero styles (`art-deco`, `beaux-arts`, `international`) placed near origin.
   - `cityBuilder.ts` & `cityStreamer.ts` — Reuses shared street geometry/material and `ManhattanBuildingGenerator`, disposing per-cell `InstancedMesh` buffers on unload.

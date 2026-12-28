@@ -53,8 +53,11 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 ## Streetscape & Ground-Level Standards
 
 - **Elevation Hierarchy:** Roadbed sits at `y = 0.0m`, road markings overlay sits at `y = 0.01m` (with `polygonOffset = true` to prevent Z-fighting), and raised chamfered sidewalks / building bases sit at `y = 0.15m`.
-- **No Dynamic `PointLight`s for Streetlamps:** Never spawn individual `THREE.PointLight` instances per streetlamp. Use warm emissive lantern globes (`emissive: 0xffd28a`, `emissiveIntensity: 2.0`) batched in `InstancedMesh` to maintain 120 FPS.
-- **Prop Performance Budget:** All street furniture (streetlamps, fire hydrants, traffic signal poles/lenses, tree pits, trunks, and canopies) must use shared `InstancedMesh` batches with `castShadow = false` (and `receiveShadow = true`).
+- **Intersection Clearance:** Double yellow centerlines and dashed white lane lines must terminate cleanly at the white stop bar (`1.5m` before each crosswalk) and never cross crosswalks or intersections.
+- **Streetlamp Orientation & Light Pools:** Lamps sit `0.45m` inward from the curb with mast arms pointing outward over the roadway, paired with instanced additive radial-gradient light-pool decals (`4.5m × 4.5m`, `AdditiveBlending`, `depthWrite: false`) instead of `THREE.PointLight` objects.
+- **Traffic Signal Exclusivity:** Only one signal lens (Red, Amber, or Green at `emissiveIntensity: 2.5`) may be lit per signal head at any time; inactive lenses stay dark (`emissiveIntensity: 0.05`).
+- **Ground-Floor Realism:** Ground-floor retail bays must use fog-synced interior parallax shaders (never flat solid quads) with varied awning presence (`~55%` coverage) and classic NYC fabric colors.
+- **Prop Performance Budget:** All street furniture (lamps, pools, hydrants, traffic signals, street signs, manholes, grates, trash bins, parked cars/taxis, tree pits, trunks, and multi-cluster canopies) must use shared `InstancedMesh` batches with `castShadow = false` (and `receiveShadow = true`).
 
 ## Documentation Index
 

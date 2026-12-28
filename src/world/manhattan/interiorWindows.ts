@@ -531,3 +531,139 @@ export function getWindowCenterY(style: ArchitecturalStyle): number {
 export function createWindowRng(seed: number): () => number {
   return createSeededRandom(seed);
 }
+
+/**
+ * Generates a shared procedural ground-floor retail storefront interior atlas
+ * featuring warm pendant lamps, display shelves, cafe counters/tables, and warm amber depth.
+ */
+export function createStorefrontInteriorTexture(): THREE.Texture {
+  if (typeof document === 'undefined') {
+    return createFallbackAtlasTexture({
+      wall: '#8c694a',
+      ceiling: '#c9a679',
+      floor: '#423326',
+      accent: '#b88c52',
+      furniture: '#332419',
+      litColor: 0xffcf87,
+      ambientColor: 0x3b3d42,
+      blindColor: 0x000000,
+      roomDepth: 1.8,
+      fresnelStrength: 0.35,
+      litProbability: 0.75,
+      skyColor: 0x87ceeb,
+      windowWidth: 3.3,
+      windowHeight: 3.4,
+    });
+  }
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Warm retail interior walls
+    ctx.fillStyle = '#8b6848';
+    ctx.fillRect(0, 0, size, size);
+
+    // Ceiling (warm lit plaster)
+    ctx.fillStyle = '#cfa97a';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(size, 0);
+    ctx.lineTo(size * 0.75, size * 0.25);
+    ctx.lineTo(size * 0.25, size * 0.25);
+    ctx.closePath();
+    ctx.fill();
+
+    // Floor (dark wood/terrazzo)
+    ctx.fillStyle = '#3b2e23';
+    ctx.beginPath();
+    ctx.moveTo(0, size);
+    ctx.lineTo(size, size);
+    ctx.lineTo(size * 0.75, size * 0.75);
+    ctx.lineTo(size * 0.25, size * 0.75);
+    ctx.closePath();
+    ctx.fill();
+
+    // Side wall shadows
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(size * 0.25, size * 0.25);
+    ctx.lineTo(size * 0.25, size * 0.75);
+    ctx.lineTo(0, size);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(size * 0.75, size * 0.25);
+    ctx.lineTo(size * 0.75, size * 0.75);
+    ctx.lineTo(size, size);
+    ctx.closePath();
+    ctx.fill();
+
+    // Warm hanging pendant lamps on ceiling
+    for (const px of [0.36, 0.5, 0.64]) {
+      ctx.fillStyle = '#3a2c20';
+      ctx.fillRect(size * px - 1, 0, 2, size * 0.14);
+      ctx.fillStyle = '#ffe5aa';
+      ctx.beginPath();
+      ctx.arc(size * px, size * 0.15, size * 0.04, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Back wall display shelving silhouette
+    ctx.fillStyle = '#4f3825';
+    ctx.fillRect(size * 0.28, size * 0.34, size * 0.44, size * 0.26);
+    ctx.fillStyle = '#d4aa72';
+    for (let row = 0; row < 3; row++) {
+      const ry = size * (0.37 + row * 0.08);
+      ctx.fillRect(size * 0.3, ry, size * 0.4, 3);
+      for (let col = 0; col < 5; col++) {
+        ctx.fillStyle = col % 2 === 0 ? '#c4965a' : '#8e3d35';
+        ctx.fillRect(size * (0.32 + col * 0.075), ry - 11, 10, 10);
+      }
+      ctx.fillStyle = '#d4aa72';
+    }
+
+    // Foreground cafe / shop counter
+    ctx.fillStyle = '#2d2017';
+    ctx.fillRect(size * 0.25, size * 0.64, size * 0.5, size * 0.12);
+    ctx.fillStyle = '#c8a97e';
+    ctx.fillRect(size * 0.25, size * 0.635, size * 0.5, 4);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Fog-synced parallax ShaderMaterial for ground-floor retail storefronts.
+ */
+export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THREE.ShaderMaterial {
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    {
+      uAtlas: { value: atlasTexture },
+      uRoomDepth: { value: 1.75 },
+      uLitColor: { value: new THREE.Color(0xffcf87) },
+      uAmbientColor: { value: new THREE.Color(0x3a3530) },
+      uBlindColor: { value: new THREE.Color(0x000000) },
+      uSkyColor: { value: new THREE.Color(0x87ceeb) },
+      uFresnelStrength: { value: 0.34 },
+    },
+  ]);
+  uniforms.uAtlas.value = atlasTexture;
+
+  return new THREE.ShaderMaterial({
+    fog: true,
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    uniforms,
+  });
+}

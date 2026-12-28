@@ -328,17 +328,12 @@ export function createStorefrontBay(style: ArchitecturalStyle): ModuleGeometrySe
   buckets.baseWall!.push(createBoxPart(0.34, glassH, 0.42, -w / 2 + 0.17, bulkheadH + glassH / 2, 0.21));
   buckets.baseWall!.push(createBoxPart(0.34, glassH, 0.42, w / 2 - 0.17, bulkheadH + glassH / 2, 0.21));
 
-  buckets.glass!.push(createBoxPart(w - 0.68, glassH, 0.08, 0, bulkheadH + glassH / 2, 0.12));
+  // Mullions remain crisp in front of the parallax retail storefront interior quad.
+  // Awnings are emitted separately as randomized InstancedMesh (~55% coverage) with varied colors.
   buckets.mullion!.push(createBoxPart(0.08, glassH, 0.18, 0, bulkheadH + glassH / 2, 0.15));
   buckets.mullion!.push(createBoxPart(w - 0.68, 0.09, 0.18, 0, bulkheadH + glassH * 0.72, 0.15));
 
-  // Awning (sloped box for fast low-poly silhouette)
-  if (style !== 'international') {
-    const awning = new THREE.BoxGeometry(w - 0.36, 0.12, 1.35);
-    awning.rotateX(0.34);
-    awning.translate(0, h - headerH - 0.15, 0.76);
-    buckets.awning!.push(awning);
-  } else {
+  if (style === 'international') {
     buckets.trim!.push(createBoxPart(w - 0.1, 0.14, 0.55, 0, h - headerH, 0.28));
   }
 

@@ -20,6 +20,8 @@ import {
 import { ensureVertexColors } from './geometryUtils';
 import {
   StyleWindowBatch,
+  createStorefrontInteriorTexture,
+  createStorefrontWindowMaterial,
   getWindowCenterY,
   getWindowPlaneOffset,
 } from './interiorWindows';
@@ -229,22 +231,37 @@ function addInstancedModule(
  * Reusable procedural Manhattan building generator using metric grid math
  * (4.0m bay width, 5.0m base, 3.5m shaft) and instanced rendering.
  */
+const AWNING_PALETTE = [
+  0x6b1d24, // Deep burgundy
+  0x1b2d45, // Navy
+  0x183b2c, // Forest green
+  0x2b2e33, // Charcoal
+] as const;
+
 export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
   private readonly unitBoxGeometry = ensureVertexColors(new THREE.BoxGeometry(1, 1, 1));
-  private readonly storefrontGlowGeometry = new THREE.PlaneGeometry(3.26, 3.4);
-  private readonly storefrontGlowMaterial = new THREE.MeshStandardMaterial({
-    color: 0xffe0ad,
-    emissive: 0xffcf87,
-    emissiveIntensity: 1.15,
-    roughness: 0.25,
-    metalness: 0.05,
+  private readonly storefrontGeometry = new THREE.PlaneGeometry(3.32, 3.47);
+  private readonly storefrontAtlasTexture: THREE.Texture;
+  private readonly storefrontMaterial: THREE.ShaderMaterial;
+  private readonly awningGeometry: THREE.BoxGeometry;
+  private readonly awningMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.0,
+    envMapIntensity: 0.5,
   });
   private readonly dummy = new THREE.Object3D();
 
   constructor(materials?: ManhattanMaterialLibrary) {
     this.materials = materials ?? new ManhattanMaterialLibrary();
+    this.storefrontAtlasTexture = createStorefrontInteriorTexture();
+    this.storefrontMaterial = createStorefrontWindowMaterial(this.storefrontAtlasTexture);
+
+    this.awningGeometry = new THREE.BoxGeometry(METRIC.bayWidth - 0.36, 0.12, 1.35);
+    this.awningGeometry.rotateX(0.34);
+    this.awningGeometry.translate(0, METRIC.baseFloorHeight - 1.0, 0.76);
 
     for (const style of ARCHITECTURAL_STYLES) {
       this.cache.set(style, {
@@ -284,7 +301,10 @@ export class ManhattanBuildingGenerator {
     // Collect instanced transform matrices per module category.
     const entranceMatrices: THREE.Matrix4[] = [];
     const storefrontMatrices: THREE.Matrix4[] = [];
-    const storefrontLitMatrices: THREE.Matrix4[] = [];
+    const storefrontWindowMatrices: THREE.Matrix4[] = [];
+    const storefrontLightStates: number[] = [];
+    const awningMatrices: THREE.Matrix4[] = [];
+    const awningColors: THREE.Color[] = [];
     const rusticatedMatrices: THREE.Matrix4[] = [];
     const beltMatrices: THREE.Matrix4[] = [];
     const windowMatrices: THREE.Matrix4[] = [];
@@ -359,11 +379,17 @@ export class ManhattanBuildingGenerator {
         rusticatedMatrices.push(makeMatrix(x, 0, z, rotY));
       } else {
         storefrontMatrices.push(makeMatrix(x, 0, z, rotY));
-        // ~75% of ground-floor retail storefronts glow warmly at street level.
-        if (rand() < 0.75) {
-          storefrontLitMatrices.push(
-            makeMatrix(x + Math.sin(rotY) * 0.17, 2.42, z + Math.cos(rotY) * 0.17, rotY),
-          );
+        // Parallax retail storefront interior (always open blinds, ~75% warm lit).
+        storefrontWindowMatrices.push(
+          makeMatrix(x + Math.sin(rotY) * 0.12, 2.42, z + Math.cos(rotY) * 0.12, rotY),
+        );
+        storefrontLightStates.push(rand() < 0.75 ? 1.0 : 0.0);
+
+        // Awning diversity: ~55% have varied fabric awnings; ~45% expose clean transoms.
+        if (style !== 'international' && rand() < 0.55) {
+          awningMatrices.push(makeMatrix(x, 0, z, rotY));
+          const hex = AWNING_PALETTE[Math.floor(rand() * AWNING_PALETTE.length)];
+          awningColors.push(new THREE.Color(hex));
         }
       }
 
@@ -480,22 +506,59 @@ export class ManhattanBuildingGenerator {
     addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices, false, true);
     addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, true, true);
 
-    if (storefrontLitMatrices.length > 0) {
-      const litStoreMesh = new THREE.InstancedMesh(
-        this.storefrontGlowGeometry,
-        this.storefrontGlowMaterial,
-        storefrontLitMatrices.length,
+    if (storefrontWindowMatrices.length > 0) {
+      const storeGeom = new THREE.BufferGeometry();
+      storeGeom.setIndex(this.storefrontGeometry.getIndex());
+      storeGeom.setAttribute('position', this.storefrontGeometry.getAttribute('position'));
+      storeGeom.setAttribute('normal', this.storefrontGeometry.getAttribute('normal'));
+      storeGeom.setAttribute('uv', this.storefrontGeometry.getAttribute('uv'));
+
+      const blindAttr = new THREE.InstancedBufferAttribute(
+        new Float32Array(storefrontWindowMatrices.length),
+        1,
       );
-      litStoreMesh.name = 'storefront-lit-glow';
-      litStoreMesh.castShadow = false;
-      litStoreMesh.receiveShadow = false;
-      for (let i = 0; i < storefrontLitMatrices.length; i++) {
-        litStoreMesh.setMatrixAt(i, storefrontLitMatrices[i]);
+      const lightAttr = new THREE.InstancedBufferAttribute(
+        new Float32Array(storefrontLightStates),
+        1,
+      );
+      storeGeom.setAttribute('aBlindHeight', blindAttr);
+      storeGeom.setAttribute('aLightState', lightAttr);
+
+      const storeMesh = new THREE.InstancedMesh(
+        storeGeom,
+        this.storefrontMaterial,
+        storefrontWindowMatrices.length,
+      );
+      storeMesh.name = 'interior-windows-storefront';
+      storeMesh.castShadow = false;
+      storeMesh.receiveShadow = true;
+      for (let i = 0; i < storefrontWindowMatrices.length; i++) {
+        storeMesh.setMatrixAt(i, storefrontWindowMatrices[i]);
       }
-      litStoreMesh.instanceMatrix.needsUpdate = true;
-      litStoreMesh.computeBoundingSphere();
-      litStoreMesh.frustumCulled = true;
-      group.add(litStoreMesh);
+      storeMesh.instanceMatrix.needsUpdate = true;
+      storeMesh.computeBoundingSphere();
+      storeMesh.frustumCulled = true;
+      group.add(storeMesh);
+    }
+
+    if (awningMatrices.length > 0) {
+      const awningMesh = new THREE.InstancedMesh(
+        this.awningGeometry,
+        this.awningMaterial,
+        awningMatrices.length,
+      );
+      awningMesh.name = 'storefront-awnings';
+      awningMesh.castShadow = false;
+      awningMesh.receiveShadow = true;
+      for (let i = 0; i < awningMatrices.length; i++) {
+        awningMesh.setMatrixAt(i, awningMatrices[i]);
+        awningMesh.setColorAt(i, awningColors[i]);
+      }
+      awningMesh.instanceMatrix.needsUpdate = true;
+      if (awningMesh.instanceColor) awningMesh.instanceColor.needsUpdate = true;
+      awningMesh.computeBoundingSphere();
+      awningMesh.frustumCulled = true;
+      group.add(awningMesh);
     }
 
     if (outWindows) {
@@ -637,8 +700,11 @@ export class ManhattanBuildingGenerator {
 
   dispose(): void {
     this.unitBoxGeometry.dispose();
-    this.storefrontGlowGeometry.dispose();
-    this.storefrontGlowMaterial.dispose();
+    this.storefrontGeometry.dispose();
+    this.storefrontMaterial.dispose();
+    this.storefrontAtlasTexture.dispose();
+    this.awningGeometry.dispose();
+    this.awningMaterial.dispose();
     for (const assets of this.cache.values()) {
       disposeModuleSet(assets.windowBay);
       disposeModuleSet(assets.solidPier);
