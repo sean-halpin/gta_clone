@@ -282,19 +282,20 @@ export function createEntranceBay(style: ArchitecturalStyle): ModuleGeometrySet 
   buckets.metal!.push(createBoxPart(0.06, 0.5, 0.18, 0.22, 1.15, 0.2));
 
   if (style === 'art-deco') {
-    // Stepped bronze architrave surround
-    buckets.accent!.push(createBoxPart(portalW + 0.55, 0.26, 0.58, 0, h - 0.92, 0.29));
-    buckets.accent!.push(createBoxPart(portalW + 0.3, 0.22, 0.62, 0, h - 0.66, 0.31));
-    buckets.accent!.push(createBoxPart(0.24, h - 0.85, 0.58, -portalW / 2 - 0.12, (h - 0.85) / 2, 0.29));
-    buckets.accent!.push(createBoxPart(0.24, h - 0.85, 0.58, portalW / 2 + 0.12, (h - 0.85) / 2, 0.29));
+    // Stepped bronze architrave surround with >= 0.02m clearance from pier reveal (x = ±1.28m)
+    // and front face (z = 0.48m) so zero coplanar Z-fighting occurs inside the doorway reveal.
+    buckets.accent!.push(createBoxPart(0.26, h - 0.85, 0.56, -1.38, (h - 0.85) / 2, 0.32));
+    buckets.accent!.push(createBoxPart(0.26, h - 0.85, 0.56, 1.38, (h - 0.85) / 2, 0.32));
+    buckets.accent!.push(createBoxPart(portalW + 0.48, 0.26, 0.13, 0, h - 0.92, 0.555));
+    buckets.accent!.push(createBoxPart(portalW + 0.2, 0.22, 0.15, 0, h - 0.66, 0.575));
   } else if (style === 'beaux-arts') {
-    // Classical projecting entablature + flanking pilasters
-    buckets.trim!.push(createBoxPart(w + 0.1, 0.36, 0.64, 0, h - 0.82, 0.32));
-    buckets.trim!.push(createBoxPart(0.38, h - 0.8, 0.6, -portalW / 2 - 0.19, (h - 0.8) / 2, 0.3));
-    buckets.trim!.push(createBoxPart(0.38, h - 0.8, 0.6, portalW / 2 + 0.19, (h - 0.8) / 2, 0.3));
+    // Classical projecting entablature + flanking pilasters with >= 0.02m reveal/front clearance.
+    buckets.trim!.push(createBoxPart(0.4, h - 0.8, 0.56, -1.45, (h - 0.8) / 2, 0.32));
+    buckets.trim!.push(createBoxPart(0.4, h - 0.8, 0.56, 1.45, (h - 0.8) / 2, 0.32));
+    buckets.trim!.push(createBoxPart(w + 0.1, 0.36, 0.19, 0, h - 0.8, 0.585));
   } else {
-    // Modernist cantilevered steel & glass canopy
-    buckets.metal!.push(createBoxPart(w + 0.2, 0.18, 1.65, 0, 3.0, 0.82));
+    // Modernist cantilevered steel & glass canopy (strictly proud of z = 0.48m)
+    buckets.metal!.push(createBoxPart(w + 0.2, 0.18, 1.65, 0, 3.0, 1.315));
   }
 
   const result = finalizeSlots(buckets);
@@ -532,10 +533,19 @@ export function createFacadeProps(style: ArchitecturalStyle): FacadePropGeometri
     metal: [createBoxPart(0.6, 0.32, 0.06, 0.45, 1.08, 0.65)],
   });
 
-  // Wall sconce
+  // Symmetrical wall sconces mounted on the outer flanking piers (±(doorWidth / 2 + 0.35m)),
+  // resting flush against the exterior pier face (z = 0.48 + 0.01m outward offset).
+  const sconceX = (METRIC.bayWidth - 0.72 * 2) / 2 + 0.35; // 1.63m
+  const sconceBackZ = 0.49;
   const wallSconce = finalizeSlots({
-    metal: [createBoxPart(0.16, 0.34, 0.24, 0, 2.4, 0.56)],
-    glassLit: [createBoxPart(0.14, 0.2, 0.14, 0, 2.58, 0.6)],
+    metal: [
+      createBoxPart(0.14, 0.32, 0.14, -sconceX, 2.4, sconceBackZ + 0.07),
+      createBoxPart(0.14, 0.32, 0.14, sconceX, 2.4, sconceBackZ + 0.07),
+    ],
+    glassLit: [
+      createBoxPart(0.12, 0.2, 0.12, -sconceX, 2.66, sconceBackZ + 0.08),
+      createBoxPart(0.12, 0.2, 0.12, sconceX, 2.66, sconceBackZ + 0.08),
+    ],
   });
 
   // Flagpole

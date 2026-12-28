@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SlotOccupancyTracker } from '../../debug/overlapDetector';
 import {
   type FacadePropGeometries,
   type MaterialSlot,
@@ -293,7 +294,9 @@ export class ManhattanBuildingGenerator {
     const layout = computeTierLayout(config);
 
     const group = new THREE.Group();
-    group.name = `manhattan-${style}-${seed}`;
+    const buildingId = `manhattan-${style}-${seed}`;
+    group.name = buildingId;
+    const slotTracker = new SlotOccupancyTracker();
 
     const bayW = METRIC.bayWidth;
     const floorH = METRIC.shaftFloorHeight;
@@ -372,12 +375,15 @@ export class ManhattanBuildingGenerator {
       const isFrontOrBack = face === 0 || face === 1;
 
       if (isFrontOrBack && isCenter) {
+        slotTracker.registerSlot(buildingId, 0, face, i, 'entrance');
         entranceMatrices.push(makeMatrix(x, 0, z, rotY));
-        // Flanking sconces at main entrance
+        // Flanking sconces mounted on outer piers inside wallSconce geometry (±1.63m).
         sconceMatrices.push(makeMatrix(x, 0, z, rotY));
       } else if (isCornerBay && style === 'beaux-arts') {
+        slotTracker.registerSlot(buildingId, 0, face, i, 'rusticated');
         rusticatedMatrices.push(makeMatrix(x, 0, z, rotY));
       } else {
+        slotTracker.registerSlot(buildingId, 0, face, i, 'storefront');
         storefrontMatrices.push(makeMatrix(x, 0, z, rotY));
         // Parallax retail storefront interior (always open blinds, ~75% warm lit).
         storefrontWindowMatrices.push(
@@ -442,6 +448,7 @@ export class ManhattanBuildingGenerator {
       forEachPerimeterBay(tier.widthBays, tier.depthBays, tier.offsetX, tier.offsetZ, (face, i, count, x, z, rotY) => {
         for (let f = 0; f < tier.floors; f++) {
           const fy = tier.startY + f * floorH;
+          slotTracker.registerSlot(buildingId, tierIndex * 100 + f + 1, face, i, 'window');
           windowMatrices.push(makeMatrix(x, fy, z, rotY));
 
           // Vertical solid piers between adjacent bays

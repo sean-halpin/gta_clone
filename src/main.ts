@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FlyCameraController } from './controls/flyCamera';
+import { detectOverlappingGeometry } from './debug/overlapDetector';
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG } from './world/config';
 import { CityStreamer } from './world/cityStreamer';
@@ -45,6 +46,15 @@ scene.add(cityStreamer.group);
 cityStreamer.update(camera.position.x, camera.position.z);
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
+
+// Expose dev-mode overlap detector helper for console diagnostics.
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).checkBuildingOverlaps = () => {
+    const firstCell = cityStreamer.group.children.find((c) => c.name.startsWith('city-cell-'));
+    if (!firstCell) return { totalTriangles: 0, overlapCount: 0, overlaps: [] };
+    return detectOverlappingGeometry(firstCell, { logWarnings: true });
+  };
+}
 
 function handleResize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
