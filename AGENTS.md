@@ -28,6 +28,15 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
    - Update [docs/STATUS.md](docs/STATUS.md) and [docs/TASKS.md](docs/TASKS.md).
    - Once tests pass, **commit and push**.
 
+## Skyline Hierarchy & Art Deco Crown Rules
+
+- **No Universal Spires:** Never attach needle spires to every Art Deco building. Spires must be strictly height-gated (`floorCount >= 28`) and probability-gated (`<= 15%` of qualifying tall Art Deco towers) so landmark towers stand out naturally.
+- **Crown Diversity:** Require at least three distinct Art Deco roof terminations:
+  1. Flat roof with decorative stepped parapet wall and recessed mechanical bulkhead (`~75%`).
+  2. Stepped ziggurat / low-pitched pyramidal crown cap with 1–2 decreasing tiers (`~15%`).
+  3. Height-gated landmark needle spire (`8.0m–22.0m`, `1–2` octagonal/square lantern tiers, proportional tapered radius).
+- **Performance:** Reuse shared geometries and materials for rooftop bulkheads, parapet fins, ziggurat tiers, lantern tiers, and spire needles across buildings.
+
 ## Documentation Index
 
 | Document | Purpose |

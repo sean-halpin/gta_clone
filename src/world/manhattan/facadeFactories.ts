@@ -26,6 +26,14 @@ export interface RoofPropGeometries {
   bulkhead: ModuleGeometrySet;
   hvac: ModuleGeometrySet;
   spire: ModuleGeometrySet;
+  /** Reusable unit-scaled stepped Art Deco crown tier (bottom-center origin). */
+  zigguratTier: ModuleGeometrySet;
+  /** Reusable unit-scaled low-pitched pyramidal crown cap (bottom-center origin). */
+  zigguratCap: ModuleGeometrySet;
+  /** Reusable unit-scaled octagonal lantern tier beneath landmark spires. */
+  lanternTier: ModuleGeometrySet;
+  /** Reusable unit-scaled tapered needle spire (height=1, base radius=1). */
+  spireNeedle: ModuleGeometrySet;
 }
 
 function finalizeSlots(
@@ -547,6 +555,33 @@ export function createRoofProps(style: ArchitecturalStyle): RoofPropGeometries {
     trim: [createBoxPart(1.0, 0.12, 1.0, -0.65, 1.4, 0), createBoxPart(1.0, 0.12, 1.0, 0.65, 1.4, 0)],
   });
 
+  // Reusable unit-scaled crown components shared across all buildings of this style.
+  const zigguratTier = finalizeSlots({
+    trim: [createBoxPart(1.0, 1.0, 1.0, 0, 0.5, 0)],
+    accent: [
+      createBoxPart(1.08, 0.88, 0.1, 0, 0.44, 0),
+      createBoxPart(0.1, 0.88, 1.08, 0, 0.44, 0),
+    ],
+  });
+
+  const pyramid = new THREE.CylinderGeometry(0.12, 0.72, 1.0, 4);
+  pyramid.rotateY(Math.PI / 4);
+  pyramid.translate(0, 0.5, 0);
+  const zigguratCap = finalizeSlots({
+    [style === 'art-deco' ? 'accent' : 'trim']: [pyramid],
+  });
+
+  const lanternTier = finalizeSlots({
+    trim: [createCylinderPart(0.92, 1.0, 1.0, 8, 0, 0.5, 0)],
+    glassLit: [createCylinderPart(0.96, 0.96, 0.36, 8, 0, 0.55, 0)],
+  });
+
+  const spireNeedle = finalizeSlots({
+    [style === 'art-deco' ? 'accent' : 'metal']: [
+      createCylinderPart(0.12, 1.0, 1.0, 8, 0, 0.5, 0),
+    ],
+  });
+
   // Spire / ornamental crown lantern
   if (style === 'art-deco') {
     // Stepped Art Deco pyramidal cap + slender octagonal lantern + metallic fins + spire
@@ -568,7 +603,7 @@ export function createRoofProps(style: ArchitecturalStyle): RoofPropGeometries {
         createCylinderPart(1.19, 1.19, 1.0, 8, 0, 5.45, 0), // Illuminated lantern band
       ],
     });
-    return { waterTower, bulkhead, hvac, spire };
+    return { waterTower, bulkhead, hvac, spire, zigguratTier, zigguratCap, lanternTier, spireNeedle };
   }
 
   const spireH = 9.5;
@@ -584,5 +619,9 @@ export function createRoofProps(style: ArchitecturalStyle): RoofPropGeometries {
     bulkhead,
     hvac,
     spire,
+    zigguratTier,
+    zigguratCap,
+    lanternTier,
+    spireNeedle,
   };
 }

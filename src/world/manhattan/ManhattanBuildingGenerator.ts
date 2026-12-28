@@ -39,6 +39,54 @@ export interface WindowPlacement {
   style: ArchitecturalStyle;
 }
 
+export type ArtDecoCrownType = 'parapet' | 'ziggurat' | 'spire';
+
+export interface ArtDecoCrownDecision {
+  type: ArtDecoCrownType;
+  /** Number of stepped ornamental tiers (1 or 2) for ziggurat caps and spire bases. */
+  baseTierCount: number;
+  /** Needle spire height in meters (8.0 to 22.0) when type === 'spire'. */
+  spireHeight: number;
+  /** Tapered needle spire base radius in meters, proportional to top tier width. */
+  spireRadius: number;
+}
+
+export const ART_DECO_SPIRE_MIN_FLOORS = 28;
+export const ART_DECO_SPIRE_PROBABILITY = 0.15;
+
+/**
+ * Pure skyline-hierarchy selector for Art Deco roof terminations:
+ * - Low/mid-rise (< 28 floors): never spawns spires (~82% parapet + bulkhead, ~18% ziggurat cap).
+ * - Tall landmark towers (>= 28 floors): <= 15% rare needle spire, ~15% ziggurat cap, ~70% parapet + bulkhead.
+ */
+export function chooseArtDecoCrown(
+  floorCount: number,
+  rng: () => number,
+  topTierWidth: number,
+): ArtDecoCrownDecision {
+  const roll = rng();
+
+  if (floorCount >= ART_DECO_SPIRE_MIN_FLOORS && roll < ART_DECO_SPIRE_PROBABILITY) {
+    const baseTierCount = rng() < 0.5 ? 1 : 2;
+    const spireHeight = 8.0 + rng() * 14.0; // 8.0m to 22.0m
+    const spireRadius = Math.max(0.28, topTierWidth * (0.025 + rng() * 0.015));
+    return { type: 'spire', baseTierCount, spireHeight, spireRadius };
+  }
+
+  const zigguratThreshold =
+    floorCount >= ART_DECO_SPIRE_MIN_FLOORS ? ART_DECO_SPIRE_PROBABILITY + 0.15 : 0.18;
+  if (roll < zigguratThreshold) {
+    return {
+      type: 'ziggurat',
+      baseTierCount: rng() < 0.5 ? 1 : 2,
+      spireHeight: 0,
+      spireRadius: 0,
+    };
+  }
+
+  return { type: 'parapet', baseTierCount: 0, spireHeight: 0, spireRadius: 0 };
+}
+
 export interface TierLayout {
   widthBays: number;
   depthBays: number;
@@ -439,14 +487,68 @@ export class ManhattanBuildingGenerator {
     const topD = topTier.depthBays * bayW;
 
     if (style === 'art-deco') {
-      // Authentic stepped Art Deco crown lantern + telescoping spire (never a utility water tank).
-      addInstancedModule(group, 'roof-spire', assets.roofProps.spire, matSet, [
-        makeMatrix(topX, roofY, topZ, 0),
-      ]);
-      // Only add small offset HVAC units if the top tier is wide enough to clear the crown plinth.
-      if (topW >= 16 && topD >= 16) {
-        addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
-          makeMatrix(topX - topW * 0.32, roofY, topZ + topD * 0.32, 0),
+      // Art Deco roof hierarchy: never spawn water towers; strictly height-gate spires.
+      const crown = chooseArtDecoCrown(config.floorCount, rand, topW);
+
+      const makeScaledMatrix = (
+        x: number,
+        y: number,
+        z: number,
+        sx: number,
+        sy: number,
+        sz: number,
+      ): THREE.Matrix4 => {
+        this.dummy.position.set(x, y, z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(sx, sy, sz);
+        this.dummy.updateMatrix();
+        return this.dummy.matrix.clone();
+      };
+
+      if (crown.type === 'parapet') {
+        // ~75%: Decorative stepped parapet wall (already emitted by crownModule) + recessed bulkhead.
+        addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
+          makeMatrix(topX, roofY, topZ, 0),
+        ]);
+        if (topW >= 16 && topD >= 16) {
+          addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
+            makeMatrix(topX - topW * 0.32, roofY, topZ + topD * 0.32, 0),
+          ]);
+        }
+      } else if (crown.type === 'ziggurat') {
+        // ~15%: 1–2 stepped ornamental tiers + low-pitched pyramidal cap (no needle spire).
+        const tierMatrices: THREE.Matrix4[] = [];
+        let cursorY = roofY;
+        let span = Math.min(topW, topD) * 0.56;
+
+        for (let t = 0; t < crown.baseTierCount; t++) {
+          const tierH = 2.1 + rand() * 0.9;
+          tierMatrices.push(makeScaledMatrix(topX, cursorY, topZ, span, tierH, span));
+          cursorY += tierH;
+          span *= 0.68;
+        }
+        addInstancedModule(group, 'roof-ziggurat', assets.roofProps.zigguratTier, matSet, tierMatrices);
+
+        const capH = 1.6 + rand() * 1.4;
+        addInstancedModule(group, 'roof-ziggurat-cap', assets.roofProps.zigguratCap, matSet, [
+          makeScaledMatrix(topX, cursorY, topZ, span * 1.02, capH, span * 1.02),
+        ]);
+      } else {
+        // Rare height-gated landmark spire (floorCount >= 28 && rng() < 0.15).
+        const lanternMatrices: THREE.Matrix4[] = [];
+        let cursorY = roofY;
+        let radius = Math.min(topW, topD) * 0.24;
+
+        for (let t = 0; t < crown.baseTierCount; t++) {
+          const tierH = 2.6 + rand() * 1.2;
+          lanternMatrices.push(makeScaledMatrix(topX, cursorY, topZ, radius, tierH, radius));
+          cursorY += tierH;
+          radius *= 0.62;
+        }
+        addInstancedModule(group, 'roof-lantern', assets.roofProps.lanternTier, matSet, lanternMatrices);
+
+        addInstancedModule(group, 'roof-spire', assets.roofProps.spireNeedle, matSet, [
+          makeScaledMatrix(topX, cursorY, topZ, crown.spireRadius, crown.spireHeight, crown.spireRadius),
         ]);
       }
     } else {
@@ -506,6 +608,10 @@ export class ManhattanBuildingGenerator {
       disposeModuleSet(assets.roofProps.bulkhead);
       disposeModuleSet(assets.roofProps.hvac);
       disposeModuleSet(assets.roofProps.spire);
+      disposeModuleSet(assets.roofProps.zigguratTier);
+      disposeModuleSet(assets.roofProps.zigguratCap);
+      disposeModuleSet(assets.roofProps.lanternTier);
+      disposeModuleSet(assets.roofProps.spireNeedle);
     }
     this.cache.clear();
     this.materials.dispose();

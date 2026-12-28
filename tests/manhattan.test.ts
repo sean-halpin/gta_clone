@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  ART_DECO_SPIRE_MIN_FLOORS,
   ManhattanBuildingGenerator,
+  chooseArtDecoCrown,
   computeTierLayout,
 } from '../src/world/manhattan/ManhattanBuildingGenerator';
 import {
@@ -142,19 +144,69 @@ describe('ManhattanBuildingGenerator', () => {
     generator.dispose();
   });
 
-  it('uses ornamental crown lantern on Art Deco (no water tower), overhanging cornice on Beaux-Arts, and curtain wall on International', () => {
+  it('gates Art Deco spires by height and probability and diversifies crown types', () => {
+    // 1. Mid-rise Art Deco buildings (< 28 floors) must NEVER generate spires.
+    let midSpireCount = 0;
+    let midZigguratCount = 0;
+    let midParapetCount = 0;
+    for (let i = 0; i < 200; i++) {
+      let s = i * 7919 + 1;
+      const rng = () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 0x100000000;
+      };
+      const decision = chooseArtDecoCrown(16, rng, 16);
+      if (decision.type === 'spire') midSpireCount += 1;
+      else if (decision.type === 'ziggurat') midZigguratCount += 1;
+      else midParapetCount += 1;
+    }
+    expect(midSpireCount).toBe(0);
+    expect(midZigguratCount).toBeGreaterThan(0);
+    expect(midParapetCount).toBeGreaterThan(midZigguratCount);
+
+    // 2. Tall Art Deco towers (>= 28 floors) show all three crown types with rare varied spires.
+    let tallSpireCount = 0;
+    let tallZigguratCount = 0;
+    let tallParapetCount = 0;
+    for (let i = 0; i < 400; i++) {
+      let s = i * 7919 + 17;
+      const rng = () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 0x100000000;
+      };
+      const decision = chooseArtDecoCrown(ART_DECO_SPIRE_MIN_FLOORS + 2, rng, 16);
+      if (decision.type === 'spire') {
+        tallSpireCount += 1;
+        expect(decision.spireHeight).toBeGreaterThanOrEqual(8.0);
+        expect(decision.spireHeight).toBeLessThanOrEqual(22.0);
+        expect([1, 2]).toContain(decision.baseTierCount);
+        expect(decision.spireRadius).toBeGreaterThan(0);
+      } else if (decision.type === 'ziggurat') {
+        tallZigguratCount += 1;
+      } else {
+        tallParapetCount += 1;
+      }
+    }
+    expect(tallSpireCount).toBeGreaterThan(0);
+    expect(tallSpireCount / 400).toBeLessThanOrEqual(0.2);
+    expect(tallZigguratCount).toBeGreaterThan(0);
+    expect(tallParapetCount).toBeGreaterThan(tallZigguratCount);
+  });
+
+  it('uses diverse crowns on Art Deco (no water tower), overhanging cornice on Beaux-Arts, and curtain wall on International', () => {
     const generator = new ManhattanBuildingGenerator();
 
-    const deco = generator.generate({
+    // Mid-rise Art Deco (16 floors) must never spawn a needle spire or water tower.
+    const midDeco = generator.generate({
       widthBays: 6,
       depthBays: 6,
       floorCount: 16,
-      setbackSteps: 2,
+      setbackSteps: 1,
       style: 'art-deco',
       seed: 42,
     });
-    expect(deco.getObjectByName('roof-water-tower-wood')).toBeUndefined();
-    expect(deco.getObjectByName('roof-spire-accent')).toBeDefined();
+    expect(midDeco.getObjectByName('roof-water-tower-wood')).toBeUndefined();
+    expect(midDeco.getObjectByName('roof-spire-accent')).toBeUndefined();
 
     const intl = generator.generate({
       widthBays: 6,

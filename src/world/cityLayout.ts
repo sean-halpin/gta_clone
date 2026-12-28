@@ -54,8 +54,15 @@ export function generateCell(cx: number, cz: number, config: CityConfig): CityCe
   const seedSample = hashCell(config.seed, cx, cz, 4);
 
   const style = ARCHITECTURAL_STYLES[Math.floor(styleSample * ARCHITECTURAL_STYLES.length) % ARCHITECTURAL_STYLES.length];
+  // Realistic skyline hierarchy: most blocks are mid-rise (6–20 floors),
+  // with occasional landmark towers rising 28–34 floors.
   const floorCount =
-    config.minFloors + Math.floor(floorSample * (config.maxFloors - config.minFloors + 1));
+    floorSample < 0.8
+      ? config.minFloors + Math.floor((floorSample / 0.8) * Math.min(15, config.maxFloors - config.minFloors + 1))
+      : Math.min(
+          config.maxFloors,
+          28 + Math.floor(((floorSample - 0.8) / 0.2) * Math.max(1, config.maxFloors - 27)),
+        );
 
   // Ensure the three hero styles all appear right near spawn for immediate inspection.
   const resolvedStyle =

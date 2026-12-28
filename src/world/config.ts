@@ -22,7 +22,7 @@ export const DEFAULT_CITY_CONFIG: CityConfig = {
   buildingSize: 24, // 6 x 4.0m metric bays
   streetWidth: 14,
   minFloors: 6,
-  maxFloors: 22,
+  maxFloors: 34,
   viewRadius: 4, // 9 x 9 = 81 detailed Manhattan buildings around the player
   streetColor: 0x363b42,
   skyColor: 0x87ceeb,
