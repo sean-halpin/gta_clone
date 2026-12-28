@@ -202,6 +202,8 @@ function addInstancedModule(
   moduleSet: ModuleGeometrySet,
   materials: StyleMaterialSet,
   matrices: THREE.Matrix4[],
+  castShadow = true,
+  receiveShadow = true,
 ): void {
   if (matrices.length === 0) return;
 
@@ -211,6 +213,8 @@ function addInstancedModule(
     if (!geometry) continue;
     const mesh = new THREE.InstancedMesh(geometry, materials[slot], matrices.length);
     mesh.name = `${name}-${slot}`;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
     for (let i = 0; i < matrices.length; i++) {
       mesh.setMatrixAt(i, matrices[i]);
     }
@@ -328,6 +332,8 @@ export class ManhattanBuildingGenerator {
     const baseCore = new THREE.Mesh(this.unitBoxGeometry, matSet.baseWall);
     baseCore.scale.set(baseW - 0.1, layout.baseHeight, baseD - 0.1);
     baseCore.position.y = layout.baseHeight / 2;
+    baseCore.castShadow = true;
+    baseCore.receiveShadow = true;
     group.add(baseCore);
 
     forEachPerimeterBay(config.widthBays, config.depthBays, 0, 0, (face, i, count, x, z, rotY) => {
@@ -362,12 +368,16 @@ export class ManhattanBuildingGenerator {
       const core = new THREE.Mesh(this.unitBoxGeometry, matSet.wall);
       core.scale.set(tierW - 0.12, tier.height, tierD - 0.12);
       core.position.set(tier.offsetX, tier.startY + tier.height / 2, tier.offsetZ);
+      core.castShadow = true;
+      core.receiveShadow = true;
       group.add(core);
 
       // Roof cap slab at top of each tier, inset slightly inside parapet walls to avoid side Z-fighting.
       const roof = new THREE.Mesh(this.unitBoxGeometry, matSet.roof);
       roof.scale.set(tierW - 0.08, 0.32, tierD - 0.08);
       roof.position.set(tier.offsetX, tier.startY + tier.height - 0.14, tier.offsetZ);
+      roof.castShadow = true;
+      roof.receiveShadow = true;
       group.add(roof);
 
       const isTopTier = tierIndex === layout.shaftTiers.length - 1;
@@ -470,11 +480,11 @@ export class ManhattanBuildingGenerator {
       }
     }
 
-    // Facade secondary props
-    addInstancedModule(group, 'prop-fire-escape', assets.facadeProps.fireEscape, matSet, fireEscapeMatrices);
-    addInstancedModule(group, 'prop-ac', assets.facadeProps.acUnit, matSet, acMatrices);
-    addInstancedModule(group, 'prop-sconce', assets.facadeProps.wallSconce, matSet, sconceMatrices);
-    addInstancedModule(group, 'prop-flagpole', assets.facadeProps.flagpole, matSet, flagpoleMatrices);
+    // Facade secondary props: disable castShadow on high-count small breakup props to preserve FPS.
+    addInstancedModule(group, 'prop-fire-escape', assets.facadeProps.fireEscape, matSet, fireEscapeMatrices, false, true);
+    addInstancedModule(group, 'prop-ac', assets.facadeProps.acUnit, matSet, acMatrices, false, true);
+    addInstancedModule(group, 'prop-sconce', assets.facadeProps.wallSconce, matSet, sconceMatrices, false, true);
+    addInstancedModule(group, 'prop-flagpole', assets.facadeProps.flagpole, matSet, flagpoleMatrices, false, true);
 
     // ------------------------------------------------------------------
     // 4. Rooftop Props on the Top Tier (strictly spaced, zero overlap)

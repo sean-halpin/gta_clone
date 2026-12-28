@@ -113,6 +113,7 @@ export class ManhattanMaterialLibrary {
           color: p.wall,
           roughness: p.wallRoughness,
           metalness: style === 'international' ? 0.55 : 0.05,
+          envMapIntensity: style === 'international' ? 0.9 : 0.6,
           bumpMap: useStoneBump ? stoneBump : null,
           bumpScale: useStoneBump ? 0.04 : 0,
         }),
@@ -120,6 +121,7 @@ export class ManhattanMaterialLibrary {
           color: p.baseWall,
           roughness: style === 'art-deco' ? 0.25 : 0.85,
           metalness: style === 'art-deco' ? 0.2 : style === 'international' ? 0.6 : 0.05,
+          envMapIntensity: style === 'art-deco' ? 0.75 : style === 'international' ? 0.85 : 0.6,
           bumpMap: style === 'beaux-arts' ? rusticationBump : null,
           bumpScale: style === 'beaux-arts' ? 0.09 : 0,
         }),
@@ -127,16 +129,19 @@ export class ManhattanMaterialLibrary {
           color: p.trim,
           roughness: p.trimRoughness,
           metalness: style === 'international' ? 0.72 : style === 'art-deco' ? 0.45 : 0.05,
+          envMapIntensity: style === 'international' ? 1.0 : style === 'art-deco' ? 0.9 : 0.65,
         }),
         spandrel: new THREE.MeshStandardMaterial({
           color: p.spandrel,
           roughness: style === 'international' ? 0.14 : 0.65,
           metalness: style === 'international' ? 0.45 : 0.15,
+          envMapIntensity: style === 'international' ? 0.95 : 0.65,
         }),
         mullion: new THREE.MeshStandardMaterial({
           color: p.mullion,
           roughness: style === 'international' ? 0.28 : 0.42,
           metalness: p.metalness + 0.2,
+          envMapIntensity: 0.95,
         }),
         glass: new THREE.MeshPhysicalMaterial({
           color: p.glass,
@@ -145,6 +150,7 @@ export class ManhattanMaterialLibrary {
           reflectivity: 0.9,
           clearcoat: 0.8,
           clearcoatRoughness: 0.08,
+          envMapIntensity: 1.0,
         }),
         glassLit: new THREE.MeshStandardMaterial({
           color: p.glassLit,
@@ -157,31 +163,37 @@ export class ManhattanMaterialLibrary {
           color: p.blind,
           roughness: 0.9,
           metalness: 0.0,
+          envMapIntensity: 0.6,
         }),
         awning: new THREE.MeshStandardMaterial({
           color: p.awning,
           roughness: 0.92,
           metalness: 0.0,
+          envMapIntensity: 0.6,
         }),
         accent: new THREE.MeshStandardMaterial({
           color: p.accent,
           roughness: style === 'art-deco' ? 0.32 : 0.65,
           metalness: style === 'art-deco' ? 0.65 : 0.2,
+          envMapIntensity: style === 'art-deco' ? 1.0 : 0.7,
         }),
         metal: new THREE.MeshStandardMaterial({
           color: p.metal,
           roughness: 0.45,
           metalness: 0.75,
+          envMapIntensity: 0.9,
         }),
         roof: new THREE.MeshStandardMaterial({
           color: p.roof,
           roughness: 0.95,
           metalness: 0.05,
+          envMapIntensity: 0.6,
         }),
         wood: new THREE.MeshStandardMaterial({
           color: p.wood,
           roughness: 0.9,
           metalness: 0.0,
+          envMapIntensity: 0.6,
         }),
       });
     }

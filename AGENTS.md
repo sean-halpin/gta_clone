@@ -37,6 +37,11 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
   3. Height-gated landmark needle spire (`8.0m–22.0m`, `1–2` octagonal/square lantern tiers, proportional tapered radius).
 - **Performance:** Reuse shared geometries and materials for rooftop bulkheads, parapet fins, ziggurat tiers, lantern tiers, and spire needles across buildings.
 
+## Lighting & Shadow Standards
+
+- **Never Use Flat `AmbientLight` Alone:** Always pair a shadow-casting low-angle `DirectionalLight` (warm tint, tight snapped orthographic frustum, `shadow.bias = -0.0005`, `shadow.normalBias = 0.02` to prevent shadow acne) with a `HemisphereLight` (cool blue sky fill + dark warm ground bounce) and a procedural `scene.environment` reflection map baked via `PMREMGenerator`.
+- **Shadow Flags for High FPS:** Keep `castShadow = true` and `receiveShadow = true` on primary building shells, piers, cornices, and setbacks; keep `castShadow = false` (and `receiveShadow = true`) on high-count instanced window quads and small breakup props to preserve smooth high-FPS performance.
+
 ## Documentation Index
 
 | Document | Purpose |

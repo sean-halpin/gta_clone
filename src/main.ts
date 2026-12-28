@@ -14,7 +14,6 @@ const fpsElement = document.getElementById('fps');
 const config = DEFAULT_CITY_CONFIG;
 
 const scene = new THREE.Scene();
-setupEnvironment(scene, config);
 
 const camera = new THREE.PerspectiveCamera(
   70,
@@ -28,9 +27,14 @@ camera.position.set(19, 26, 48);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
+
+const environment = setupEnvironment(scene, config, renderer);
+environment.updateShadowTarget(camera.position.x, camera.position.z);
 
 const cityStreamer = new CityStreamer(config);
 scene.add(cityStreamer.group);
@@ -70,6 +74,7 @@ function animate(now: number): void {
 
   flyCamera.update(dt);
   cityStreamer.update(camera.position.x, camera.position.z);
+  environment.updateShadowTarget(camera.position.x, camera.position.z);
 
   renderer.render(scene, camera);
 }
@@ -81,5 +86,6 @@ window.addEventListener('beforeunload', () => {
   window.removeEventListener('resize', handleResize);
   flyCamera.dispose();
   cityStreamer.dispose();
+  environment.dispose();
   renderer.dispose();
 });

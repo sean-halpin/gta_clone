@@ -53,6 +53,8 @@ describe('interiorWindows', () => {
     expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
     expect(mesh!.count).toBe(12);
     expect(mesh!.frustumCulled).toBe(true);
+    expect(mesh!.castShadow).toBe(false);
+    expect(mesh!.receiveShadow).toBe(true);
     expect(mesh!.boundingSphere).not.toBeNull();
     expect(mesh!.boundingSphere!.radius).toBeGreaterThan(0);
 

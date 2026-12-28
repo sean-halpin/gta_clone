@@ -485,6 +485,8 @@ export class StyleWindowBatch {
 
     const mesh = new THREE.InstancedMesh(meshGeometry, this.material, count);
     mesh.name = `interior-windows-${this.style}`;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
     for (let i = 0; i < count; i++) {
       mesh.setMatrixAt(i, this.matrices[i]);
     }

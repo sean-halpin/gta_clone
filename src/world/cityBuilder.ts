@@ -50,6 +50,8 @@ export class CityCellBuilder {
 
     const streetMesh = new THREE.Mesh(this.streetGeometry, this.streetMaterial);
     streetMesh.position.y = 0;
+    streetMesh.castShadow = false;
+    streetMesh.receiveShadow = true;
     group.add(streetMesh);
 
     const windows: WindowPlacement[] = [];
