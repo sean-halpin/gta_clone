@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type CityConfig, getCellSize } from './config';
+import { type CityConfig } from './config';
 import type { CityCellData } from './cityLayout';
 import {
   ManhattanBuildingGenerator,
@@ -14,28 +14,25 @@ import {
 } from './manhattan/interiorWindows';
 import { ARCHITECTURAL_STYLES, type ArchitecturalStyle } from './manhattan/types';
 
+import {
+  STREET_ELEVATION,
+  StreetscapeLibrary,
+} from './streetscape';
+
 /**
- * Owns shared street geometry/material, shared per-style window shader/atlas assets,
- * and the reusable ManhattanBuildingGenerator. Each built chunk mounts BOTH its building
- * shell and its frustum-culled per-style window InstancedMesh in the same synchronous group.
+ * Owns shared streetscape geometry/materials, shared per-style window shader/atlas assets,
+ * and the reusable ManhattanBuildingGenerator. Each built chunk mounts BOTH its streetscape,
+ * its building shell (seated at y = 0.15m), and its frustum-culled per-style window InstancedMesh
+ * in the same synchronous group.
  */
 export class CityCellBuilder {
-  private readonly streetGeometry: THREE.PlaneGeometry;
-  private readonly streetMaterial: THREE.MeshLambertMaterial;
+  private readonly streetscape: StreetscapeLibrary;
   private readonly buildingGenerator: ManhattanBuildingGenerator;
   private readonly windowAssets = new Map<ArchitecturalStyle, SharedWindowStyleAssets>();
   private readonly tmpPos = new THREE.Vector3();
 
   constructor(config: CityConfig) {
-    const cellSize = getCellSize(config);
-
-    this.streetGeometry = new THREE.PlaneGeometry(cellSize, cellSize);
-    this.streetGeometry.rotateX(-Math.PI / 2);
-
-    this.streetMaterial = new THREE.MeshLambertMaterial({
-      color: config.streetColor,
-    });
-
+    this.streetscape = new StreetscapeLibrary(config);
     this.buildingGenerator = new ManhattanBuildingGenerator();
 
     for (const style of ARCHITECTURAL_STYLES) {
@@ -48,18 +45,17 @@ export class CityCellBuilder {
     group.name = `city-cell-${cell.key}`;
     group.position.set(cell.centerX, 0, cell.centerZ);
 
-    const streetMesh = new THREE.Mesh(this.streetGeometry, this.streetMaterial);
-    streetMesh.position.y = 0;
-    streetMesh.castShadow = false;
-    streetMesh.receiveShadow = true;
-    group.add(streetMesh);
+    // 1. Roadway asphalt (y=0.0m), road markings (y=0.01m), raised sidewalk (y=0.15m), and props.
+    const streetGroup = this.streetscape.buildCellStreetscape(cell.building.seed);
+    group.add(streetGroup);
 
+    // 2. Building shell seated cleanly on top of the raised sidewalk (y = 0.15m).
     const windows: WindowPlacement[] = [];
     const building = this.buildingGenerator.generate(cell.building, windows);
+    building.position.y = STREET_ELEVATION.sidewalkHeight;
     group.add(building);
 
-    // Build chunk-local window InstancedMesh batches (one per style present in this chunk)
-    // and attach them to the same group for atomic mount/hide/unload visibility.
+    // 3. Build chunk-local window InstancedMesh batches (raised by sidewalkHeight to match building).
     if (windows.length > 0) {
       const styleBatches = new Map<ArchitecturalStyle, StyleWindowBatch>();
       const rng = createWindowRng(cell.building.seed ^ 0x9e3779b9);
@@ -70,7 +66,7 @@ export class CityCellBuilder {
           batch = new StyleWindowBatch(wp.style, this.windowAssets.get(wp.style));
           styleBatches.set(wp.style, batch);
         }
-        this.tmpPos.set(wp.x, wp.y, wp.z);
+        this.tmpPos.set(wp.x, wp.y + STREET_ELEVATION.sidewalkHeight, wp.z);
         batch.addWindow(this.tmpPos, wp.rotY, rng);
       }
 
@@ -103,8 +99,7 @@ export class CityCellBuilder {
   }
 
   dispose(): void {
-    this.streetGeometry.dispose();
-    this.streetMaterial.dispose();
+    this.streetscape.dispose();
     this.buildingGenerator.dispose();
     for (const assets of this.windowAssets.values()) {
       disposeSharedWindowStyleAssets(assets);

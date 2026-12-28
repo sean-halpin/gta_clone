@@ -50,6 +50,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Metric UV Mapping:** Scale wall and pier UVs in metric world units (`1 repeat = 2.0m`) via `applyMetricBoxUVs` so masonry grain and mortar lines never stretch on varying bay sizes.
 - **Baked Vertex AO:** Enable `vertexColors: true` on primary masonry/trim/metal materials and bake ground-contact grime (`0.0m–3.5m`), overhang contact shadows, and window recess shading into vertex colors at geometry creation time (`applyBuildingVertexAO`) for zero per-frame GPU cost.
 
+## Streetscape & Ground-Level Standards
+
+- **Elevation Hierarchy:** Roadbed sits at `y = 0.0m`, road markings overlay sits at `y = 0.01m` (with `polygonOffset = true` to prevent Z-fighting), and raised chamfered sidewalks / building bases sit at `y = 0.15m`.
+- **No Dynamic `PointLight`s for Streetlamps:** Never spawn individual `THREE.PointLight` instances per streetlamp. Use warm emissive lantern globes (`emissive: 0xffd28a`, `emissiveIntensity: 2.0`) batched in `InstancedMesh` to maintain 120 FPS.
+- **Prop Performance Budget:** All street furniture (streetlamps, fire hydrants, traffic signal poles/lenses, tree pits, trunks, and canopies) must use shared `InstancedMesh` batches with `castShadow = false` (and `receiveShadow = true`).
+
 ## Documentation Index
 
 | Document | Purpose |

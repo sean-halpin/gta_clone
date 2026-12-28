@@ -4,11 +4,12 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-28
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 21 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 23 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
 - **City streaming (`src/world/`):**
+  - `streetscape.ts` — Shared procedural charcoal asphalt maps (`y=0.0m`), road markings overlay (`y=0.01m`, `polygonOffset`, zebra crosswalks, stop bars, double yellow centerlines, dashed lane dividers), raised chamfered concrete sidewalks (`y=0.15m`, `2.0m × 2.0m` expansion joints), and instanced street furniture (`castShadow = false`, no `PointLight`s): NYC cast-iron streetlamps, fire hydrants, traffic signals, and street trees in `1.2m × 1.2m` pits.
   - `config.ts` — Metric grid (`buildingSize: 24m` = 6 × 4.0m bays, `streetWidth: 14m`, `viewRadius: 4` -> `9 × 9 = 81` active buildings).
   - `cityLayout.ts` — Deterministic style/floor/setback/seed assignment per cell, with all three hero styles (`art-deco`, `beaux-arts`, `international`) placed near origin.
   - `cityBuilder.ts` & `cityStreamer.ts` — Reuses shared street geometry/material and `ManhattanBuildingGenerator`, disposing per-cell `InstancedMesh` buffers on unload.
@@ -29,7 +30,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.
-- **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, `tests/interiorWindows.test.ts`, and `tests/surfaceMaps.test.ts`.
+- **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, `tests/interiorWindows.test.ts`, `tests/surfaceMaps.test.ts`, and `tests/streetscape.test.ts`.
 
 ## What Works
 

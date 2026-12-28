@@ -233,6 +233,14 @@ export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
   private readonly unitBoxGeometry = ensureVertexColors(new THREE.BoxGeometry(1, 1, 1));
+  private readonly storefrontGlowGeometry = new THREE.PlaneGeometry(3.26, 3.4);
+  private readonly storefrontGlowMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffe0ad,
+    emissive: 0xffcf87,
+    emissiveIntensity: 1.15,
+    roughness: 0.25,
+    metalness: 0.05,
+  });
   private readonly dummy = new THREE.Object3D();
 
   constructor(materials?: ManhattanMaterialLibrary) {
@@ -276,6 +284,7 @@ export class ManhattanBuildingGenerator {
     // Collect instanced transform matrices per module category.
     const entranceMatrices: THREE.Matrix4[] = [];
     const storefrontMatrices: THREE.Matrix4[] = [];
+    const storefrontLitMatrices: THREE.Matrix4[] = [];
     const rusticatedMatrices: THREE.Matrix4[] = [];
     const beltMatrices: THREE.Matrix4[] = [];
     const windowMatrices: THREE.Matrix4[] = [];
@@ -350,6 +359,12 @@ export class ManhattanBuildingGenerator {
         rusticatedMatrices.push(makeMatrix(x, 0, z, rotY));
       } else {
         storefrontMatrices.push(makeMatrix(x, 0, z, rotY));
+        // ~75% of ground-floor retail storefronts glow warmly at street level.
+        if (rand() < 0.75) {
+          storefrontLitMatrices.push(
+            makeMatrix(x + Math.sin(rotY) * 0.17, 2.42, z + Math.cos(rotY) * 0.17, rotY),
+          );
+        }
       }
 
       // Belt course separating Base from Shaft
@@ -464,6 +479,24 @@ export class ManhattanBuildingGenerator {
     addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, true, true);
     addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices, false, true);
     addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, true, true);
+
+    if (storefrontLitMatrices.length > 0) {
+      const litStoreMesh = new THREE.InstancedMesh(
+        this.storefrontGlowGeometry,
+        this.storefrontGlowMaterial,
+        storefrontLitMatrices.length,
+      );
+      litStoreMesh.name = 'storefront-lit-glow';
+      litStoreMesh.castShadow = false;
+      litStoreMesh.receiveShadow = false;
+      for (let i = 0; i < storefrontLitMatrices.length; i++) {
+        litStoreMesh.setMatrixAt(i, storefrontLitMatrices[i]);
+      }
+      litStoreMesh.instanceMatrix.needsUpdate = true;
+      litStoreMesh.computeBoundingSphere();
+      litStoreMesh.frustumCulled = true;
+      group.add(litStoreMesh);
+    }
 
     if (outWindows) {
       for (const wp of windowPlacements) {
@@ -604,6 +637,8 @@ export class ManhattanBuildingGenerator {
 
   dispose(): void {
     this.unitBoxGeometry.dispose();
+    this.storefrontGlowGeometry.dispose();
+    this.storefrontGlowMaterial.dispose();
     for (const assets of this.cache.values()) {
       disposeModuleSet(assets.windowBay);
       disposeModuleSet(assets.solidPier);
