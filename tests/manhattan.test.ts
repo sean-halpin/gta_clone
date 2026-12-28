@@ -141,4 +141,41 @@ describe('ManhattanBuildingGenerator', () => {
 
     generator.dispose();
   });
+
+  it('uses ornamental crown lantern on Art Deco (no water tower), overhanging cornice on Beaux-Arts, and curtain wall on International', () => {
+    const generator = new ManhattanBuildingGenerator();
+
+    const deco = generator.generate({
+      widthBays: 6,
+      depthBays: 6,
+      floorCount: 16,
+      setbackSteps: 2,
+      style: 'art-deco',
+      seed: 42,
+    });
+    expect(deco.getObjectByName('roof-water-tower-wood')).toBeUndefined();
+    expect(deco.getObjectByName('roof-spire-accent')).toBeDefined();
+
+    const intl = generator.generate({
+      widthBays: 6,
+      depthBays: 6,
+      floorCount: 12,
+      setbackSteps: 0,
+      style: 'international',
+      seed: 42,
+    });
+    expect(intl.getObjectByName('corner-wall')).toBeUndefined();
+
+    const beauxCrown = createCrownModule('beaux-arts');
+    const crownBox = new THREE.Box3();
+    for (const geometry of Object.values(beauxCrown)) {
+      if (!geometry) continue;
+      geometry.computeBoundingBox();
+      crownBox.union(geometry.boundingBox!);
+    }
+    expect(crownBox.max.z).toBeGreaterThanOrEqual(1.0);
+    disposeModuleSet(beauxCrown);
+
+    generator.dispose();
+  });
 });

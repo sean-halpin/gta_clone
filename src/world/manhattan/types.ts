@@ -55,19 +55,19 @@ export const STYLE_PALETTES: Record<ArchitecturalStyle, StylePalette> = {
   'art-deco': {
     wall: 0xd8cdb8, // Warm Indiana limestone / terracotta
     baseWall: 0x3b3836, // Dark polished granite base
-    trim: 0xc2a26b, // Gilded bronze / ochre terracotta
-    spandrel: 0x4b5358, // Recessed fluted slate spandrel
+    trim: 0xc9a96e, // Gilded bronze / ochre terracotta
+    spandrel: 0x2f353b, // Deep recessed slate spandrel for vertical racing stripes
     mullion: 0x8f7447, // Brushed brass/bronze mullions
-    glass: 0x263847,
+    glass: 0x1f2f3d,
     glassLit: 0xf7d88a,
     blind: 0xdfd5c0,
     awning: 0x2b3d38,
-    accent: 0xc8a962, // Art Deco gold/brass accent
+    accent: 0xcfa95a, // Art Deco gold/brass accent
     metal: 0x5c5346,
-    roof: 0x524f4a,
+    roof: 0x4f4c47,
     wood: 0x8b623f,
     wallRoughness: 0.82,
-    trimRoughness: 0.45,
+    trimRoughness: 0.42,
     metalness: 0.25,
     glassRoughness: 0.08,
   },
@@ -91,12 +91,12 @@ export const STYLE_PALETTES: Record<ArchitecturalStyle, StylePalette> = {
     glassRoughness: 0.1,
   },
   international: {
-    wall: 0x4d5863, // Curtain wall structural frame
-    baseWall: 0x39424b, // Dark anodized aluminum / steel base
+    wall: 0x3e4a56, // Curtain wall structural frame
+    baseWall: 0x2d353e, // Dark anodized aluminum / steel base
     trim: 0x9aa6b2, // Brushed aluminum coping
-    spandrel: 0x2c3c4c, // Dark tinted glass spandrel
-    mullion: 0xadb7c2, // Anodized aluminum mullions
-    glass: 0x3e627d, // Reflective sky-tinted curtain glass
+    spandrel: 0x1e2c3a, // Dark tinted glass spandrel
+    mullion: 0xb7c2cd, // Crisp anodized aluminum mullions
+    glass: 0x396382, // Reflective sky-tinted floor-to-ceiling glass
     glassLit: 0xdbeeff, // Cool fluorescent office glow
     blind: 0xc5cdd4,
     awning: 0x2d3740,
@@ -105,9 +105,9 @@ export const STYLE_PALETTES: Record<ArchitecturalStyle, StylePalette> = {
     roof: 0x495057,
     wood: 0x7d5d44,
     wallRoughness: 0.35,
-    trimRoughness: 0.25,
-    metalness: 0.65,
-    glassRoughness: 0.05,
+    trimRoughness: 0.22,
+    metalness: 0.68,
+    glassRoughness: 0.04,
   },
 };
 

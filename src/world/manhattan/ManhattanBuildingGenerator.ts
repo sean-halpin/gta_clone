@@ -29,6 +29,9 @@ import {
 export interface TierLayout {
   widthBays: number;
   depthBays: number;
+  /** Horizontal offset in meters allowing asymmetric street-facing setbacks. */
+  offsetX: number;
+  offsetZ: number;
   startY: number;
   floors: number;
   height: number;
@@ -68,13 +71,20 @@ export function computeTierLayout(config: ManhattanBuildingConfig): {
   let dBays = Math.max(2, config.depthBays);
 
   // Split shaft floors across base tier + optional setback tiers.
+  // Favor taller lower/main shafts so buildings don't read like uniform wedding cakes.
   const tierCount = steps + 1;
+  let offsetX = 0;
+  let offsetZ = 0;
+  const rand = createSeededRandom(config.seed ^ 0x5f3759df);
+  const asymmetricFrontBias = config.style === 'art-deco' && rand() < 0.75 ? -1 : 0;
+
   for (let t = 0; t < tierCount && remainingFloors > 0; t++) {
     const isLast = t === tierCount - 1;
     const minNextSize = Math.min(wBays, dBays) - 2;
+    const ratio = t === 0 ? 0.58 : t === 1 ? 0.62 : 0.5;
     const floorsInTier = isLast
       ? remainingFloors
-      : Math.max(1, Math.round(remainingFloors * (t === 0 ? 0.6 : 0.55)));
+      : Math.max(2, Math.round(remainingFloors * ratio));
 
     const clampedFloors = Math.min(remainingFloors, floorsInTier);
     const height = clampedFloors * METRIC.shaftFloorHeight;
@@ -82,6 +92,8 @@ export function computeTierLayout(config: ManhattanBuildingConfig): {
     shaftTiers.push({
       widthBays: wBays,
       depthBays: dBays,
+      offsetX,
+      offsetZ,
       startY: currentY,
       floors: clampedFloors,
       height,
@@ -91,8 +103,17 @@ export function computeTierLayout(config: ManhattanBuildingConfig): {
     remainingFloors -= clampedFloors;
 
     if (!isLast && minNextSize >= 2) {
-      wBays -= 2;
-      dBays -= 2;
+      // Step inward by 2 bays normally, or asymmetrically deeper away from the street face (+Z).
+      const shrinkW = 2;
+      const shrinkD = 2;
+      wBays -= shrinkW;
+      dBays -= shrinkD;
+
+      if (asymmetricFrontBias !== 0) {
+        // Shift upper tier toward rear (-Z) by 0.5 bay (2.0m) so the front setback terrace is deeper.
+        // Lower tier extends from offsetZ - dBays/2*bayW to offsetZ + dBays/2*bayW, keeping it strictly inside.
+        offsetZ -= METRIC.bayWidth * 0.5;
+      }
     } else if (!isLast && remainingFloors > 0) {
       // Cannot shrink further while staying >= 2 bays; merge remaining into last tier.
       const lastTier = shaftTiers[shaftTiers.length - 1];
@@ -214,6 +235,8 @@ export class ManhattanBuildingGenerator {
     const forEachPerimeterBay = (
       wBays: number,
       dBays: number,
+      centerX: number,
+      centerZ: number,
       fn: (faceIndex: number, bayIndex: number, bayCount: number, x: number, z: number, rotY: number) => void,
     ) => {
       const halfW = (wBays * bayW) / 2;
@@ -221,19 +244,19 @@ export class ManhattanBuildingGenerator {
 
       // +Z face (front)
       for (let i = 0; i < wBays; i++) {
-        fn(0, i, wBays, -halfW + (i + 0.5) * bayW, halfD, 0);
+        fn(0, i, wBays, centerX - halfW + (i + 0.5) * bayW, centerZ + halfD, 0);
       }
       // -Z face (back)
       for (let i = 0; i < wBays; i++) {
-        fn(1, i, wBays, halfW - (i + 0.5) * bayW, -halfD, Math.PI);
+        fn(1, i, wBays, centerX + halfW - (i + 0.5) * bayW, centerZ - halfD, Math.PI);
       }
       // +X face (right)
       for (let i = 0; i < dBays; i++) {
-        fn(2, i, dBays, halfW, halfD - (i + 0.5) * bayW, Math.PI / 2);
+        fn(2, i, dBays, centerX + halfW, centerZ + halfD - (i + 0.5) * bayW, Math.PI / 2);
       }
       // -X face (left)
       for (let i = 0; i < dBays; i++) {
-        fn(3, i, dBays, -halfW, -halfD + (i + 0.5) * bayW, -Math.PI / 2);
+        fn(3, i, dBays, centerX - halfW, centerZ - halfD + (i + 0.5) * bayW, -Math.PI / 2);
       }
     };
 
@@ -247,7 +270,7 @@ export class ManhattanBuildingGenerator {
     baseCore.position.y = layout.baseHeight / 2;
     group.add(baseCore);
 
-    forEachPerimeterBay(config.widthBays, config.depthBays, (face, i, count, x, z, rotY) => {
+    forEachPerimeterBay(config.widthBays, config.depthBays, 0, 0, (face, i, count, x, z, rotY) => {
       const isCenter = i === Math.floor(count / 2);
       const isCornerBay = i === 0 || i === count - 1;
       const isFrontOrBack = face === 0 || face === 1;
@@ -278,31 +301,33 @@ export class ManhattanBuildingGenerator {
       // Solid opaque interior core so no gaps show behind window recesses.
       const core = new THREE.Mesh(this.unitBoxGeometry, matSet.wall);
       core.scale.set(tierW - 0.12, tier.height, tierD - 0.12);
-      core.position.y = tier.startY + tier.height / 2;
+      core.position.set(tier.offsetX, tier.startY + tier.height / 2, tier.offsetZ);
       group.add(core);
 
       // Roof cap slab at top of each tier, inset slightly inside parapet walls to avoid side Z-fighting.
       const roof = new THREE.Mesh(this.unitBoxGeometry, matSet.roof);
       roof.scale.set(tierW - 0.08, 0.32, tierD - 0.08);
-      roof.position.y = tier.startY + tier.height - 0.14;
+      roof.position.set(tier.offsetX, tier.startY + tier.height - 0.14, tier.offsetZ);
       group.add(roof);
 
       const isTopTier = tierIndex === layout.shaftTiers.length - 1;
 
-      // Corner modules stacked across the tier height.
-      for (let f = 0; f < tier.floors; f++) {
-        const fy = tier.startY + f * floorH;
-        cornerMatrices.push(makeMatrix(-halfW, fy, halfD, 0));
-        cornerMatrices.push(makeMatrix(halfW, fy, halfD, 0));
-        cornerMatrices.push(makeMatrix(-halfW, fy, -halfD, 0));
-        cornerMatrices.push(makeMatrix(halfW, fy, -halfD, 0));
+      // Corner modules stacked across the tier height (skip heavy masonry corners on International glass towers).
+      if (style !== 'international') {
+        for (let f = 0; f < tier.floors; f++) {
+          const fy = tier.startY + f * floorH;
+          cornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ + halfD, 0));
+          cornerMatrices.push(makeMatrix(tier.offsetX + halfW, fy, tier.offsetZ + halfD, 0));
+          cornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ - halfD, 0));
+          cornerMatrices.push(makeMatrix(tier.offsetX + halfW, fy, tier.offsetZ - halfD, 0));
+        }
       }
 
       // Choose a fire-escape bay column for Beaux-Arts rear/side facades.
       const fireEscapeSideFace = 2 + (Math.floor(rand() * 2)); // +X or -X
       const fireEscapeBayIndex = Math.floor(tier.depthBays / 2);
 
-      forEachPerimeterBay(tier.widthBays, tier.depthBays, (face, i, count, x, z, rotY) => {
+      forEachPerimeterBay(tier.widthBays, tier.depthBays, tier.offsetX, tier.offsetZ, (face, i, count, x, z, rotY) => {
         for (let f = 0; f < tier.floors; f++) {
           const fy = tier.startY + f * floorH;
           windowMatrices.push(makeMatrix(x, fy, z, rotY));
@@ -409,41 +434,58 @@ export class ManhattanBuildingGenerator {
     addInstancedModule(group, 'prop-flagpole', assets.facadeProps.flagpole, matSet, flagpoleMatrices);
 
     // ------------------------------------------------------------------
-    // 4. Rooftop Props on the Top Tier
+    // 4. Rooftop Props on the Top Tier (strictly spaced, zero overlap)
     // ------------------------------------------------------------------
     const topTier = layout.shaftTiers[layout.shaftTiers.length - 1];
-    const roofY = layout.totalHeight;
-    const roofRadiusX = Math.max(2, (topTier.widthBays * bayW) / 2 - 4.0);
-    const roofRadiusZ = Math.max(2, (topTier.depthBays * bayW) / 2 - 4.0);
+    const roofY = layout.totalHeight + 0.02;
+    const topX = topTier.offsetX;
+    const topZ = topTier.offsetZ;
+    const topW = topTier.widthBays * bayW;
+    const topD = topTier.depthBays * bayW;
 
-    addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
-      makeMatrix(0, roofY, 0, 0),
-    ]);
-
-    if (style !== 'international' && rand() < 0.7) {
-      addInstancedModule(group, 'roof-water-tower', assets.roofProps.waterTower, matSet, [
-        makeMatrix((rand() > 0.5 ? 1 : -1) * roofRadiusX * 0.65, roofY, (rand() > 0.5 ? 1 : -1) * roofRadiusZ * 0.65, 0),
-      ]);
-    }
-
-    const hvacCount = 1 + Math.floor(rand() * 2);
-    const hvacMatrices: THREE.Matrix4[] = [];
-    for (let i = 0; i < hvacCount; i++) {
-      hvacMatrices.push(
-        makeMatrix(
-          (rand() - 0.5) * roofRadiusX * 1.1,
-          roofY,
-          (rand() - 0.5) * roofRadiusZ * 1.1,
-          rand() * Math.PI,
-        ),
-      );
-    }
-    addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, hvacMatrices);
-
-    if ((style === 'art-deco' && topTier.floors >= 5) || rand() < 0.25) {
+    if (style === 'art-deco') {
+      // Authentic stepped Art Deco crown lantern + telescoping spire (never a utility water tank).
       addInstancedModule(group, 'roof-spire', assets.roofProps.spire, matSet, [
-        makeMatrix(0, roofY + 3.4, 0, 0),
+        makeMatrix(topX, roofY, topZ, 0),
       ]);
+      // Only add small offset HVAC units if the top tier is wide enough to clear the crown plinth.
+      if (topW >= 16 && topD >= 16) {
+        addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
+          makeMatrix(topX - topW * 0.32, roofY, topZ + topD * 0.32, 0),
+        ]);
+      }
+    } else {
+      // Flat utility roofs (Beaux-Arts & International): centered bulkhead, offset water tower & HVAC.
+      addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
+        makeMatrix(topX, roofY, topZ, 0),
+      ]);
+
+      const cornerSignX = rand() > 0.5 ? 1 : -1;
+      const cornerSignZ = rand() > 0.5 ? 1 : -1;
+
+      if (style === 'beaux-arts' && topW >= 16 && topD >= 16 && rand() < 0.8) {
+        // Place cedar water tower clearly outside the 5.6m x 5.2m bulkhead footprint.
+        const wtX = topX + cornerSignX * (topW / 2 - 3.6);
+        const wtZ = topZ + cornerSignZ * (topD / 2 - 3.6);
+        addInstancedModule(group, 'roof-water-tower', assets.roofProps.waterTower, matSet, [
+          makeMatrix(wtX, roofY, wtZ, 0),
+        ]);
+      }
+
+      if (topW >= 16 && topD >= 16) {
+        // Place HVAC on the opposite corner from the water tower so they never overlap.
+        const hvacX = topX - cornerSignX * (topW / 2 - 3.5);
+        const hvacZ = topZ - cornerSignZ * (topD / 2 - 3.5);
+        addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
+          makeMatrix(hvacX, roofY, hvacZ, rand() * Math.PI * 0.5),
+        ]);
+      }
+
+      if (style === 'international' && rand() < 0.3) {
+        addInstancedModule(group, 'roof-spire', assets.roofProps.spire, matSet, [
+          makeMatrix(topX, roofY + 3.63, topZ, 0),
+        ]);
+      }
     }
 
     return group;

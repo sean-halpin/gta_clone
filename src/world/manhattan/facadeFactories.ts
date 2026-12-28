@@ -91,64 +91,82 @@ export function createWindowBay(
   };
 
   if (style === 'international') {
-    // Curtain wall: full-width tinted glass over a dark spandrel with proud aluminum mullions.
-    const spandrelH = 1.05;
+    // International Style curtain wall: continuous floor-to-ceiling tinted glass,
+    // thin flush metallic mullions (0.06m–0.09m), and proud vertical I-beam ribs.
+    const spandrelH = 0.72;
     const glassH = h - spandrelH;
-    buckets.spandrel!.push(createBoxPart(w, spandrelH, 0.16, 0, spandrelH / 2, 0.08));
-    buckets.glass!.push(createBoxPart(w - 0.12, glassH - 0.08, 0.08, 0, spandrelH + glassH / 2, 0.06));
+    // Recessed dark glass spandrel band (Z: 0.02 -> 0.09)
+    buckets.spandrel!.push(createBoxPart(w - 0.02, spandrelH, 0.07, 0, spandrelH / 2, 0.055));
+    // Continuous upper curtain glass plane (Z: 0.05 -> 0.11)
+    buckets.glass!.push(createBoxPart(w - 0.02, glassH, 0.06, 0, spandrelH + glassH / 2, 0.08));
 
-    // Horizontal transoms & vertical mullions.
-    buckets.mullion!.push(createBoxPart(w, 0.1, 0.28, 0, spandrelH, 0.14));
-    buckets.mullion!.push(createBoxPart(w, 0.1, 0.28, 0, h - 0.05, 0.14));
-    buckets.mullion!.push(createBoxPart(0.11, h, 0.34, -w / 2 + 0.055, h / 2, 0.17));
-    buckets.mullion!.push(createBoxPart(0.11, h, 0.34, w / 2 - 0.055, h / 2, 0.17));
+    // Thin horizontal transom bars (flush with curtain glass)
+    buckets.mullion!.push(createBoxPart(w, 0.065, 0.1, 0, spandrelH, 0.11));
+    buckets.mullion!.push(createBoxPart(w, 0.065, 0.1, 0, h - 0.0325, 0.11));
+
+    // Thin vertical aluminum mullions
+    buckets.mullion!.push(createBoxPart(0.065, h, 0.12, -w / 2 + 0.0325, h / 2, 0.12));
+    buckets.mullion!.push(createBoxPart(0.065, h, 0.12, w / 2 - 0.0325, h / 2, 0.12));
     if (variant !== 'narrow') {
-      buckets.mullion!.push(createBoxPart(0.08, glassH, 0.22, 0, spandrelH + glassH / 2, 0.11));
+      buckets.mullion!.push(createBoxPart(0.055, h, 0.11, -w / 6, h / 2, 0.115));
+      buckets.mullion!.push(createBoxPart(0.055, h, 0.11, w / 6, h / 2, 0.115));
     }
+    // Subtle vertical I-beam rib at bay edges (proud by 0.16m)
+    buckets.trim!.push(createBoxPart(0.08, h, 0.18, -w / 2 + 0.04, h / 2, 0.17));
+    buckets.trim!.push(createBoxPart(0.08, h, 0.18, w / 2 - 0.04, h / 2, 0.17));
     return finalizeSlots(buckets);
   }
 
   // Masonry-framed bays (Art Deco & Beaux-Arts) with recessed window opening.
-  const wallDepth = 0.32;
-  const sidePierW = variant === 'narrow' ? 0.32 : style === 'art-deco' ? 0.56 : 0.62;
+  const isArtDeco = style === 'art-deco';
+  const wallDepth = isArtDeco ? 0.36 : 0.32;
+  const sidePierW = variant === 'narrow' ? 0.32 : isArtDeco ? 0.58 : 0.62;
   const openW = w - sidePierW * 2;
   const spandrelH = 0.85;
-  const lintelH = style === 'beaux-arts' ? 0.45 : 0.38;
+  const lintelH = isArtDeco ? 0.36 : 0.45;
   const openH = h - spandrelH - lintelH;
 
-  // Left & right masonry jambs (Z: 0 -> 0.32)
+  // Continuous left & right masonry piers (projecting uninterrupted base-to-crown)
   buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, -w / 2 + sidePierW / 2, h / 2, wallDepth / 2));
   buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, w / 2 - sidePierW / 2, h / 2, wallDepth / 2));
 
-  // Upper lintel band & lower spandrel panel (inset from Z=0 back plane to avoid coplanar overlap)
-  buckets.wall!.push(createBoxPart(openW, lintelH, wallDepth, 0, h - lintelH / 2, wallDepth / 2));
-  buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.22, 0, spandrelH / 2, 0.14));
-
-  // Recessed glass plane (sits behind the stone face at Z = 0.10m for crisp shadow relief).
-  buckets.glass!.push(createBoxPart(openW, openH, 0.06, 0, spandrelH + openH / 2, 0.1));
-
-  // Mullions / window sash
-  buckets.mullion!.push(createBoxPart(openW, 0.08, 0.14, 0, spandrelH + openH * 0.5, 0.16));
-  buckets.mullion!.push(createBoxPart(0.08, openH, 0.14, 0, spandrelH + openH / 2, 0.16));
-  if (variant === 'double') {
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.14, -openW * 0.25, spandrelH + openH / 2, 0.16));
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.14, openW * 0.25, spandrelH + openH / 2, 0.16));
+  if (isArtDeco) {
+    // Art Deco: recess BOTH spandrel and lintel deep (0.22m behind stone piers) and color them
+    // darker slate so vertical stone piers read as crisp continuous racing stripes.
+    buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.12, 0, spandrelH / 2, 0.08));
+    buckets.spandrel!.push(createBoxPart(openW, lintelH, 0.12, 0, h - lintelH / 2, 0.08));
+  } else {
+    // Beaux-Arts: classic masonry lintel flush with jambs, slightly recessed spandrel.
+    buckets.wall!.push(createBoxPart(openW, lintelH, wallDepth, 0, h - lintelH / 2, wallDepth / 2));
+    buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.22, 0, spandrelH / 2, 0.14));
   }
 
-  // Sill & lintel trim (strictly proud of the masonry wall plane so no back-face Z-fighting occurs)
+  // Recessed glass plane (sits behind the stone face for crisp shadow relief).
+  const glassZ = isArtDeco ? 0.09 : 0.1;
+  buckets.glass!.push(createBoxPart(openW, openH, 0.06, 0, spandrelH + openH / 2, glassZ));
+
+  // Mullions / window sash
+  buckets.mullion!.push(createBoxPart(openW, 0.08, 0.1, 0, spandrelH + openH * 0.5, glassZ + 0.05));
+  buckets.mullion!.push(createBoxPart(0.08, openH, 0.1, 0, spandrelH + openH / 2, glassZ + 0.05));
+  if (variant === 'double') {
+    buckets.mullion!.push(createBoxPart(0.07, openH, 0.1, -openW * 0.25, spandrelH + openH / 2, glassZ + 0.05));
+    buckets.mullion!.push(createBoxPart(0.07, openH, 0.1, openW * 0.25, spandrelH + openH / 2, glassZ + 0.05));
+  }
+
+  // Sill & lintel trim (strictly proud of recessed panels to prevent Z-fighting)
   if (style === 'beaux-arts') {
     buckets.trim!.push(createBoxPart(openW + 0.28, 0.16, 0.4, 0, spandrelH + 0.02, 0.28));
     buckets.trim!.push(createBoxPart(openW + 0.34, 0.24, 0.34, 0, h - lintelH + 0.14, 0.35));
     // Classical keystone (proud of lintel)
     buckets.trim!.push(createBoxPart(0.28, 0.36, 0.18, 0, h - lintelH + 0.16, 0.49));
   } else {
-    // Art Deco fluted vertical accents & brass spandrel bar (proud of spandrel front at Z=0.25)
-    buckets.trim!.push(createBoxPart(openW + 0.14, 0.12, 0.26, 0, spandrelH + 0.02, 0.27));
-    buckets.accent!.push(createBoxPart(0.12, spandrelH - 0.18, 0.08, -openW * 0.24, spandrelH / 2, 0.28));
-    buckets.accent!.push(createBoxPart(0.12, spandrelH - 0.18, 0.08, openW * 0.24, spandrelH / 2, 0.28));
-    // Fluted pilaster ribs projecting cleanly in front of the masonry jambs (Z: 0.32 -> 0.46)
-    buckets.trim!.push(createBoxPart(0.14, h, 0.14, -w / 2 + 0.14, h / 2, 0.39));
-    buckets.trim!.push(createBoxPart(0.14, h, 0.14, w / 2 - 0.14, h / 2, 0.39));
+    // Art Deco: subtle dark-bronze recessed sill and vertical racing-stripe spandrel flutes
+    buckets.accent!.push(createBoxPart(openW, 0.07, 0.08, 0, spandrelH + 0.02, 0.16));
+    buckets.accent!.push(createBoxPart(0.09, spandrelH - 0.16, 0.08, -openW * 0.24, spandrelH / 2, 0.18));
+    buckets.accent!.push(createBoxPart(0.09, spandrelH - 0.16, 0.08, openW * 0.24, spandrelH / 2, 0.18));
+    // Continuous fluted pilaster ribs projecting cleanly in front of the stone piers (Z: 0.36 -> 0.50)
+    buckets.trim!.push(createBoxPart(0.18, h, 0.14, -w / 2 + 0.18, h / 2, 0.43));
+    buckets.trim!.push(createBoxPart(0.18, h, 0.14, w / 2 - 0.18, h / 2, 0.43));
   }
 
   return finalizeSlots(buckets);
@@ -165,13 +183,13 @@ export function createSolidPier(style: ArchitecturalStyle): ModuleGeometrySet {
   };
 
   if (style === 'international') {
-    buckets.trim!.push(createBoxPart(0.28, h, 0.42, 0, h / 2, 0.21));
+    buckets.trim!.push(createBoxPart(0.12, h, 0.24, 0, h / 2, 0.12));
   } else if (style === 'art-deco') {
-    buckets.wall!.push(createBoxPart(0.6, h, 0.44, 0, h / 2, 0.22));
-    buckets.trim!.push(createBoxPart(0.26, h, 0.56, 0, h / 2, 0.28));
+    buckets.wall!.push(createBoxPart(0.62, h, 0.48, 0, h / 2, 0.24));
+    buckets.trim!.push(createBoxPart(0.28, h, 0.14, 0, h / 2, 0.55));
   } else {
     buckets.wall!.push(createBoxPart(0.68, h, 0.42, 0, h / 2, 0.21));
-    buckets.trim!.push(createBoxPart(0.42, h, 0.52, 0, h / 2, 0.26));
+    buckets.trim!.push(createBoxPart(0.42, h, 0.12, 0, h / 2, 0.48));
   }
 
   return finalizeSlots(buckets);
@@ -412,18 +430,18 @@ export function createCrownModule(style: ArchitecturalStyle): ModuleGeometrySet 
 
   if (style === 'beaux-arts') {
     // Parapet wall behind cornice (Z: 0.0 -> 0.36)
-    buckets.wall!.push(createBoxPart(w, 0.9, 0.36, 0, 1.55, 0.18));
-    // Lower bed molding (Z: -0.02 -> 0.56 so proud on both faces)
-    buckets.trim!.push(createBoxPart(w, 0.42, 0.58, 0, 0.21, 0.27));
-    // Dentil blocks under the soffit (strictly in front of parapet plane: Z: 0.36 -> 0.72)
+    buckets.wall!.push(createBoxPart(w, 0.95, 0.36, 0, 1.625, 0.18));
+    // Lower bed molding / frieze (Z: -0.02 -> 0.56)
+    buckets.trim!.push(createBoxPart(w, 0.46, 0.58, 0, 0.23, 0.27));
+    // Bold dentil blocks under the soffit (strictly in front of parapet plane: Z: 0.36 -> 0.78)
     const dentils = 8;
     const spacing = w / dentils;
     for (let i = 0; i < dentils; i++) {
       const dx = -w / 2 + (i + 0.5) * spacing;
-      buckets.trim!.push(createBoxPart(0.24, 0.32, 0.36, dx, 0.58, 0.54));
+      buckets.trim!.push(createBoxPart(0.26, 0.36, 0.42, dx, 0.64, 0.57));
     }
-    // Deep overhanging classical cornice slab (Z: -0.04 -> 1.18)
-    buckets.trim!.push(createBoxPart(w, 0.36, 1.22, 0, 0.92, 0.57));
+    // Heavy overhanging classical cornice slab (Z: -0.04 -> 1.32, ~1.0m projection)
+    buckets.trim!.push(createBoxPart(w, 0.4, 1.36, 0, 1.02, 0.64));
   } else if (style === 'art-deco') {
     // Parapet wall (Z: 0.0 -> 0.40)
     buckets.wall!.push(createBoxPart(w, 1.35, 0.4, 0, 0.675, 0.2));
@@ -534,12 +552,35 @@ export function createRoofProps(style: ArchitecturalStyle): RoofPropGeometries {
     trim: [createBoxPart(1.0, 0.12, 1.0, -0.65, 1.4, 0), createBoxPart(1.0, 0.12, 1.0, 0.65, 1.4, 0)],
   });
 
-  // Spire / antenna
-  const spireH = style === 'art-deco' ? 14.0 : 9.5;
+  // Spire / ornamental crown lantern
+  if (style === 'art-deco') {
+    // Stepped Art Deco pyramidal cap + slender octagonal lantern + metallic fins + spire
+    const spire = finalizeSlots({
+      trim: [
+        createBoxPart(4.8, 1.8, 4.8, 0, 0.9, 0), // Lower stepped plinth
+        createBoxPart(3.4, 1.9, 3.4, 0, 2.75, 0), // Upper stepped crown
+        createCylinderPart(1.15, 1.35, 3.1, 8, 0, 5.25, 0), // Octagonal lantern
+      ],
+      accent: [
+        createBoxPart(5.15, 1.55, 0.36, 0, 0.9, 0), // Vertical fin cross
+        createBoxPart(0.36, 1.55, 5.15, 0, 0.9, 0),
+        createBoxPart(3.72, 1.65, 0.28, 0, 2.75, 0),
+        createBoxPart(0.28, 1.65, 3.72, 0, 2.75, 0),
+        createCylinderPart(0.5, 1.22, 1.8, 8, 0, 7.7, 0), // Tapered metallic crown cone
+        createCylinderPart(0.05, 0.34, 13.5, 8, 0, 15.35, 0), // Telescoping mooring spire
+      ],
+      glassLit: [
+        createCylinderPart(1.19, 1.19, 1.0, 8, 0, 5.45, 0), // Illuminated lantern band
+      ],
+    });
+    return { waterTower, bulkhead, hvac, spire };
+  }
+
+  const spireH = 9.5;
   const spire = finalizeSlots({
-    [style === 'art-deco' ? 'accent' : 'metal']: [
-      createCylinderPart(0.05, style === 'art-deco' ? 0.55 : 0.22, spireH, 8, 0, spireH / 2, 0),
-      createCylinderPart(0.42, 0.42, 0.45, 8, 0, 2.2, 0),
+    metal: [
+      createCylinderPart(0.05, 0.22, spireH, 8, 0, spireH / 2, 0),
+      createCylinderPart(0.38, 0.38, 0.35, 8, 0, 1.8, 0),
     ],
   });
 
