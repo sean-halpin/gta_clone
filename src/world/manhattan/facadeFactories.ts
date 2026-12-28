@@ -254,7 +254,11 @@ export function createCornerModule(
 /**
  * Double-height recessed entrance portal with double/revolving doors, transom, and surround.
  */
-export function createEntranceBay(style: ArchitecturalStyle): ModuleGeometrySet {
+export function createEntranceBay(
+  style: ArchitecturalStyle,
+  grimeHeight = 3.5,
+  grimeMin = 0.55,
+): ModuleGeometrySet {
   const w = METRIC.bayWidth;
   const h = METRIC.baseFloorHeight; // 5.0m
   const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
@@ -299,9 +303,9 @@ export function createEntranceBay(style: ArchitecturalStyle): ModuleGeometrySet 
   }
 
   const result = finalizeSlots(buckets);
-  // Bake street-level grime gradient (0.0m–3.5m) on ground-floor entrance modules.
+  // Bake street-level grime gradient (0.0m–grimeHeight) on ground-floor entrance modules.
   for (const geom of Object.values(result)) {
-    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight: 3.5, grimeMin: 0.55 });
+    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight, grimeMin });
   }
   return result;
 }
@@ -309,7 +313,11 @@ export function createEntranceBay(style: ArchitecturalStyle): ModuleGeometrySet 
 /**
  * Large ground-floor display glazing with low stone bulkhead and projecting awning.
  */
-export function createStorefrontBay(style: ArchitecturalStyle): ModuleGeometrySet {
+export function createStorefrontBay(
+  style: ArchitecturalStyle,
+  grimeHeight = 3.5,
+  grimeMin = 0.55,
+): ModuleGeometrySet {
   const w = METRIC.bayWidth;
   const h = METRIC.baseFloorHeight; // 5.0m
   const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
@@ -339,9 +347,9 @@ export function createStorefrontBay(style: ArchitecturalStyle): ModuleGeometrySe
   }
 
   const result = finalizeSlots(buckets);
-  // Bake street-level grime gradient (0.0m–3.5m) on ground-floor storefronts.
+  // Bake street-level grime gradient (0.0m–grimeHeight) on ground-floor storefronts.
   for (const geom of Object.values(result)) {
-    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight: 3.5, grimeMin: 0.55 });
+    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight, grimeMin });
   }
   return result;
 }
@@ -349,7 +357,11 @@ export function createStorefrontBay(style: ArchitecturalStyle): ModuleGeometrySe
 /**
  * Heavy horizontal-grooved rusticated stone wall for ground-level structural anchoring.
  */
-export function createRusticatedWall(style: ArchitecturalStyle): ModuleGeometrySet {
+export function createRusticatedWall(
+  style: ArchitecturalStyle,
+  grimeHeight = 3.5,
+  grimeMin = 0.55,
+): ModuleGeometrySet {
   const w = METRIC.bayWidth;
   const h = METRIC.baseFloorHeight; // 5.0m
   const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
@@ -375,9 +387,9 @@ export function createRusticatedWall(style: ArchitecturalStyle): ModuleGeometryS
   }
 
   const result = finalizeSlots(buckets);
-  // Bake street-level grime gradient (0.0m–3.5m) on rusticated ground-floor stonework.
+  // Bake street-level grime gradient (0.0m–grimeHeight) on rusticated ground-floor stonework.
   for (const geom of Object.values(result)) {
-    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight: 3.5, grimeMin: 0.55 });
+    if (geom) applyBuildingVertexAO(geom, { groundGrime: true, grimeHeight, grimeMin });
   }
   return result;
 }

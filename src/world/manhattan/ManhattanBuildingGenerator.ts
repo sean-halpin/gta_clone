@@ -62,27 +62,40 @@ export interface ArtDecoCrownDecision {
 export const ART_DECO_SPIRE_MIN_FLOORS = 28;
 export const ART_DECO_SPIRE_PROBABILITY = 0.15;
 
+export interface ArtDecoCrownConfig {
+  spireMinFloors: number;
+  spireProbability: number;
+  spireMinHeight: number;
+  spireMaxHeight: number;
+  zigguratProbability: number;
+}
+
 /**
  * Pure skyline-hierarchy selector for Art Deco roof terminations:
- * - Low/mid-rise (< 28 floors): never spawns spires (~82% parapet + bulkhead, ~18% ziggurat cap).
- * - Tall landmark towers (>= 28 floors): <= 15% rare needle spire, ~15% ziggurat cap, ~70% parapet + bulkhead.
+ * - Low/mid-rise (< spireMinFloors): never spawns spires.
+ * - Tall landmark towers (>= spireMinFloors): rare needle spire, ziggurat cap, or parapet + bulkhead.
  */
 export function chooseArtDecoCrown(
   floorCount: number,
   rng: () => number,
   topTierWidth: number,
+  crownCfg: ArtDecoCrownConfig = CITY_CONFIG.crowns,
 ): ArtDecoCrownDecision {
   const roll = rng();
+  const minF = crownCfg.spireMinFloors;
+  const spireProb = crownCfg.spireProbability;
+  const ziggProb = crownCfg.zigguratProbability;
 
-  if (floorCount >= ART_DECO_SPIRE_MIN_FLOORS && roll < ART_DECO_SPIRE_PROBABILITY) {
+  if (floorCount >= minF && roll < spireProb) {
     const baseTierCount = rng() < 0.5 ? 1 : 2;
-    const spireHeight = 8.0 + rng() * 14.0; // 8.0m to 22.0m
+    const minH = crownCfg.spireMinHeight;
+    const maxH = Math.max(minH + 0.5, crownCfg.spireMaxHeight);
+    const spireHeight = minH + rng() * (maxH - minH);
     const spireRadius = Math.max(0.28, topTierWidth * (0.025 + rng() * 0.015));
     return { type: 'spire', baseTierCount, spireHeight, spireRadius };
   }
 
-  const zigguratThreshold =
-    floorCount >= ART_DECO_SPIRE_MIN_FLOORS ? ART_DECO_SPIRE_PROBABILITY + 0.15 : 0.18;
+  const zigguratThreshold = floorCount >= minF ? spireProb + ziggProb : ziggProb + 0.03;
   if (roll < zigguratThreshold) {
     return {
       type: 'ziggurat',
@@ -398,14 +411,14 @@ export class ManhattanBuildingGenerator {
       } else {
         slotTracker.registerSlot(buildingId, 0, face, i, 'storefront');
         storefrontMatrices.push(makeMatrix(x, 0, z, rotY));
-        // Parallax retail storefront interior (always open blinds, ~75% warm lit).
+        // Parallax retail storefront interior (always open blinds, lit ratio from CITY_CONFIG).
         storefrontWindowMatrices.push(
           makeMatrix(x + Math.sin(rotY) * 0.12, 2.42, z + Math.cos(rotY) * 0.12, rotY),
         );
-        storefrontLightStates.push(rand() < 0.75 ? 1.0 : 0.0);
+        storefrontLightStates.push(rand() < CITY_CONFIG.interiors.litRatioStorefront ? 1.0 : 0.0);
 
-        // Awning diversity: ~55% have varied fabric awnings; ~45% expose clean transoms.
-        if (style !== 'international' && rand() < 0.55) {
+        // Awning diversity driven by CITY_CONFIG.streetscape.awningCoverage.
+        if (style !== 'international' && rand() < CITY_CONFIG.streetscape.awningCoverage) {
           awningMatrices.push(makeMatrix(x, 0, z, rotY));
           const hex = AWNING_PALETTE[Math.floor(rand() * AWNING_PALETTE.length)];
           awningColors.push(new THREE.Color(hex));
@@ -546,15 +559,28 @@ export class ManhattanBuildingGenerator {
     addInstancedModule(group, 'entrance', assets.entranceBay, matSet, entranceMatrices, false, true);
     addInstancedModule(group, 'storefront', assets.storefrontBay, matSet, storefrontMatrices, false, true);
     addInstancedModule(group, 'rusticated', assets.rusticatedWall, matSet, rusticatedMatrices, false, true);
+    const useUnifiedCorners = CITY_CONFIG.diagnostics.unifiedCorners;
+    const useCrowns = CITY_CONFIG.crowns.enabled;
+
     addInstancedModule(group, 'belt', assets.beltCourse, matSet, beltMatrices, false, true);
-    addInstancedModule(group, 'belt-corner', assets.beltCornerCap, matSet, beltCornerMatrices, false, true);
+    if (useUnifiedCorners) {
+      addInstancedModule(group, 'belt-corner', assets.beltCornerCap, matSet, beltCornerMatrices, false, true);
+    }
     addInstancedModule(group, 'window', assets.windowBay, matSet, windowMatrices, false, true);
     addInstancedModule(group, 'pier', assets.solidPier, matSet, pierMatrices, false, true);
-    addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, true, true);
+    if (useUnifiedCorners) {
+      addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, true, true);
+    }
     addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices, false, true);
-    addInstancedModule(group, 'setback-corner', assets.setbackCornerCap, matSet, setbackCornerMatrices, false, true);
-    addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, true, true);
-    addInstancedModule(group, 'crown-corner', assets.crownCornerCap, matSet, crownCornerMatrices, true, true);
+    if (useUnifiedCorners) {
+      addInstancedModule(group, 'setback-corner', assets.setbackCornerCap, matSet, setbackCornerMatrices, false, true);
+    }
+    if (useCrowns) {
+      addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, true, true);
+      if (useUnifiedCorners) {
+        addInstancedModule(group, 'crown-corner', assets.crownCornerCap, matSet, crownCornerMatrices, true, true);
+      }
+    }
 
     if (storefrontWindowMatrices.length > 0) {
       const storeGeom = new THREE.BufferGeometry();
@@ -646,8 +672,14 @@ export class ManhattanBuildingGenerator {
     const topD = topTier.depthBays * bayW;
 
     if (style === 'art-deco') {
-      // Art Deco roof hierarchy: never spawn water towers; strictly height-gate spires.
-      const crown = chooseArtDecoCrown(config.floorCount, rand, topW);
+      if (!CITY_CONFIG.crowns.enabled) {
+        // Crowns disabled: plain flat roof with recessed mechanical bulkhead.
+        addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
+          makeMatrix(topX, roofY, topZ, 0),
+        ], true, true);
+      } else {
+        // Art Deco roof hierarchy: never spawn water towers; strictly height-gate spires.
+        const crown = chooseArtDecoCrown(config.floorCount, rand, topW, CITY_CONFIG.crowns);
 
       const makeScaledMatrix = (
         x: number,
@@ -710,6 +742,7 @@ export class ManhattanBuildingGenerator {
           makeScaledMatrix(topX, cursorY, topZ, crown.spireRadius, crown.spireHeight, crown.spireRadius),
         ]);
       }
+      }
     } else {
       // Flat utility roofs (Beaux-Arts & International): centered bulkhead, offset water tower & HVAC.
       addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
@@ -748,17 +781,84 @@ export class ManhattanBuildingGenerator {
     return group;
   }
 
+  /** Regenerates ground-floor module caches when grime height/darkness changes. */
+  rebuildBaseCaches(): void {
+    const gh = CITY_CONFIG.materials.groundGrimeHeight;
+    const gm = CITY_CONFIG.materials.groundGrimeDarkness;
+    for (const style of ARCHITECTURAL_STYLES) {
+      const assets = this.cache.get(style);
+      if (!assets) continue;
+      disposeModuleSet(assets.entranceBay);
+      disposeModuleSet(assets.storefrontBay);
+      disposeModuleSet(assets.rusticatedWall);
+      assets.entranceBay = createEntranceBay(style, gh, gm);
+      assets.storefrontBay = createStorefrontBay(style, gh, gm);
+      assets.rusticatedWall = createRusticatedWall(style, gh, gm);
+    }
+  }
+
   applyLiveConfig(): void {
     this.storefrontMaterial.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
     this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
-    this.storefrontMaterial.visible = CITY_CONFIG.interiors.enabled;
+
+    const useTex = CITY_CONFIG.materials.proceduralTextures;
+    const useAO = CITY_CONFIG.materials.bakedVertexAO;
+    const bump = CITY_CONFIG.materials.bumpScale;
+    const env = CITY_CONFIG.lighting.envMapIntensity;
 
     for (const style of ARCHITECTURAL_STYLES) {
       const matSet = this.materials.get(style);
-      matSet.wall.bumpScale = CITY_CONFIG.materials.bumpScale;
-      matSet.wall.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
-      matSet.trim.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
-      matSet.accent.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
+      const maps = this.materials.getSurfaceMaps(style);
+      const isIntl = style === 'international';
+      const isBeaux = style === 'beaux-arts';
+
+      // Procedural textures live toggle
+      const nextMap = useTex ? maps.map : null;
+      const nextBump = useTex ? maps.bumpMap : null;
+      const nextRough = useTex ? maps.roughnessMap : null;
+
+      if (matSet.wall.map !== nextMap || matSet.wall.vertexColors !== useAO) {
+        matSet.wall.map = nextMap;
+        matSet.wall.bumpMap = nextBump;
+        matSet.wall.roughnessMap = nextRough;
+        matSet.wall.vertexColors = useAO;
+        matSet.wall.needsUpdate = true;
+      }
+      matSet.wall.bumpScale = useTex ? bump : 0;
+      matSet.wall.roughness = useTex ? 1.0 : 0.78;
+
+      if (matSet.baseWall.vertexColors !== useAO || (isBeaux && matSet.baseWall.map !== nextMap)) {
+        if (isBeaux) {
+          matSet.baseWall.map = nextMap;
+          matSet.baseWall.bumpMap = nextBump;
+          matSet.baseWall.roughnessMap = nextRough;
+        }
+        matSet.baseWall.vertexColors = useAO;
+        matSet.baseWall.needsUpdate = true;
+      }
+      matSet.baseWall.bumpScale = useTex && isBeaux ? bump * 1.4 : 0;
+
+      if (matSet.trim.bumpMap !== nextBump || matSet.trim.vertexColors !== useAO) {
+        matSet.trim.map = useTex && !isIntl ? maps.map : null;
+        matSet.trim.bumpMap = nextBump;
+        matSet.trim.roughnessMap = nextRough;
+        matSet.trim.vertexColors = useAO;
+        matSet.trim.needsUpdate = true;
+      }
+      matSet.trim.bumpScale = useTex ? bump * 0.8 : 0;
+
+      if (matSet.spandrel.vertexColors !== useAO) {
+        matSet.spandrel.vertexColors = useAO;
+        matSet.spandrel.needsUpdate = true;
+      }
+      matSet.spandrel.bumpScale = useTex && !isIntl ? bump * 0.65 : 0;
+
+      // Update envMapIntensity across all building materials.
+      for (const m of Object.values(matSet)) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          m.envMapIntensity = env;
+        }
+      }
     }
   }
 

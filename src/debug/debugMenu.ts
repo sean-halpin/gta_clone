@@ -44,11 +44,51 @@ interface SectionDef {
   title: string;
   toggleKey: string;
   toggleRequiresRebuild?: boolean;
+  defaultExpanded?: boolean;
   controls: ControlDef[];
   hasOverlapButton?: boolean;
 }
 
 const SECTIONS: SectionDef[] = [
+  {
+    id: 'lighting',
+    title: 'Lighting, Shadows & PMREM',
+    toggleKey: 'enabled',
+    defaultExpanded: true,
+    controls: [
+      { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 5, step: 0.05 },
+      { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1 },
+      { kind: 'range', key: 'sunElevation', label: 'Sun Elevation (°)', min: 5, max: 85, step: 1 },
+      { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.05 },
+      { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 2, step: 0.05 },
+      { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },
+      { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update' },
+      { kind: 'range', key: 'pixelRatioCap', label: 'Pixel Ratio Cap', min: 1, max: 3, step: 0.1 },
+    ],
+  },
+  {
+    id: 'fogSync',
+    title: 'Scene Fog & Visibility Sync',
+    toggleKey: 'enabled',
+    controls: [
+      { kind: 'color', key: 'fogColor', label: 'Fog Color' },
+      { kind: 'range', key: 'fogNear', label: 'Fog Near (m)', min: 10, max: 300, step: 1 },
+      { kind: 'range', key: 'fogFar', label: 'Fog Far (m)', min: 100, max: 1000, step: 5 },
+    ],
+  },
+  {
+    id: 'interiors',
+    title: 'Interior Mapping & Windows',
+    toggleKey: 'enabled',
+    toggleRequiresRebuild: false,
+    controls: [
+      { kind: 'range', key: 'roomDepth', label: 'Room Depth', min: 0.5, max: 4.0, step: 0.05 },
+      { kind: 'range', key: 'fresnelReflection', label: 'Fresnel Reflection', min: 0, max: 1, step: 0.01 },
+      { kind: 'range', key: 'litRatioUpper', label: 'Lit Ratio (Upper)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
+      { kind: 'range', key: 'litRatioStorefront', label: 'Lit Ratio (Storefront)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
+      { kind: 'range', key: 'blindClosedRatio', label: 'Blind Closed Ratio', min: 0, max: 1, step: 0.01, requiresRebuild: true },
+    ],
+  },
   {
     id: 'crowns',
     title: 'Skyline & Art Deco Crowns',
@@ -63,51 +103,13 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
-    id: 'interiors',
-    title: 'Interior Mapping & Windows',
-    toggleKey: 'enabled',
-    toggleRequiresRebuild: false,
-    controls: [
-      { kind: 'range', key: 'roomDepth', label: 'Room Depth', min: 0.5, max: 4.0, step: 0.05 },
-      { kind: 'range', key: 'litRatioUpper', label: 'Lit Ratio (Upper)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'litRatioStorefront', label: 'Lit Ratio (Storefront)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'blindClosedRatio', label: 'Blind Closed Ratio', min: 0, max: 1, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'fresnelReflection', label: 'Fresnel Reflection', min: 0, max: 1, step: 0.01 },
-    ],
-  },
-  {
-    id: 'fogSync',
-    title: 'Scene Fog & Visibility Sync',
-    toggleKey: 'enabled',
-    controls: [
-      { kind: 'color', key: 'fogColor', label: 'Fog Color' },
-      { kind: 'range', key: 'fogNear', label: 'Fog Near (m)', min: 10, max: 300, step: 1 },
-      { kind: 'range', key: 'fogFar', label: 'Fog Far (m)', min: 100, max: 1000, step: 5 },
-    ],
-  },
-  {
-    id: 'lighting',
-    title: 'Lighting, Shadows & PMREM',
-    toggleKey: 'enabled',
-    controls: [
-      { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 5, step: 0.05 },
-      { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1 },
-      { kind: 'range', key: 'sunElevation', label: 'Sun Elevation (°)', min: 5, max: 85, step: 1 },
-      { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.05 },
-      { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 2, step: 0.05 },
-      { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },
-      { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update' },
-      { kind: 'range', key: 'pixelRatioCap', label: 'Pixel Ratio Cap', min: 1, max: 3, step: 0.1 },
-    ],
-  },
-  {
     id: 'materials',
     title: 'Masonry Textures & Vertex AO',
     toggleKey: 'proceduralTextures',
     toggleRequiresRebuild: false,
     controls: [
       { kind: 'range', key: 'bumpScale', label: 'Bump Scale', min: 0, max: 0.15, step: 0.002 },
-      { kind: 'bool', key: 'bakedVertexAO', label: 'Baked Vertex AO', requiresRebuild: true },
+      { kind: 'bool', key: 'bakedVertexAO', label: 'Baked Vertex AO' },
       { kind: 'range', key: 'groundGrimeHeight', label: 'Grime Height (m)', min: 0, max: 10, step: 0.25, requiresRebuild: true },
       { kind: 'range', key: 'groundGrimeDarkness', label: 'Grime Brightness', min: 0.2, max: 1.0, step: 0.02, requiresRebuild: true },
     ],
@@ -120,7 +122,7 @@ const SECTIONS: SectionDef[] = [
     controls: [
       { kind: 'range', key: 'sidewalkHeight', label: 'Sidewalk Height (m)', min: 0.05, max: 0.3, step: 0.01, requiresRebuild: true },
       { kind: 'range', key: 'streetlampSpacing', label: 'Lamp Spacing (m)', min: 10, max: 40, step: 1, requiresRebuild: true },
-      { kind: 'bool', key: 'lightPoolsEnabled', label: 'Light Pools Enabled', requiresRebuild: true },
+      { kind: 'bool', key: 'lightPoolsEnabled', label: 'Light Pools Enabled' },
       { kind: 'range', key: 'lightPoolIntensity', label: 'Light Pool Opacity', min: 0, max: 1.5, step: 0.05 },
       { kind: 'range', key: 'awningCoverage', label: 'Awning Coverage', min: 0, max: 1, step: 0.05, requiresRebuild: true },
       { kind: 'bool', key: 'treesEnabled', label: 'Street Trees', requiresRebuild: true },
@@ -143,20 +145,20 @@ const STYLES = /* css */ `
     top: 0;
     right: 0;
     height: 100vh;
-    width: 340px;
+    width: min(340px, calc(100vw - 42px));
     z-index: 9999;
     display: flex;
     flex-direction: column;
-    background: rgba(15, 20, 28, 0.9);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: rgba(12, 17, 24, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     color: #e6edf5;
-    border-left: 1px solid rgba(148, 163, 184, 0.25);
+    border-left: 1px solid rgba(148, 163, 184, 0.24);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     font-size: 12px;
     transform: translateX(100%);
-    transition: transform 0.22s ease;
-    box-shadow: -8px 0 28px rgba(0, 0, 0, 0.35);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: -10px 0 32px rgba(0, 0, 0, 0.42);
     user-select: none;
   }
   #debug-drawer.open {
@@ -164,15 +166,15 @@ const STYLES = /* css */ `
   }
   #debug-drawer-tab {
     position: absolute;
-    left: -38px;
+    left: -36px;
     top: 50%;
     transform: translateY(-50%);
-    width: 38px;
-    padding: 12px 6px;
+    width: 36px;
+    padding: 12px 4px;
     border: 1px solid rgba(148, 163, 184, 0.3);
     border-right: none;
     border-radius: 8px 0 0 8px;
-    background: rgba(15, 20, 28, 0.88);
+    background: rgba(12, 17, 24, 0.9);
     color: #e6edf5;
     cursor: pointer;
     writing-mode: vertical-rl;
@@ -183,15 +185,20 @@ const STYLES = /* css */ `
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    transition: background 0.15s ease, color 0.15s ease;
   }
   #debug-drawer-tab:hover {
     background: rgba(30, 41, 59, 0.96);
     color: #93c5fd;
   }
   .dd-header {
-    padding: 12px 14px;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dd-header-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -201,6 +208,25 @@ const STYLES = /* css */ `
     font-size: 13px;
     font-weight: 700;
     color: #f8fafc;
+  }
+  .dd-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dd-search {
+    flex: 1;
+    min-width: 0;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 5px;
+    color: #f8fafc;
+    font-size: 11px;
+    padding: 5px 8px;
+    outline: none;
+  }
+  .dd-search:focus {
+    border-color: #60a5fa;
   }
   .dd-body {
     flex: 1;
@@ -212,19 +238,23 @@ const STYLES = /* css */ `
   }
   .dd-section {
     border: 1px solid rgba(148, 163, 184, 0.16);
-    border-radius: 6px;
-    background: rgba(30, 41, 59, 0.42);
+    border-radius: 7px;
+    background: rgba(30, 41, 59, 0.4);
     overflow: hidden;
+  }
+  .dd-section.hidden {
+    display: none;
   }
   .dd-section-header {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     padding: 8px 10px;
     cursor: pointer;
+    transition: background 0.12s ease;
   }
   .dd-section-header:hover {
-    background: rgba(51, 65, 85, 0.45);
+    background: rgba(51, 65, 85, 0.48);
   }
   .dd-chevron {
     width: 12px;
@@ -236,6 +266,27 @@ const STYLES = /* css */ `
     flex: 1;
     font-weight: 600;
     color: #e2e8f0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dd-badge {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    border-radius: 99px;
+    text-transform: uppercase;
+  }
+  .dd-badge-live {
+    background: rgba(34, 197, 94, 0.16);
+    color: #86efac;
+    border: 1px solid rgba(34, 197, 94, 0.35);
+  }
+  .dd-badge-rebuild {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.35);
   }
   .dd-controls {
     display: none;
@@ -253,11 +304,20 @@ const STYLES = /* css */ `
     flex-direction: column;
     gap: 3px;
   }
+  .dd-row.hidden {
+    display: none;
+  }
   .dd-row-inline {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+  .dd-label-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
   }
   .dd-label {
     color: #cbd5e1;
@@ -271,26 +331,29 @@ const STYLES = /* css */ `
   .dd-range-wrap input[type="range"] {
     flex: 1;
     accent-color: #60a5fa;
+    cursor: pointer;
   }
   .dd-num {
     width: 58px;
-    background: rgba(15, 23, 42, 0.9);
+    background: rgba(15, 23, 42, 0.92);
     border: 1px solid rgba(148, 163, 184, 0.3);
     border-radius: 4px;
     color: #f8fafc;
     font-size: 11px;
     padding: 2px 4px;
     text-align: right;
+    font-variant-numeric: tabular-nums;
   }
   .dd-btn {
     background: rgba(51, 65, 85, 0.85);
     border: 1px solid rgba(148, 163, 184, 0.3);
     color: #f8fafc;
     border-radius: 5px;
-    padding: 5px 10px;
+    padding: 5px 9px;
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
+    transition: background 0.12s ease;
   }
   .dd-btn:hover {
     background: rgba(71, 85, 105, 0.95);
@@ -302,10 +365,14 @@ const STYLES = /* css */ `
   .dd-btn-primary:hover {
     background: #1d4ed8;
   }
+  .dd-btn-success {
+    background: #15803d;
+    border-color: #22c55e;
+  }
   .dd-footer {
     padding: 10px 12px;
     border-top: 1px solid rgba(148, 163, 184, 0.2);
-    background: rgba(15, 20, 28, 0.95);
+    background: rgba(12, 17, 24, 0.96);
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -319,6 +386,7 @@ const STYLES = /* css */ `
     font-size: 11px;
     color: #93c5fd;
     min-height: 14px;
+    font-variant-numeric: tabular-nums;
   }
 `;
 
@@ -327,9 +395,16 @@ export class DebugMenu {
   private readonly styleEl: HTMLStyleElement;
   private readonly callbacks: DebugMenuCallbacks;
   private isOpen = false;
-  private autoRebuild = false;
+  private autoRebuild = true;
   private rebuildTimer: number | null = null;
+  private statusEl: HTMLDivElement | null = null;
   private readonly refreshers: Array<() => void> = [];
+  private readonly sectionCards: Array<{
+    card: HTMLDivElement;
+    chevron: HTMLSpanElement;
+    title: string;
+    rows: Array<{ el: HTMLElement; label: string }>;
+  }> = [];
 
   constructor(callbacks: DebugMenuCallbacks) {
     this.callbacks = callbacks;
@@ -361,15 +436,29 @@ export class DebugMenu {
     this.styleEl.remove();
   }
 
+  private runTimedRebuild(): void {
+    const t0 = performance.now();
+    this.callbacks.onRebuildCity();
+    const ms = Math.round(performance.now() - t0);
+    if (this.statusEl) {
+      this.statusEl.textContent = `Rebuilt city in ${ms}ms`;
+    }
+  }
+
   private scheduleRebuild(): void {
-    if (!this.autoRebuild) return;
+    if (!this.autoRebuild) {
+      if (this.statusEl) {
+        this.statusEl.textContent = 'Click "Rebuild City" to apply changes.';
+      }
+      return;
+    }
     if (this.rebuildTimer !== null) {
       window.clearTimeout(this.rebuildTimer);
     }
     this.rebuildTimer = window.setTimeout(() => {
       this.rebuildTimer = null;
-      this.callbacks.onRebuildCity();
-    }, 180);
+      this.runTimedRebuild();
+    }, 160);
   }
 
   private applyChange(section: CityConfigSection, key: string, requiresRebuild = false): void {
@@ -397,6 +486,13 @@ export class DebugMenu {
     }
   }
 
+  private makeBadge(requiresRebuild?: boolean): HTMLSpanElement {
+    const badge = document.createElement('span');
+    badge.className = `dd-badge ${requiresRebuild ? 'dd-badge-rebuild' : 'dd-badge-live'}`;
+    badge.textContent = requiresRebuild ? 'rebuild' : 'live';
+    return badge;
+  }
+
   private buildDOM(): void {
     // Vertical pull-tab on left edge
     const tab = document.createElement('button');
@@ -409,9 +505,12 @@ export class DebugMenu {
     });
     this.root.appendChild(tab);
 
-    // Header
+    // Header + search + auto-rebuild + expand/collapse all
     const header = document.createElement('div');
     header.className = 'dd-header';
+
+    const headerTop = document.createElement('div');
+    headerTop.className = 'dd-header-top';
     const title = document.createElement('span');
     title.className = 'dd-header-title';
     title.textContent = 'City Debug Menu';
@@ -428,8 +527,49 @@ export class DebugMenu {
       this.autoRebuild = autoCheck.checked;
     });
     autoWrap.append(autoCheck, document.createTextNode('Auto-rebuild'));
+    headerTop.append(title, autoWrap);
 
-    header.append(title, autoWrap);
+    const toolbar = document.createElement('div');
+    toolbar.className = 'dd-toolbar';
+
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'dd-search';
+    searchInput.placeholder = 'Filter settings...';
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      for (const sec of this.sectionCards) {
+        const titleMatch = sec.title.toLowerCase().includes(q);
+        let anyRowMatch = false;
+        for (const row of sec.rows) {
+          const match = !q || titleMatch || row.label.toLowerCase().includes(q);
+          row.el.classList.toggle('hidden', !match);
+          if (match) anyRowMatch = true;
+        }
+        const visible = !q || titleMatch || anyRowMatch;
+        sec.card.classList.toggle('hidden', !visible);
+        if (q && visible) {
+          sec.card.classList.add('expanded');
+          sec.chevron.textContent = '▾';
+        }
+      }
+    });
+
+    const toggleAllBtn = document.createElement('button');
+    toggleAllBtn.type = 'button';
+    toggleAllBtn.className = 'dd-btn';
+    toggleAllBtn.textContent = 'All';
+    let allExpanded = false;
+    toggleAllBtn.addEventListener('click', () => {
+      allExpanded = !allExpanded;
+      for (const sec of this.sectionCards) {
+        sec.card.classList.toggle('expanded', allExpanded);
+        sec.chevron.textContent = allExpanded ? '▾' : '▸';
+      }
+    });
+
+    toolbar.append(searchInput, toggleAllBtn);
+    header.append(headerTop, toolbar);
     this.root.appendChild(header);
 
     // Scrollable section list
@@ -438,14 +578,14 @@ export class DebugMenu {
 
     for (const section of SECTIONS) {
       const card = document.createElement('div');
-      card.className = 'dd-section';
+      card.className = section.defaultExpanded ? 'dd-section expanded' : 'dd-section';
 
       const sHeader = document.createElement('div');
       sHeader.className = 'dd-section-header';
 
       const chevron = document.createElement('span');
       chevron.className = 'dd-chevron';
-      chevron.textContent = '▸';
+      chevron.textContent = section.defaultExpanded ? '▾' : '▸';
 
       const toggleInput = document.createElement('input');
       toggleInput.type = 'checkbox';
@@ -464,7 +604,7 @@ export class DebugMenu {
       sTitle.className = 'dd-section-title';
       sTitle.textContent = section.title;
 
-      sHeader.append(chevron, toggleInput, sTitle);
+      sHeader.append(chevron, toggleInput, sTitle, this.makeBadge(section.toggleRequiresRebuild));
       sHeader.addEventListener('click', () => {
         const expanded = card.classList.toggle('expanded');
         chevron.textContent = expanded ? '▾' : '▸';
@@ -473,14 +613,19 @@ export class DebugMenu {
 
       const controls = document.createElement('div');
       controls.className = 'dd-controls';
+      const trackedRows: Array<{ el: HTMLElement; label: string }> = [];
 
       for (const ctrl of section.controls) {
         if (ctrl.kind === 'range') {
           const row = document.createElement('div');
           row.className = 'dd-row';
+
+          const labelLine = document.createElement('div');
+          labelLine.className = 'dd-label-line';
           const lbl = document.createElement('span');
           lbl.className = 'dd-label';
           lbl.textContent = ctrl.label;
+          labelLine.append(lbl, this.makeBadge(ctrl.requiresRebuild));
 
           const wrap = document.createElement('div');
           wrap.className = 'dd-range-wrap';
@@ -517,12 +662,17 @@ export class DebugMenu {
           });
 
           wrap.append(slider, num);
-          row.append(lbl, wrap);
+          row.append(labelLine, wrap);
           controls.appendChild(row);
+          trackedRows.push({ el: row, label: ctrl.label });
         } else if (ctrl.kind === 'bool') {
           const row = document.createElement('label');
           row.className = 'dd-row-inline dd-label';
-          row.textContent = ctrl.label;
+          const left = document.createElement('span');
+          left.style.display = 'flex';
+          left.style.alignItems = 'center';
+          left.style.gap = '6px';
+          left.append(document.createTextNode(ctrl.label), this.makeBadge(ctrl.requiresRebuild));
 
           const chk = document.createElement('input');
           chk.type = 'checkbox';
@@ -535,8 +685,9 @@ export class DebugMenu {
             chk.checked = Boolean(sectionObj[ctrl.key]);
           });
 
-          row.appendChild(chk);
+          row.append(left, chk);
           controls.appendChild(row);
+          trackedRows.push({ el: row, label: ctrl.label });
         } else if (ctrl.kind === 'color') {
           const row = document.createElement('label');
           row.className = 'dd-row-inline dd-label';
@@ -555,6 +706,7 @@ export class DebugMenu {
 
           row.appendChild(picker);
           controls.appendChild(row);
+          trackedRows.push({ el: row, label: ctrl.label });
         }
       }
 
@@ -573,10 +725,12 @@ export class DebugMenu {
         });
 
         controls.append(runBtn, resultEl);
+        trackedRows.push({ el: runBtn, label: 'overlap check z-fighting' });
       }
 
       card.appendChild(controls);
       body.appendChild(card);
+      this.sectionCards.push({ card, chevron, title: section.title, rows: trackedRows });
     }
 
     this.root.appendChild(body);
@@ -587,6 +741,7 @@ export class DebugMenu {
 
     const status = document.createElement('div');
     status.className = 'dd-status';
+    this.statusEl = status;
 
     const row1 = document.createElement('div');
     row1.className = 'dd-footer-row';
@@ -601,15 +756,16 @@ export class DebugMenu {
       console.log('[CITY_CONFIG DUMP]', json);
       try {
         await navigator.clipboard.writeText(json);
-        status.textContent = 'Copied JSON!';
+        dumpBtn.classList.add('dd-btn-success');
+        dumpBtn.textContent = 'Copied JSON!';
+        status.textContent = 'Copied formatted CITY_CONFIG to clipboard.';
       } catch {
         status.textContent = 'Logged JSON to console.';
       }
       window.setTimeout(() => {
-        if (status.textContent === 'Copied JSON!' || status.textContent === 'Logged JSON to console.') {
-          status.textContent = '';
-        }
-      }, 2000);
+        dumpBtn.classList.remove('dd-btn-success');
+        dumpBtn.textContent = 'Dump JSON';
+      }, 1800);
     });
 
     const downloadBtn = document.createElement('button');
@@ -636,10 +792,7 @@ export class DebugMenu {
     rebuildBtn.className = 'dd-btn';
     rebuildBtn.style.flex = '1';
     rebuildBtn.textContent = 'Rebuild City';
-    rebuildBtn.addEventListener('click', () => {
-      this.callbacks.onRebuildCity();
-      status.textContent = 'City rebuilt.';
-    });
+    rebuildBtn.addEventListener('click', () => this.runTimedRebuild());
 
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
@@ -649,8 +802,7 @@ export class DebugMenu {
       resetCityConfig();
       for (const refresh of this.refreshers) refresh();
       this.callbacks.onLiveUpdate('crowns', '*');
-      this.callbacks.onRebuildCity();
-      status.textContent = 'Defaults restored.';
+      this.runTimedRebuild();
     });
 
     row2.append(rebuildBtn, resetBtn);

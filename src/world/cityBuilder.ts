@@ -16,7 +16,6 @@ import {
 import { ARCHITECTURAL_STYLES, type ArchitecturalStyle } from './manhattan/types';
 
 import {
-  STREET_ELEVATION,
   StreetscapeLibrary,
 } from './streetscape';
 
@@ -50,10 +49,11 @@ export class CityCellBuilder {
     const streetGroup = this.streetscape.buildCellStreetscape(cell.building.seed);
     group.add(streetGroup);
 
-    // 2. Building shell seated cleanly on top of the raised sidewalk (y = 0.15m).
+    // 2. Building shell seated cleanly on top of the raised sidewalk.
+    const sidewalkH = CITY_CONFIG.streetscape.sidewalkHeight;
     const windows: WindowPlacement[] = [];
     const building = this.buildingGenerator.generate(cell.building, windows);
-    building.position.y = STREET_ELEVATION.sidewalkHeight;
+    building.position.y = sidewalkH;
     group.add(building);
 
     // 3. Build chunk-local window InstancedMesh batches (raised by sidewalkHeight to match building).
@@ -67,7 +67,7 @@ export class CityCellBuilder {
           batch = new StyleWindowBatch(wp.style, this.windowAssets.get(wp.style));
           styleBatches.set(wp.style, batch);
         }
-        this.tmpPos.set(wp.x, wp.y + STREET_ELEVATION.sidewalkHeight, wp.z);
+        this.tmpPos.set(wp.x, wp.y + sidewalkH, wp.z);
         batch.addWindow(this.tmpPos, wp.rotY, rng);
       }
 
@@ -99,11 +99,15 @@ export class CityCellBuilder {
     });
   }
 
+  rebuildCaches(): void {
+    this.streetscape.rebuildSidewalkGeometry();
+    this.buildingGenerator.rebuildBaseCaches();
+  }
+
   applyLiveConfig(): void {
     for (const assets of this.windowAssets.values()) {
       assets.material.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
       assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
-      assets.material.visible = CITY_CONFIG.interiors.enabled;
     }
     this.streetscape.applyLiveConfig();
     this.buildingGenerator.applyLiveConfig();

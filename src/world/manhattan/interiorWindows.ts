@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY_CONFIG } from '../../config/cityConfig';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
 interface InteriorStyleVisuals {
@@ -438,13 +439,18 @@ export class StyleWindowBatch {
     this.dummy.updateMatrix();
     this.matrices.push(this.dummy.matrix.clone());
 
-    // Realistic distribution: mostly open, some half-drawn, a few fully closed.
+    // Realistic distribution driven by CITY_CONFIG.interiors.blindClosedRatio.
+    const closedRatio = Math.max(0, Math.min(1, CITY_CONFIG.interiors.blindClosedRatio));
     const blindRoll = rng();
     const blindHeight =
-      blindRoll < 0.45 ? 0.0 : blindRoll < 0.85 ? 0.2 + rng() * 0.45 : 1.0;
+      blindRoll < closedRatio
+        ? 1.0
+        : blindRoll < closedRatio + (1 - closedRatio) * 0.45
+          ? 0.2 + rng() * 0.45
+          : 0.0;
     this.blindHeights.push(blindHeight);
 
-    const litProbability = INTERIOR_VISUALS[this.style].litProbability;
+    const litProbability = Math.max(0, Math.min(1, CITY_CONFIG.interiors.litRatioUpper));
     this.lightStates.push(rng() < litProbability ? 1.0 : 0.0);
   }
 

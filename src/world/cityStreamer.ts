@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY_CONFIG } from '../config/cityConfig';
 import { CityCellBuilder } from './cityBuilder';
 import type { CityConfig } from './config';
 import { cellKey, diffCells, generateCell, getVisibleCoords, worldToCell } from './cityLayout';
@@ -60,13 +61,26 @@ export class CityStreamer {
     return this.activeCells.size;
   }
 
-  /** Applies live shader/material uniforms across all active chunks without rebuilding geometry. */
+  /** Applies live shader/material uniforms and mesh visibility toggles with zero rebuild. */
   applyLiveConfig(): void {
     this.builder.applyLiveConfig();
+
+    const showInteriors = CITY_CONFIG.interiors.enabled;
+    const showPools = CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
+    for (const cellGroup of this.activeCells.values()) {
+      cellGroup.traverse((obj) => {
+        if (obj.name.startsWith('interior-windows-')) {
+          obj.visible = showInteriors;
+        } else if (obj.name === 'prop-lamp-pool') {
+          obj.visible = showPools;
+        }
+      });
+    }
   }
 
   /** Clears and rebuilds all active cells using the latest CITY_CONFIG parameters. */
   rebuildAll(worldX: number, worldZ: number): void {
+    this.builder.rebuildCaches();
     for (const cellGroup of this.activeCells.values()) {
       this.group.remove(cellGroup);
       this.builder.disposeCell(cellGroup);
@@ -74,6 +88,7 @@ export class CityStreamer {
     this.activeCells.clear();
     this.lastCenterKey = null;
     this.update(worldX, worldZ);
+    this.applyLiveConfig();
   }
 
   dispose(): void {

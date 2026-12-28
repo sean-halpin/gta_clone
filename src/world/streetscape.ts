@@ -421,9 +421,9 @@ function createParkedCarWheelsGeometry(): THREE.BufferGeometry {
  */
 export class StreetscapeLibrary {
   readonly sidewalkExtent: number;
-  private readonly roadGeometry: THREE.PlaneGeometry;
-  private readonly markingsGeometry: THREE.PlaneGeometry;
-  private readonly sidewalkGeometry: THREE.ExtrudeGeometry;
+  private roadGeometry: THREE.PlaneGeometry;
+  private markingsGeometry: THREE.PlaneGeometry;
+  private sidewalkGeometry: THREE.ExtrudeGeometry;
 
   private readonly roadMaterial: THREE.MeshStandardMaterial;
   private readonly markingsMaterial: THREE.MeshBasicMaterial;
@@ -501,7 +501,7 @@ export class StreetscapeLibrary {
 
     this.sidewalkGeometry = createChamferedSidewalkGeometry(
       this.sidewalkExtent,
-      STREET_ELEVATION.sidewalkHeight,
+      CITY_CONFIG.streetscape.sidewalkHeight,
       STREET_ELEVATION.cornerChamfer,
     );
 
@@ -643,19 +643,21 @@ export class StreetscapeLibrary {
     group.add(roadMesh);
 
     // 2. Road markings overlay at y = 0.01m with polygonOffset
-    const markingsMesh = new THREE.Mesh(this.markingsGeometry, this.markingsMaterial);
-    markingsMesh.position.y = STREET_ELEVATION.markingsY;
-    markingsMesh.castShadow = false;
-    markingsMesh.receiveShadow = true;
-    group.add(markingsMesh);
+    if (CITY_CONFIG.streetscape.enabled) {
+      const markingsMesh = new THREE.Mesh(this.markingsGeometry, this.markingsMaterial);
+      markingsMesh.position.y = STREET_ELEVATION.markingsY;
+      markingsMesh.castShadow = false;
+      markingsMesh.receiveShadow = true;
+      group.add(markingsMesh);
+    }
 
-    // 3. Raised chamfered concrete sidewalk slab (y = 0.0m -> 0.15m)
+    // 3. Raised chamfered concrete sidewalk slab (y = 0.0m -> sidewalkHeight)
     const sidewalkMesh = new THREE.Mesh(this.sidewalkGeometry, this.sidewalkMaterial);
     sidewalkMesh.castShadow = false;
     sidewalkMesh.receiveShadow = true;
     group.add(sidewalkMesh);
 
-    const sy = STREET_ELEVATION.sidewalkHeight;
+    const sy = CITY_CONFIG.streetscape.sidewalkHeight;
     const curb = this.sidewalkExtent / 2;
     const lampEdge = curb - STREET_ELEVATION.lampCurbInset; // 0.45m inward from curb edge
 
@@ -681,15 +683,22 @@ export class StreetscapeLibrary {
       return this.dummy.matrix.clone();
     };
 
-    // Streetlamps at ~20m rhythm, 0.45m from curb with mast arm pointing OUTWARD over the roadway.
-    const lampPlacements: Array<[number, number, number]> = [
-      [-lampEdge + 5.0, lampEdge, 0], // +Z roadward
-      [lampEdge - 5.0, lampEdge, 0],
-      [-lampEdge + 5.0, -lampEdge, Math.PI], // -Z roadward
-      [lampEdge - 5.0, -lampEdge, Math.PI],
-      [lampEdge, 0, Math.PI / 2], // +X roadward
-      [-lampEdge, 0, -Math.PI / 2], // -X roadward
-    ];
+    // Streetlamps spaced dynamically by CITY_CONFIG.streetscape.streetlampSpacing,
+    // 0.45m inward from curb with mast arms pointing OUTWARD over the roadway.
+    const spacing = Math.max(10, CITY_CONFIG.streetscape.streetlampSpacing);
+    const usableSpan = Math.max(4, this.sidewalkExtent - 8);
+    const lampsPerSide = Math.max(1, Math.min(4, Math.floor(usableSpan / spacing) + 1));
+
+    const lampPlacements: Array<[number, number, number]> = [];
+    for (let i = 0; i < lampsPerSide; i++) {
+      const t = lampsPerSide === 1 ? 0 : (i / (lampsPerSide - 1)) * 2 - 1;
+      const offset = t * (usableSpan * 0.45);
+      lampPlacements.push([offset, lampEdge, 0]); // +Z roadward
+      lampPlacements.push([offset, -lampEdge, Math.PI]); // -Z roadward
+      lampPlacements.push([lampEdge, offset, Math.PI / 2]); // +X roadward
+      lampPlacements.push([-lampEdge, offset, -Math.PI / 2]); // -X roadward
+    }
+
     if (CITY_CONFIG.streetscape.enabled) {
       for (const [lx, lz, rotY] of lampPlacements) {
         lampMats.push(makeMat(lx, sy, lz, rotY));
@@ -697,6 +706,10 @@ export class StreetscapeLibrary {
           poolMats.push(makeMat(lx + Math.sin(rotY) * 0.84, 0.015, lz + Math.cos(rotY) * 0.84, 0));
         }
       }
+    }
+
+    if (!CITY_CONFIG.streetscape.enabled) {
+      return group;
     }
 
     // Corner traffic signals: Avenue pole = GREEN lit, Cross-street pole = RED lit.
@@ -815,6 +828,15 @@ export class StreetscapeLibrary {
     addInst('prop-parked-car-wheels', this.carWheelsGeometry, this.tireMaterial, carMats);
 
     return group;
+  }
+
+  rebuildSidewalkGeometry(): void {
+    this.sidewalkGeometry.dispose();
+    this.sidewalkGeometry = createChamferedSidewalkGeometry(
+      this.sidewalkExtent,
+      CITY_CONFIG.streetscape.sidewalkHeight,
+      STREET_ELEVATION.cornerChamfer,
+    );
   }
 
   applyLiveConfig(): void {
