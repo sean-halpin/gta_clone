@@ -4,16 +4,19 @@ import { type CityConfig, getCellSize } from '../world/config';
 export interface EnvironmentController {
   sunLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
-  /** Keeps the tight shadow frustum centered on the player, snapped to prevent shimmering. */
-  updateShadowTarget: (worldX: number, worldZ: number) => void;
+  /**
+   * Keeps the tight shadow frustum centered on the player, snapped to prevent shimmering.
+   * Returns true if the light target actually moved (so the caller can trigger shadowMap.needsUpdate).
+   */
+  updateShadowTarget: (worldX: number, worldZ: number) => boolean;
   dispose: () => void;
 }
 
 const SUN_AZIMUTH_RAD = THREE.MathUtils.degToRad(35);
 const SUN_ELEVATION_RAD = THREE.MathUtils.degToRad(32);
-const SUN_DISTANCE = 240;
-const SHADOW_HALF_EXTENT = 120;
-const SHADOW_SNAP_METERS = 4.0;
+const SUN_DISTANCE = 220;
+const SHADOW_HALF_EXTENT = 95;
+const SHADOW_SNAP_METERS = 16.0;
 
 function createSkyEnvironmentScene(): THREE.Scene {
   const envScene = new THREE.Scene();
@@ -84,8 +87,8 @@ export function setupEnvironment(
   sunLight.position.copy(sunOffset);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.camera.near = 20;
-  sunLight.shadow.camera.far = 520;
+  sunLight.shadow.camera.near = 25;
+  sunLight.shadow.camera.far = 480;
   sunLight.shadow.camera.left = -SHADOW_HALF_EXTENT;
   sunLight.shadow.camera.right = SHADOW_HALF_EXTENT;
   sunLight.shadow.camera.top = SHADOW_HALF_EXTENT;
@@ -121,11 +124,11 @@ export function setupEnvironment(
   let lastSnapX = Number.NaN;
   let lastSnapZ = Number.NaN;
 
-  const updateShadowTarget = (worldX: number, worldZ: number): void => {
+  const updateShadowTarget = (worldX: number, worldZ: number): boolean => {
     const snapX = Math.round(worldX / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
     const snapZ = Math.round(worldZ / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
     if (snapX === lastSnapX && snapZ === lastSnapZ) {
-      return;
+      return false;
     }
     lastSnapX = snapX;
     lastSnapZ = snapZ;
@@ -133,6 +136,7 @@ export function setupEnvironment(
     sunLight.target.position.set(snapX, 0, snapZ);
     sunLight.position.set(snapX + sunOffset.x, sunOffset.y, snapZ + sunOffset.z);
     sunLight.target.updateMatrixWorld();
+    return true;
   };
 
   return {

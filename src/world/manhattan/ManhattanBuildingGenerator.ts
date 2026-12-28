@@ -452,15 +452,17 @@ export class ManhattanBuildingGenerator {
     // ------------------------------------------------------------------
     // 3. Emit Instanced Meshes
     // ------------------------------------------------------------------
-    addInstancedModule(group, 'entrance', assets.entranceBay, matSet, entranceMatrices);
-    addInstancedModule(group, 'storefront', assets.storefrontBay, matSet, storefrontMatrices);
-    addInstancedModule(group, 'rusticated', assets.rusticatedWall, matSet, rusticatedMatrices);
-    addInstancedModule(group, 'belt', assets.beltCourse, matSet, beltMatrices);
-    addInstancedModule(group, 'window', assets.windowBay, matSet, windowMatrices);
-    addInstancedModule(group, 'pier', assets.solidPier, matSet, pierMatrices);
-    addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices);
-    addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices);
-    addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices);
+    // Shadow caster budget: only primary building massing casts shadows;
+    // high-count trim, mullions, piers, windows, and small breakup props receive only.
+    addInstancedModule(group, 'entrance', assets.entranceBay, matSet, entranceMatrices, false, true);
+    addInstancedModule(group, 'storefront', assets.storefrontBay, matSet, storefrontMatrices, false, true);
+    addInstancedModule(group, 'rusticated', assets.rusticatedWall, matSet, rusticatedMatrices, false, true);
+    addInstancedModule(group, 'belt', assets.beltCourse, matSet, beltMatrices, false, true);
+    addInstancedModule(group, 'window', assets.windowBay, matSet, windowMatrices, false, true);
+    addInstancedModule(group, 'pier', assets.solidPier, matSet, pierMatrices, false, true);
+    addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, true, true);
+    addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices, false, true);
+    addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, true, true);
 
     if (outWindows) {
       for (const wp of windowPlacements) {
@@ -519,11 +521,11 @@ export class ManhattanBuildingGenerator {
         // ~75%: Decorative stepped parapet wall (already emitted by crownModule) + recessed bulkhead.
         addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
           makeMatrix(topX, roofY, topZ, 0),
-        ]);
+        ], true, true);
         if (topW >= 16 && topD >= 16) {
           addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
             makeMatrix(topX - topW * 0.32, roofY, topZ + topD * 0.32, 0),
-          ]);
+          ], false, true);
         }
       } else if (crown.type === 'ziggurat') {
         // ~15%: 1–2 stepped ornamental tiers + low-pitched pyramidal cap (no needle spire).
@@ -572,11 +574,12 @@ export class ManhattanBuildingGenerator {
 
       if (style === 'beaux-arts' && topW >= 16 && topD >= 16 && rand() < 0.8) {
         // Place cedar water tower clearly outside the 5.6m x 5.2m bulkhead footprint.
+        // Disable castShadow on detailed water-tower legs to preserve 120 FPS shadow budget.
         const wtX = topX + cornerSignX * (topW / 2 - 3.6);
         const wtZ = topZ + cornerSignZ * (topD / 2 - 3.6);
         addInstancedModule(group, 'roof-water-tower', assets.roofProps.waterTower, matSet, [
           makeMatrix(wtX, roofY, wtZ, 0),
-        ]);
+        ], false, true);
       }
 
       if (topW >= 16 && topD >= 16) {
@@ -585,7 +588,7 @@ export class ManhattanBuildingGenerator {
         const hvacZ = topZ - cornerSignZ * (topD / 2 - 3.5);
         addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
           makeMatrix(hvacX, roofY, hvacZ, rand() * Math.PI * 0.5),
-        ]);
+        ], false, true);
       }
 
       if (style === 'international' && rand() < 0.3) {

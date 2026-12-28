@@ -33,3 +33,4 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 - [x] Implement GLSL parallax interior mapping, procedural per-style room atlases, and city-wide `StyleWindowBatch` (one `InstancedMesh` draw call per style with `aBlindHeight`, `aLightState`, and Fresnel sky reflection).
 - [x] Refine Art Deco roof crowns and skyline hierarchy (flat parapet + bulkhead ~75%, stepped ziggurat cap ~15%, height-gated `>= 28` floors rare `<= 15%` varied-height needle spire, documented in `AGENTS.md`).
 - [x] Upgrade lighting, soft shadows (`PCFSoftShadowMap`), snapped directional sun frustum, hemisphere sky/ground bounce, and procedural `PMREMGenerator` environment reflections (`src/scene/environment.ts`, documented in `AGENTS.md`).
+- [x] Optimize shadow map rendering for 120 FPS (on-demand `autoUpdate = false`, `PCFShadowMap`, tight `±95m` frustum snapped to `16m`, DPR cap `1.5`, selective primary-massing casters only).

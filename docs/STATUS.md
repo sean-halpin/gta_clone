@@ -20,9 +20,10 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - `ManhattanBuildingGenerator.ts` — Tripartite Base → Shaft → Setbacks → Crown layout with `THREE.InstancedMesh` rendering for repeating modules, facade props, and roof props.
   - `interiorWindows.ts` — Procedural perspective room atlas (`createStyleInteriorTexture`), fog-synced GLSL tangent-space parallax interior raycast shader (`createInteriorWindowMaterial` with `fog: true`, `UniformsLib.fog`, and fog shader chunks), and chunk-local `StyleWindowBatch` reusing `SharedWindowStyleAssets` (`frustumCulled = true`, `computeBoundingSphere()`, `castShadow = false`, `receiveShadow = true`).
 - **Lighting & Shadows (`src/scene/environment.ts`, `src/main.ts`):**
-  - `PCFSoftShadowMap` + `ACESFilmicToneMapping` (`exposure: 1.05`).
-  - Low-angle warm `DirectionalLight` (`0xfff2dc`, intensity `2.5`, 2048×2048 snapped shadow map, `bias: -0.0005`, `normalBias: 0.02`) + cool/warm `HemisphereLight` (`0x87b8de` / `0x2b2927`, intensity `0.8`).
+  - On-demand `PCFShadowMap` (`autoUpdate = false`, updates only on load/chunk change/snapped light move) + `ACESFilmicToneMapping` (`exposure: 1.05`) + DPR cap `1.5`.
+  - Low-angle warm `DirectionalLight` (`0xfff2dc`, intensity `2.5`, 2048×2048 shadow map, tight `±95m` frustum snapped to `16m`, `bias: -0.0005`, `normalBias: 0.02`) + cool/warm `HemisphereLight` (`0x87b8de` / `0x2b2927`, intensity `0.8`).
   - Procedural sky-dome gradient baked via `PMREMGenerator` into `scene.environment` with `envMapIntensity` (`0.6–1.0`) across building materials.
+  - `castShadow = true` restricted to primary building massing (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire).
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.

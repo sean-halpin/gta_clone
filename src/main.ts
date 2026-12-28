@@ -24,11 +24,15 @@ const camera = new THREE.PerspectiveCamera(
 // Start floating down an avenue looking straight at the Art Deco, Beaux-Arts & International hero blocks.
 camera.position.set(19, 26, 48);
 
+const MAX_PIXEL_RATIO = 1.5;
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
@@ -46,7 +50,7 @@ function handleResize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
 }
 window.addEventListener('resize', handleResize);
 
@@ -73,8 +77,11 @@ function animate(now: number): void {
   }
 
   flyCamera.update(dt);
-  cityStreamer.update(camera.position.x, camera.position.z);
-  environment.updateShadowTarget(camera.position.x, camera.position.z);
+  const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
+  const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
+  if (chunksChanged || sunMoved) {
+    renderer.shadowMap.needsUpdate = true;
+  }
 
   renderer.render(scene, camera);
 }

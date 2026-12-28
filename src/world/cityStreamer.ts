@@ -21,11 +21,15 @@ export class CityStreamer {
     this.group.name = 'city-streamer';
   }
 
-  update(worldX: number, worldZ: number): void {
+  /**
+   * Streams cells around (worldX, worldZ). Returns true if any cell was added or removed
+   * so callers using on-demand shadow maps can trigger `renderer.shadowMap.needsUpdate = true`.
+   */
+  update(worldX: number, worldZ: number): boolean {
     const center = worldToCell(worldX, worldZ, this.config);
     const centerKey = cellKey(center.cx, center.cz);
     if (centerKey === this.lastCenterKey) {
-      return;
+      return false;
     }
     this.lastCenterKey = centerKey;
 
@@ -48,6 +52,8 @@ export class CityStreamer {
       this.group.add(cellGroup);
       this.activeCells.set(cellData.key, cellGroup);
     }
+
+    return toAdd.length > 0 || toRemove.length > 0;
   }
 
   getActiveCellCount(): number {

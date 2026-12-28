@@ -40,7 +40,9 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 ## Lighting & Shadow Standards
 
 - **Never Use Flat `AmbientLight` Alone:** Always pair a shadow-casting low-angle `DirectionalLight` (warm tint, tight snapped orthographic frustum, `shadow.bias = -0.0005`, `shadow.normalBias = 0.02` to prevent shadow acne) with a `HemisphereLight` (cool blue sky fill + dark warm ground bounce) and a procedural `scene.environment` reflection map baked via `PMREMGenerator`.
-- **Shadow Flags for High FPS:** Keep `castShadow = true` and `receiveShadow = true` on primary building shells, piers, cornices, and setbacks; keep `castShadow = false` (and `receiveShadow = true`) on high-count instanced window quads and small breakup props to preserve smooth high-FPS performance.
+- **No Per-Frame Shadow Re-Renders:** Always set `renderer.shadowMap.autoUpdate = false` and trigger `renderer.shadowMap.needsUpdate = true` only on initial load, when chunks stream in/out, or when the directional light's snapped target moves.
+- **Shadow Caster Budget:** Only primary building massing meshes (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire) may set `castShadow = true`. All small architectural trim, mullions, piers, belt courses, instanced windows, water-tower legs, and breakup props must set `castShadow = false` (with `receiveShadow = true`).
+- **Fill-Rate Cap:** Clamp `renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))` (never above `2`) and cap shadow maps at `2048x2048` using `THREE.PCFShadowMap` to maintain 120 FPS.
 
 ## Documentation Index
 
