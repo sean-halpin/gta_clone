@@ -12,4 +12,5 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 
 ## Dead Ends / Rejected Approaches
 
-- _None recorded yet._
+- **Coplanar `Z = 0` back faces in modular facade parts.** Relief elements (Art Deco crown fins, gold trim bands, dentils, spandrel bars) that share `Z = 0` with a parapet/wall back face Z-fight badly when viewed from rooftops. Either place trim strictly in front of the wall plane (`z >= wallDepth`) or make vertical fins slightly thicker than the wall on both sides (`z < 0` to `z > wallDepth`).
+- **Stacking `setbackCap` and `crownModule` on the same tier.** Only emit `setbackCap` on lower setback tiers and `crownModule` on the top tier; keep `setbackCap` as a compact perimeter coping ledge (`depth <= 0.6m`), never a full `bayWidth × bayWidth` slab centered at `Z = 0`.

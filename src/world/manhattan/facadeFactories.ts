@@ -116,39 +116,39 @@ export function createWindowBay(
   const lintelH = style === 'beaux-arts' ? 0.45 : 0.38;
   const openH = h - spandrelH - lintelH;
 
-  // Left & right masonry jambs
+  // Left & right masonry jambs (Z: 0 -> 0.32)
   buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, -w / 2 + sidePierW / 2, h / 2, wallDepth / 2));
   buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, w / 2 - sidePierW / 2, h / 2, wallDepth / 2));
 
-  // Upper lintel band & lower spandrel panel
+  // Upper lintel band & lower spandrel panel (inset from Z=0 back plane to avoid coplanar overlap)
   buckets.wall!.push(createBoxPart(openW, lintelH, wallDepth, 0, h - lintelH / 2, wallDepth / 2));
-  buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.22, 0, spandrelH / 2, 0.11));
+  buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.22, 0, spandrelH / 2, 0.14));
 
   // Recessed glass plane (sits behind the stone face at Z = 0.10m for crisp shadow relief).
   buckets.glass!.push(createBoxPart(openW, openH, 0.06, 0, spandrelH + openH / 2, 0.1));
 
   // Mullions / window sash
-  buckets.mullion!.push(createBoxPart(openW, 0.08, 0.14, 0, spandrelH + openH * 0.5, 0.15));
-  buckets.mullion!.push(createBoxPart(0.08, openH, 0.14, 0, spandrelH + openH / 2, 0.15));
+  buckets.mullion!.push(createBoxPart(openW, 0.08, 0.14, 0, spandrelH + openH * 0.5, 0.16));
+  buckets.mullion!.push(createBoxPart(0.08, openH, 0.14, 0, spandrelH + openH / 2, 0.16));
   if (variant === 'double') {
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.14, -openW * 0.25, spandrelH + openH / 2, 0.15));
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.14, openW * 0.25, spandrelH + openH / 2, 0.15));
+    buckets.mullion!.push(createBoxPart(0.07, openH, 0.14, -openW * 0.25, spandrelH + openH / 2, 0.16));
+    buckets.mullion!.push(createBoxPart(0.07, openH, 0.14, openW * 0.25, spandrelH + openH / 2, 0.16));
   }
 
-  // Sill & lintel trim
+  // Sill & lintel trim (strictly proud of the masonry wall plane so no back-face Z-fighting occurs)
   if (style === 'beaux-arts') {
-    buckets.trim!.push(createBoxPart(openW + 0.28, 0.16, 0.48, 0, spandrelH + 0.02, 0.24));
-    buckets.trim!.push(createBoxPart(openW + 0.34, 0.24, 0.5, 0, h - lintelH + 0.14, 0.25));
-    // Classical keystone
-    buckets.trim!.push(createBoxPart(0.28, 0.36, 0.56, 0, h - lintelH + 0.16, 0.28));
+    buckets.trim!.push(createBoxPart(openW + 0.28, 0.16, 0.4, 0, spandrelH + 0.02, 0.28));
+    buckets.trim!.push(createBoxPart(openW + 0.34, 0.24, 0.34, 0, h - lintelH + 0.14, 0.35));
+    // Classical keystone (proud of lintel)
+    buckets.trim!.push(createBoxPart(0.28, 0.36, 0.18, 0, h - lintelH + 0.16, 0.49));
   } else {
-    // Art Deco fluted vertical accents & brass spandrel bar
-    buckets.trim!.push(createBoxPart(openW + 0.14, 0.12, 0.38, 0, spandrelH + 0.02, 0.19));
-    buckets.accent!.push(createBoxPart(0.12, spandrelH - 0.18, 0.28, -openW * 0.24, spandrelH / 2, 0.14));
-    buckets.accent!.push(createBoxPart(0.12, spandrelH - 0.18, 0.28, openW * 0.24, spandrelH / 2, 0.14));
-    // Fluted pilaster ribs projecting to Z = 0.44m
-    buckets.trim!.push(createBoxPart(0.14, h, 0.44, -w / 2 + 0.14, h / 2, 0.22));
-    buckets.trim!.push(createBoxPart(0.14, h, 0.44, w / 2 - 0.14, h / 2, 0.22));
+    // Art Deco fluted vertical accents & brass spandrel bar (proud of spandrel front at Z=0.25)
+    buckets.trim!.push(createBoxPart(openW + 0.14, 0.12, 0.26, 0, spandrelH + 0.02, 0.27));
+    buckets.accent!.push(createBoxPart(0.12, spandrelH - 0.18, 0.08, -openW * 0.24, spandrelH / 2, 0.28));
+    buckets.accent!.push(createBoxPart(0.12, spandrelH - 0.18, 0.08, openW * 0.24, spandrelH / 2, 0.28));
+    // Fluted pilaster ribs projecting cleanly in front of the masonry jambs (Z: 0.32 -> 0.46)
+    buckets.trim!.push(createBoxPart(0.14, h, 0.14, -w / 2 + 0.14, h / 2, 0.39));
+    buckets.trim!.push(createBoxPart(0.14, h, 0.14, w / 2 - 0.14, h / 2, 0.39));
   }
 
   return finalizeSlots(buckets);
@@ -352,37 +352,44 @@ export function createBeltCourse(style: ArchitecturalStyle): ModuleGeometrySet {
   };
 
   if (style === 'beaux-arts') {
-    buckets.trim!.push(createBoxPart(w + 0.02, 0.42, 0.56, 0, 0.21, 0.28));
-    buckets.trim!.push(createBoxPart(w + 0.02, 0.22, 0.38, 0, -0.08, 0.19));
+    buckets.trim!.push(createBoxPart(w, 0.36, 0.56, 0, 0.18, 0.28));
+    buckets.trim!.push(createBoxPart(w, 0.22, 0.38, 0, -0.11, 0.19));
   } else if (style === 'art-deco') {
-    buckets.trim!.push(createBoxPart(w + 0.02, 0.34, 0.46, 0, 0.17, 0.23));
-    buckets.accent!.push(createBoxPart(w + 0.02, 0.12, 0.52, 0, 0.22, 0.26));
+    buckets.trim!.push(createBoxPart(w, 0.34, 0.46, 0, 0.17, 0.23));
+    buckets.accent!.push(createBoxPart(w, 0.12, 0.08, 0, 0.17, 0.5));
   } else {
-    buckets.trim!.push(createBoxPart(w + 0.02, 0.2, 0.32, 0, 0.1, 0.16));
+    buckets.trim!.push(createBoxPart(w, 0.2, 0.32, 0, 0.1, 0.16));
   }
 
   return finalizeSlots(buckets);
 }
 
 /**
- * Roof terrace slab and low parapet/balustrade edge used at tier setback steps.
+ * Low parapet/balustrade coping ledge placed flush along the outer edge of a setback terrace.
+ * Origin: bottom-center (0, 0, 0), Z = 0 inner wall plane, relief strictly within +Z.
  */
 export function createSetbackCap(style: ArchitecturalStyle): ModuleGeometrySet {
   const w = METRIC.bayWidth;
   const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
-    roof: [],
     trim: [],
+    accent: [],
     metal: [],
   };
 
-  buckets.roof!.push(createBoxPart(w, 0.28, w, 0, 0.14, 0));
+  const parapetH = style === 'international' ? 0.9 : 1.05;
+  buckets.trim!.push(createBoxPart(w, parapetH, 0.34, 0, parapetH / 2, 0.17));
 
-  const parapetH = style === 'international' ? 0.95 : 1.15;
-  buckets.trim!.push(createBoxPart(w, parapetH, 0.3, 0, parapetH / 2 + 0.2, w / 2 - 0.15));
   if (style === 'beaux-arts') {
-    buckets.trim!.push(createBoxPart(w + 0.04, 0.18, 0.44, 0, parapetH + 0.24, w / 2 - 0.15));
-  } else if (style === 'international') {
-    buckets.metal!.push(createBoxPart(w, 0.1, 0.38, 0, parapetH + 0.24, w / 2 - 0.15));
+    // Projecting balustrade coping cap above the parapet wall (no coplanar side/back faces).
+    buckets.trim!.push(createBoxPart(w, 0.2, 0.52, 0, parapetH + 0.1, 0.2));
+  } else if (style === 'art-deco') {
+    buckets.accent!.push(createBoxPart(w, 0.16, 0.46, 0, parapetH + 0.08, 0.19));
+    // Short stepped merlon accents standing on top of the setback parapet.
+    buckets.trim!.push(createBoxPart(0.38, 0.55, 0.42, 0, parapetH + 0.435, 0.17));
+    buckets.trim!.push(createBoxPart(0.24, 0.35, 0.42, -w * 0.32, parapetH + 0.335, 0.17));
+    buckets.trim!.push(createBoxPart(0.24, 0.35, 0.42, w * 0.32, parapetH + 0.335, 0.17));
+  } else {
+    buckets.metal!.push(createBoxPart(w, 0.12, 0.42, 0, parapetH + 0.06, 0.18));
   }
 
   return finalizeSlots(buckets);
@@ -393,6 +400,7 @@ export function createSetbackCap(style: ArchitecturalStyle): ModuleGeometrySet {
  * - Beaux-Arts: deep overhanging cornice with dentil blocks
  * - Art Deco: stepped terracotta fins & brass crest
  * - International: crisp flat coping parapet
+ * All relief parts avoid coplanar Z = 0 faces to prevent rooftop Z-fighting.
  */
 export function createCrownModule(style: ArchitecturalStyle): ModuleGeometrySet {
   const w = METRIC.bayWidth;
@@ -403,30 +411,34 @@ export function createCrownModule(style: ArchitecturalStyle): ModuleGeometrySet 
   };
 
   if (style === 'beaux-arts') {
-    // Deep overhanging classical cornice
-    buckets.trim!.push(createBoxPart(w + 0.04, 0.42, 0.55, 0, 0.21, 0.28));
-    buckets.trim!.push(createBoxPart(w + 0.04, 0.36, 1.18, 0, 0.92, 0.59));
-    // Dentil blocks under the soffit
+    // Parapet wall behind cornice (Z: 0.0 -> 0.36)
+    buckets.wall!.push(createBoxPart(w, 0.9, 0.36, 0, 1.55, 0.18));
+    // Lower bed molding (Z: -0.02 -> 0.56 so proud on both faces)
+    buckets.trim!.push(createBoxPart(w, 0.42, 0.58, 0, 0.21, 0.27));
+    // Dentil blocks under the soffit (strictly in front of parapet plane: Z: 0.36 -> 0.72)
     const dentils = 8;
     const spacing = w / dentils;
     for (let i = 0; i < dentils; i++) {
       const dx = -w / 2 + (i + 0.5) * spacing;
-      buckets.trim!.push(createBoxPart(0.24, 0.32, 0.72, dx, 0.58, 0.36));
+      buckets.trim!.push(createBoxPart(0.24, 0.32, 0.36, dx, 0.58, 0.54));
     }
-    // Parapet cap behind cornice
-    buckets.wall!.push(createBoxPart(w, 0.9, 0.36, 0, 1.52, 0.18));
+    // Deep overhanging classical cornice slab (Z: -0.04 -> 1.18)
+    buckets.trim!.push(createBoxPart(w, 0.36, 1.22, 0, 0.92, 0.57));
   } else if (style === 'art-deco') {
-    // Stepped vertical fins & decorative gold band
+    // Parapet wall (Z: 0.0 -> 0.40)
     buckets.wall!.push(createBoxPart(w, 1.35, 0.4, 0, 0.675, 0.2));
-    buckets.accent!.push(createBoxPart(w + 0.02, 0.22, 0.52, 0, 0.42, 0.26));
-    buckets.trim!.push(createBoxPart(0.46, 2.3, 0.58, 0, 1.15, 0.29));
-    buckets.trim!.push(createBoxPart(0.32, 1.8, 0.52, -w * 0.32, 0.9, 0.26));
-    buckets.trim!.push(createBoxPart(0.32, 1.8, 0.52, w * 0.32, 0.9, 0.26));
-    buckets.accent!.push(createBoxPart(0.22, 0.55, 0.62, 0, 2.45, 0.31));
+    // Gold trim band wrapping cleanly proud of parapet (Z: -0.04 -> 0.52)
+    buckets.accent!.push(createBoxPart(w, 0.22, 0.56, 0, 0.42, 0.24));
+    // Stepped vertical fins thicker than the parapet (Z: -0.08 -> 0.58) so zero Z-fighting on either side
+    buckets.trim!.push(createBoxPart(0.46, 2.3, 0.66, 0, 1.15, 0.25));
+    buckets.trim!.push(createBoxPart(0.32, 1.8, 0.58, -w * 0.32, 0.9, 0.23));
+    buckets.trim!.push(createBoxPart(0.32, 1.8, 0.58, w * 0.32, 0.9, 0.23));
+    // Brass finial crest on top of the central fin
+    buckets.accent!.push(createBoxPart(0.26, 0.55, 0.72, 0, 2.575, 0.25));
   } else {
-    // Clean modernist flat coping parapet
+    // Clean modernist flat coping parapet (coping sits strictly above parapet wall)
     buckets.wall!.push(createBoxPart(w, 1.1, 0.3, 0, 0.55, 0.15));
-    buckets.trim!.push(createBoxPart(w + 0.02, 0.16, 0.44, 0, 1.14, 0.22));
+    buckets.trim!.push(createBoxPart(w, 0.16, 0.44, 0, 1.18, 0.17));
   }
 
   return finalizeSlots(buckets);

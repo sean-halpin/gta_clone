@@ -108,4 +108,37 @@ describe('ManhattanBuildingGenerator', () => {
 
     generator.dispose();
   });
+
+  it('keeps setbackCap compact and avoids overlapping setback/crown parapets', () => {
+    for (const style of ARCHITECTURAL_STYLES) {
+      const cap = createSetbackCap(style);
+      const box = new THREE.Box3();
+      for (const geometry of Object.values(cap)) {
+        if (!geometry) continue;
+        geometry.computeBoundingBox();
+        box.union(geometry.boundingBox!);
+      }
+      expect(box.min.z).toBeGreaterThanOrEqual(-0.1);
+      expect(box.max.z).toBeLessThanOrEqual(0.8);
+      disposeModuleSet(cap);
+    }
+
+    const generator = new ManhattanBuildingGenerator();
+    // 1 setback step: lower tier = 6x6 (24 perimeter bays), top tier = 4x4 (16 perimeter bays).
+    const building = generator.generate({
+      widthBays: 6,
+      depthBays: 6,
+      floorCount: 14,
+      setbackSteps: 1,
+      style: 'art-deco',
+      seed: 99,
+    });
+
+    const setbackMesh = building.getObjectByName('setback-cap-trim') as THREE.InstancedMesh | undefined;
+    const crownMesh = building.getObjectByName('crown-wall') as THREE.InstancedMesh | undefined;
+    expect(setbackMesh?.count).toBe(24);
+    expect(crownMesh?.count).toBe(16);
+
+    generator.dispose();
+  });
 });

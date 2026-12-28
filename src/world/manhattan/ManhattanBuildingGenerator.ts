@@ -281,10 +281,10 @@ export class ManhattanBuildingGenerator {
       core.position.y = tier.startY + tier.height / 2;
       group.add(core);
 
-      // Roof cap slab at top of each tier.
+      // Roof cap slab at top of each tier, inset slightly inside parapet walls to avoid side Z-fighting.
       const roof = new THREE.Mesh(this.unitBoxGeometry, matSet.roof);
-      roof.scale.set(tierW, 0.35, tierD);
-      roof.position.y = tier.startY + tier.height - 0.15;
+      roof.scale.set(tierW - 0.08, 0.32, tierD - 0.08);
+      roof.position.y = tier.startY + tier.height - 0.14;
       group.add(roof);
 
       const isTopTier = tierIndex === layout.shaftTiers.length - 1;
@@ -358,13 +358,13 @@ export class ManhattanBuildingGenerator {
           }
         }
 
-        // Top of tier: setback parapet cap OR final crown cornice
+        // Top of tier: final crown cornice on top tier, clean setback parapet cap on lower tiers.
+        // Never emit both on the same perimeter bay to avoid overlapping parapet geometry.
         const topY = tier.startY + tier.height;
         if (isTopTier) {
           crownMatrices.push(makeMatrix(x, topY, z, rotY));
         } else {
-          setbackCapMatrices.push(makeMatrix(x, topY - 0.15, z, rotY));
-          crownMatrices.push(makeMatrix(x, topY, z, rotY));
+          setbackCapMatrices.push(makeMatrix(x, topY, z, rotY));
         }
       });
     });
