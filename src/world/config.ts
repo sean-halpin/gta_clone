@@ -1,18 +1,16 @@
 export interface CityConfig {
   /** Seed for deterministic procedural generation. */
   seed: number;
-  /** Width and depth of each skyscraper's square base (meters). */
+  /** Width and depth of each skyscraper's square lot (meters, multiple of 4.0m bay width). */
   buildingSize: number;
   /** Width of the flat street separating adjacent buildings (meters). */
   streetWidth: number;
-  /** Minimum skyscraper height (meters). */
-  minHeight: number;
-  /** Maximum skyscraper height (meters). */
-  maxHeight: number;
+  /** Minimum skyscraper story count (including the 5.0m ground floor). */
+  minFloors: number;
+  /** Maximum skyscraper story count (including the 5.0m ground floor). */
+  maxFloors: number;
   /** Number of grid cells rendered in each cardinal direction around the player. */
   viewRadius: number;
-  /** Palette of flat skyscraper colors (hex integers). */
-  buildingColors: number[];
   /** Flat street color (hex integer). */
   streetColor: number;
   /** Sky background and fog color (hex integer). */
@@ -21,21 +19,12 @@ export interface CityConfig {
 
 export const DEFAULT_CITY_CONFIG: CityConfig = {
   seed: 1337,
-  buildingSize: 24,
-  streetWidth: 12,
-  minHeight: 18,
-  maxHeight: 110,
-  viewRadius: 7,
-  buildingColors: [
-    0x9aa5b1,
-    0x829ab1,
-    0xbcccdc,
-    0x7b8794,
-    0xa3b1bf,
-    0xcbd2d9,
-    0x6e7f91,
-  ],
-  streetColor: 0x3b4048,
+  buildingSize: 24, // 6 x 4.0m metric bays
+  streetWidth: 14,
+  minFloors: 6,
+  maxFloors: 22,
+  viewRadius: 4, // 9 x 9 = 81 detailed Manhattan buildings around the player
+  streetColor: 0x363b42,
   skyColor: 0x87ceeb,
 };
 

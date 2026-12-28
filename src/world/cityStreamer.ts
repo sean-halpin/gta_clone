@@ -35,6 +35,7 @@ export class CityStreamer {
       const cellGroup = this.activeCells.get(key);
       if (cellGroup) {
         this.group.remove(cellGroup);
+        this.builder.disposeCell(cellGroup);
         this.activeCells.delete(key);
       }
     }

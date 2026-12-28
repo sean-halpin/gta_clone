@@ -3,35 +3,37 @@
 Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavior changes, or a new known issue is found.
 
 - **Last updated:** 2026-12-28
-- **Stage:** Initial playable infinite grid cityscape
-- **Build / Tests:** Passing (`npm test`: 7 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
+- **Build / Tests:** Passing (`npm test`: 11 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
-- `.gitignore`, `AGENTS.md`, and supporting docs in `docs/`.
-- Vite + TypeScript + Three.js + Vitest setup (`package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`).
-- Modular world generation under `src/world/`:
-  - `config.ts` — Grid dimensions, building heights, palette, view radius, sky color.
-  - `rng.ts` — Deterministic integer hash for infinite consistent cells.
-  - `cityLayout.ts` — Pure simulation logic (coordinate mapping, cell generation, visible window, diffing).
-  - `cityBuilder.ts` — Shared Three.js geometries and palette materials for flat street tiles and square-base cuboid skyscrapers.
-  - `cityStreamer.ts` — Streams only the bounded `15 × 15` (`viewRadius = 7`) grid of cells around the camera.
-- Environment setup (`src/scene/environment.ts`) with blue sky background, matching distance fog, hemisphere light, and directional sunlight.
-- Collision-free free-fly camera (`src/controls/flyCamera.ts`) with WASD/Arrow keys, Space/E up, C/Q down, Shift sprint, click-drag or double-click pointer lock look.
-- Unit tests in `tests/cityLayout.test.ts`.
+- **City streaming (`src/world/`):**
+  - `config.ts` — Metric grid (`buildingSize: 24m` = 6 × 4.0m bays, `streetWidth: 14m`, `viewRadius: 4` -> `9 × 9 = 81` active buildings).
+  - `cityLayout.ts` — Deterministic style/floor/setback/seed assignment per cell, with all three hero styles (`art-deco`, `beaux-arts`, `international`) placed near origin.
+  - `cityBuilder.ts` & `cityStreamer.ts` — Reuses shared street geometry/material and `ManhattanBuildingGenerator`, disposing per-cell `InstancedMesh` buffers on unload.
+- **Procedural Manhattan Modular Facade Generator (`src/world/manhattan/`):**
+  - `types.ts` — Metric constants (`4.0m` bay, `5.0m` base, `3.5m` shaft), style palettes, `createSeededRandom`.
+  - `geometryUtils.ts` — Geometry part builders and `mergeBufferGeometries`.
+  - `materials.ts` — Standalone procedural `DataTexture` bump maps + cached `MeshStandardMaterial`/`MeshPhysicalMaterial` sets per style.
+  - `facadeFactories.ts` — All 11 required factory functions (`createWindowBay`, `createSolidPier`, `createCornerModule`, `createEntranceBay`, `createStorefrontBay`, `createRusticatedWall`, `createBeltCourse`, `createSetbackCap`, `createCrownModule`, `createFacadeProps`, `createRoofProps`).
+  - `ManhattanBuildingGenerator.ts` — Tripartite Base → Shaft → Setbacks → Crown layout with `THREE.InstancedMesh` rendering for repeating modules, lit panes, blinds, facade props, and roof props.
+- **HUD & Controls:**
+  - Top-left live FPS readout (`index.html`, `src/main.ts`).
+  - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.
+- **Tests:** `tests/cityLayout.test.ts` and `tests/manhattan.test.ts`.
 
 ## What Works
 
-- Infinite deterministic grid of flat streets and square-base cuboid skyscrapers.
-- Bounded cell streaming around the camera with GPU resource reuse.
-- Lit scene with blue sky and matching horizon fog.
-- Free-fly camera with no collisions.
-- Automated tests, TypeScript typecheck, and production build all pass.
+- Three distinct Manhattan styles (**Art Deco**, **Beaux-Arts**, **International / Modernism**) generated procedurally with metric proportions and instanced draw calls.
+- Bounded infinite streaming around the camera with GPU resource reuse and disposal.
+- Live FPS readout in top-left corner and no-click mouse look with `Esc` release.
+- Tests, typecheck, and build all pass.
 
 ## Known Issues
 
-- None yet. (No collision detection by design for this milestone.)
+- Browsers may require a single user click inside the viewport before granting true pointer lock; hover mouse-look works immediately before clicking, and `Esc` releases focus.
 
 ## Next Milestone
 
-Decide on the next gameplay layer (e.g., street markings/sidewalks, rooftop/facade detail, or ground-level player/vehicle movement with collisions).
+Add street-level details (sidewalks, road markings) or tune lighting/performance based on in-browser FPS measurements.

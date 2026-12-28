@@ -8,10 +8,10 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Backlog
 
-- [ ] Add optional collision detection when moving to ground-level gameplay.
-- [ ] Add visual variety (windows, sidewalks, road markings, rooftops) while keeping rendering fast.
+- [ ] Add street markings, sidewalks, and crosswalks between blocks.
+- [ ] Add collision detection when moving to ground-level gameplay.
 - [ ] Add player/vehicle movement and follow camera.
-- [ ] Add optional Playwright smoke test for WebGL rendering.
+- [ ] Add optional Playwright smoke test for WebGL rendering and FPS check.
 
 ## Blocked
 
@@ -24,5 +24,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 - [x] Implement deterministic procedural city grid generator (`src/world/rng.ts`, `src/world/cityLayout.ts`, `src/world/config.ts`).
 - [x] Implement bounded cell streaming with shared geometries/materials (`src/world/cityBuilder.ts`, `src/world/cityStreamer.ts`).
 - [x] Implement lit blue-sky scene with matching distance fog (`src/scene/environment.ts`).
-- [x] Implement collision-free free-fly camera controller (`src/controls/flyCamera.ts`).
-- [x] Add unit tests for procedural generation, window bounds, and cell diffing (`tests/cityLayout.test.ts`).
+- [x] Implement collision-free free-fly camera with auto mouse focus and `Esc` release (`src/controls/flyCamera.ts`).
+- [x] Add FPS readout in top-left corner (`index.html`, `src/main.ts`).
+- [x] Record Procedural Manhattan Modular Facade constraints in `docs/CONVENTIONS.md`.
+- [x] Build procedural Manhattan modular facade system for Art Deco, Beaux-Arts, and International styles (`src/world/manhattan/`).
+- [x] Add unit tests for city layout, metric tier setbacks, all modular facade factories, and `ManhattanBuildingGenerator` (`tests/`).

@@ -9,6 +9,8 @@ if (!container) {
   throw new Error('Missing #app container element');
 }
 
+const fpsElement = document.getElementById('fps');
+
 const config = DEFAULT_CITY_CONFIG;
 
 const scene = new THREE.Scene();
@@ -18,14 +20,16 @@ const camera = new THREE.PerspectiveCamera(
   70,
   window.innerWidth / window.innerHeight,
   0.5,
-  600,
+  500,
 );
-// Start floating above a street intersection looking across the skyline.
-camera.position.set(18, 42, 18);
+// Start floating down an avenue looking straight at the Art Deco, Beaux-Arts & International hero blocks.
+camera.position.set(19, 26, 48);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
 
 const cityStreamer = new CityStreamer(config);
@@ -45,11 +49,24 @@ window.addEventListener('resize', handleResize);
 const MAX_DT = 0.1;
 let lastTime = performance.now();
 let rafId = 0;
+let fpsFrames = 0;
+let fpsElapsed = 0;
 
 function animate(now: number): void {
   rafId = requestAnimationFrame(animate);
-  const dt = Math.min((now - lastTime) / 1000, MAX_DT);
+  const rawDt = (now - lastTime) / 1000;
+  const dt = Math.min(rawDt, MAX_DT);
   lastTime = now;
+
+  // Update top-left FPS readout roughly 4 times per second.
+  fpsFrames += 1;
+  fpsElapsed += rawDt;
+  if (fpsElement && fpsElapsed >= 0.25) {
+    const fps = Math.round(fpsFrames / fpsElapsed);
+    fpsElement.textContent = `FPS: ${fps}`;
+    fpsFrames = 0;
+    fpsElapsed = 0;
+  }
 
   flyCamera.update(dt);
   cityStreamer.update(camera.position.x, camera.position.z);

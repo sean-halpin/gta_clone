@@ -1,16 +1,16 @@
 import * as THREE from 'three';
 import { type CityConfig, getCellSize } from './config';
 import type { CityCellData } from './cityLayout';
+import { ManhattanBuildingGenerator } from './manhattan/ManhattanBuildingGenerator';
 
 /**
- * Owns shared geometries and materials for city cells so individual
- * cells can be added and removed cheaply without leaking GPU resources.
+ * Owns shared street geometry/material and the reusable ManhattanBuildingGenerator
+ * so individual city cells stream in/out cheaply without leaking GPU resources.
  */
 export class CityCellBuilder {
   private readonly streetGeometry: THREE.PlaneGeometry;
-  private readonly buildingGeometry: THREE.BoxGeometry;
   private readonly streetMaterial: THREE.MeshLambertMaterial;
-  private readonly buildingMaterials: Map<number, THREE.MeshLambertMaterial>;
+  private readonly buildingGenerator: ManhattanBuildingGenerator;
 
   constructor(config: CityConfig) {
     const cellSize = getCellSize(config);
@@ -18,16 +18,11 @@ export class CityCellBuilder {
     this.streetGeometry = new THREE.PlaneGeometry(cellSize, cellSize);
     this.streetGeometry.rotateX(-Math.PI / 2);
 
-    this.buildingGeometry = new THREE.BoxGeometry(1, 1, 1);
-
     this.streetMaterial = new THREE.MeshLambertMaterial({
       color: config.streetColor,
     });
 
-    this.buildingMaterials = new Map();
-    for (const color of config.buildingColors) {
-      this.buildingMaterials.set(color, new THREE.MeshLambertMaterial({ color }));
-    }
+    this.buildingGenerator = new ManhattanBuildingGenerator();
   }
 
   build(cell: CityCellData): THREE.Group {
@@ -39,31 +34,27 @@ export class CityCellBuilder {
     streetMesh.position.y = 0;
     group.add(streetMesh);
 
-    const { size, height, color } = cell.building;
-    const buildingMaterial =
-      this.buildingMaterials.get(color) ?? this.createFallbackMaterial(color);
-
-    const buildingMesh = new THREE.Mesh(this.buildingGeometry, buildingMaterial);
-    buildingMesh.scale.set(size, height, size);
-    buildingMesh.position.y = height / 2;
-    group.add(buildingMesh);
+    const building = this.buildingGenerator.generate(cell.building);
+    group.add(building);
 
     return group;
   }
 
-  dispose(): void {
-    this.streetGeometry.dispose();
-    this.buildingGeometry.dispose();
-    this.streetMaterial.dispose();
-    for (const material of this.buildingMaterials.values()) {
-      material.dispose();
-    }
-    this.buildingMaterials.clear();
+  /**
+   * Releases per-cell InstancedMesh matrix buffers when a cell leaves view.
+   * Shared geometries and materials stay alive inside ManhattanBuildingGenerator.
+   */
+  disposeCell(group: THREE.Group): void {
+    group.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
+    });
   }
 
-  private createFallbackMaterial(color: number): THREE.MeshLambertMaterial {
-    const material = new THREE.MeshLambertMaterial({ color });
-    this.buildingMaterials.set(color, material);
-    return material;
+  dispose(): void {
+    this.streetGeometry.dispose();
+    this.streetMaterial.dispose();
+    this.buildingGenerator.dispose();
   }
 }

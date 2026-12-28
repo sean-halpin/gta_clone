@@ -1,17 +1,14 @@
 import { type CityConfig, getCellSize } from './config';
+import {
+  ARCHITECTURAL_STYLES,
+  type ManhattanBuildingConfig,
+  METRIC,
+} from './manhattan/types';
 import { hashCell } from './rng';
 
 export interface CellCoord {
   cx: number;
   cz: number;
-}
-
-export interface BuildingData {
-  x: number;
-  z: number;
-  size: number;
-  height: number;
-  color: number;
 }
 
 export interface CityCellData {
@@ -21,7 +18,7 @@ export interface CityCellData {
   centerX: number;
   centerZ: number;
   cellSize: number;
-  building: BuildingData;
+  building: ManhattanBuildingConfig;
 }
 
 export interface CellDiff {
@@ -51,12 +48,38 @@ export function generateCell(cx: number, cz: number, config: CityConfig): CityCe
   const centerX = cx * cellSize;
   const centerZ = cz * cellSize;
 
-  const heightSample = hashCell(config.seed, cx, cz, 1);
-  const colorSample = hashCell(config.seed, cx, cz, 2);
+  const styleSample = hashCell(config.seed, cx, cz, 1);
+  const floorSample = hashCell(config.seed, cx, cz, 2);
+  const setbackSample = hashCell(config.seed, cx, cz, 3);
+  const seedSample = hashCell(config.seed, cx, cz, 4);
 
-  const height =
-    config.minHeight + heightSample * (config.maxHeight - config.minHeight);
-  const colorIndex = Math.floor(colorSample * config.buildingColors.length) % config.buildingColors.length;
+  const style = ARCHITECTURAL_STYLES[Math.floor(styleSample * ARCHITECTURAL_STYLES.length) % ARCHITECTURAL_STYLES.length];
+  const floorCount =
+    config.minFloors + Math.floor(floorSample * (config.maxFloors - config.minFloors + 1));
+
+  // Ensure the three hero styles all appear right near spawn for immediate inspection.
+  const resolvedStyle =
+    cx === 0 && cz === 0
+      ? 'art-deco'
+      : cx === 1 && cz === 0
+        ? 'beaux-arts'
+        : cx === -1 && cz === 0
+          ? 'international'
+          : style;
+
+  const baseBays = Math.max(4, Math.floor(config.buildingSize / METRIC.bayWidth));
+  const setbackSteps =
+    resolvedStyle === 'art-deco'
+      ? floorCount >= 14
+        ? 2
+        : 1
+      : resolvedStyle === 'beaux-arts'
+        ? floorCount >= 16 && setbackSample > 0.6
+          ? 1
+          : 0
+        : floorCount >= 18 && setbackSample > 0.5
+          ? 1
+          : 0;
 
   return {
     key: cellKey(cx, cz),
@@ -66,11 +89,12 @@ export function generateCell(cx: number, cz: number, config: CityConfig): CityCe
     centerZ,
     cellSize,
     building: {
-      x: centerX,
-      z: centerZ,
-      size: config.buildingSize,
-      height,
-      color: config.buildingColors[colorIndex],
+      widthBays: baseBays,
+      depthBays: baseBays,
+      floorCount,
+      setbackSteps,
+      style: resolvedStyle,
+      seed: Math.floor(seedSample * 0x7fffffff),
     },
   };
 }

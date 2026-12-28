@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>GTA Clone — Infinite Grid City</title>
+    <title>GTA Clone — Infinite Manhattan Grid</title>
     <style>
       html,
       body,
@@ -23,21 +23,29 @@
         left: 12px;
         padding: 8px 12px;
         border-radius: 6px;
-        background: rgba(15, 23, 42, 0.55);
+        background: rgba(15, 23, 42, 0.6);
         color: #f8fafc;
         font-size: 12px;
         line-height: 1.5;
         pointer-events: none;
         user-select: none;
       }
+
+      #fps {
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        font-size: 13px;
+        margin-bottom: 2px;
+        color: #93c5fd;
+      }
     </style>
   </head>
   <body>
     <div id="app"></div>
     <div id="hud">
-      <strong>Controls</strong><br />
-      WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; C / Q: Down<br />
-      Drag or Click: Look &nbsp;•&nbsp; Shift: Fast &nbsp;•&nbsp; Esc: Release cursor
+      <div id="fps">FPS: --</div>
+      <div>WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; C / Q: Down</div>
+      <div>Mouse: Look &nbsp;•&nbsp; Shift: Fast &nbsp;•&nbsp; Esc: Release mouse &nbsp;•&nbsp; Click: Focus</div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

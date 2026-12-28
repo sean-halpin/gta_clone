@@ -12,11 +12,12 @@ const DEFAULT_LOOK_SENSITIVITY = 0.0024;
 const PITCH_LIMIT = Math.PI / 2 - 0.02;
 
 /**
- * Simple collision-free free-fly camera supporting:
+ * Simple collision-free free-fly camera:
  * - WASD / Arrow keys: horizontal flight
  * - Space / E: fly up, C / Q: fly down
  * - Shift: faster movement
- * - Mouse look via pointer lock (click) or click-and-drag fallback
+ * - Mouse look gains focus automatically (turns without clicking).
+ * - Esc releases mouse focus; clicking the main view regains focus.
  */
 export class FlyCameraController {
   private readonly camera: THREE.PerspectiveCamera;
@@ -31,9 +32,10 @@ export class FlyCameraController {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly moveDir = new THREE.Vector3();
 
-  private yaw = 0;
-  private pitch = -0.25;
-  private isDragging = false;
+  private yaw = 0.35;
+  private pitch = -0.18;
+  private hasFocus = true;
+  private hasLastPointer = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
 
@@ -51,6 +53,11 @@ export class FlyCameraController {
     this.camera.rotation.order = 'YXZ';
     this.applyRotation();
     this.bindEvents();
+    this.tryRequestPointerLock();
+  }
+
+  isFocused(): boolean {
+    return this.hasFocus || document.pointerLockElement === this.domElement;
   }
 
   update(dt: number): void {
@@ -93,20 +100,38 @@ export class FlyCameraController {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
-    window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointermove', this.onPointerMove);
-    this.domElement.removeEventListener('pointerdown', this.onPointerDown);
-    this.domElement.removeEventListener('dblclick', this.onDoubleClick);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    this.domElement.removeEventListener('click', this.onCanvasClick);
+    this.domElement.removeEventListener('pointerenter', this.onPointerEnter);
+    this.domElement.removeEventListener('pointerleave', this.onPointerLeave);
   }
 
   private bindEvents(): void {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
-    window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointermove', this.onPointerMove);
-    this.domElement.addEventListener('pointerdown', this.onPointerDown);
-    this.domElement.addEventListener('dblclick', this.onDoubleClick);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    this.domElement.addEventListener('click', this.onCanvasClick);
+    this.domElement.addEventListener('pointerenter', this.onPointerEnter);
+    this.domElement.addEventListener('pointerleave', this.onPointerLeave);
+  }
+
+  private tryRequestPointerLock(): void {
+    if (document.pointerLockElement === this.domElement) return;
+    if (typeof this.domElement.requestPointerLock === 'function') {
+      try {
+        const result = this.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (result && typeof result.catch === 'function') {
+          result.catch(() => {
+            // Browsers may block pointer lock before a user gesture; hover look still works.
+          });
+        }
+      } catch {
+        // Ignore SecurityError when not inside a user gesture.
+      }
+    }
   }
 
   private isDown(...codes: string[]): boolean {
@@ -132,6 +157,14 @@ export class FlyCameraController {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.code === 'Escape') {
+      this.hasFocus = false;
+      this.hasLastPointer = false;
+      if (document.pointerLockElement === this.domElement && document.exitPointerLock) {
+        document.exitPointerLock();
+      }
+      return;
+    }
     this.keys.add(event.code);
   };
 
@@ -141,36 +174,54 @@ export class FlyCameraController {
 
   private readonly onBlur = (): void => {
     this.keys.clear();
-    this.isDragging = false;
+    this.hasLastPointer = false;
   };
 
-  private readonly onPointerDown = (event: PointerEvent): void => {
-    if (document.pointerLockElement !== this.domElement) {
-      this.isDragging = true;
-      this.lastPointerX = event.clientX;
-      this.lastPointerY = event.clientY;
+  private readonly onCanvasClick = (): void => {
+    this.hasFocus = true;
+    this.hasLastPointer = false;
+    this.tryRequestPointerLock();
+  };
+
+  private readonly onPointerEnter = (): void => {
+    this.hasLastPointer = false;
+  };
+
+  private readonly onPointerLeave = (): void => {
+    this.hasLastPointer = false;
+  };
+
+  private readonly onPointerLockChange = (): void => {
+    if (document.pointerLockElement === this.domElement) {
+      this.hasFocus = true;
+    } else {
+      // Esc exits pointer lock; drop hover look too until the user clicks again.
+      this.hasFocus = false;
+      this.hasLastPointer = false;
     }
-  };
-
-  private readonly onDoubleClick = (): void => {
-    if (document.pointerLockElement !== this.domElement && this.domElement.requestPointerLock) {
-      this.domElement.requestPointerLock();
-    }
-  };
-
-  private readonly onPointerUp = (): void => {
-    this.isDragging = false;
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (document.pointerLockElement === this.domElement) {
       this.rotateBy(event.movementX, event.movementY);
-    } else if (this.isDragging) {
-      const dx = event.clientX - this.lastPointerX;
-      const dy = event.clientY - this.lastPointerY;
+      return;
+    }
+
+    if (!this.hasFocus) {
+      return;
+    }
+
+    if (!this.hasLastPointer) {
       this.lastPointerX = event.clientX;
       this.lastPointerY = event.clientY;
-      this.rotateBy(dx, dy);
+      this.hasLastPointer = true;
+      return;
     }
+
+    const dx = event.clientX - this.lastPointerX;
+    const dy = event.clientY - this.lastPointerY;
+    this.lastPointerX = event.clientX;
+    this.lastPointerY = event.clientY;
+    this.rotateBy(dx, dy);
   };
 }

@@ -8,6 +8,7 @@ import {
   parseCellKey,
   worldToCell,
 } from '../src/world/cityLayout';
+import { ARCHITECTURAL_STYLES, METRIC } from '../src/world/manhattan/types';
 import { hashCell } from '../src/world/rng';
 
 describe('hashCell', () => {
@@ -46,7 +47,7 @@ describe('cityLayout', () => {
     });
   });
 
-  it('generates deterministic cuboid skyscrapers within configured bounds', () => {
+  it('generates deterministic Manhattan building configs within metric bounds', () => {
     const a = generateCell(5, -7, config);
     const b = generateCell(5, -7, config);
     expect(a).toEqual(b);
@@ -54,10 +55,17 @@ describe('cityLayout', () => {
     expect(a.cellSize).toBe(cellSize);
     expect(a.centerX).toBe(5 * cellSize);
     expect(a.centerZ).toBe(-7 * cellSize);
-    expect(a.building.size).toBe(config.buildingSize);
-    expect(a.building.height).toBeGreaterThanOrEqual(config.minHeight);
-    expect(a.building.height).toBeLessThanOrEqual(config.maxHeight);
-    expect(config.buildingColors).toContain(a.building.color);
+    expect(a.building.widthBays * METRIC.bayWidth).toBe(config.buildingSize);
+    expect(a.building.depthBays * METRIC.bayWidth).toBe(config.buildingSize);
+    expect(a.building.floorCount).toBeGreaterThanOrEqual(config.minFloors);
+    expect(a.building.floorCount).toBeLessThanOrEqual(config.maxFloors);
+    expect(ARCHITECTURAL_STYLES).toContain(a.building.style);
+  });
+
+  it('places all three hero styles near origin for inspection', () => {
+    expect(generateCell(0, 0, config).building.style).toBe('art-deco');
+    expect(generateCell(1, 0, config).building.style).toBe('beaux-arts');
+    expect(generateCell(-1, 0, config).building.style).toBe('international');
   });
 
   it('returns a bounded square window of cells around the player', () => {
