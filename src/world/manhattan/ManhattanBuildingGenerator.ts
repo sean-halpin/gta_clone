@@ -17,6 +17,11 @@ import {
   createWindowBay,
   disposeModuleSet,
 } from './facadeFactories';
+import {
+  StyleWindowBatch,
+  getWindowCenterY,
+  getWindowPlaneOffset,
+} from './interiorWindows';
 import { ManhattanMaterialLibrary, type StyleMaterialSet } from './materials';
 import {
   ARCHITECTURAL_STYLES,
@@ -25,6 +30,14 @@ import {
   type ManhattanBuildingConfig,
   createSeededRandom,
 } from './types';
+
+export interface WindowPlacement {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  style: ArchitecturalStyle;
+}
 
 export interface TierLayout {
   widthBays: number;
@@ -167,8 +180,6 @@ export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
   private readonly unitBoxGeometry = new THREE.BoxGeometry(1, 1, 1);
-  private readonly litPaneGeometry = new THREE.PlaneGeometry(2.5, 1.95);
-  private readonly blindGeometry = new THREE.PlaneGeometry(2.55, 1.0);
   private readonly dummy = new THREE.Object3D();
 
   constructor(materials?: ManhattanMaterialLibrary) {
@@ -193,8 +204,10 @@ export class ManhattanBuildingGenerator {
 
   /**
    * Builds a complete Manhattan-style building THREE.Group centered at (0, 0, 0) on ground Y = 0.
+   * When `outWindows` is provided, parallax window placements are pushed into it so a city-level
+   * StyleWindowBatch can render all windows of each style in one InstancedMesh draw call.
    */
-  generate(config: ManhattanBuildingConfig): THREE.Group {
+  generate(config: ManhattanBuildingConfig, outWindows?: WindowPlacement[]): THREE.Group {
     const { style, seed } = config;
     const assets = this.cache.get(style)!;
     const matSet = this.materials.get(style);
@@ -217,8 +230,7 @@ export class ManhattanBuildingGenerator {
     const cornerMatrices: THREE.Matrix4[] = [];
     const setbackCapMatrices: THREE.Matrix4[] = [];
     const crownMatrices: THREE.Matrix4[] = [];
-    const litPaneMatrices: THREE.Matrix4[] = [];
-    const blindMatrices: THREE.Matrix4[] = [];
+    const windowPlacements: WindowPlacement[] = [];
     const fireEscapeMatrices: THREE.Matrix4[] = [];
     const acMatrices: THREE.Matrix4[] = [];
     const sconceMatrices: THREE.Matrix4[] = [];
@@ -340,31 +352,16 @@ export class ManhattanBuildingGenerator {
             pierMatrices.push(makeMatrix(px, fy, pz, rotY));
           }
 
-          // Seeded emissive lit window pane variation (~18% lit)
-          if (rand() < 0.18) {
-            const litDummy = new THREE.Object3D();
-            litDummy.position.set(
-              x + Math.sin(rotY) * 0.145,
-              fy + 1.98,
-              z + Math.cos(rotY) * 0.145,
-            );
-            litDummy.rotation.set(0, rotY, 0);
-            litDummy.updateMatrix();
-            litPaneMatrices.push(litDummy.matrix.clone());
-          } else if (rand() < 0.35) {
-            // Randomized interior blind drop height
-            const blindHeight = 0.25 + rand() * 0.9;
-            const blindDummy = new THREE.Object3D();
-            blindDummy.position.set(
-              x + Math.sin(rotY) * 0.138,
-              fy + 2.95 - blindHeight / 2,
-              z + Math.cos(rotY) * 0.138,
-            );
-            blindDummy.rotation.set(0, rotY, 0);
-            blindDummy.scale.set(1, blindHeight, 1);
-            blindDummy.updateMatrix();
-            blindMatrices.push(blindDummy.matrix.clone());
-          }
+          // Queue parallax interior-mapped window quad recessed behind mullions/masonry.
+          const planeOffset = getWindowPlaneOffset(style);
+          const centerY = getWindowCenterY(style);
+          windowPlacements.push({
+            x: x + Math.sin(rotY) * planeOffset,
+            y: fy + centerY,
+            z: z + Math.cos(rotY) * planeOffset,
+            rotY,
+            style,
+          });
 
           // Secondary breakup props: fire escapes, AC units, flagpoles
           if (style === 'beaux-arts' && face === fireEscapeSideFace && i === fireEscapeBayIndex && f < tier.floors - 1) {
@@ -407,24 +404,22 @@ export class ManhattanBuildingGenerator {
     addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices);
     addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices);
 
-    if (litPaneMatrices.length > 0) {
-      const litMesh = new THREE.InstancedMesh(this.litPaneGeometry, matSet.glassLit, litPaneMatrices.length);
-      litMesh.name = 'window-lit-panes';
-      for (let i = 0; i < litPaneMatrices.length; i++) {
-        litMesh.setMatrixAt(i, litPaneMatrices[i]);
+    if (outWindows) {
+      for (const wp of windowPlacements) {
+        outWindows.push(wp);
       }
-      litMesh.instanceMatrix.needsUpdate = true;
-      group.add(litMesh);
-    }
-
-    if (blindMatrices.length > 0) {
-      const blindMesh = new THREE.InstancedMesh(this.blindGeometry, matSet.blind, blindMatrices.length);
-      blindMesh.name = 'window-blinds';
-      for (let i = 0; i < blindMatrices.length; i++) {
-        blindMesh.setMatrixAt(i, blindMatrices[i]);
+    } else if (windowPlacements.length > 0) {
+      // Standalone mode (e.g. single-building preview or tests): attach one InstancedMesh directly.
+      const batch = new StyleWindowBatch(style);
+      const pos = new THREE.Vector3();
+      for (const wp of windowPlacements) {
+        pos.set(wp.x, wp.y, wp.z);
+        batch.addWindow(pos, wp.rotY, rand);
       }
-      blindMesh.instanceMatrix.needsUpdate = true;
-      group.add(blindMesh);
+      const windowMesh = batch.finalize();
+      if (windowMesh) {
+        group.add(windowMesh);
+      }
     }
 
     // Facade secondary props
@@ -493,8 +488,6 @@ export class ManhattanBuildingGenerator {
 
   dispose(): void {
     this.unitBoxGeometry.dispose();
-    this.litPaneGeometry.dispose();
-    this.blindGeometry.dispose();
     for (const assets of this.cache.values()) {
       disposeModuleSet(assets.windowBay);
       disposeModuleSet(assets.solidPier);

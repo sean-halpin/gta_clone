@@ -64,3 +64,11 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
   - Support `style`: `'art-deco' | 'beaux-arts' | 'international'`.
   - Use seeded pseudo-random variation per bay (blind heights, lit/unlit emissive panes, prop placement).
 - **Generator Config:** `{ widthBays, depthBays, floorCount, setbackSteps, style, seed }`.
+
+## Interior Mapping & Instanced Windows Constraints (active until changed)
+
+- **Parallax Raycast Shader:** Never build physical 3D room boxes behind windows. Use a single flat `THREE.PlaneGeometry` quad per window bay with a custom GLSL `ShaderMaterial` raycasting a virtual room box (`[-1, 1]` in tangent space, depth `uRoomDepth`) to eliminate corner clipping.
+- **One Draw Call per Style:** Batch all windows sharing an architectural style across the scene into one `THREE.InstancedMesh` via `StyleWindowBatch` (`src/world/manhattan/interiorWindows.ts`).
+- **Per-Window Instanced Attributes:** Pass `aBlindHeight` (`0.0–1.0`, skips room raycast at `>= 1.0`) and `aLightState` (`0.0` dim / `1.0` lit + backlit blinds) as `InstancedBufferAttribute`s.
+- **Shared Interior Atlas:** Procedurally generate one reusable `CanvasTexture` room atlas per style (`createStyleInteriorTexture(style)` with `DataTexture` fallback for headless Node tests).
+- **Exterior Glass & Recess:** Position quads recessed behind exterior masonry/mullions facing outward along the wall normal, blending a subtle Fresnel sky reflection over the interior room.

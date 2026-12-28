@@ -30,3 +30,4 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 - [x] Build procedural Manhattan modular facade system for Art Deco, Beaux-Arts, and International styles (`src/world/manhattan/`).
 - [x] Add unit tests for city layout, metric tier setbacks, all modular facade factories, and `ManhattanBuildingGenerator` (`tests/`).
 - [x] Apply Art Deco / Beaux-Arts / International critique improvements (vertical piers + recessed dark spandrels, stepped Art Deco crown lantern/spire with no water tower, deeper Beaux-Arts overhanging cornice, asymmetric setbacks, floor-to-ceiling glass curtain wall, spaced non-overlapping roof props).
+- [x] Implement GLSL parallax interior mapping, procedural per-style room atlases, and city-wide `StyleWindowBatch` (one `InstancedMesh` draw call per style with `aBlindHeight`, `aLightState`, and Fresnel sky reflection).

@@ -1,0 +1,474 @@
+import * as THREE from 'three';
+import { type ArchitecturalStyle, createSeededRandom } from './types';
+
+interface InteriorStyleVisuals {
+  wall: string;
+  ceiling: string;
+  floor: string;
+  accent: string;
+  furniture: string;
+  litColor: number;
+  ambientColor: number;
+  blindColor: number;
+  roomDepth: number;
+  fresnelStrength: number;
+  litProbability: number;
+  skyColor: number;
+  windowWidth: number;
+  windowHeight: number;
+}
+
+const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
+  'art-deco': {
+    wall: '#c7b89c',
+    ceiling: '#e2d8c5',
+    floor: '#5d4430',
+    accent: '#9a7a42',
+    furniture: '#47362b',
+    litColor: 0xffd78c, // Warm tungsten
+    ambientColor: 0x3b3d42,
+    blindColor: 0xcabfa8,
+    roomDepth: 1.5,
+    fresnelStrength: 0.42,
+    litProbability: 0.24,
+    skyColor: 0x87ceeb,
+    windowWidth: 2.86,
+    windowHeight: 2.32,
+  },
+  'beaux-arts': {
+    wall: '#d8cfc0',
+    ceiling: '#ece5d8',
+    floor: '#6b4f35',
+    accent: '#8c7d65',
+    furniture: '#533c2c',
+    litColor: 0xffe0a3, // Soft amber residential lamp
+    ambientColor: 0x3c3e45,
+    blindColor: 0xe6decb,
+    roomDepth: 1.4,
+    fresnelStrength: 0.36,
+    litProbability: 0.28,
+    skyColor: 0x87ceeb,
+    windowWidth: 2.78,
+    windowHeight: 2.24,
+  },
+  international: {
+    wall: '#cfd6dc',
+    ceiling: '#eef2f5',
+    floor: '#58626b',
+    accent: '#7d8a96',
+    furniture: '#3d4750',
+    litColor: 0xdcf0ff, // Crisp fluorescent office glow
+    ambientColor: 0x304556,
+    blindColor: 0xbac4cd,
+    roomDepth: 1.75,
+    fresnelStrength: 0.56,
+    litProbability: 0.3,
+    skyColor: 0x87ceeb,
+    windowWidth: 3.96,
+    windowHeight: 2.78,
+  },
+};
+
+const VERTEX_SHADER = /* glsl */ `
+  attribute float aBlindHeight;
+  attribute float aLightState;
+
+  varying vec2 vUv;
+  varying vec3 vViewDirTangent;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  varying float vBlindHeight;
+  varying float vLightState;
+
+  void main() {
+    vUv = uv;
+    vBlindHeight = aBlindHeight;
+    vLightState = aLightState;
+
+    mat4 instMat = modelMatrix * instanceMatrix;
+    vec4 worldPosition = instMat * vec4(position, 1.0);
+    vWorldPos = worldPosition.xyz;
+
+    // Extract instance tangent basis so parallax raycasting aligns at any rotation.
+    vec3 worldRight = normalize(instMat[0].xyz);
+    vec3 worldUp = normalize(instMat[1].xyz);
+    vec3 worldNormal = normalize(instMat[2].xyz);
+    vWorldNormal = worldNormal;
+
+    vec3 rayWorld = worldPosition.xyz - cameraPosition;
+    vViewDirTangent = vec3(
+      dot(rayWorld, worldRight),
+      dot(rayWorld, worldUp),
+      dot(rayWorld, worldNormal)
+    );
+
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uAtlas;
+  uniform float uRoomDepth;
+  uniform vec3 uLitColor;
+  uniform vec3 uAmbientColor;
+  uniform vec3 uBlindColor;
+  uniform vec3 uSkyColor;
+  uniform float uFresnelStrength;
+
+  varying vec2 vUv;
+  varying vec3 vViewDirTangent;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  varying float vBlindHeight;
+  varying float vLightState;
+
+  void main() {
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.0);
+    float reflectMix = 0.09 + fresnel * uFresnelStrength;
+
+    // 1. Horizontal slatted blinds drawn down from top edge (skip room raycast when covered).
+    float fromTop = 1.0 - vUv.y;
+    if (fromTop < vBlindHeight) {
+      float slat = 0.84 + 0.16 * sin(vUv.y * 120.0);
+      vec3 blindBase = uBlindColor * slat;
+      vec3 blindLit = mix(blindBase * 0.42, blindBase * mix(vec3(1.0), uLitColor, 0.55) * 1.15, vLightState);
+      vec3 blindGlass = mix(blindLit, uSkyColor, reflectMix * 0.65);
+      gl_FragColor = vec4(blindGlass, 1.0);
+      return;
+    }
+
+    // 2. Parallax interior room box raycast in tangent space: X/Y in [-1, 1], Z in [-uRoomDepth, 0].
+    vec3 ro = vec3(vUv.x * 2.0 - 1.0, vUv.y * 2.0 - 1.0, 0.0);
+    vec3 rd = normalize(vViewDirTangent);
+
+    float invX = abs(rd.x) < 1e-4 ? 1e4 : 1.0 / rd.x;
+    float invY = abs(rd.y) < 1e-4 ? 1e4 : 1.0 / rd.y;
+    float invZ = rd.z > -1e-4 ? -1e4 : 1.0 / rd.z;
+
+    float tx = ((rd.x > 0.0 ? 1.0 : -1.0) - ro.x) * invX;
+    float ty = ((rd.y > 0.0 ? 1.0 : -1.0) - ro.y) * invY;
+    float tz = (-uRoomDepth - ro.z) * invZ;
+
+    float t = min(min(tx, ty), tz);
+    vec3 hit = ro + rd * t;
+    float depthFrac = clamp(-hit.z / uRoomDepth, 0.0, 1.0);
+
+    // 3. Seamless 2D perspective room atlas mapping across all 5 interior faces.
+    vec2 atlasUv;
+    if (tz <= tx && tz <= ty) {
+      // Back wall -> center square [0.25, 0.75]^2
+      atlasUv = vec2(0.25, 0.25) + (hit.xy * 0.5 + 0.5) * 0.5;
+    } else if (tx <= ty) {
+      float span = 0.5 - depthFrac * 0.25;
+      float v = 0.5 + hit.y * span;
+      if (hit.x < 0.0) {
+        atlasUv = vec2(depthFrac * 0.25, v);
+      } else {
+        atlasUv = vec2(1.0 - depthFrac * 0.25, v);
+      }
+    } else {
+      float span = 0.5 - depthFrac * 0.25;
+      float u = 0.5 + hit.x * span;
+      if (hit.y < 0.0) {
+        atlasUv = vec2(u, depthFrac * 0.25);
+      } else {
+        atlasUv = vec2(u, 1.0 - depthFrac * 0.25);
+      }
+    }
+
+    vec3 texColor = texture2D(uAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
+
+    // Depth ambient occlusion + dim/emissive lighting state.
+    float ao = mix(1.0, 0.56, depthFrac);
+    vec3 dimRoom = texColor * uAmbientColor * 1.45 * ao;
+    vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.45) * 1.38 * ao;
+    vec3 roomColor = mix(dimRoom, litRoom, vLightState);
+
+    // 4. Exterior Fresnel sky reflection blended over the interior room.
+    vec3 finalColor = mix(roomColor, uSkyColor, reflectMix);
+    gl_FragColor = vec4(finalColor, 1.0);
+  }
+`;
+
+function hexToRgbBytes(hex: string): [number, number, number] {
+  const value = parseInt(hex.replace('#', ''), 16);
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+}
+
+/**
+ * Fallback procedural DataTexture room atlas for headless Node/test environments
+ * where DOM canvas is unavailable.
+ */
+function createFallbackAtlasTexture(visuals: InteriorStyleVisuals): THREE.DataTexture {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  const wall = hexToRgbBytes(visuals.wall);
+  const ceiling = hexToRgbBytes(visuals.ceiling);
+  const floor = hexToRgbBytes(visuals.floor);
+  const furniture = hexToRgbBytes(visuals.furniture);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / (size - 1);
+    for (let x = 0; x < size; x++) {
+      const u = x / (size - 1);
+      let rgb = wall;
+      if (v > 0.75) rgb = ceiling;
+      else if (v < 0.25) rgb = floor;
+      else if (u > 0.35 && u < 0.65 && v < 0.45) rgb = furniture;
+
+      const idx = (y * size + x) * 4;
+      data[idx] = rgb[0];
+      data[idx + 1] = rgb[1];
+      data[idx + 2] = rgb[2];
+      data[idx + 3] = 255;
+    }
+  }
+
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Procedurally generates one reusable 2D CanvasTexture room atlas per architectural style
+ * containing ceiling, floor, side walls, and back-wall architectural/furniture details.
+ */
+export function createStyleInteriorTexture(style: ArchitecturalStyle): THREE.Texture {
+  const visuals = INTERIOR_VISUALS[style];
+  if (typeof document === 'undefined') {
+    return createFallbackAtlasTexture(visuals);
+  }
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return createFallbackAtlasTexture(visuals);
+  }
+
+  // Base wall fill
+  ctx.fillStyle = visuals.wall;
+  ctx.fillRect(0, 0, size, size);
+
+  // Ceiling (top trapezoid)
+  ctx.fillStyle = visuals.ceiling;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(size, 0);
+  ctx.lineTo(size * 0.75, size * 0.25);
+  ctx.lineTo(size * 0.25, size * 0.25);
+  ctx.closePath();
+  ctx.fill();
+
+  // Floor (bottom trapezoid)
+  ctx.fillStyle = visuals.floor;
+  ctx.beginPath();
+  ctx.moveTo(0, size);
+  ctx.lineTo(size, size);
+  ctx.lineTo(size * 0.75, size * 0.75);
+  ctx.lineTo(size * 0.25, size * 0.75);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle side-wall perspective shading
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(size * 0.25, size * 0.25);
+  ctx.lineTo(size * 0.25, size * 0.75);
+  ctx.lineTo(0, size);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(size, 0);
+  ctx.lineTo(size * 0.75, size * 0.25);
+  ctx.lineTo(size * 0.75, size * 0.75);
+  ctx.lineTo(size, size);
+  ctx.closePath();
+  ctx.fill();
+
+  // Back wall frame (center square)
+  ctx.strokeStyle = visuals.accent;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(size * 0.25, size * 0.25, size * 0.5, size * 0.5);
+
+  if (style === 'international') {
+    // Office ceiling fluorescent troffer panels
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(size * 0.36, size * 0.08, size * 0.11, size * 0.09);
+    ctx.fillRect(size * 0.53, size * 0.08, size * 0.11, size * 0.09);
+    // Modular desk silhouette & monitors on back wall
+    ctx.fillStyle = visuals.furniture;
+    ctx.fillRect(size * 0.28, size * 0.62, size * 0.44, size * 0.12);
+    ctx.fillStyle = '#6f8ea6';
+    ctx.fillRect(size * 0.35, size * 0.54, size * 0.09, size * 0.07);
+    ctx.fillRect(size * 0.55, size * 0.54, size * 0.09, size * 0.07);
+  } else if (style === 'art-deco') {
+    // Warm overhead pendant light glow on ceiling
+    ctx.fillStyle = '#fff1c9';
+    ctx.beginPath();
+    ctx.arc(size * 0.5, size * 0.13, size * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+    // Geometric framed artwork & low credenza
+    ctx.fillStyle = visuals.accent;
+    ctx.fillRect(size * 0.41, size * 0.35, size * 0.18, size * 0.18);
+    ctx.fillStyle = '#33404a';
+    ctx.fillRect(size * 0.43, size * 0.37, size * 0.14, size * 0.14);
+    ctx.fillStyle = visuals.furniture;
+    ctx.fillRect(size * 0.32, size * 0.63, size * 0.36, size * 0.11);
+  } else {
+    // Beaux-Arts warm chandelier halo, wainscoting, and bookshelf/doorway
+    ctx.fillStyle = '#ffedc2';
+    ctx.beginPath();
+    ctx.arc(size * 0.5, size * 0.14, size * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = visuals.accent;
+    ctx.fillRect(size * 0.25, size * 0.59, size * 0.5, size * 0.025);
+    ctx.fillStyle = visuals.furniture;
+    ctx.fillRect(size * 0.3, size * 0.34, size * 0.14, size * 0.4); // Bookcase
+    ctx.fillStyle = '#7c5338';
+    ctx.fillRect(size * 0.56, size * 0.38, size * 0.13, size * 0.36); // Panel door
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Custom GLSL ShaderMaterial factory for parallax interior-mapped windows.
+ */
+export function createInteriorWindowMaterial(
+  style: ArchitecturalStyle,
+  atlasTexture?: THREE.Texture,
+): THREE.ShaderMaterial {
+  const visuals = INTERIOR_VISUALS[style];
+  const texture = atlasTexture ?? createStyleInteriorTexture(style);
+
+  return new THREE.ShaderMaterial({
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    uniforms: {
+      uAtlas: { value: texture },
+      uRoomDepth: { value: visuals.roomDepth },
+      uLitColor: { value: new THREE.Color(visuals.litColor) },
+      uAmbientColor: { value: new THREE.Color(visuals.ambientColor) },
+      uBlindColor: { value: new THREE.Color(visuals.blindColor) },
+      uSkyColor: { value: new THREE.Color(visuals.skyColor) },
+      uFresnelStrength: { value: visuals.fresnelStrength },
+    },
+  });
+}
+
+/**
+ * Batches all interior-mapped windows of one architectural style into a single
+ * THREE.InstancedMesh draw call across the entire scene.
+ */
+export class StyleWindowBatch {
+  readonly style: ArchitecturalStyle;
+  readonly material: THREE.ShaderMaterial;
+  readonly atlasTexture: THREE.Texture;
+  private readonly geometry: THREE.PlaneGeometry;
+  private readonly dummy = new THREE.Object3D();
+
+  private matrices: THREE.Matrix4[] = [];
+  private blindHeights: number[] = [];
+  private lightStates: number[] = [];
+
+  constructor(style: ArchitecturalStyle) {
+    this.style = style;
+    const visuals = INTERIOR_VISUALS[style];
+    this.atlasTexture = createStyleInteriorTexture(style);
+    this.material = createInteriorWindowMaterial(style, this.atlasTexture);
+    this.geometry = new THREE.PlaneGeometry(visuals.windowWidth, visuals.windowHeight);
+  }
+
+  /**
+   * Registers one window quad recessed slightly behind the exterior masonry frame.
+   * Uses seeded rng to vary blind drop height (0.0–1.0) and light state (0.0 or 1.0).
+   */
+  addWindow(position: THREE.Vector3, rotationY: number, rng: () => number): void {
+    this.dummy.position.copy(position);
+    this.dummy.rotation.set(0, rotationY, 0);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.updateMatrix();
+    this.matrices.push(this.dummy.matrix.clone());
+
+    // Realistic distribution: mostly open, some half-drawn, a few fully closed.
+    const blindRoll = rng();
+    const blindHeight =
+      blindRoll < 0.45 ? 0.0 : blindRoll < 0.85 ? 0.2 + rng() * 0.45 : 1.0;
+    this.blindHeights.push(blindHeight);
+
+    const litProbability = INTERIOR_VISUALS[this.style].litProbability;
+    this.lightStates.push(rng() < litProbability ? 1.0 : 0.0);
+  }
+
+  getCount(): number {
+    return this.matrices.length;
+  }
+
+  clear(): void {
+    this.matrices = [];
+    this.blindHeights = [];
+    this.lightStates = [];
+  }
+
+  /**
+   * Builds one InstancedMesh with per-window InstancedBufferAttributes:
+   * - aBlindHeight (float, 0.0 to 1.0)
+   * - aLightState (float, 0.0 or 1.0)
+   */
+  finalize(): THREE.InstancedMesh | null {
+    const count = this.matrices.length;
+    if (count === 0) {
+      return null;
+    }
+
+    const meshGeometry = this.geometry.clone();
+    meshGeometry.setAttribute(
+      'aBlindHeight',
+      new THREE.InstancedBufferAttribute(new Float32Array(this.blindHeights), 1),
+    );
+    meshGeometry.setAttribute(
+      'aLightState',
+      new THREE.InstancedBufferAttribute(new Float32Array(this.lightStates), 1),
+    );
+
+    const mesh = new THREE.InstancedMesh(meshGeometry, this.material, count);
+    mesh.name = `interior-windows-${this.style}`;
+    for (let i = 0; i < count; i++) {
+      mesh.setMatrixAt(i, this.matrices[i]);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    this.material.dispose();
+    this.atlasTexture.dispose();
+    this.clear();
+  }
+}
+
+export function getWindowPlaneOffset(style: ArchitecturalStyle): number {
+  return style === 'international' ? 0.085 : 0.125;
+}
+
+export function getWindowCenterY(style: ArchitecturalStyle): number {
+  return style === 'international' ? 2.11 : 1.99;
+}
+
+export function createWindowRng(seed: number): () => number {
+  return createSeededRandom(seed);
+}

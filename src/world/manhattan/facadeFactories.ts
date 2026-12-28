@@ -91,16 +91,13 @@ export function createWindowBay(
   };
 
   if (style === 'international') {
-    // International Style curtain wall: continuous floor-to-ceiling tinted glass,
-    // thin flush metallic mullions (0.06m–0.09m), and proud vertical I-beam ribs.
+    // International Style curtain wall: continuous floor-to-ceiling openings backed by
+    // parallax interior-mapped glass quads, thin flush metallic mullions, and vertical I-beam ribs.
     const spandrelH = 0.72;
-    const glassH = h - spandrelH;
     // Recessed dark glass spandrel band (Z: 0.02 -> 0.09)
     buckets.spandrel!.push(createBoxPart(w - 0.02, spandrelH, 0.07, 0, spandrelH / 2, 0.055));
-    // Continuous upper curtain glass plane (Z: 0.05 -> 0.11)
-    buckets.glass!.push(createBoxPart(w - 0.02, glassH, 0.06, 0, spandrelH + glassH / 2, 0.08));
 
-    // Thin horizontal transom bars (flush with curtain glass)
+    // Thin horizontal transom bars (proud of interior window plane at Z=0.085)
     buckets.mullion!.push(createBoxPart(w, 0.065, 0.1, 0, spandrelH, 0.11));
     buckets.mullion!.push(createBoxPart(w, 0.065, 0.1, 0, h - 0.0325, 0.11));
 
@@ -141,16 +138,14 @@ export function createWindowBay(
     buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.22, 0, spandrelH / 2, 0.14));
   }
 
-  // Recessed glass plane (sits behind the stone face for crisp shadow relief).
-  const glassZ = isArtDeco ? 0.09 : 0.1;
-  buckets.glass!.push(createBoxPart(openW, openH, 0.06, 0, spandrelH + openH / 2, glassZ));
-
-  // Mullions / window sash
-  buckets.mullion!.push(createBoxPart(openW, 0.08, 0.1, 0, spandrelH + openH * 0.5, glassZ + 0.05));
-  buckets.mullion!.push(createBoxPart(0.08, openH, 0.1, 0, spandrelH + openH / 2, glassZ + 0.05));
+  // Mullions / window sash sit strictly in front of the parallax interior-mapped glass quad
+  // (placed at Z = 0.125m by StyleWindowBatch with zero physical room box behind it).
+  const glassZ = isArtDeco ? 0.125 : 0.125;
+  buckets.mullion!.push(createBoxPart(openW, 0.08, 0.09, 0, spandrelH + openH * 0.5, glassZ + 0.055));
+  buckets.mullion!.push(createBoxPart(0.08, openH, 0.09, 0, spandrelH + openH / 2, glassZ + 0.055));
   if (variant === 'double') {
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.1, -openW * 0.25, spandrelH + openH / 2, glassZ + 0.05));
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.1, openW * 0.25, spandrelH + openH / 2, glassZ + 0.05));
+    buckets.mullion!.push(createBoxPart(0.07, openH, 0.09, -openW * 0.25, spandrelH + openH / 2, glassZ + 0.055));
+    buckets.mullion!.push(createBoxPart(0.07, openH, 0.09, openW * 0.25, spandrelH + openH / 2, glassZ + 0.055));
   }
 
   // Sill & lintel trim (strictly proud of recessed panels to prevent Z-fighting)

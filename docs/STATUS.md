@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-28
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 13 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 16 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
@@ -17,11 +17,12 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - `geometryUtils.ts` — Geometry part builders and `mergeBufferGeometries`.
   - `materials.ts` — Standalone procedural `DataTexture` bump maps + cached `MeshStandardMaterial`/`MeshPhysicalMaterial` sets per style.
   - `facadeFactories.ts` — All 11 required factory functions (`createWindowBay`, `createSolidPier`, `createCornerModule`, `createEntranceBay`, `createStorefrontBay`, `createRusticatedWall`, `createBeltCourse`, `createSetbackCap`, `createCrownModule`, `createFacadeProps`, `createRoofProps`).
-  - `ManhattanBuildingGenerator.ts` — Tripartite Base → Shaft → Setbacks → Crown layout with `THREE.InstancedMesh` rendering for repeating modules, lit panes, blinds, facade props, and roof props.
+  - `ManhattanBuildingGenerator.ts` — Tripartite Base → Shaft → Setbacks → Crown layout with `THREE.InstancedMesh` rendering for repeating modules, facade props, and roof props.
+  - `interiorWindows.ts` — Procedural perspective room atlas (`createStyleInteriorTexture`), GLSL tangent-space parallax interior raycast shader (`createInteriorWindowMaterial`), and `StyleWindowBatch` (`aBlindHeight`, `aLightState`, Fresnel sky reflection).
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.
-- **Tests:** `tests/cityLayout.test.ts` and `tests/manhattan.test.ts`.
+- **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, and `tests/interiorWindows.test.ts`.
 
 ## What Works
 

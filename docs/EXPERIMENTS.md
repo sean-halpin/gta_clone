@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-28 — Parallax Interior Mapping & City-Wide Instanced Window Batching
+
+- **Goal / Hypothesis:** Replace flat opaque glass panes, separate lit-pane meshes, and blind meshes with a single GLSL tangent-space parallax interior raycast shader per style to add convincing 3D room depth with zero corner clipping and fewer draw calls.
+- **Approach:** Created `src/world/manhattan/interiorWindows.ts` with `createStyleInteriorTexture(style)` (perspective room atlas per style, with `DataTexture` fallback for Node), `createInteriorWindowMaterial(style)` (slatted blinds with early return at `aBlindHeight >= 1.0`, seamless 5-face virtual room box raycast, ambient/emissive `aLightState`, Fresnel sky reflection), and `StyleWindowBatch`. Wired `CityStreamer` to rebuild at most 3 global `InstancedMesh`es (one per style) only when crossing cell boundaries.
+- **Result:** All 16 unit tests pass (including `tests/interiorWindows.test.ts` verifying shader uniforms/attributes and `<= 3` window `InstancedMesh`es across the streamed city), typecheck clean, build clean.
+- **Decision:** Keep.
+
 ### 2026-12-28 — Manhattan Architectural Authenticity Pass (Art Deco, Beaux-Arts, International)
 
 - **Goal / Hypothesis:** Pushing material contrast and geometric silhouette separation between the three styles will eliminate the checkerboard Art Deco read, wedding-cake setbacks, and masonry-looking glass towers while keeping draw calls instanced and avoiding rooftop prop overlaps.

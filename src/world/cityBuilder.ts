@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import { type CityConfig, getCellSize } from './config';
 import type { CityCellData } from './cityLayout';
-import { ManhattanBuildingGenerator } from './manhattan/ManhattanBuildingGenerator';
+import {
+  ManhattanBuildingGenerator,
+  type WindowPlacement,
+} from './manhattan/ManhattanBuildingGenerator';
+
+export interface BuiltCityCell {
+  group: THREE.Group;
+  windows: WindowPlacement[];
+  seed: number;
+}
 
 /**
  * Owns shared street geometry/material and the reusable ManhattanBuildingGenerator
@@ -25,7 +34,7 @@ export class CityCellBuilder {
     this.buildingGenerator = new ManhattanBuildingGenerator();
   }
 
-  build(cell: CityCellData): THREE.Group {
+  build(cell: CityCellData): BuiltCityCell {
     const group = new THREE.Group();
     group.name = `city-cell-${cell.key}`;
     group.position.set(cell.centerX, 0, cell.centerZ);
@@ -34,10 +43,17 @@ export class CityCellBuilder {
     streetMesh.position.y = 0;
     group.add(streetMesh);
 
-    const building = this.buildingGenerator.generate(cell.building);
+    const windows: WindowPlacement[] = [];
+    const building = this.buildingGenerator.generate(cell.building, windows);
     group.add(building);
 
-    return group;
+    // Convert window placements to world space for city-wide per-style batching.
+    for (const w of windows) {
+      w.x += cell.centerX;
+      w.z += cell.centerZ;
+    }
+
+    return { group, windows, seed: cell.building.seed };
   }
 
   /**
