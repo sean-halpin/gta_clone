@@ -80,6 +80,8 @@ const VERTEX_SHADER = /* glsl */ `
   varying float vBlindHeight;
   varying float vLightState;
 
+  #include <fog_pars_vertex>
+
   void main() {
     vUv = uv;
     vBlindHeight = aBlindHeight;
@@ -102,7 +104,9 @@ const VERTEX_SHADER = /* glsl */ `
       dot(rayWorld, worldNormal)
     );
 
-    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+    vec4 mvPosition = viewMatrix * worldPosition;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
   }
 `;
 
@@ -122,73 +126,78 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying float vBlindHeight;
   varying float vLightState;
 
+  #include <fog_pars_fragment>
+
   void main() {
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(cameraPosition - vWorldPos);
     float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.0);
     float reflectMix = 0.09 + fresnel * uFresnelStrength;
 
-    // 1. Horizontal slatted blinds drawn down from top edge (skip room raycast when covered).
+    // 1. Horizontal slatted blinds drawn down from top edge.
+    // Branch-light: when covered, skip room texture lookups and box raycasting entirely.
     float fromTop = 1.0 - vUv.y;
+    vec3 surfaceColor;
+
     if (fromTop < vBlindHeight) {
       float slat = 0.84 + 0.16 * sin(vUv.y * 120.0);
       vec3 blindBase = uBlindColor * slat;
       vec3 blindLit = mix(blindBase * 0.42, blindBase * mix(vec3(1.0), uLitColor, 0.55) * 1.15, vLightState);
-      vec3 blindGlass = mix(blindLit, uSkyColor, reflectMix * 0.65);
-      gl_FragColor = vec4(blindGlass, 1.0);
-      return;
-    }
-
-    // 2. Parallax interior room box raycast in tangent space: X/Y in [-1, 1], Z in [-uRoomDepth, 0].
-    vec3 ro = vec3(vUv.x * 2.0 - 1.0, vUv.y * 2.0 - 1.0, 0.0);
-    vec3 rd = normalize(vViewDirTangent);
-
-    float invX = abs(rd.x) < 1e-4 ? 1e4 : 1.0 / rd.x;
-    float invY = abs(rd.y) < 1e-4 ? 1e4 : 1.0 / rd.y;
-    float invZ = rd.z > -1e-4 ? -1e4 : 1.0 / rd.z;
-
-    float tx = ((rd.x > 0.0 ? 1.0 : -1.0) - ro.x) * invX;
-    float ty = ((rd.y > 0.0 ? 1.0 : -1.0) - ro.y) * invY;
-    float tz = (-uRoomDepth - ro.z) * invZ;
-
-    float t = min(min(tx, ty), tz);
-    vec3 hit = ro + rd * t;
-    float depthFrac = clamp(-hit.z / uRoomDepth, 0.0, 1.0);
-
-    // 3. Seamless 2D perspective room atlas mapping across all 5 interior faces.
-    vec2 atlasUv;
-    if (tz <= tx && tz <= ty) {
-      // Back wall -> center square [0.25, 0.75]^2
-      atlasUv = vec2(0.25, 0.25) + (hit.xy * 0.5 + 0.5) * 0.5;
-    } else if (tx <= ty) {
-      float span = 0.5 - depthFrac * 0.25;
-      float v = 0.5 + hit.y * span;
-      if (hit.x < 0.0) {
-        atlasUv = vec2(depthFrac * 0.25, v);
-      } else {
-        atlasUv = vec2(1.0 - depthFrac * 0.25, v);
-      }
+      surfaceColor = mix(blindLit, uSkyColor, reflectMix * 0.65);
     } else {
-      float span = 0.5 - depthFrac * 0.25;
-      float u = 0.5 + hit.x * span;
-      if (hit.y < 0.0) {
-        atlasUv = vec2(u, depthFrac * 0.25);
+      // 2. Parallax interior room box raycast in tangent space: X/Y in [-1, 1], Z in [-uRoomDepth, 0].
+      vec3 ro = vec3(vUv.x * 2.0 - 1.0, vUv.y * 2.0 - 1.0, 0.0);
+      vec3 rd = normalize(vViewDirTangent);
+
+      float invX = abs(rd.x) < 1e-4 ? 1e4 : 1.0 / rd.x;
+      float invY = abs(rd.y) < 1e-4 ? 1e4 : 1.0 / rd.y;
+      float invZ = rd.z > -1e-4 ? -1e4 : 1.0 / rd.z;
+
+      float tx = ((rd.x > 0.0 ? 1.0 : -1.0) - ro.x) * invX;
+      float ty = ((rd.y > 0.0 ? 1.0 : -1.0) - ro.y) * invY;
+      float tz = (-uRoomDepth - ro.z) * invZ;
+
+      float t = min(min(tx, ty), tz);
+      vec3 hit = ro + rd * t;
+      float depthFrac = clamp(-hit.z / uRoomDepth, 0.0, 1.0);
+
+      // 3. Seamless 2D perspective room atlas mapping across all 5 interior faces.
+      vec2 atlasUv;
+      if (tz <= tx && tz <= ty) {
+        // Back wall -> center square [0.25, 0.75]^2
+        atlasUv = vec2(0.25, 0.25) + (hit.xy * 0.5 + 0.5) * 0.5;
+      } else if (tx <= ty) {
+        float span = 0.5 - depthFrac * 0.25;
+        float v = 0.5 + hit.y * span;
+        if (hit.x < 0.0) {
+          atlasUv = vec2(depthFrac * 0.25, v);
+        } else {
+          atlasUv = vec2(1.0 - depthFrac * 0.25, v);
+        }
       } else {
-        atlasUv = vec2(u, 1.0 - depthFrac * 0.25);
+        float span = 0.5 - depthFrac * 0.25;
+        float u = 0.5 + hit.x * span;
+        if (hit.y < 0.0) {
+          atlasUv = vec2(u, depthFrac * 0.25);
+        } else {
+          atlasUv = vec2(u, 1.0 - depthFrac * 0.25);
+        }
       }
+
+      vec3 texColor = texture2D(uAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
+
+      // Depth ambient occlusion + dim/emissive lighting state.
+      float ao = mix(1.0, 0.56, depthFrac);
+      vec3 dimRoom = texColor * uAmbientColor * 1.45 * ao;
+      vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.45) * 1.38 * ao;
+      vec3 roomColor = mix(dimRoom, litRoom, vLightState);
+
+      // 4. Exterior Fresnel sky reflection blended over the interior room.
+      surfaceColor = mix(roomColor, uSkyColor, reflectMix);
     }
 
-    vec3 texColor = texture2D(uAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
-
-    // Depth ambient occlusion + dim/emissive lighting state.
-    float ao = mix(1.0, 0.56, depthFrac);
-    vec3 dimRoom = texColor * uAmbientColor * 1.45 * ao;
-    vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.45) * 1.38 * ao;
-    vec3 roomColor = mix(dimRoom, litRoom, vLightState);
-
-    // 4. Exterior Fresnel sky reflection blended over the interior room.
-    vec3 finalColor = mix(roomColor, uSkyColor, reflectMix);
-    gl_FragColor = vec4(finalColor, 1.0);
+    gl_FragColor = vec4(surfaceColor, 1.0);
+    #include <fog_fragment>
   }
 `;
 
@@ -344,7 +353,8 @@ export function createStyleInteriorTexture(style: ArchitecturalStyle): THREE.Tex
 }
 
 /**
- * Custom GLSL ShaderMaterial factory for parallax interior-mapped windows.
+ * Custom GLSL ShaderMaterial factory for parallax interior-mapped windows
+ * with mandatory Three.js scene fog parity.
  */
 export function createInteriorWindowMaterial(
   style: ArchitecturalStyle,
@@ -353,10 +363,9 @@ export function createInteriorWindowMaterial(
   const visuals = INTERIOR_VISUALS[style];
   const texture = atlasTexture ?? createStyleInteriorTexture(style);
 
-  return new THREE.ShaderMaterial({
-    vertexShader: VERTEX_SHADER,
-    fragmentShader: FRAGMENT_SHADER,
-    uniforms: {
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    {
       uAtlas: { value: texture },
       uRoomDepth: { value: visuals.roomDepth },
       uLitColor: { value: new THREE.Color(visuals.litColor) },
@@ -365,30 +374,57 @@ export function createInteriorWindowMaterial(
       uSkyColor: { value: new THREE.Color(visuals.skyColor) },
       uFresnelStrength: { value: visuals.fresnelStrength },
     },
+  ]);
+
+  // UniformsUtils.merge clones uniform values; restore direct texture reference.
+  uniforms.uAtlas.value = texture;
+
+  return new THREE.ShaderMaterial({
+    fog: true,
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    uniforms,
   });
 }
 
+export interface SharedWindowStyleAssets {
+  geometry: THREE.PlaneGeometry;
+  material: THREE.ShaderMaterial;
+  atlasTexture: THREE.Texture;
+}
+
 /**
- * Batches all interior-mapped windows of one architectural style into a single
- * THREE.InstancedMesh draw call across the entire scene.
+ * Batches interior-mapped windows of one architectural style within a spatial chunk
+ * into a single frustum-culled THREE.InstancedMesh, reusing shared style assets
+ * (geometry, ShaderMaterial, and atlas texture) across all chunks.
  */
 export class StyleWindowBatch {
   readonly style: ArchitecturalStyle;
   readonly material: THREE.ShaderMaterial;
   readonly atlasTexture: THREE.Texture;
   private readonly geometry: THREE.PlaneGeometry;
+  private readonly ownsSharedAssets: boolean;
   private readonly dummy = new THREE.Object3D();
 
   private matrices: THREE.Matrix4[] = [];
   private blindHeights: number[] = [];
   private lightStates: number[] = [];
 
-  constructor(style: ArchitecturalStyle) {
+  constructor(style: ArchitecturalStyle, sharedAssets?: SharedWindowStyleAssets) {
     this.style = style;
     const visuals = INTERIOR_VISUALS[style];
-    this.atlasTexture = createStyleInteriorTexture(style);
-    this.material = createInteriorWindowMaterial(style, this.atlasTexture);
-    this.geometry = new THREE.PlaneGeometry(visuals.windowWidth, visuals.windowHeight);
+
+    if (sharedAssets) {
+      this.atlasTexture = sharedAssets.atlasTexture;
+      this.material = sharedAssets.material;
+      this.geometry = sharedAssets.geometry;
+      this.ownsSharedAssets = false;
+    } else {
+      this.atlasTexture = createStyleInteriorTexture(style);
+      this.material = createInteriorWindowMaterial(style, this.atlasTexture);
+      this.geometry = new THREE.PlaneGeometry(visuals.windowWidth, visuals.windowHeight);
+      this.ownsSharedAssets = true;
+    }
   }
 
   /**
@@ -423,9 +459,10 @@ export class StyleWindowBatch {
   }
 
   /**
-   * Builds one InstancedMesh with per-window InstancedBufferAttributes:
+   * Builds one chunk-local InstancedMesh with per-window InstancedBufferAttributes:
    * - aBlindHeight (float, 0.0 to 1.0)
    * - aLightState (float, 0.0 or 1.0)
+   * Shares the base vertex attributes with the style's reusable PlaneGeometry.
    */
   finalize(): THREE.InstancedMesh | null {
     const count = this.matrices.length;
@@ -433,15 +470,18 @@ export class StyleWindowBatch {
       return null;
     }
 
-    const meshGeometry = this.geometry.clone();
-    meshGeometry.setAttribute(
-      'aBlindHeight',
-      new THREE.InstancedBufferAttribute(new Float32Array(this.blindHeights), 1),
-    );
-    meshGeometry.setAttribute(
-      'aLightState',
-      new THREE.InstancedBufferAttribute(new Float32Array(this.lightStates), 1),
-    );
+    const meshGeometry = new THREE.BufferGeometry();
+    meshGeometry.setIndex(this.geometry.getIndex());
+    meshGeometry.setAttribute('position', this.geometry.getAttribute('position'));
+    meshGeometry.setAttribute('normal', this.geometry.getAttribute('normal'));
+    meshGeometry.setAttribute('uv', this.geometry.getAttribute('uv'));
+
+    const blindAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.blindHeights), 1);
+    const lightAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.lightStates), 1);
+    blindAttr.needsUpdate = true;
+    lightAttr.needsUpdate = true;
+    meshGeometry.setAttribute('aBlindHeight', blindAttr);
+    meshGeometry.setAttribute('aLightState', lightAttr);
 
     const mesh = new THREE.InstancedMesh(meshGeometry, this.material, count);
     mesh.name = `interior-windows-${this.style}`;
@@ -449,16 +489,33 @@ export class StyleWindowBatch {
       mesh.setMatrixAt(i, this.matrices[i]);
     }
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.frustumCulled = false;
+    mesh.computeBoundingSphere();
+    mesh.frustumCulled = true;
     return mesh;
   }
 
   dispose(): void {
-    this.geometry.dispose();
-    this.material.dispose();
-    this.atlasTexture.dispose();
+    if (this.ownsSharedAssets) {
+      this.geometry.dispose();
+      this.material.dispose();
+      this.atlasTexture.dispose();
+    }
     this.clear();
   }
+}
+
+export function createSharedWindowStyleAssets(style: ArchitecturalStyle): SharedWindowStyleAssets {
+  const visuals = INTERIOR_VISUALS[style];
+  const atlasTexture = createStyleInteriorTexture(style);
+  const material = createInteriorWindowMaterial(style, atlasTexture);
+  const geometry = new THREE.PlaneGeometry(visuals.windowWidth, visuals.windowHeight);
+  return { geometry, material, atlasTexture };
+}
+
+export function disposeSharedWindowStyleAssets(assets: SharedWindowStyleAssets): void {
+  assets.geometry.dispose();
+  assets.material.dispose();
+  assets.atlasTexture.dispose();
 }
 
 export function getWindowPlaneOffset(style: ArchitecturalStyle): number {

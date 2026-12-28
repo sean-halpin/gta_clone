@@ -65,10 +65,11 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
   - Use seeded pseudo-random variation per bay (blind heights, lit/unlit emissive panes, prop placement).
 - **Generator Config:** `{ widthBays, depthBays, floorCount, setbackSteps, style, seed }`.
 
-## Interior Mapping & Instanced Windows Constraints (active until changed)
+## Interior Mapping & Visibility Synchronization Rules (non-negotiable)
 
-- **Parallax Raycast Shader:** Never build physical 3D room boxes behind windows. Use a single flat `THREE.PlaneGeometry` quad per window bay with a custom GLSL `ShaderMaterial` raycasting a virtual room box (`[-1, 1]` in tangent space, depth `uRoomDepth`) to eliminate corner clipping.
-- **One Draw Call per Style:** Batch all windows sharing an architectural style across the scene into one `THREE.InstancedMesh` via `StyleWindowBatch` (`src/world/manhattan/interiorWindows.ts`).
-- **Per-Window Instanced Attributes:** Pass `aBlindHeight` (`0.0–1.0`, skips room raycast at `>= 1.0`) and `aLightState` (`0.0` dim / `1.0` lit + backlit blinds) as `InstancedBufferAttribute`s.
-- **Shared Interior Atlas:** Procedurally generate one reusable `CanvasTexture` room atlas per style (`createStyleInteriorTexture(style)` with `DataTexture` fallback for headless Node tests).
-- **Exterior Glass & Recess:** Position quads recessed behind exterior masonry/mullions facing outward along the wall normal, blending a subtle Fresnel sky reflection over the interior room.
+- **Parallax Raycast Shader:** Never build physical 3D room boxes behind windows. Use a single flat `THREE.PlaneGeometry` quad per window bay with a custom GLSL `ShaderMaterial` raycasting a virtual room box (`[-1, 1]` in tangent space, depth `uRoomDepth`). Keep raycasting branch-light (skip room lookup/intersection when `fromTop < vBlindHeight`).
+- **Mandatory Scene Fog Parity:** Every custom window `ShaderMaterial` must set `fog: true`, merge `THREE.UniformsLib.fog` via `THREE.UniformsUtils.merge()`, include `#include <fog_pars_vertex>` + `#include <fog_vertex>` (with `mvPosition`), and include `#include <fog_pars_fragment>` + `#include <fog_fragment>` at the end of `main()`.
+- **Per-Chunk Atomic Visibility:** Do not batch windows globally across streamed chunks. Mount one `InstancedMesh` per architectural style inside each chunk's `THREE.Group` in the same synchronous frame as the building shell.
+- **Frustum Culling & Bounding Spheres:** Always call `computeBoundingSphere()` and keep `frustumCulled = true` on chunk window batches to match parent building shells.
+- **Shared Resources & Clean Disposal:** Reuse one base `PlaneGeometry`, one `ShaderMaterial`, and one procedural room `CanvasTexture` per style across all chunks (`SharedWindowStyleAssets`). On chunk unload, dispose only chunk-specific `InstancedMesh` instance buffers.
+- **Per-Window Instanced Attributes:** Pass `aBlindHeight` (`0.0–1.0`) and `aLightState` (`0.0` dim / `1.0` lit + backlit blinds) as `InstancedBufferAttribute`s, blending a subtle Fresnel sky reflection over the room.

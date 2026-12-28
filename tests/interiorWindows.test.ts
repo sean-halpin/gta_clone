@@ -11,25 +11,36 @@ import {
 import { ARCHITECTURAL_STYLES } from '../src/world/manhattan/types';
 
 describe('interiorWindows', () => {
-  it('creates a reusable procedural atlas texture and shader material per style', () => {
+  it('enforces scene fog parity in every style ShaderMaterial', () => {
     for (const style of ARCHITECTURAL_STYLES) {
       const texture = createStyleInteriorTexture(style);
       expect(texture).toBeInstanceOf(THREE.Texture);
 
       const material = createInteriorWindowMaterial(style, texture);
       expect(material).toBeInstanceOf(THREE.ShaderMaterial);
+      expect(material.fog).toBe(true);
       expect(material.uniforms.uAtlas.value).toBe(texture);
+      expect(material.uniforms.fogColor).toBeDefined();
+      expect(material.uniforms.fogNear).toBeDefined();
+      expect(material.uniforms.fogFar).toBeDefined();
       expect(material.uniforms.uRoomDepth.value).toBeGreaterThan(0);
+
       expect(material.vertexShader).toContain('aBlindHeight');
       expect(material.vertexShader).toContain('aLightState');
+      expect(material.vertexShader).toContain('mvPosition');
+      expect(material.vertexShader).toContain('#include <fog_pars_vertex>');
+      expect(material.vertexShader).toContain('#include <fog_vertex>');
+
       expect(material.fragmentShader).toContain('uRoomDepth');
+      expect(material.fragmentShader).toContain('#include <fog_pars_fragment>');
+      expect(material.fragmentShader).toContain('#include <fog_fragment>');
 
       material.dispose();
       texture.dispose();
     }
   });
 
-  it('batches windows into one InstancedMesh with aBlindHeight and aLightState attributes', () => {
+  it('batches windows into a frustum-culled InstancedMesh with bounding sphere and attributes', () => {
     const batch = new StyleWindowBatch('art-deco');
     const rng = createWindowRng(123);
 
@@ -41,6 +52,9 @@ describe('interiorWindows', () => {
     const mesh = batch.finalize();
     expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
     expect(mesh!.count).toBe(12);
+    expect(mesh!.frustumCulled).toBe(true);
+    expect(mesh!.boundingSphere).not.toBeNull();
+    expect(mesh!.boundingSphere!.radius).toBeGreaterThan(0);
 
     const blindAttr = mesh!.geometry.getAttribute('aBlindHeight') as THREE.InstancedBufferAttribute;
     const lightAttr = mesh!.geometry.getAttribute('aLightState') as THREE.InstancedBufferAttribute;
@@ -58,19 +72,38 @@ describe('interiorWindows', () => {
     batch.dispose();
   });
 
-  it('uses at most one InstancedMesh per architectural style across the entire streamed city', () => {
+  it('mounts window InstancedMesh per chunk atomically and reuses shared style materials', () => {
     const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 1 });
     streamer.update(0, 0);
 
-    const windowMeshes: THREE.InstancedMesh[] = [];
-    streamer.group.traverse((obj) => {
-      if (obj instanceof THREE.InstancedMesh && obj.name.startsWith('interior-windows-')) {
-        windowMeshes.push(obj);
-      }
-    });
+    const materialsByStyle = new Map<string, THREE.ShaderMaterial>();
+    let cellCount = 0;
 
-    expect(windowMeshes.length).toBeGreaterThanOrEqual(1);
-    expect(windowMeshes.length).toBeLessThanOrEqual(ARCHITECTURAL_STYLES.length);
+    for (const child of streamer.group.children) {
+      if (!child.name.startsWith('city-cell-')) continue;
+      cellCount += 1;
+
+      const chunkWindows: THREE.InstancedMesh[] = [];
+      child.traverse((obj) => {
+        if (obj instanceof THREE.InstancedMesh && obj.name.startsWith('interior-windows-')) {
+          chunkWindows.push(obj);
+          expect(obj.frustumCulled).toBe(true);
+          expect(obj.boundingSphere).not.toBeNull();
+
+          const mat = obj.material as THREE.ShaderMaterial;
+          const prev = materialsByStyle.get(obj.name);
+          if (prev) {
+            expect(mat).toBe(prev);
+          } else {
+            materialsByStyle.set(obj.name, mat);
+          }
+        }
+      });
+
+      expect(chunkWindows.length).toBeGreaterThanOrEqual(1);
+    }
+
+    expect(cellCount).toBe(9);
     streamer.dispose();
   });
 });

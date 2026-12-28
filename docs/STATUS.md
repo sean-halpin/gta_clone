@@ -18,7 +18,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - `materials.ts` — Standalone procedural `DataTexture` bump maps + cached `MeshStandardMaterial`/`MeshPhysicalMaterial` sets per style.
   - `facadeFactories.ts` — All 11 required factory functions (`createWindowBay`, `createSolidPier`, `createCornerModule`, `createEntranceBay`, `createStorefrontBay`, `createRusticatedWall`, `createBeltCourse`, `createSetbackCap`, `createCrownModule`, `createFacadeProps`, `createRoofProps`).
   - `ManhattanBuildingGenerator.ts` — Tripartite Base → Shaft → Setbacks → Crown layout with `THREE.InstancedMesh` rendering for repeating modules, facade props, and roof props.
-  - `interiorWindows.ts` — Procedural perspective room atlas (`createStyleInteriorTexture`), GLSL tangent-space parallax interior raycast shader (`createInteriorWindowMaterial`), and `StyleWindowBatch` (`aBlindHeight`, `aLightState`, Fresnel sky reflection).
+  - `interiorWindows.ts` — Procedural perspective room atlas (`createStyleInteriorTexture`), fog-synced GLSL tangent-space parallax interior raycast shader (`createInteriorWindowMaterial` with `fog: true`, `UniformsLib.fog`, and fog shader chunks), and chunk-local `StyleWindowBatch` reusing `SharedWindowStyleAssets` (`frustumCulled = true`, `computeBoundingSphere()`).
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.
