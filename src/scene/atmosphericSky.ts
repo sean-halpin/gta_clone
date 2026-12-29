@@ -29,6 +29,8 @@ export class AtmosphericSky {
   readonly skyTimer: SkyTimer;
   readonly cloudTimer: SkyTimer;
   readonly lutTimer: SkyTimer;
+  lastLutMs = 0;
+  lastPmremMs = 0;
 
   private readonly triangle = new THREE.BufferGeometry().setAttribute('position',
     new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -130,8 +132,8 @@ export class AtmosphericSky {
     });
     this.dome = this.makeDome(material);
     this.dome.onBeforeRender = (_r, _s, camera) => {
-      this.skyTimer.begin();
       material.uniforms.uInverseProjection.value.copy(camera.projectionMatrixInverse);
+      this.skyTimer.begin();
     };
     this.dome.onAfterRender = () => this.skyTimer.end();
     this.scene.add(this.dome, this.flare.mesh);
@@ -236,6 +238,23 @@ export class AtmosphericSky {
     this.reflectionPending = true;
   }
 
+  /** Synchronously bakes the initial Sky-View LUT and PMREM cubemap before scene shader pre-warming
+   * so Three.js never compiles duplicate `envMap=null` shader variants on frame 1. */
+  bakeInitialEnvironment(): void {
+    if (this.disabled || !this.dome.visible) return;
+    if (this.needsLut) {
+      this.renderTarget(this.skyView, this.lutMaterial, this.lutTimer);
+      this.needsLut = false;
+      this.lastLutTime = 0;
+      ATMOSPHERE_UNIFORMS.uSkyView.value = this.skyView.texture;
+      ATMOSPHERE_UNIFORMS.uDirectionalFog.value = CITY_CONFIG.skyDome.directionalFog ? 1 : 0;
+    }
+    this.reflectionPending = false;
+    this.cubeCamera.update(this.renderer, this.reflectionScene);
+    this.reflection = this.pmrem.fromCubemap(this.cube.texture, this.reflection);
+    this.scene.environment = this.reflection.texture;
+  }
+
   private renderTarget(rt: THREE.WebGLRenderTarget, material: THREE.ShaderMaterial, timer: SkyTimer): void {
     const renderer = this.renderer;
     const previous = renderer.getRenderTarget();
@@ -283,6 +302,12 @@ export class AtmosphericSky {
       return 0;
     }
 
+    this.lastLutMs = 0;
+    this.lastPmremMs = 0;
+    this.lutTimer.poll();
+    this.cloudTimer.poll();
+    this.skyTimer.poll();
+
     const config = CITY_CONFIG.skyDome;
     const u = this.dome.material.uniforms;
     u.uSkyTime.value = time;
@@ -291,7 +316,9 @@ export class AtmosphericSky {
     const bakeLut = this.needsLut && (!ATMOSPHERE_UNIFORMS.uSkyView.value ||
       (quietFrame && time - this.lastLutTime >= 0.055));
     if (bakeLut) {
+      const lutStart = performance.now();
       this.renderTarget(this.skyView, this.lutMaterial, this.lutTimer);
+      this.lastLutMs = performance.now() - lutStart;
       this.needsLut = false;
       this.lastLutTime = time;
       ATMOSPHERE_UNIFORMS.uSkyView.value = this.skyView.texture;
@@ -311,9 +338,11 @@ export class AtmosphericSky {
 
     if (quietFrame && !this.needsLut && !bakeLut && this.reflectionPending && (config.cloudCoverage <= 0 || this.cloudReady)) {
       this.reflectionPending = false;
+      const pmremStart = performance.now();
       this.cubeCamera.update(this.renderer, this.reflectionScene);
       this.reflection = this.pmrem.fromCubemap(this.cube.texture, this.reflection);
       this.scene.environment = this.reflection.texture;
+      this.lastPmremMs = performance.now() - pmremStart;
     } else if (quietFrame && !bakeLut && config.cloudCoverage > 0) {
       this.renderCloudSlice();
     }

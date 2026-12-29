@@ -887,13 +887,19 @@ export class DebugMenu {
   }
 
   private formatSkyTimings(t: TelemetrySnapshot, reserveRows = false): string {
-    return ([['Sky', t.skyTiming], ['Cloud Slice', t.cloudTiming], ['Sky LUT', t.skyLutTiming]] as const)
+    return ([
+      ['Sky (frame)', t.skyTiming],
+      ['Cloud Slice', t.cloudTiming],
+      ['Sky LUT (bake)', t.skyLutTiming],
+    ] as const)
       .map(([label, sample]) => {
-        if (!sample || (sample.cpuMs === 0 && sample.gpuMs === undefined)) {
+        if (!sample || (sample.bakeCount === 0 && sample.gpuMs === undefined)) {
           return reserveRows ? `<div class="dd-telemetry-wide">${label} <strong>—</strong></div>` : '';
         }
-        const gpu = sample.gpuMs === undefined ? 'GPU timer unavailable' : `GPU ${sample.gpuMs.toFixed(2)} ms`;
-        return `<div class="dd-telemetry-wide">${label} <strong>CPU ${sample.cpuMs.toFixed(2)} ms · ${gpu}</strong></div>`;
+        const gpuVal = sample.gpuAvgMs ?? sample.gpuMs;
+        const gpu = gpuVal === undefined ? 'GPU pending' : `GPU ${gpuVal.toFixed(3)} ms`;
+        const bakes = label.includes('bake') ? ` · #${sample.bakeCount}` : '';
+        return `<div class="dd-telemetry-wide">${label} <strong>CPU ${sample.cpuMs.toFixed(3)} ms · ${gpu}${bakes}</strong></div>`;
       }).join('');
   }
 
@@ -1547,9 +1553,21 @@ export class DebugMenu {
                   `<tr><td>${act}</td><td>${a.avgMs.toFixed(2)}</td><td>${a.p99Ms.toFixed(2)}</td><td>${a.maxMs.toFixed(1)}</td></tr>`,
               )
               .join('');
+            const spikeRows = report.spikes
+              .slice(0, 6)
+              .map(
+                (s) =>
+                  `<tr><td>${s.act.split(' ')[0]}</td><td>${s.dtMs.toFixed(1)}</td><td>${s.culprit}</td><td>${s.programsDelta > 0 ? `+${s.programsDelta}` : '0'}</td></tr>`,
+              )
+              .join('');
+            const spikeTable = report.spikes.length > 0
+              ? `<div class="dd-status" style="margin-top:6px;">Worst Spikes (&gt;16.7ms): ${report.spikeCount} total</div>` +
+                `<table class="dd-audit-table"><thead><tr><th>Act</th><th>dt ms</th><th>Culprit</th><th>ΔProg</th></tr></thead><tbody>${spikeRows}</tbody></table>`
+              : `<div class="dd-status" style="margin-top:6px;">Spikes (&gt;16.7ms): 0</div>`;
             flybyAuditOutput.innerHTML =
-              `<div class="dd-status">Flyby: ${report.fps} FPS (${report.avgMs.toFixed(2)}ms) · p99 ${report.p99Ms.toFixed(2)}ms · max ${report.maxMs.toFixed(1)}ms · stall ${report.stallMs.toFixed(0)}ms</div>` +
-              `<table class="dd-audit-table"><thead><tr><th>Act</th><th>Avg ms</th><th>p99</th><th>Max</th></tr></thead><tbody>${actRows}</tbody></table>`;
+              `<div class="dd-status">Flyby: ${report.fps} FPS (${report.avgMs.toFixed(2)}ms) · p99 ${report.p99Ms.toFixed(2)}ms · max ${report.maxMs.toFixed(1)}ms · stall ${report.stallMs.toFixed(1)}ms</div>` +
+              `<table class="dd-audit-table"><thead><tr><th>Act</th><th>Avg ms</th><th>p99</th><th>Max</th></tr></thead><tbody>${actRows}</tbody></table>` +
+              spikeTable;
           } finally {
             flybyAuditBtn.disabled = false;
             flybyAuditBtn.textContent = 'Flyby Spike Audit';

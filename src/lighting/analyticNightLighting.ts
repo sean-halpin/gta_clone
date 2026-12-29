@@ -661,7 +661,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v15-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${vertexMorph}-${chunkFade}-${treeFoliageFlag}`;
+    `analytic-night-v16-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${chunkFade}-${treeFoliageFlag}`;
   return material;
 }
 

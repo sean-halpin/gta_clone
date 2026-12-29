@@ -30,6 +30,8 @@ export class CityStreamer {
   private lastCamX = 0;
   private lastCamZ = 0;
   private visibleChunks = 0;
+  lastChunkGenMs = 0;
+  lastBatchRebuildMs = 0;
 
   // Reusable frustum culling scratch objects (zero per-frame allocations).
   private readonly frustum = new THREE.Frustum();
@@ -52,6 +54,8 @@ export class CityStreamer {
     this.lastCamZ = worldZ;
     const center = worldToCell(worldX, worldZ, this.config);
     const centerKey = cellKey(center.cx, center.cz);
+    this.lastChunkGenMs = 0;
+    this.lastBatchRebuildMs = 0;
     if (centerKey === this.lastCenterKey) {
       return false;
     }
@@ -99,6 +103,7 @@ export class CityStreamer {
 
     const isInitialLoad = this.activeCells.size === 0;
     const halfCell = getCellSize(this.config) * 0.5;
+    const chunkGenStart = performance.now();
     for (const coord of toAdd) {
       const cellData = generateCell(coord.cx, coord.cz, this.config);
       const cellGroup = this.builder.build(cellData);
@@ -115,6 +120,9 @@ export class CityStreamer {
       const startFade = !isInitialLoad && CITY_CONFIG.streaming.ditherFadeEnabled ? 0.0 : 1.0;
       this.cellFades.set(cellData.key, startFade);
       if (startFade === 0) this.chunkFadeProgress.set(cellData.key, 0);
+    }
+    if (toAdd.length > 0) {
+      this.lastChunkGenMs = performance.now() - chunkGenStart;
     }
 
     if (toAdd.length > 0 || toRemove.length > 0) {
@@ -349,6 +357,7 @@ export class CityStreamer {
   }
 
   private rebuildGlobalBatches(): void {
+    const batchStart = performance.now();
     if (this.batchGroup) {
       this.group.remove(this.batchGroup);
       disposeGlobalInstancedBatches(this.batchGroup);
@@ -386,5 +395,6 @@ export class CityStreamer {
     );
     this.group.add(this.batchGroup);
     this.applyLiveConfig();
+    this.lastBatchRebuildMs = performance.now() - batchStart;
   }
 }

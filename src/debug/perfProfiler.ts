@@ -10,9 +10,12 @@ import type { SkyMeasurement } from '../scene/skyTiming';
 
 export const DRAW_CALL_BUDGET = 150;
 export const FRAME_TIME_BUDGET_MS = 8.33; // 120 FPS
+// ~20 fixed infra programs (bloom/PMREM/sky/impostors/ground/windows/depth) + ~26 deduped PBR variants
+export const PROGRAM_COUNT_BUDGET = 50;
 export const BENCHMARK_FLUSH_FRAMES = 2;
 export const BENCHMARK_WARMUP_FRAMES = 15;
 export const BENCHMARK_MEASURE_FRAMES = 60;
+export const SPIKE_FRAME_MS = 16.7; // 2 dropped 120 Hz frames
 const OUTLIER_FRAME_MS = 50;
 
 export interface TelemetrySnapshot {
@@ -97,6 +100,36 @@ export interface SceneAuditReport {
   warnings: string[];
 }
 
+export interface FramePassTimings {
+  chunkGenMs: number;
+  batchRebuildMs: number;
+  fadeUpdateMs: number;
+  impostorUpdateMs: number;
+  shadowBakeMs: number;
+  shadowSweepMs: number;
+  pmremMs: number;
+  skyLutMs: number;
+  renderMs: number;
+  gcDeltaBytes: number;
+}
+
+export interface SpikeEvent {
+  timestampMs: number;
+  act: string;
+  dtMs: number;
+  programsDelta: number;
+  culprit: string;
+  passes: FramePassTimings;
+}
+
+export interface FlybyFrameSample {
+  ms: number;
+  act?: string;
+  timestampMs?: number;
+  programsDelta?: number;
+  passes?: FramePassTimings;
+}
+
 export interface FlybySpikeStats {
   frames: number;
   avgMs: number;
@@ -109,11 +142,58 @@ export interface FlybySpikeStats {
 
 export interface FlybySpikeAuditReport extends FlybySpikeStats {
   acts: Record<string, FlybySpikeStats>;
+  spikeCount: number;
+  spikes: SpikeEvent[];
 }
 
-/** Summarizes raw frame deltas; spikes > 50ms are accumulated in `stallMs` (not discarded from max/p99). */
+export function createEmptyPassTimings(): FramePassTimings {
+  return {
+    chunkGenMs: 0,
+    batchRebuildMs: 0,
+    fadeUpdateMs: 0,
+    impostorUpdateMs: 0,
+    shadowBakeMs: 0,
+    shadowSweepMs: 0,
+    pmremMs: 0,
+    skyLutMs: 0,
+    renderMs: 0,
+    gcDeltaBytes: 0,
+  };
+}
+
+function identifySpikeCulprit(dtMs: number, programsDelta: number, passes: FramePassTimings): string {
+  if (programsDelta > 0) return `shader-compile (+${programsDelta})`;
+  const entries: Array<[string, number]> = [
+    ['chunkGen', passes.chunkGenMs],
+    ['batchRebuild', passes.batchRebuildMs],
+    ['fadeUpdate', passes.fadeUpdateMs],
+    ['impostorUpdate', passes.impostorUpdateMs],
+    ['shadowBake', passes.shadowBakeMs],
+    ['shadowSweep', passes.shadowSweepMs],
+    ['pmrem', passes.pmremMs],
+    ['skyLut', passes.skyLutMs],
+    ['render', passes.renderMs],
+  ];
+  let bestName = 'unattributed';
+  let bestMs = 0;
+  let totalTracked = 0;
+  for (const [name, ms] of entries) {
+    totalTracked += ms;
+    if (ms > bestMs) {
+      bestMs = ms;
+      bestName = name;
+    }
+  }
+  if (bestMs >= 2.0 && bestMs >= totalTracked * 0.35) return bestName;
+  if (passes.gcDeltaBytes < -256 * 1024) return 'gc-pause';
+  if (totalTracked < dtMs * 0.45) return 'gpu/vsync-wait';
+  return bestName;
+}
+
+/** Summarizes raw frame deltas; spikes > 16.7ms (2 dropped 120 Hz frames) are accumulated in `stallMs` and logged in `spikes`. */
 export function summarizeFlybyFrameSamples(
-  samples: ReadonlyArray<{ ms: number; act?: string }>,
+  samples: ReadonlyArray<FlybyFrameSample>,
+  maxSpikes = 12,
 ): FlybySpikeAuditReport {
   const summarize = (values: number[]): FlybySpikeStats => {
     const clean = values.filter((v) => Number.isFinite(v) && v > 0 && v < 2000);
@@ -129,12 +209,13 @@ export function summarizeFlybyFrameSamples(
       p50Ms: Number(sorted[Math.floor((sorted.length - 1) * 0.5)].toFixed(3)),
       p99Ms: Number(sorted[Math.floor((sorted.length - 1) * 0.99)].toFixed(3)),
       maxMs: Number(sorted[sorted.length - 1].toFixed(3)),
-      stallMs: Number(clean.filter((v) => v > OUTLIER_FRAME_MS).reduce((sum, v) => sum + v, 0).toFixed(1)),
+      stallMs: Number(clean.filter((v) => v > SPIKE_FRAME_MS).reduce((sum, v) => sum + v, 0).toFixed(1)),
     };
   };
   const acts: Record<string, FlybySpikeStats> = {};
   const grouped = new Map<string, number[]>();
   const all: number[] = [];
+  const allSpikes: SpikeEvent[] = [];
   for (const sample of samples) {
     all.push(sample.ms);
     if (sample.act) {
@@ -142,9 +223,27 @@ export function summarizeFlybyFrameSamples(
       if (list) list.push(sample.ms);
       else grouped.set(sample.act, [sample.ms]);
     }
+    if (Number.isFinite(sample.ms) && sample.ms > SPIKE_FRAME_MS && sample.ms < 2000) {
+      const passes = sample.passes ?? createEmptyPassTimings();
+      const programsDelta = sample.programsDelta ?? 0;
+      allSpikes.push({
+        timestampMs: Number((sample.timestampMs ?? 0).toFixed(1)),
+        act: sample.act ?? 'unknown',
+        dtMs: Number(sample.ms.toFixed(2)),
+        programsDelta,
+        culprit: identifySpikeCulprit(sample.ms, programsDelta, passes),
+        passes,
+      });
+    }
   }
   for (const [act, values] of grouped) acts[act] = summarize(values);
-  return { ...summarize(all), acts };
+  allSpikes.sort((a, b) => b.dtMs - a.dtMs);
+  return {
+    ...summarize(all),
+    acts,
+    spikeCount: allSpikes.length,
+    spikes: allSpikes.slice(0, maxSpikes),
+  };
 }
 
 const DISALLOWED_SHADOW_PREFIXES = [
@@ -246,6 +345,9 @@ export function auditScenePerformance(
 
   if (drawCalls > DRAW_CALL_BUDGET) {
     warnings.push(`Draw calls (${drawCalls}) exceed budget (<= ${DRAW_CALL_BUDGET}).`);
+  }
+  if (programs > PROGRAM_COUNT_BUDGET) {
+    warnings.push(`Compiled shader programs (${programs}) exceed target (<= ${PROGRAM_COUNT_BUDGET}).`);
   }
   if (shadowAutoUpdate) {
     warnings.push('renderer.shadowMap.autoUpdate is ON (should be false for cached shadows).');

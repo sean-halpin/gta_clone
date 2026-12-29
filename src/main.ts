@@ -16,8 +16,10 @@ import { detectOverlappingGeometry } from './debug/overlapDetector';
 import {
   FrameStatsTracker,
   auditScenePerformance,
+  createEmptyPassTimings,
   runFeatureFpsAudit,
   summarizeFlybyFrameSamples,
+  type FlybyFrameSample,
   type FlybySpikeAuditReport,
 } from './debug/perfProfiler';
 import { setupEnvironment } from './scene/environment';
@@ -167,6 +169,21 @@ horizonImpostors.update(
   true,
 );
 
+// Bake the initial Sky-View LUT + PMREM environment before compiling scene shaders so Three.js
+// never compiles duplicate `envMap=null` shader variants on frame 1.
+environment.sky?.bakeInitialEnvironment();
+
+// Pre-warm active scene shaders once at startup into the exact composer target color space
+// (`srgb-linear` when bloom is active, `srgb` otherwise) so lazy compilation never duplicates programs.
+if (useBloom()) {
+  const prevTarget = renderer.getRenderTarget();
+  renderer.setRenderTarget(composer.renderTarget1);
+  renderer.compile(scene, camera);
+  renderer.setRenderTarget(prevTarget);
+} else {
+  renderer.compile(scene, camera);
+}
+
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
@@ -277,6 +294,19 @@ const onFlybyKey = (event: KeyboardEvent) => {
 window.addEventListener('keydown', onFlybyKey);
 
 const frameStats = new FrameStatsTracker(30);
+const lastPassTimings = createEmptyPassTimings();
+const perfMem = () =>
+  (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0;
+let lastHeapBytes = perfMem();
+let lastProgramsCount = renderer.info.programs?.length ?? 0;
+let lastProgramsDelta = 0;
+
+let activeFlybyAudit: {
+  samples: FlybyFrameSample[];
+  warmupFrames: number;
+  lastNow: number;
+  resolve: (report: FlybySpikeAuditReport) => void;
+} | null = null;
 
 const runOverlapCheck = () => {
   const firstCell = cityStreamer.getFirstCellGroup();
@@ -429,36 +459,14 @@ const debugMenu = new DebugMenu({
     new Promise<FlybySpikeAuditReport>((resolve) => {
       flyby.stop();
       flyby.start(false);
-      const samples: Array<{ ms: number; act: string }> = [];
-      let warmupFrames = 20;
-      let last = 0;
-      const tick = (now: number) => {
-        if (warmupFrames > 0) {
-          warmupFrames -= 1;
-          if (warmupFrames <= 0 && flyby.isActive()) {
-            // Follow the benchmark warm-up rule: flush compile/stream frames, rewind to Act I, then sample.
-            flyby.seek(0);
-            last = now;
-          }
-          requestAnimationFrame(tick);
-          return;
-        }
-        const ms = now - last;
-        last = now;
-        samples.push({ ms, act: flyby.getCurrentAct().name });
-        if (flyby.isActive()) {
-          requestAnimationFrame(tick);
-        } else {
-          flyby.stop();
-          const x = camera.position.x;
-          const z = camera.position.z;
-          cityStreamer.rebuildAll(x, z);
-          horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true);
-          renderer.shadowMap.needsUpdate = true;
-          resolve(summarizeFlybyFrameSamples(samples));
-        }
+      lastProgramsCount = renderer.info.programs?.length ?? 0;
+      lastProgramsDelta = 0;
+      activeFlybyAudit = {
+        samples: [],
+        warmupFrames: 20,
+        lastNow: 0,
+        resolve,
       };
-      requestAnimationFrame(tick);
     }),
   onStartFlyby: () => {
     if (!flyby.isActive()) flyby.start(false);
@@ -602,6 +610,41 @@ if (import.meta.env.DEV) {
       cloud: environment.sky?.cloudTimer.measurement,
       lut: environment.sky?.lutTimer.measurement,
     }),
+    programGroups: () => {
+      const programs = renderer.info.programs ?? [];
+      const groups = new Map<string, number>();
+      for (const p of programs) {
+        const key = `${p.name || 'unnamed'}::${String((p as unknown as { cacheKey?: string }).cacheKey ?? '').slice(0, 120)}`;
+        groups.set(key, (groups.get(key) ?? 0) + 1);
+      }
+      return [...groups.entries()]
+        .map(([key, count]) => ({ key, count }))
+        .sort((a, b) => b.count - a.count);
+    },
+    drawCallList: () => {
+      const items: Array<{ name: string; count: number; trisPer: number; totalTris: number; visible: boolean }> = [];
+      scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const idx = obj.geometry.index ? obj.geometry.index.count : obj.geometry.getAttribute('position')?.count ?? 0;
+        const trisPer = Math.floor(idx / 3);
+        const count = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+        items.push({ name: obj.name || 'unnamed', count, trisPer, totalTris: trisPer * count, visible: obj.visible });
+      });
+      return items.sort((a, b) => b.totalTris - a.totalTris);
+    },
+    runFlybyAudit: () =>
+      new Promise<FlybySpikeAuditReport>((resolve) => {
+        flyby.stop();
+        flyby.start(false);
+        lastProgramsCount = renderer.info.programs?.length ?? 0;
+        lastProgramsDelta = 0;
+        activeFlybyAudit = {
+          samples: [],
+          warmupFrames: 20,
+          lastNow: 0,
+          resolve,
+        };
+      }),
     seamState: () => ({
       frozen: seamFrozen,
       fog: scene.fog !== null,
@@ -667,10 +710,15 @@ function animate(now: number): void {
       renderer.shadowMap.needsUpdate = true;
     }
   }
+  const tFadeStart = performance.now();
   const fadeFinished = !seamFrozen && cityStreamer.updateFade(rawDt);
+  lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
   const chunksChanged = !seamFrozen && cityStreamer.update(camera.position.x, camera.position.z);
+  lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;
+  lastPassTimings.batchRebuildMs = cityStreamer.lastBatchRebuildMs;
   cityStreamer.updateFrustum(camera);
   if (!seamFrozen) infiniteGround.update(camera.position.x, camera.position.z);
+  const tImpostorStart = performance.now();
   if (chunksChanged || fadeFinished) {
     horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
   } else if (!seamFrozen && !rebuiltSinceRender && horizonImpostors.needsRecenter(camera.position.x, camera.position.z)) {
@@ -681,6 +729,7 @@ function animate(now: number): void {
       cityStreamer.getActiveCellKeys(),
     );
   }
+  lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = !seamFrozen && environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
@@ -689,12 +738,17 @@ function animate(now: number): void {
   const shadowHeights = horizonImpostors.shadowHeightMap;
   const shadowWasUpdating = shadowHeights.updating;
   const quietFrame = !chunksChanged && !fadeFinished && !rebuiltSinceRender;
+  const tSweepStart = performance.now();
   shadowHeights.update(seamFrozen ? seamAnchor.x : camera.position.x,
     seamFrozen ? seamAnchor.y : camera.position.z, quietFrame);
+  lastPassTimings.shadowSweepMs = performance.now() - tSweepStart;
   environment.updateSky(camera, dt, now * 0.001,
     quietFrame && !shadowWasUpdating && !shadowHeights.updating &&
       (!renderer.shadowMap.enabled || !CITY_CONFIG.lighting.enabled || !renderer.shadowMap.needsUpdate),
     shadowHeights.blocksFarSun);
+  lastPassTimings.skyLutMs = environment.sky?.lastLutMs ?? 0;
+  lastPassTimings.pmremMs = environment.sky?.lastPmremMs ?? 0;
+  const shadowWillBake = renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate;
   const sceneBusy =
     chunksChanged || fadeFinished || rebuiltSinceRender || cityStreamer.hasActiveFade();
   rebuiltSinceRender = false;
@@ -756,12 +810,57 @@ function animate(now: number): void {
   }
 
   renderer.info.reset();
+  const tRenderStart = performance.now();
   if (useBloom()) {
     composer.render();
   } else {
     renderer.render(scene, camera);
     sceneRenderStats.calls = renderer.info.render.calls;
     sceneRenderStats.triangles = renderer.info.render.triangles;
+  }
+  const totalRenderMs = performance.now() - tRenderStart;
+  lastPassTimings.shadowBakeMs = shadowWillBake ? totalRenderMs : 0;
+  lastPassTimings.renderMs = totalRenderMs;
+
+  const currentPrograms = renderer.info.programs?.length ?? 0;
+  lastProgramsDelta = currentPrograms - lastProgramsCount;
+  lastProgramsCount = currentPrograms;
+
+  const heapNow = perfMem();
+  lastPassTimings.gcDeltaBytes = heapNow > 0 && lastHeapBytes > 0 ? heapNow - lastHeapBytes : 0;
+  lastHeapBytes = heapNow;
+
+  if (activeFlybyAudit) {
+    const audit = activeFlybyAudit;
+    if (audit.warmupFrames > 0) {
+      audit.warmupFrames -= 1;
+      if (audit.warmupFrames <= 0 && flyby.isActive()) {
+        // Flush compile/stream frames, rewind to Act I, then begin sampling.
+        flyby.seek(0);
+        audit.lastNow = now;
+      }
+    } else {
+      const ms = now - audit.lastNow;
+      audit.lastNow = now;
+      const isSpike = ms > 16.7;
+      audit.samples.push({
+        ms,
+        act: flyby.getCurrentAct().name,
+        timestampMs: now,
+        programsDelta: lastProgramsDelta,
+        passes: isSpike ? { ...lastPassTimings } : undefined,
+      });
+      if (!flyby.isActive()) {
+        activeFlybyAudit = null;
+        flyby.stop();
+        const x = camera.position.x;
+        const z = camera.position.z;
+        cityStreamer.rebuildAll(x, z);
+        horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true);
+        renderer.shadowMap.needsUpdate = true;
+        audit.resolve(summarizeFlybyFrameSamples(audit.samples));
+      }
+    }
   }
 }
 

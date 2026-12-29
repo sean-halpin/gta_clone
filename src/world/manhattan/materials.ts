@@ -19,7 +19,7 @@ export interface StyleMaterialSet {
   dentil: THREE.MeshStandardMaterial;
   spandrel: THREE.MeshStandardMaterial;
   mullion: THREE.MeshStandardMaterial;
-  glass: THREE.MeshPhysicalMaterial;
+  glass: THREE.MeshStandardMaterial;
   glassLit: THREE.MeshStandardMaterial;
   blind: THREE.MeshStandardMaterial;
   awning: THREE.MeshStandardMaterial;
@@ -40,6 +40,48 @@ export class ManhattanMaterialLibrary {
   private readonly sets = new Map<ArchitecturalStyle, StyleMaterialSet>();
 
   constructor() {
+    // Share uniform utility materials across all three architectural styles so cityBatcher
+    // collapses their draw calls from 3x down to 1x each without visible loss.
+    const sharedGlass = new THREE.MeshStandardMaterial({
+      color: 0x223344,
+      roughness: 0.1,
+      metalness: 0.25,
+      envMapIntensity: 1.0,
+    });
+    const sharedBlind = new THREE.MeshStandardMaterial({
+      color: 0xd8d3c8,
+      roughness: 0.9,
+      metalness: 0.0,
+      envMapIntensity: 0.6,
+    });
+    const sharedGlassLit = new THREE.MeshStandardMaterial({
+      color: 0xffd28a,
+      emissive: 0xffcf7d,
+      emissiveIntensity: 0.72,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+    const sharedRoof = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b3d40,
+        roughness: 0.95,
+        metalness: 0.05,
+        envMapIntensity: 0.6,
+        vertexColors: true,
+      }),
+      { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true },
+    );
+    const sharedWood = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c3e26,
+        roughness: 0.9,
+        metalness: 0.0,
+        envMapIntensity: 0.6,
+        vertexColors: true,
+      }),
+      { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true, distanceFade: true },
+    );
+
     for (const style of ARCHITECTURAL_STYLES) {
       const p = STYLE_PALETTES[style];
       const maps = createStyleSurfaceMaps(style);
@@ -128,28 +170,9 @@ export class ManhattanMaterialLibrary {
           }),
           { streetScale: 0.85, storefrontScale: 0.9, isBuildingFacade: true },
         ),
-        glass: new THREE.MeshPhysicalMaterial({
-          color: p.glass,
-          roughness: p.glassRoughness,
-          metalness: 0.15,
-          reflectivity: 0.9,
-          clearcoat: 0.8,
-          clearcoatRoughness: 0.08,
-          envMapIntensity: 1.0,
-        }),
-        glassLit: new THREE.MeshStandardMaterial({
-          color: p.glassLit,
-          emissive: p.glassLit,
-          emissiveIntensity: isIntl ? 0.55 : 0.75,
-          roughness: 0.2,
-          metalness: 0.1,
-        }),
-        blind: new THREE.MeshStandardMaterial({
-          color: p.blind,
-          roughness: 0.9,
-          metalness: 0.0,
-          envMapIntensity: 0.6,
-        }),
+        glass: sharedGlass,
+        glassLit: sharedGlassLit,
+        blind: sharedBlind,
         awning: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
             color: p.awning,
@@ -181,26 +204,8 @@ export class ManhattanMaterialLibrary {
           }),
           { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true, distanceFade: true },
         ),
-        roof: injectAnalyticNightLighting(
-          new THREE.MeshStandardMaterial({
-            color: p.roof,
-            roughness: 0.95,
-            metalness: 0.05,
-            envMapIntensity: 0.6,
-            vertexColors: true,
-          }),
-          { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true },
-        ),
-        wood: injectAnalyticNightLighting(
-          new THREE.MeshStandardMaterial({
-            color: p.wood,
-            roughness: 0.9,
-            metalness: 0.0,
-            envMapIntensity: 0.6,
-            vertexColors: true,
-          }),
-          { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true, distanceFade: true },
-        ),
+        roof: sharedRoof,
+        wood: sharedWood,
       };
       this.sets.set(style, matSet);
     }
@@ -223,9 +228,14 @@ export class ManhattanMaterialLibrary {
   }
 
   dispose(): void {
+    const disposed = new Set<THREE.Material>();
     for (const set of this.sets.values()) {
       for (const material of Object.values(set)) {
-        (material as THREE.Material).dispose();
+        const mat = material as THREE.Material;
+        if (!disposed.has(mat)) {
+          disposed.add(mat);
+          mat.dispose();
+        }
       }
     }
     this.sets.clear();

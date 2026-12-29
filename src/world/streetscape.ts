@@ -552,12 +552,29 @@ function createParkedCarGlassGeometry(): THREE.BufferGeometry {
   return mergeBufferGeometries([frontGlass, rearGlass, sideGlass]);
 }
 
-/** Four grounded rubber tires (0.65m diameter -> radius 0.325m, bottom flush at y = 0.0m). */
+/** Four grounded rubber tires (0.65m diameter -> radius 0.325m, bottom flush at y = 0.0m).
+ * Uses 5 radial segments with the inward-facing hub cap stripped (15 tris × 4 = 60 tris/instance, down from 128). */
 function createParkedCarWheelsGeometry(): THREE.BufferGeometry {
   const r = 0.325;
   const wheel = (x: number, z: number) => {
-    const g = new THREE.CylinderGeometry(r, r, 0.24, 8);
+    const g = new THREE.CylinderGeometry(r, r, 0.24, 5);
     g.rotateZ(Math.PI / 2);
+    // Strip the inner hub cap facing the undercarriage (x = 0) before translating.
+    const index = g.getIndex();
+    const norm = g.getAttribute('normal');
+    if (index && norm) {
+      const innerSign = x < 0 ? 1 : -1;
+      const kept: number[] = [];
+      for (let i = 0; i < index.count; i += 3) {
+        const a = index.getX(i);
+        const b = index.getX(i + 1);
+        const c = index.getX(i + 2);
+        const nx = (norm.getX(a) + norm.getX(b) + norm.getX(c)) / 3;
+        if (nx * innerSign > 0.8) continue;
+        kept.push(a, b, c);
+      }
+      g.setIndex(kept);
+    }
     g.translate(x, r, z);
     return g;
   };
@@ -583,6 +600,26 @@ function createCarTaillightsGeometry(): THREE.BufferGeometry {
   return mergeBufferGeometries([
     createBoxPart(0.24, 0.11, 0.06, -0.66, 0.64, -2.25),
     createBoxPart(0.24, 0.11, 0.06, 0.66, 0.64, -2.25),
+  ]);
+}
+
+function createCarLightsGeometry(): THREE.BufferGeometry {
+  const head = createCarHeadlightsGeometry();
+  const tail = createCarTaillightsGeometry();
+  const paint = (g: THREE.BufferGeometry, r: number, gr: number, b: number) => {
+    const count = g.getAttribute('position').count;
+    const col = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      col[i * 3] = r;
+      col[i * 3 + 1] = gr;
+      col[i * 3 + 2] = b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  };
+  return mergeBufferGeometries([
+    paint(head, 1.0, 0.94, 0.76),
+    paint(tail, 1.0, 0.12, 0.12),
   ]);
 }
 
@@ -638,8 +675,7 @@ export class StreetscapeLibrary {
   private readonly carBodyGeometry: THREE.BufferGeometry;
   private readonly carGlassGeometry: THREE.BufferGeometry;
   private readonly carWheelsGeometry: THREE.BufferGeometry;
-  private readonly carHeadlightGeometry: THREE.BufferGeometry;
-  private readonly carTaillightGeometry: THREE.BufferGeometry;
+  private readonly carLightsGeometry: THREE.BufferGeometry;
   private readonly taxiSignGeometry: THREE.BufferGeometry;
   private readonly carShadowGeometry: THREE.PlaneGeometry;
   private readonly carShadowMaterial: THREE.MeshBasicMaterial;
@@ -661,8 +697,7 @@ export class StreetscapeLibrary {
   private readonly carBodyMaterial: THREE.MeshStandardMaterial;
   private readonly carGlassMaterial: THREE.MeshStandardMaterial;
   private readonly tireMaterial: THREE.MeshStandardMaterial;
-  private readonly headlightMaterial: THREE.MeshStandardMaterial;
-  private readonly taillightMaterial: THREE.MeshStandardMaterial;
+  private readonly carLightsMaterial: THREE.MeshBasicMaterial;
   private readonly taxiSignMaterial: THREE.MeshStandardMaterial;
 
   private readonly textures: THREE.Texture[] = [];
@@ -921,8 +956,7 @@ export class StreetscapeLibrary {
     this.carBodyGeometry = createParkedCarGeometry();
     this.carGlassGeometry = createParkedCarGlassGeometry();
     this.carWheelsGeometry = createParkedCarWheelsGeometry();
-    this.carHeadlightGeometry = createCarHeadlightsGeometry();
-    this.carTaillightGeometry = createCarTaillightsGeometry();
+    this.carLightsGeometry = createCarLightsGeometry();
     this.taxiSignGeometry = createTaxiRoofSignGeometry();
     // Baked undercarriage contact shadow plane sitting at y = 0.008m.
     this.carShadowGeometry = new THREE.PlaneGeometry(2.55, 5.25);
@@ -1022,15 +1056,10 @@ export class StreetscapeLibrary {
       new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.92, metalness: 0.05 }),
       { distanceFade: true },
     );
-    this.headlightMaterial = new THREE.MeshStandardMaterial({
-      color: 0xfff0c2,
-      emissive: 0xfff0c2,
-      emissiveIntensity: CITY_CONFIG.streetscape.headlightIntensity,
-    });
-    this.taillightMaterial = new THREE.MeshStandardMaterial({
-      color: 0xff1e1e,
-      emissive: 0xff1e1e,
-      emissiveIntensity: 1.35,
+    this.carLightsMaterial = new THREE.MeshBasicMaterial({
+      color: new THREE.Color().setScalar(Math.max(1.0, CITY_CONFIG.streetscape.headlightIntensity)),
+      vertexColors: true,
+      toneMapped: false,
     });
     this.taxiSignMaterial = new THREE.MeshStandardMaterial({
       color: 0xf7b500,
@@ -1260,8 +1289,7 @@ export class StreetscapeLibrary {
     addInst('prop-parked-car-body', this.carBodyGeometry, this.carBodyMaterial, carMats, carColors);
     addInst('prop-parked-car-glass', this.carGlassGeometry, this.carGlassMaterial, carMats);
     addInst('prop-parked-car-wheels', this.carWheelsGeometry, this.tireMaterial, carMats);
-    addInst('prop-parked-car-headlights', this.carHeadlightGeometry, this.headlightMaterial, carMats);
-    addInst('prop-parked-car-taillights', this.carTaillightGeometry, this.taillightMaterial, carMats);
+    addInst('prop-parked-car-lights', this.carLightsGeometry, this.carLightsMaterial, carMats);
     addInst('prop-parked-taxi-sign', this.taxiSignGeometry, this.taxiSignMaterial, taxiMats);
     if (CITY_CONFIG.ultraRealism.carContactShadows) {
       addInst('prop-car-contact-shadow', this.carShadowGeometry, this.carShadowMaterial, carMats);
@@ -1331,7 +1359,7 @@ export class StreetscapeLibrary {
     this.sidewalkMaterial.envMapIntensity = env * 0.22; // Keep sidewalks neutral grey, never dyed blue at night.
     this.carBodyMaterial.envMapIntensity = env;
     this.carGlassMaterial.envMapIntensity = env * 1.15;
-    this.headlightMaterial.emissiveIntensity = CITY_CONFIG.streetscape.headlightIntensity;
+    this.carLightsMaterial.color.setScalar(Math.max(1.0, CITY_CONFIG.streetscape.headlightIntensity));
   }
 
   dispose(): void {
@@ -1362,8 +1390,7 @@ export class StreetscapeLibrary {
     this.carBodyGeometry.dispose();
     this.carGlassGeometry.dispose();
     this.carWheelsGeometry.dispose();
-    this.carHeadlightGeometry.dispose();
-    this.carTaillightGeometry.dispose();
+    this.carLightsGeometry.dispose();
     this.taxiSignGeometry.dispose();
     this.carShadowGeometry.dispose();
     this.carShadowMaterial.dispose();
@@ -1385,8 +1412,7 @@ export class StreetscapeLibrary {
     this.carBodyMaterial.dispose();
     this.carGlassMaterial.dispose();
     this.tireMaterial.dispose();
-    this.headlightMaterial.dispose();
-    this.taillightMaterial.dispose();
+    this.carLightsMaterial.dispose();
     this.taxiSignMaterial.dispose();
 
     for (const tex of this.textures) {

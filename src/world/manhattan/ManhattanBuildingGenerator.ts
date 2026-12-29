@@ -875,7 +875,11 @@ export class ManhattanBuildingGenerator {
     // Facade secondary props: disable castShadow on high-count small breakup props to preserve FPS.
     addInstancedModule(group, 'prop-fire-escape', assets.facadeProps.fireEscape, matSet, fireEscapeMatrices, false, true);
     addInstancedModule(group, 'prop-ac', assets.facadeProps.acUnit, matSet, acMatrices, false, true);
-    addInstancedModule(group, 'prop-sconce', assets.facadeProps.wallSconce, matSet, sconceMatrices, false, true);
+    // Share identical wallSconce geometry + bronze metal material across all 3 styles so
+    // cityBatcher collapses prop-sconce-metal & prop-sconce-glassLit from 3× -> 1× each.
+    const sharedSconce = this.cache.get('art-deco')?.facadeProps.wallSconce ?? assets.facadeProps.wallSconce;
+    const sconceMatSet = { ...matSet, metal: this.materials.get('art-deco').metal };
+    addInstancedModule(group, 'prop-sconce', sharedSconce, sconceMatSet, sconceMatrices, false, true);
     addInstancedModule(group, 'prop-flagpole', assets.facadeProps.flagpole, matSet, flagpoleMatrices, false, true);
 
     // ------------------------------------------------------------------
