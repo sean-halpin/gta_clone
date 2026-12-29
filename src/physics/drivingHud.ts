@@ -18,8 +18,8 @@ const STYLES = `
     width: 248px;
     padding: 10px 14px 12px;
     border-radius: 10px;
-    background: linear-gradient(155deg, rgba(10, 14, 22, 0.86) 0%, rgba(16, 22, 34, 0.78) 100%);
-    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: linear-gradient(155deg, rgba(12, 16, 24, 0.94) 0%, rgba(16, 22, 34, 0.92) 100%);
+    border: 1px solid rgba(148, 163, 184, 0.22);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
     color: #f8fafc;
     font-family: system-ui, -apple-system, 'SF Pro Display', sans-serif;
@@ -27,8 +27,10 @@ const STYLES = `
     user-select: none;
     display: none;
     z-index: 40;
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    isolation: isolate;
+    contain: layout paint style;
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
   }
   #driving-hud.visible {
     display: block;

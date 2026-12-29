@@ -235,7 +235,7 @@ const flyby = new CinematicFlybyController(camera, renderer, config, {
     applyBloomSize();
   },
   onRestoreViewport: () => {
-    handleResize();
+    handleResize(true);
   },
 });
 
@@ -781,21 +781,35 @@ if (import.meta.env.DEV) {
   };
 }
 
-function handleResize(): void {
+let lastCanvasW = Math.round(window.innerWidth);
+let lastCanvasH = Math.round(window.innerHeight);
+let lastCanvasDpr = renderer.getPixelRatio();
+
+function handleResize(force = false): void {
   if (flyby.isViewportOverridden()) return;
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  const w = Math.max(1, Math.round(window.innerWidth));
+  const h = Math.max(1, Math.round(window.innerHeight));
   const bounds = getDprBounds();
   const dpr = CITY_CONFIG.lighting.adaptiveDpr
     ? Math.max(bounds.min, Math.min(bounds.max, adaptiveDprCurrent || bounds.max))
     : bounds.hardMax;
+  const dprChanged = Math.abs(dpr - lastCanvasDpr) > 0.001;
+  if (!force && w === lastCanvasW && h === lastCanvasH && !dprChanged) {
+    return;
+  }
+  lastCanvasW = w;
+  lastCanvasH = h;
+  lastCanvasDpr = dpr;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
   renderer.setPixelRatio(dpr);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(w, h);
   composer.setPixelRatio(dpr);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(w, h);
   applyBloomSize();
 }
-window.addEventListener('resize', handleResize);
+const onWindowResize = (): void => handleResize(false);
+window.addEventListener('resize', onWindowResize);
 
 const MAX_DT = 0.1;
 let lastTime = performance.now();
@@ -1014,7 +1028,7 @@ rafId = requestAnimationFrame(animate);
 
 window.addEventListener('beforeunload', () => {
   cancelAnimationFrame(rafId);
-  window.removeEventListener('resize', handleResize);
+  window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('keydown', onFlybyKey);
   flyby.dispose();
   debugMenu.dispose();

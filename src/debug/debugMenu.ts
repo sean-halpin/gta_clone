@@ -603,30 +603,32 @@ const STYLES = /* css */ `
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: rgba(12, 17, 24, 0.96);
+    background: rgba(14, 17, 24, 0.94);
     color: #e6edf5;
     border-left: 1px solid rgba(148, 163, 184, 0.24);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     font-size: 12px;
-    transform: translateX(100%);
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-    box-shadow: -10px 0 32px rgba(0, 0, 0, 0.42);
+    isolation: isolate;
+    contain: layout paint style;
+    transform: translate3d(100%, 0, 0);
+    backface-visibility: hidden;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.36);
     user-select: none;
   }
   #debug-drawer.open {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
   #debug-drawer-tab {
     position: absolute;
     left: -36px;
     top: 50%;
-    transform: translateY(-50%);
+    transform: translate3d(0, -50%, 0);
     width: 36px;
     padding: 12px 4px;
     border: 1px solid rgba(148, 163, 184, 0.3);
     border-right: none;
     border-radius: 8px 0 0 8px;
-    background: rgba(12, 17, 24, 0.9);
+    background: rgba(14, 17, 24, 0.94);
     color: #e6edf5;
     cursor: pointer;
     writing-mode: vertical-rl;
@@ -637,10 +639,9 @@ const STYLES = /* css */ `
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.15s ease, color 0.15s ease;
   }
   #debug-drawer-tab:hover {
-    background: rgba(30, 41, 59, 0.96);
+    background: rgba(30, 41, 59, 0.98);
     color: #93c5fd;
   }
   .dd-header {
@@ -684,13 +685,26 @@ const STYLES = /* css */ `
   .dd-body {
     flex: 1 1 0%;
     min-height: 0;
-    overflow-y: auto;
+    overflow-y: scroll;
     overflow-x: hidden;
+    scrollbar-gutter: stable;
     overscroll-behavior: contain;
     padding: 8px 10px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.55) rgba(15, 23, 42, 0.3);
+  }
+  .dd-body::-webkit-scrollbar {
+    width: 7px;
+  }
+  .dd-body::-webkit-scrollbar-track {
+    background: rgba(15, 23, 42, 0.35);
+  }
+  .dd-body::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.55);
+    border-radius: 4px;
   }
   .dd-section {
     flex-shrink: 0;
@@ -711,7 +725,6 @@ const STYLES = /* css */ `
     flex-shrink: 0;
     padding: 6px 10px;
     cursor: pointer;
-    transition: background 0.12s ease;
   }
   .dd-section-header:hover {
     background: rgba(51, 65, 85, 0.48);
@@ -850,7 +863,6 @@ const STYLES = /* css */ `
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.12s ease;
   }
   .dd-btn:hover {
     background: rgba(71, 85, 105, 0.95);
@@ -957,8 +969,16 @@ export class DebugMenu {
   private telemetryTimer: number | null = null;
   private telemetryEl: HTMLDivElement | null = null;
   private statusEl: HTMLDivElement | null = null;
-  private lastTelemetryHtml = '';
+  private seamBannerEl: HTMLDivElement | null = null;
+  private lastSeamBannerActive = false;
+  private readonly telNodes: Partial<Record<
+    | 'fpsVal' | 'fpsMs' | 'callsVal' | 'trisVal' | 'geoTex'
+    | 'chunksVal' | 'sweepVal' | 'shadowsVal' | 'castersVal'
+    | 'skyVal' | 'cloudVal' | 'lutVal',
+    { el: HTMLElement; text: string; cls?: string }
+  >> = {};
   private readonly refreshers: Array<() => void> = [];
+  private readonly sectionRefreshers: Array<{ card: HTMLDivElement; fn: () => void }> = [];
   private readonly sectionCards: Array<{
     card: HTMLDivElement;
     chevron: HTMLSpanElement;
@@ -988,10 +1008,10 @@ export class DebugMenu {
     this.root.classList.toggle('open', this.isOpen);
 
     if (this.isOpen) {
-      this.refreshTelemetry();
+      this.refreshTelemetry(true);
       if (this.telemetryTimer === null) {
-        // 220 ms ~= 4.5 Hz DOM refresh; skipped entirely while collapsed or hidden.
-        this.telemetryTimer = window.setInterval(() => this.refreshTelemetry(), 220);
+        // 100 ms = 10 Hz DOM refresh; skipped entirely while collapsed or hidden.
+        this.telemetryTimer = window.setInterval(() => this.refreshTelemetry(false), 100);
       }
     } else if (this.telemetryTimer !== null) {
       window.clearInterval(this.telemetryTimer);
@@ -1020,7 +1040,57 @@ export class DebugMenu {
     this.styleEl.remove();
   }
 
-  private refreshTelemetry(): void {
+  private setTelNode(
+    id: keyof DebugMenu['telNodes'],
+    text: string,
+    cls?: string,
+  ): void {
+    const slot = this.telNodes[id];
+    if (!slot) return;
+    if (slot.text !== text) {
+      slot.el.textContent = text;
+      slot.text = text;
+    }
+    if (cls !== undefined && slot.cls !== cls) {
+      slot.el.className = cls;
+      slot.cls = cls;
+    }
+  }
+
+  private buildTelemetryDom(container: HTMLDivElement): void {
+    container.textContent = '';
+    const mkSpan = (
+      id: keyof DebugMenu['telNodes'],
+      tag: 'span' | 'strong',
+      initial: string,
+      cls = '',
+    ): HTMLElement => {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      el.textContent = initial;
+      this.telNodes[id] = { el, text: initial, cls };
+      return el;
+    };
+    const mkCell = (wide = false): HTMLDivElement => {
+      const d = document.createElement('div');
+      if (wide) d.className = 'dd-telemetry-wide';
+      container.appendChild(d);
+      return d;
+    };
+
+    mkCell().append('FPS: ', mkSpan('fpsVal', 'span', '--', 'dd-tel-ok'), ' ', mkSpan('fpsMs', 'span', '(--ms)'));
+    mkCell().append('Calls: ', mkSpan('callsVal', 'span', '--', 'dd-tel-ok'));
+    mkCell().append('Tris: ', mkSpan('trisVal', 'strong', '--'));
+    mkCell().append('Geo/Tex: ', mkSpan('geoTex', 'span', '--/--'));
+    mkCell().append('Visible Chunks: ', mkSpan('chunksVal', 'strong', '—'));
+    mkCell().append('Shadow Sweep: ', mkSpan('sweepVal', 'strong', '—'));
+    mkCell(true).append('Shadows: ', mkSpan('shadowsVal', 'span', '--', 'dd-tel-ok'), ' · Casters: ', mkSpan('castersVal', 'strong', '0'));
+    mkCell(true).append('Sky (frame) ', mkSpan('skyVal', 'strong', '—'));
+    mkCell(true).append('Cloud Slice ', mkSpan('cloudVal', 'strong', '—'));
+    mkCell(true).append('Sky LUT (bake) ', mkSpan('lutVal', 'strong', '—'));
+  }
+
+  private refreshTelemetry(forceAllSections = false): void {
     if (!this.telemetryEl || !this.isOpen || document.hidden) return;
     const t = this.callbacks.getTelemetry();
     const callClass =
@@ -1043,22 +1113,41 @@ export class DebugMenu {
 
     const chunks = t.totalChunks === undefined ? '—' : `${t.visibleChunks ?? t.totalChunks} / ${t.totalChunks}`;
     const sweep = t.horizonShadowSweepMs === undefined ? '—' : `${t.horizonShadowSweepMs.toFixed(2)} ms`;
-    const html =
-      `<div>FPS: <span class="${fpsClass}">${t.fps}</span> (${t.avgMs.toFixed(1)}ms)</div>` +
-      `<div>Calls: <span class="${callClass}">${t.drawCalls}</span></div>` +
-      `<div>Tris: <strong>${formatTriangles(t.triangles)}</strong></div>` +
-      `<div>Geo/Tex: ${t.geometries}/${t.textures}</div>` +
-      `<div>Visible Chunks: <strong>${chunks}</strong></div>` +
-      `<div>Shadow Sweep: <strong>${sweep}</strong></div>` +
-      `<div class="dd-telemetry-wide">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>` +
-      this.formatSkyTimings(t, true);
-    if (html !== this.lastTelemetryHtml) {
-      this.telemetryEl.innerHTML = html;
-      this.lastTelemetryHtml = html;
+
+    this.setTelNode('fpsVal', String(t.fps), fpsClass);
+    this.setTelNode('fpsMs', `(${t.avgMs.toFixed(1)}ms)`);
+    this.setTelNode('callsVal', String(t.drawCalls), callClass);
+    this.setTelNode('trisVal', formatTriangles(t.triangles));
+    this.setTelNode('geoTex', `${t.geometries}/${t.textures}`);
+    this.setTelNode('chunksVal', chunks);
+    this.setTelNode('sweepVal', sweep);
+    this.setTelNode('shadowsVal', shadowText, shadowClass);
+    this.setTelNode('castersVal', String(t.shadowCasterCount));
+
+    const fmtTiming = (sample: TelemetrySnapshot['skyTiming'], showBakes: boolean): string => {
+      if (!sample || (sample.bakeCount === 0 && sample.gpuMs === undefined)) return '—';
+      const gpuVal = sample.gpuAvgMs ?? sample.gpuMs;
+      const gpu = gpuVal === undefined ? 'GPU pending' : `GPU ${gpuVal.toFixed(3)} ms`;
+      const cpu = sample.cpuMs <= 0 ? '<0.100 ms' : `${sample.cpuMs.toFixed(3)} ms`;
+      const bakes = showBakes ? ` · #${sample.bakeCount}` : '';
+      return `CPU ${cpu} · ${gpu}${bakes}`;
+    };
+    this.setTelNode('skyVal', fmtTiming(t.skyTiming, false));
+    this.setTelNode('cloudVal', fmtTiming(t.cloudTiming, false));
+    this.setTelNode('lutVal', fmtTiming(t.skyLutTiming, true));
+
+    // Only update controls/telemetry inside currently expanded sections (zero hidden DOM churn).
+    for (let i = 0; i < this.sectionRefreshers.length; i++) {
+      const entry = this.sectionRefreshers[i];
+      if (forceAllSections || entry.card.classList.contains('expanded')) {
+        entry.fn();
+      }
     }
-    // Keep visible sliders/toggles synced when auto-cycling time of day or external presets run.
-    for (const refresh of this.refreshers) refresh();
-    this.root.querySelector('.dd-seam-banner')?.classList.toggle('active', CITY_CONFIG.diagnostics.seamCalibrationMode);
+    const seamActive = CITY_CONFIG.diagnostics.seamCalibrationMode;
+    if (this.seamBannerEl && seamActive !== this.lastSeamBannerActive) {
+      this.seamBannerEl.classList.toggle('active', seamActive);
+      this.lastSeamBannerActive = seamActive;
+    }
   }
 
   private formatSkyTimings(t: TelemetrySnapshot, reserveRows = false): string {
@@ -1241,7 +1330,7 @@ export class DebugMenu {
 
     const telemetry = document.createElement('div');
     telemetry.className = 'dd-telemetry';
-    telemetry.textContent = 'Telemetry paused (closed).';
+    this.buildTelemetryDom(telemetry);
     this.telemetryEl = telemetry;
 
     // One-click Mood & Time-of-Day Preset bar
@@ -1268,6 +1357,7 @@ export class DebugMenu {
     const seamBanner = document.createElement('div');
     seamBanner.className = 'dd-seam-banner';
     seamBanner.textContent = 'Seam Calibration ON — fog, bloom, ACES & streaming paused';
+    this.seamBannerEl = seamBanner;
     header.append(headerTop, telemetry, presetsWrap, toolbar, seamBanner);
     this.root.appendChild(header);
 
@@ -1735,24 +1825,43 @@ export class DebugMenu {
         skidBarEl.style.marginBottom = '4px';
         skidBarEl.textContent = 'Skid: FR 0% · FL 0% · RR 0% · RL 0%';
 
+        let lastDriveBtn = '';
+        let lastDriveBtnCls = '';
+        let lastDriveTxt = '';
+        let lastPadTxt = '';
+        let lastAuditTxt = '';
+        let lastSkidTxt = '';
+        const setTxt = (el: HTMLElement, next: string, prev: string): string => {
+          if (next !== prev) el.textContent = next;
+          return next;
+        };
+
         const syncDriveUI = () => {
           const dt = this.callbacks.getDriveTelemetry?.();
           if (!dt) return;
           if (dt.loading) {
-            toggleBtn.textContent = 'Loading Jolt...';
-            driveTelemetryEl.textContent = 'Initializing JoltPhysics WASM...';
+            lastDriveBtn = setTxt(toggleBtn, 'Loading Jolt...', lastDriveBtn);
+            lastDriveTxt = setTxt(driveTelemetryEl, 'Initializing JoltPhysics WASM...', lastDriveTxt);
             return;
           }
-          toggleBtn.textContent = dt.active ? 'Exit Drive Mode [V]' : 'Enter Drive Mode [V]';
-          toggleBtn.className = dt.active ? 'dd-btn dd-btn-success' : 'dd-btn dd-btn-primary';
-          resetCarBtn.disabled = !dt.active;
+          const btnTxt = dt.active ? 'Exit Drive Mode [V]' : 'Enter Drive Mode [V]';
+          const btnCls = dt.active ? 'dd-btn dd-btn-success' : 'dd-btn dd-btn-primary';
+          lastDriveBtn = setTxt(toggleBtn, btnTxt, lastDriveBtn);
+          if (btnCls !== lastDriveBtnCls) {
+            toggleBtn.className = btnCls;
+            lastDriveBtnCls = btnCls;
+          }
+          if (resetCarBtn.disabled !== !dt.active) resetCarBtn.disabled = !dt.active;
           if (!dt.active || !dt.stats) {
-            driveTelemetryEl.textContent = 'Mode: Free-Cam / No-Clip (press V or click Enter)';
+            lastDriveTxt = setTxt(driveTelemetryEl, 'Mode: Free-Cam / No-Clip (press V or click Enter)', lastDriveTxt);
           } else {
             const s = dt.stats;
             const gearLabel = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
-            driveTelemetryEl.textContent =
-              `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`;
+            lastDriveTxt = setTxt(
+              driveTelemetryEl,
+              `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`,
+              lastDriveTxt,
+            );
           }
           const gp = dt.gamepad;
           const au = dt.audio;
@@ -1762,14 +1871,17 @@ export class DebugMenu {
           const auLabel = au
             ? `${au.active ? (au.muted ? 'Muted' : 'Worklet ON') : 'Standby'} · Sq ${(au.squeal * 100).toFixed(0)}% · Boost ${(au.boost * 100).toFixed(0)}%`
             : 'Standby';
-          padAudioEl.textContent = `Pad: ${padLabel} | Audio: ${auLabel}`;
+          lastPadTxt = setTxt(padAudioEl, `Pad: ${padLabel} | Audio: ${auLabel}`, lastPadTxt);
           const rep = dt.colliderAudit;
           if (rep) {
             const imp = rep.lastImpact ? `${rep.lastImpact.category} ${rep.lastImpact.impulse}N·s` : 'none';
             const dyn = dt.dynamicCounts;
             const dynTxt = dyn ? ` | Awake:${dyn.awakeCars} Brk:${dyn.brokenProps}` : '';
-            auditReadoutEl.textContent =
-              `3×3: Bld ${rep.counts.buildings} · Curb ${rep.counts.curbs} · Pole ${rep.counts.poles} · Cars ${rep.counts.parkedCars}${dynTxt} | Hit: ${imp}`;
+            lastAuditTxt = setTxt(
+              auditReadoutEl,
+              `3×3: Bld ${rep.counts.buildings} · Curb ${rep.counts.curbs} · Pole ${rep.counts.poles} · Cars ${rep.counts.parkedCars}${dynTxt} | Hit: ${imp}`,
+              lastAuditTxt,
+            );
           }
           if (dt.wheelSkid && dt.wheelSkid.length === 4) {
             const p = (v: number) => `${Math.round(v * 100)}%`;
@@ -1780,12 +1892,16 @@ export class DebugMenu {
             const pr = dt.dynamicCounts?.pitchDeg !== undefined
               ? ` | P:${dt.dynamicCounts.pitchDeg.toFixed(1)}° R:${(dt.dynamicCounts.rollDeg ?? 0).toFixed(1)}°`
               : '';
-            skidBarEl.textContent =
-              `Skid: ${p(ws[0].skidIntensity)}/${p(ws[1].skidIntensity)}/${p(ws[2].skidIntensity)}/${p(ws[3].skidIntensity)} · ω:${wTag(ws[1])}/${wTag(ws[0])}/${wTag(ws[3])}/${wTag(ws[2])} · Susp:${comp(ws[1].suspensionLength)}/${comp(ws[0].suspensionLength)}/${comp(ws[3].suspensionLength)}/${comp(ws[2].suspensionLength)}${pr}`;
+            lastSkidTxt = setTxt(
+              skidBarEl,
+              `Skid: ${p(ws[0].skidIntensity)}/${p(ws[1].skidIntensity)}/${p(ws[2].skidIntensity)}/${p(ws[3].skidIntensity)} · ω:${wTag(ws[1])}/${wTag(ws[0])}/${wTag(ws[3])}/${wTag(ws[2])} · Susp:${comp(ws[1].suspensionLength)}/${comp(ws[0].suspensionLength)}/${comp(ws[3].suspensionLength)}/${comp(ws[2].suspensionLength)}${pr}`,
+              lastSkidTxt,
+            );
           }
         };
 
         this.refreshers.push(syncDriveUI);
+        this.sectionRefreshers.push({ card, fn: syncDriveUI });
         syncDriveUI();
         controls.prepend(driveRow, driveTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, resetPropsBtn, auditBtn, auditReadoutEl);
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
@@ -1824,20 +1940,27 @@ export class DebugMenu {
         sbReadoutEl.style.marginBottom = '4px';
         sbReadoutEl.textContent = 'Damage: 0.0% · SLEEPING · 0.00 ms · Nodes: 0 · Lights: OK';
 
+        let lastSbTxt = '';
         const syncSoftBodyUI = () => {
           const dt = this.callbacks.getDriveTelemetry?.();
           const sb = dt?.softBody;
+          let next: string;
           if (!sb) {
-            sbReadoutEl.textContent = 'Damage: — (enter Drive Mode) · SLEEPING';
-            return;
+            next = 'Damage: — (enter Drive Mode) · SLEEPING';
+          } else {
+            const stateTxt = sb.active ? 'ACTIVE' : 'SLEEPING';
+            const l = sb.lightsIntact;
+            const lightsTxt = `FL:${l[0] ? '●' : '×'} FR:${l[1] ? '●' : '×'} RL:${l[2] ? '●' : '×'} RR:${l[3] ? '●' : '×'}`;
+            next =
+              `Damage: ${sb.damagePct.toFixed(1)}% · ${stateTxt} · ${sb.stepMs.toFixed(2)}ms · Nodes:${sb.activeNodes} · ${lightsTxt}`;
           }
-          const stateTxt = sb.active ? 'ACTIVE' : 'SLEEPING';
-          const l = sb.lightsIntact;
-          const lightsTxt = `FL:${l[0] ? '●' : '×'} FR:${l[1] ? '●' : '×'} RL:${l[2] ? '●' : '×'} RR:${l[3] ? '●' : '×'}`;
-          sbReadoutEl.textContent =
-            `Damage: ${sb.damagePct.toFixed(1)}% · ${stateTxt} · ${sb.stepMs.toFixed(2)}ms · Nodes:${sb.activeNodes} · ${lightsTxt}`;
+          if (next !== lastSbTxt) {
+            sbReadoutEl.textContent = next;
+            lastSbTxt = next;
+          }
         };
         this.refreshers.push(syncSoftBodyUI);
+        this.sectionRefreshers.push({ card, fn: syncSoftBodyUI });
         syncSoftBodyUI();
 
         // Nested collapsible Zone Compliance subsection
