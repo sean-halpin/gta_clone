@@ -72,6 +72,9 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 1 });
     streamer.update(0, 0);
     streamer.update(38, 0);
+    while (streamer.hasPendingUpdates()) {
+      streamer.update(38, 0);
+    }
     const windows = streamer.group.getObjectByName('interior-windows-art-deco') as THREE.InstancedMesh;
     const fade = windows.geometry.getAttribute('aChunkFade') as THREE.InstancedBufferAttribute;
     const initial = fade.array.slice();

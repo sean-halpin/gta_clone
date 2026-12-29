@@ -29,11 +29,14 @@ export class CityStreamer {
   private readonly dirtyFadeAttributes = new Set<THREE.InstancedBufferAttribute>();
   private readonly cellFades = new Map<string, number>();
   private readonly cellBounds = new Map<string, THREE.Box3>();
+  private readonly pendingAddQueue: Array<{ cx: number; cz: number; key: string }> = [];
+  private readonly pendingRemoveQueue: string[] = [];
   private batchGroup: THREE.Group | null = null;
   private lastCenterKey: string | null = null;
   private lastCamX = 0;
   private lastCamZ = 0;
   private visibleChunks = 0;
+  private needsBatchSync = false;
   lastChunkGenMs = 0;
   lastBatchRebuildMs = 0;
 
@@ -60,41 +63,65 @@ export class CityStreamer {
     const centerKey = cellKey(center.cx, center.cz);
     this.lastChunkGenMs = 0;
     this.lastBatchRebuildMs = 0;
-    if (centerKey === this.lastCenterKey) {
+
+    if (centerKey !== this.lastCenterKey) {
+      this.lastCenterKey = centerKey;
+
+      const desiredRadius = computeEffectiveChunkRadius(
+        getCellSize(this.config),
+        Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius),
+        {
+          lockLoadRadiusToFog: CITY_CONFIG.streaming.lockLoadRadiusToFog,
+          chunkLoadRadius: CITY_CONFIG.streaming.chunkLoadRadius,
+          maxCells: this.config.viewRadius + 1,
+        },
+      );
+
+      const desiredCoords: Array<{ cx: number; cz: number }> = [];
+      for (let dx = -desiredRadius.loadRadiusCells; dx <= desiredRadius.loadRadiusCells; dx++) {
+        for (let dz = -desiredRadius.loadRadiusCells; dz <= desiredRadius.loadRadiusCells; dz++) {
+          desiredCoords.push({ cx: center.cx + dx, cz: center.cz + dz });
+        }
+      }
+
+      const activeKeys = new Set(this.activeCells.keys());
+      const { toAdd } = diffCells(activeKeys, desiredCoords);
+      // Queue entering chunks sorted closest to camera first so horizon ahead fills smoothly.
+      this.pendingAddQueue.length = 0;
+      const cellSize = getCellSize(this.config);
+      toAdd.sort((a, b) => {
+        const da = Math.hypot(a.cx * cellSize - worldX, a.cz * cellSize - worldZ);
+        const db = Math.hypot(b.cx * cellSize - worldX, b.cz * cellSize - worldZ);
+        return da - db;
+      });
+      for (let i = 0; i < toAdd.length; i++) {
+        const c = toAdd[i];
+        this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key: cellKey(c.cx, c.cz) });
+      }
+
+      // Hysteresis unload buffer prevents rapid mount/unmount thrashing at chunk boundaries.
+      this.pendingRemoveQueue.length = 0;
+      for (const key of activeKeys) {
+        const { cx, cz } = parseCellKey(key);
+        const distCells = Math.max(Math.abs(cx - center.cx), Math.abs(cz - center.cz));
+        if (distCells > desiredRadius.unloadRadiusCells) {
+          this.pendingRemoveQueue.push(key);
+        }
+      }
+    }
+
+    const isInitialLoad = this.activeCells.size === 0;
+    const hasPending = this.pendingAddQueue.length > 0 || this.pendingRemoveQueue.length > 0;
+    if (!hasPending && !this.needsBatchSync) {
       return false;
     }
-    this.lastCenterKey = centerKey;
 
-    const desiredRadius = computeEffectiveChunkRadius(
-      getCellSize(this.config),
-      Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius),
-      {
-        lockLoadRadiusToFog: CITY_CONFIG.streaming.lockLoadRadiusToFog,
-        chunkLoadRadius: CITY_CONFIG.streaming.chunkLoadRadius,
-        maxCells: this.config.viewRadius + 1,
-      },
-    );
-
-    const desiredCoords: Array<{ cx: number; cz: number }> = [];
-    for (let dx = -desiredRadius.loadRadiusCells; dx <= desiredRadius.loadRadiusCells; dx++) {
-      for (let dz = -desiredRadius.loadRadiusCells; dz <= desiredRadius.loadRadiusCells; dz++) {
-        desiredCoords.push({ cx: center.cx + dx, cz: center.cz + dz });
-      }
-    }
-
-    const activeKeys = new Set(this.activeCells.keys());
-    const { toAdd } = diffCells(activeKeys, desiredCoords);
-    // Hysteresis unload buffer prevents rapid mount/unmount thrashing at chunk boundaries.
-    const toRemove: string[] = [];
-    for (const key of activeKeys) {
-      const { cx, cz } = parseCellKey(key);
-      const distCells = Math.max(Math.abs(cx - center.cx), Math.abs(cz - center.cz));
-      if (distCells > desiredRadius.unloadRadiusCells) {
-        toRemove.push(key);
-      }
-    }
-
-    for (const key of toRemove) {
+    // Drain exiting chunks immediately (cheap map/dispose) only when queue non-empty.
+    let changed = false;
+    const maxRemoves = isInitialLoad ? 999 : 4;
+    let removed = 0;
+    while (this.pendingRemoveQueue.length > 0 && removed < maxRemoves) {
+      const key = this.pendingRemoveQueue.shift()!;
       const cellGroup = this.activeCells.get(key);
       if (cellGroup) {
         this.builder.disposeCell(cellGroup);
@@ -102,13 +129,19 @@ export class CityStreamer {
         this.cellFades.delete(key);
         this.chunkFadeProgress.delete(key);
         this.cellBounds.delete(key);
+        changed = true;
       }
+      removed += 1;
     }
 
-    const isInitialLoad = this.activeCells.size === 0;
+    // Amortize entering chunk generation (1–2 chunks/frame on steady driving, all on initial load).
     const halfCell = getCellSize(this.config) * 0.5;
+    const maxAdds = isInitialLoad ? 999 : 2;
+    let added = 0;
     const chunkGenStart = performance.now();
-    for (const coord of toAdd) {
+    while (this.pendingAddQueue.length > 0 && added < maxAdds) {
+      const coord = this.pendingAddQueue.shift()!;
+      if (this.activeCells.has(coord.key)) continue;
       const cellData = generateCell(coord.cx, coord.cz, this.config);
       const cellGroup = this.builder.build(cellData);
       cellGroup.userData.cellKey = cellData.key;
@@ -120,16 +153,24 @@ export class CityStreamer {
           new THREE.Vector3(cellData.centerX + halfCell, 150, cellData.centerZ + halfCell),
         ),
       );
-      // Only newly entered perimeter chunks animate from 0.0 -> 1.0; existing chunks NEVER reset.
       const startFade = !isInitialLoad && CITY_CONFIG.streaming.ditherFadeEnabled ? 0.0 : 1.0;
       this.cellFades.set(cellData.key, startFade);
       if (startFade === 0) this.chunkFadeProgress.set(cellData.key, 0);
+      added += 1;
+      changed = true;
     }
-    if (toAdd.length > 0) {
+    if (added > 0) {
       this.lastChunkGenMs = performance.now() - chunkGenStart;
     }
 
-    if (toAdd.length > 0 || toRemove.length > 0) {
+    if (changed) {
+      this.needsBatchSync = true;
+    }
+
+    // Sync global batch once the current wave of entering chunks finishes (or on initial load).
+    // Eliminates repeated 40 ms full-grid rebuilds on T+0 during 200 km/h crossings!
+    if (this.needsBatchSync && (isInitialLoad || this.pendingAddQueue.length === 0)) {
+      this.needsBatchSync = false;
       this.rebuildGlobalBatches();
       return true;
     }
@@ -182,10 +223,15 @@ export class CityStreamer {
       }
     }
 
-    if (anyFinished && this.chunkFadeProgress.size === 0 && CITY_CONFIG.streaming.chunkShellDitherEnabled) {
-      // Collapse finished transitioning batches back into pure Early-Z opaque batches.
+    if (
+      anyFinished &&
+      this.chunkFadeProgress.size === 0 &&
+      this.pendingAddQueue.length === 0 &&
+      CITY_CONFIG.streaming.chunkShellDitherEnabled
+    ) {
+      // Collapse finished transitioning batches back into pure Early-Z opaque batches on quiet frames only.
       this.dirtyFadeAttributes.clear();
-      this.rebuildGlobalBatches();
+      this.needsBatchSync = true;
       return true;
     }
 
@@ -200,6 +246,10 @@ export class CityStreamer {
 
   hasActiveFade(): boolean {
     return this.chunkFadeProgress.size > 0;
+  }
+
+  hasPendingUpdates(): boolean {
+    return this.pendingAddQueue.length > 0 || this.pendingRemoveQueue.length > 0 || this.needsBatchSync;
   }
 
   getCellFades(): ReadonlyMap<string, number> {

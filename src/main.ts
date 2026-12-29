@@ -945,10 +945,15 @@ function animate(now: number): void {
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = !seamFrozen && environment.updateShadowTarget(focusPos.x, focusPos.z);
-  // Only re-bake the 2048×2048 shadow map when the snapped directional light frustum actually moves!
+  // Only re-bake the 2048×2048 shadow map when the snapped directional light frustum actually moves,
+  // and stagger by 1 frame if a chunk batch upload just ran this frame.
   if (sunMoved) {
-    renderer.shadowMap.needsUpdate = true;
-    deferredShadowRefreshFrames = 0;
+    if (chunksChanged) {
+      deferredShadowRefreshFrames = 1;
+    } else {
+      renderer.shadowMap.needsUpdate = true;
+      deferredShadowRefreshFrames = 0;
+    }
   } else if (deferredShadowRefreshFrames > 0) {
     deferredShadowRefreshFrames -= 1;
     if (deferredShadowRefreshFrames === 0) {

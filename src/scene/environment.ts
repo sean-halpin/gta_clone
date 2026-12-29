@@ -30,7 +30,7 @@ const SUN_DISTANCE = 220;
 const SHADOW_MAP_SIZE = 2048;
 const SHADOW_TEXEL_SIZE = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
 // Snap to exact integer multiples of shadow-map texels so moving across chunks never shimmers shadows.
-const SHADOW_SNAP_METERS = Math.round(16.0 / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+const SHADOW_SNAP_METERS = Math.round(48.0 / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
 
 export function setupEnvironment(
   scene: THREE.Scene,
