@@ -168,16 +168,19 @@ const FRAGMENT_SHADER = /* glsl */ `
     float effectiveFresnel = mix(uFresnelStrength, min(uFresnelStrength, 0.10), uNightFactor);
     float reflectMix = mix(0.09, 0.025, uNightFactor) + fresnel * effectiveFresnel;
 
-    // Urban canyon reflection gradient: sky blue above horizon, dark night navy when uNightFactor=1.
-    vec3 nightSky = vec3(0.02, 0.039, 0.078); // #050a14
+    // Urban canyon reflection gradient: sky blue above horizon, deep charcoal-navy in linear space at night
+    // (0.002-0.006 linear gamma-encodes to ~#080b12-#121722 sRGB instead of glowing slate-blue).
+    vec3 nightSky = vec3(0.003, 0.005, 0.010);
     vec3 daySky = mix(uSkyColor, vec3(0.28, 0.50, 0.78), clamp(R.y, 0.0, 1.0));
     vec3 reflSky = mix(daySky, nightSky, uNightFactor);
     float canyonBand = smoothstep(0.0, -0.35, R.y);
-    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * mix(0.14, 0.03, uNightFactor);
+    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * mix(0.14, 0.012, uNightFactor);
     vec3 dayCanyon = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.14), canyonBand) + vec3(0.95, 0.82, 0.55) * buildingWin;
-    vec3 nightCanyon = vec3(0.031, 0.051, 0.090); // #080d17
+    vec3 nightCanyon = vec3(0.002, 0.003, 0.006) + vec3(0.95, 0.82, 0.55) * buildingWin * 0.4;
     vec3 reflCanyon = mix(dayCanyon, nightCanyon, uNightFactor);
-    vec3 envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.18, R.y));
+    float streetGlintMask = (1.0 - smoothstep(0.0, 14.0, vWorldPos.y)) * uNightFactor;
+    vec3 streetGlint = vec3(0.018, 0.014, 0.009) * streetGlintMask * (0.25 + fresnel * 0.75);
+    vec3 envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.18, R.y)) + streetGlint;
 
     // 1. Horizontal slatted blinds drawn down from top edge.
     // Branch-light: when covered, skip room texture lookups and box raycasting entirely.
@@ -187,7 +190,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     if (fromTop < vBlindHeight) {
       float slat = 0.84 + 0.16 * sin(vUv.y * 120.0);
       vec3 blindBase = uBlindColor * slat;
-      float unlitBlindBase = mix(0.28, 0.035, uNightFactor);
+      float unlitBlindBase = mix(0.28, 0.012, uNightFactor);
       vec3 blindUnlit = blindBase * unlitBlindBase;
       vec3 blindLitRoom = clamp(blindBase * mix(vec3(1.0), uLitColor, 0.65) * (uLitBrightness * 1.1), 0.0, 0.85);
       vec3 blindColor = mix(blindUnlit, blindLitRoom, vLightState);
@@ -255,9 +258,9 @@ const FRAGMENT_SHADER = /* glsl */ `
       }
 
       float ao = mix(1.0, 0.52, depthFrac);
-      // Unlit windows render as deep dark reflective glass (#070a10) at night with zero beige bleed.
+      // Unlit windows render as deep dark charcoal-navy glass (#07090e-#0d121c sRGB) at night.
       vec3 dayDimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 5.0, 0.0) * ao;
-      vec3 nightDarkGlass = vec3(0.027, 0.039, 0.063) + envReflection * 0.08;
+      vec3 nightDarkGlass = vec3(0.002, 0.0025, 0.004) + envReflection * 0.12;
       vec3 dimRoom = mix(dayDimRoom, nightDarkGlass, uNightFactor);
 
       // Clamp lit room RGB below 0.88 before bloom so room furniture/walls retain crisp contrast.
@@ -766,7 +769,7 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uFresnelStrength: { value: 0.3 },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
       uNightFactor: { value: 0.0 },
-      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness * 1.25 },
+      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness * 1.35 },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
       uColorTempVariation: { value: 0.0 },

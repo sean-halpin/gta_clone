@@ -9,7 +9,7 @@ import { CITY_CONFIG, type MoodPresetId, applyMoodPreset, serializeCityConfig } 
 import { FlyCameraController } from './controls/flyCamera';
 import { autoBalanceCurrentLighting } from './debug/autoBalancer';
 import { DebugMenu } from './debug/debugMenu';
-import { StreetLightPool } from './lighting/streetLightPool';
+import { updateAnalyticNightUniforms } from './lighting/analyticNightLighting';
 import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
 import {
@@ -98,9 +98,7 @@ syncBloomConfig();
 const cityStreamer = new CityStreamer(config);
 scene.add(cityStreamer.group);
 cityStreamer.update(camera.position.x, camera.position.z);
-
-const streetLightPool = new StreetLightPool(scene);
-streetLightPool.setLampPositions(cityStreamer.getStreetlampWorldPositions());
+updateAnalyticNightUniforms();
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 const timeOfDayController = new TimeOfDayController();
@@ -176,7 +174,6 @@ const debugMenu = new DebugMenu({
   },
   onRebuildCity: () => {
     cityStreamer.rebuildAll(camera.position.x, camera.position.z);
-    streetLightPool.setLampPositions(cityStreamer.getStreetlampWorldPositions());
     environment.applyLiveConfig(renderer);
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
@@ -338,11 +335,6 @@ function animate(now: number): void {
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
   cityStreamer.updateFade(dt);
   cityStreamer.updateFrustum(camera);
-  if (chunksChanged) {
-    streetLightPool.setLampPositions(cityStreamer.getStreetlampWorldPositions());
-  }
-  const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.75));
-  streetLightPool.update(camera, now, nightFactor, chunksChanged);
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;
@@ -367,7 +359,6 @@ window.addEventListener('beforeunload', () => {
   flyby.dispose();
   debugMenu.dispose();
   flyCamera.dispose();
-  streetLightPool.dispose(scene);
   cityStreamer.dispose();
   environment.dispose();
   composer.dispose();

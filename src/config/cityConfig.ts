@@ -57,8 +57,9 @@ export interface CityRuntimeConfig {
     streetlampSpacing: number;
     lightPoolsEnabled: boolean;
     lightPoolIntensity: number;
-    pooledSpotLights: boolean;
-    spotLightIntensity: number;
+    analyticNightLighting: boolean;
+    streetLightIntensity: number;
+    storefrontSpillIntensity: number;
     volumetricCones: boolean;
     volumetricConeOpacity: number;
     awningCoverage: number;
@@ -130,7 +131,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       enabled: true,
       roomDepth: 1.6,
       litRatioUpper: 0.35,
-      litRatioStorefront: 0.85,
+      litRatioStorefront: 0.9,
       blindClosedRatio: 0.2,
       fresnelReflection: 0.45,
       litWindowBrightness: 0.75,
@@ -174,10 +175,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       enabled: true,
       sidewalkHeight: 0.15,
       streetlampSpacing: 20,
-      lightPoolsEnabled: true,
-      lightPoolIntensity: 0.85,
-      pooledSpotLights: true,
-      spotLightIntensity: 45,
+      lightPoolsEnabled: false,
+      lightPoolIntensity: 0.55,
+      analyticNightLighting: true,
+      streetLightIntensity: 1.35,
+      storefrontSpillIntensity: 1.15,
       volumetricCones: true,
       volumetricConeOpacity: 0.14,
       awningCoverage: 0.55,
@@ -246,7 +248,7 @@ export interface MoodPreset {
 export const NIGHT_PRESET = {
   interiors: {
     litRatioUpper: 0.28,
-    litRatioStorefront: 0.85,
+    litRatioStorefront: 0.9,
     blindClosedRatio: 0.2,
     fresnelReflection: 0.1,
     litWindowBrightness: 0.72,
@@ -261,23 +263,24 @@ export const NIGHT_PRESET = {
   },
   lighting: {
     enabled: true,
-    sunColor: '#7b96bd',
-    sunIntensity: 0.25,
+    sunColor: '#8faad4',
+    sunIntensity: 0.4,
     sunAzimuth: 35,
     sunElevation: 42,
-    hemiIntensity: 0.46,
-    hemiSkyColor: '#2a3d5c',
-    hemiGroundColor: '#3d2816',
-    ambientIntensity: 0.36,
-    ambientColor: '#252c38',
+    hemiIntensity: 0.55,
+    hemiSkyColor: '#2b3e5e',
+    hemiGroundColor: '#4a3828',
+    ambientIntensity: 0.32,
+    ambientColor: '#222730',
     envMapIntensity: 0.35,
     exposure: 1.05,
   },
   streetscape: {
-    lightPoolsEnabled: true,
-    lightPoolIntensity: 0.85,
-    pooledSpotLights: true,
-    spotLightIntensity: 45,
+    lightPoolsEnabled: false,
+    lightPoolIntensity: 0.55,
+    analyticNightLighting: true,
+    streetLightIntensity: 1.35,
+    storefrontSpillIntensity: 1.15,
     headlightIntensity: 1.15,
     tireTrackContrast: 0.55,
     markingWear: 0.25,

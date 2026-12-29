@@ -1,0 +1,39 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { applyMoodPreset, resetCityConfig } from '../src/config/cityConfig';
+import {
+  ANALYTIC_NIGHT_UNIFORMS,
+  injectAnalyticNightLighting,
+  updateAnalyticNightUniforms,
+} from '../src/lighting/analyticNightLighting';
+
+describe('analyticNightLighting', () => {
+  it('injects analytic Manhattan street-grid shader hooks with zero SpotLights/PointLights', () => {
+    const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial());
+    expect(mat.customProgramCacheKey()).toContain('analytic-night');
+
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <opaque_fragment>\n}',
+    };
+    mat.onBeforeCompile(fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+
+    expect(fakeShader.uniforms.uNightFactor).toBe(ANALYTIC_NIGHT_UNIFORMS.uNightFactor);
+    expect(fakeShader.uniforms.uStreetLightColor.value.getHexString()).toBe('ffe4bd');
+    expect(fakeShader.vertexShader).toContain('vAnalyticWorldPos');
+    expect(fakeShader.fragmentShader).toContain('lampInt');
+    expect(fakeShader.fragmentShader).toContain('storeGlow');
+
+    applyMoodPreset('dusk-night');
+    updateAnalyticNightUniforms();
+    expect(ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value).toBe(1);
+
+    applyMoodPreset('crisp-morning');
+    updateAnalyticNightUniforms();
+    expect(ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value).toBe(0);
+
+    resetCityConfig();
+    mat.dispose();
+  });
+});

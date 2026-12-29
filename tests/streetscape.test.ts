@@ -68,8 +68,8 @@ describe('streetscape', () => {
     expect(pointLights).toBe(0);
     expect(instancedCount).toBeGreaterThanOrEqual(12);
     expect(hasPolygonOffsetMarkings).toBe(true);
-    // Distance-gated (>55m) additive floor glow decals seamlessly extend pooled 3D SpotLights.
-    expect(hasAdditiveLightPool).toBe(true);
+    // Zero-cost analytic grid shader replaces legacy floor light-pool decals by default.
+    expect(hasAdditiveLightPool).toBe(false);
 
     lib.dispose();
   });

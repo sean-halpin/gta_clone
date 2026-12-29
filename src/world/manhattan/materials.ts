@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { injectAnalyticNightLighting } from '../../lighting/analyticNightLighting';
 import {
   type StyleSurfaceMaps,
   createStyleSurfaceMaps,
@@ -45,57 +46,72 @@ export class ManhattanMaterialLibrary {
       const isArtDeco = style === 'art-deco';
       const isBeaux = style === 'beaux-arts';
 
-      this.sets.set(style, {
-        wall: new THREE.MeshStandardMaterial({
-          color: p.wall,
-          map: maps.map,
-          normalMap: maps.normalMap,
-          normalScale: new THREE.Vector2(isIntl ? 0.35 : 0.8, isIntl ? 0.35 : 0.8),
-          roughnessMap: maps.roughnessMap,
-          roughness: 1.0, // Driven directly by roughnessMap (0.65–0.9 masonry, 0.25–0.4 metal)
-          metalness: isIntl ? 0.55 : 0.04,
-          envMapIntensity: isIntl ? 0.9 : 0.6,
-          vertexColors: true,
-        }),
-        baseWall: new THREE.MeshStandardMaterial({
-          color: p.baseWall,
-          map: isBeaux ? maps.map : null,
-          normalMap: isBeaux ? maps.normalMap : null,
-          normalScale: new THREE.Vector2(isBeaux ? 0.95 : 0, isBeaux ? 0.95 : 0),
-          roughnessMap: isBeaux ? maps.roughnessMap : null,
-          roughness: isBeaux ? 1.0 : isArtDeco ? 0.25 : 0.35,
-          metalness: isArtDeco ? 0.2 : isIntl ? 0.65 : 0.05,
-          envMapIntensity: isArtDeco ? 0.75 : isIntl ? 0.85 : 0.6,
-          vertexColors: true,
-        }),
-        trim: new THREE.MeshStandardMaterial({
-          color: p.trim,
-          map: isBeaux || isArtDeco ? maps.map : null,
-          normalMap: maps.normalMap,
-          normalScale: new THREE.Vector2(isIntl ? 0.4 : 0.65, isIntl ? 0.4 : 0.65),
-          roughnessMap: maps.roughnessMap,
-          roughness: 1.0,
-          metalness: isIntl ? 0.8 : isArtDeco ? 0.45 : 0.05,
-          envMapIntensity: isIntl ? 1.0 : isArtDeco ? 0.9 : 0.65,
-          vertexColors: true,
-        }),
-        spandrel: new THREE.MeshStandardMaterial({
-          color: p.spandrel,
-          normalMap: isIntl ? null : maps.normalMap,
-          normalScale: new THREE.Vector2(isIntl ? 0 : 0.5, isIntl ? 0 : 0.5),
-          roughness: isIntl ? 0.14 : 0.65,
-          metalness: isIntl ? 0.45 : 0.15,
-          envMapIntensity: isIntl ? 0.95 : 0.65,
-          vertexColors: true,
-        }),
-        mullion: new THREE.MeshStandardMaterial({
-          color: p.mullion,
-          roughnessMap: isIntl ? maps.roughnessMap : null,
-          roughness: isIntl ? 1.0 : 0.4,
-          metalness: isIntl ? 0.8 : p.metalness + 0.2,
-          envMapIntensity: 0.95,
-          vertexColors: true,
-        }),
+      const matSet: StyleMaterialSet = {
+        wall: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.wall,
+            map: maps.map,
+            normalMap: maps.normalMap,
+            normalScale: new THREE.Vector2(isIntl ? 0.35 : 0.8, isIntl ? 0.35 : 0.8),
+            roughnessMap: maps.roughnessMap,
+            roughness: 1.0, // Driven directly by roughnessMap (0.65–0.9 masonry, 0.25–0.4 metal)
+            metalness: isIntl ? 0.55 : 0.04,
+            envMapIntensity: isIntl ? 0.9 : 0.6,
+            vertexColors: true,
+          }),
+          { streetScale: 0.68, storefrontScale: 0.85 },
+        ),
+        baseWall: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.baseWall,
+            map: isBeaux ? maps.map : null,
+            normalMap: isBeaux ? maps.normalMap : null,
+            normalScale: new THREE.Vector2(isBeaux ? 0.95 : 0, isBeaux ? 0.95 : 0),
+            roughnessMap: isBeaux ? maps.roughnessMap : null,
+            roughness: isBeaux ? 1.0 : isArtDeco ? 0.25 : 0.35,
+            metalness: isArtDeco ? 0.2 : isIntl ? 0.65 : 0.05,
+            envMapIntensity: isArtDeco ? 0.75 : isIntl ? 0.85 : 0.6,
+            vertexColors: true,
+          }),
+          { streetScale: 0.75, storefrontScale: 1.05 },
+        ),
+        trim: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.trim,
+            map: isBeaux || isArtDeco ? maps.map : null,
+            normalMap: maps.normalMap,
+            normalScale: new THREE.Vector2(isIntl ? 0.4 : 0.65, isIntl ? 0.4 : 0.65),
+            roughnessMap: maps.roughnessMap,
+            roughness: 1.0,
+            metalness: isIntl ? 0.8 : isArtDeco ? 0.45 : 0.05,
+            envMapIntensity: isIntl ? 1.0 : isArtDeco ? 0.9 : 0.65,
+            vertexColors: true,
+          }),
+          { streetScale: 0.68, storefrontScale: 0.85 },
+        ),
+        spandrel: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.spandrel,
+            normalMap: isIntl ? null : maps.normalMap,
+            normalScale: new THREE.Vector2(isIntl ? 0 : 0.5, isIntl ? 0 : 0.5),
+            roughness: isIntl ? 0.14 : 0.65,
+            metalness: isIntl ? 0.45 : 0.15,
+            envMapIntensity: isIntl ? 0.95 : 0.65,
+            vertexColors: true,
+          }),
+          { streetScale: 0.85, storefrontScale: 0.9 },
+        ),
+        mullion: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.mullion,
+            roughnessMap: isIntl ? maps.roughnessMap : null,
+            roughness: isIntl ? 1.0 : 0.4,
+            metalness: isIntl ? 0.8 : p.metalness + 0.2,
+            envMapIntensity: 0.95,
+            vertexColors: true,
+          }),
+          { streetScale: 0.85, storefrontScale: 0.9 },
+        ),
         glass: new THREE.MeshPhysicalMaterial({
           color: p.glass,
           roughness: p.glassRoughness,
@@ -118,28 +134,37 @@ export class ManhattanMaterialLibrary {
           metalness: 0.0,
           envMapIntensity: 0.6,
         }),
-        awning: new THREE.MeshStandardMaterial({
-          color: p.awning,
-          roughness: 0.92,
-          metalness: 0.0,
-          envMapIntensity: 0.6,
-          vertexColors: true,
-        }),
-        accent: new THREE.MeshStandardMaterial({
-          color: p.accent,
-          roughness: isArtDeco ? 0.35 : 0.65,
-          metalness: isArtDeco ? 0.75 : 0.2,
-          envMapIntensity: isArtDeco ? 1.0 : 0.7,
-          vertexColors: true,
-        }),
-        metal: new THREE.MeshStandardMaterial({
-          color: p.metal,
-          roughnessMap: isIntl ? maps.roughnessMap : null,
-          roughness: isIntl ? 1.0 : 0.45,
-          metalness: isIntl ? 0.8 : 0.75,
-          envMapIntensity: 0.9,
-          vertexColors: true,
-        }),
+        awning: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.awning,
+            roughness: 0.92,
+            metalness: 0.0,
+            envMapIntensity: 0.6,
+            vertexColors: true,
+          }),
+          { streetScale: 1.0, storefrontScale: 1.25 },
+        ),
+        accent: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.accent,
+            roughness: isArtDeco ? 0.35 : 0.65,
+            metalness: isArtDeco ? 0.75 : 0.2,
+            envMapIntensity: isArtDeco ? 1.0 : 0.7,
+            vertexColors: true,
+          }),
+          { streetScale: 0.9, storefrontScale: 1.0 },
+        ),
+        metal: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.metal,
+            roughnessMap: isIntl ? maps.roughnessMap : null,
+            roughness: isIntl ? 1.0 : 0.45,
+            metalness: isIntl ? 0.8 : 0.75,
+            envMapIntensity: 0.9,
+            vertexColors: true,
+          }),
+          { streetScale: 0.9, storefrontScale: 1.0 },
+        ),
         roof: new THREE.MeshStandardMaterial({
           color: p.roof,
           roughness: 0.95,
@@ -154,7 +179,8 @@ export class ManhattanMaterialLibrary {
           envMapIntensity: 0.6,
           vertexColors: true,
         }),
-      });
+      };
+      this.sets.set(style, matSet);
     }
   }
 

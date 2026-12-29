@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
+import {
+  injectAnalyticNightLighting,
+  updateAnalyticNightUniforms,
+} from '../lighting/analyticNightLighting';
 import { type CityConfig, getCellSize } from './config';
 import {
   createBoxPart,
@@ -738,36 +742,45 @@ export class StreetscapeLibrary {
       STREET_ELEVATION.cornerChamfer,
     );
 
-    this.roadMaterial = new THREE.MeshStandardMaterial({
-      map: asphalt.map,
-      normalMap: asphalt.normalMap,
-      normalScale: new THREE.Vector2(0.8, 0.8),
-      roughnessMap: asphalt.roughnessMap,
-      roughness: 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.25,
-      metalness: 0.08,
-      envMapIntensity: 0.85,
-    });
+    this.roadMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        map: asphalt.map,
+        normalMap: asphalt.normalMap,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughnessMap: asphalt.roughnessMap,
+        roughness: 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.25,
+        metalness: 0.08,
+        envMapIntensity: 0.85,
+      }),
+      { streetScale: 1.15, storefrontScale: 0.85 },
+    );
 
-    // Non-emissive lit road paint so markings darken naturally at night instead of glowing white.
-    this.markingsMaterial = new THREE.MeshStandardMaterial({
-      map: markingsTex,
-      transparent: true,
-      depthWrite: false,
-      roughness: 0.88,
-      metalness: 0.0,
-      emissive: 0x000000,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
+    // Non-emissive lit road paint so markings darken naturally at night and brighten under analytic streetlights.
+    this.markingsMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        map: markingsTex,
+        transparent: true,
+        depthWrite: false,
+        roughness: 0.88,
+        metalness: 0.0,
+        emissive: 0x000000,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+      { streetScale: 1.2, storefrontScale: 0.7 },
+    );
 
-    this.sidewalkMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: sidewalkTex,
-      vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.04,
-    });
+    this.sidewalkMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: sidewalkTex,
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.04,
+      }),
+      { streetScale: 1.0, storefrontScale: 1.25 },
+    );
 
     // Classic NYC cobra-head streetlamp (arm projects strictly along +Z over the roadway).
     this.lampPostGeometry = mergeBufferGeometries([
@@ -792,7 +805,7 @@ export class StreetscapeLibrary {
         uNightFactor: { value: 0.0 },
         uFadeStart: { value: 45.0 },
         uFadeEnd: { value: 65.0 },
-        uDistantOnly: { value: CITY_CONFIG.streetscape.pooledSpotLights ? 1.0 : 0.0 },
+        uDistantOnly: { value: CITY_CONFIG.streetscape.analyticNightLighting ? 1.0 : 0.0 },
       },
     ]);
     poolUniforms.uMap.value = lightPoolTex;
@@ -969,20 +982,24 @@ export class StreetscapeLibrary {
     });
 
     // Shared prop materials
-    this.ironMaterial = new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 });
+    this.ironMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 }),
+    );
     this.lampLensMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffdfad,
-      emissive: 0xffbe66,
+      color: 0xfff1d6,
+      emissive: 0xffe4bd,
       emissiveIntensity: 3.5,
       roughness: 0.2,
       metalness: 0.0,
     });
-    this.hydrantRedMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.42,
-      metalness: 0.45,
-    });
+    this.hydrantRedMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.42,
+        metalness: 0.45,
+      }),
+    );
     this.silverMaterial = new THREE.MeshStandardMaterial({ color: 0xc2c8cf, roughness: 0.35, metalness: 0.8 });
     this.streetSignAveMaterial = new THREE.MeshStandardMaterial({
       map: aveSignTex,
@@ -1002,30 +1019,43 @@ export class StreetscapeLibrary {
     this.signalGreenLitMat = new THREE.MeshStandardMaterial({ color: 0x30d158, emissive: 0x28c74f, emissiveIntensity: 3.0 });
     this.signalGreenDimMat = new THREE.MeshStandardMaterial({ color: 0x14381d, emissive: 0x28c74f, emissiveIntensity: 0.05 });
 
-    this.treePitMaterial = new THREE.MeshStandardMaterial({
-      map: treeGrateTex,
-      roughness: 0.88,
-      metalness: 0.28,
-    });
+    this.treePitMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        map: treeGrateTex,
+        roughness: 0.88,
+        metalness: 0.28,
+      }),
+    );
     this.trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x5c4332, roughness: 0.92, metalness: 0.0 });
-    this.foliageMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.0,
-    });
-    this.carBodyMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.32,
-      metalness: 0.48,
-    });
-    this.carGlassMaterial = new THREE.MeshStandardMaterial({
-      color: 0x0d1117,
-      roughness: 0.15,
-      metalness: 0.85,
-      envMapIntensity: 0.9,
-    });
-    this.tireMaterial = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.92, metalness: 0.05 });
+    this.foliageMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.0,
+      }),
+      { streetScale: 0.85, storefrontScale: 0.9 },
+    );
+    this.carBodyMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.32,
+        metalness: 0.48,
+      }),
+      { streetScale: 1.1, storefrontScale: 1.0 },
+    );
+    this.carGlassMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0x0d1117,
+        roughness: 0.15,
+        metalness: 0.85,
+        envMapIntensity: 0.9,
+      }),
+      { streetScale: 1.0, storefrontScale: 0.8 },
+    );
+    this.tireMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.92, metalness: 0.05 }),
+    );
     this.headlightMaterial = new THREE.MeshStandardMaterial({
       color: 0xfff0c2,
       emissive: 0xfff0c2,
@@ -1121,8 +1151,9 @@ export class StreetscapeLibrary {
       for (const [lx, lz, rotY] of lampPlacements) {
         lampMats.push(makeMat(lx, sy, lz, rotY));
         coneMats.push(makeMat(lx + Math.sin(rotY) * 1.4, sy + 2.75, lz + Math.cos(rotY) * 1.4, rotY));
-        // Distant-gated (>55m) soft road-level pool so far avenues shimmer warmly instead of turning black.
-        poolMats.push(makeMat(lx + Math.sin(rotY) * 1.8, 0.016, lz + Math.cos(rotY) * 1.8, 0, 1.0));
+        if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
+          poolMats.push(makeMat(lx + Math.sin(rotY) * 1.8, 0.016, lz + Math.cos(rotY) * 1.8, 0, 1.0));
+        }
       }
     }
 
@@ -1289,14 +1320,16 @@ export class StreetscapeLibrary {
   }
 
   applyLiveConfig(): void {
+    updateAnalyticNightUniforms();
     const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.75));
     this.lightPoolMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.lightPoolIntensity;
     this.lightPoolMaterial.uniforms.uNightFactor.value = nightFactor;
-    this.lightPoolMaterial.uniforms.uDistantOnly.value = CITY_CONFIG.streetscape.pooledSpotLights
+    this.lightPoolMaterial.uniforms.uDistantOnly.value = CITY_CONFIG.streetscape.analyticNightLighting
       ? 1.0
       : 0.0;
     this.lightPoolMaterial.visible =
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
+    this.lampConeMaterial.uniforms.uColor.value.set('#ffe4bd');
     this.lampConeMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.volumetricConeOpacity;
     this.lampConeMaterial.visible =
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.volumetricCones;

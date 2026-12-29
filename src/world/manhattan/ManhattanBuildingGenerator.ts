@@ -825,7 +825,7 @@ export class ManhattanBuildingGenerator {
     this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.glassReflection;
     this.storefrontMaterial.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
     this.storefrontMaterial.uniforms.uNightFactor.value = nightFactor;
-    this.storefrontMaterial.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness;
+    this.storefrontMaterial.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness * 1.35;
     this.storefrontMaterial.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
     this.storefrontMaterial.uniforms.uSkyColor.value.copy(skyCol);
     this.storefrontMaterial.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.0, ambientVal * 0.9);
