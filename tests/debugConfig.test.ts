@@ -52,12 +52,15 @@ describe('CITY_CONFIG', () => {
     ]);
 
     applyMoodPreset('dusk-night');
-    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.35);
-    expect(CITY_CONFIG.interiors.litRatioUpper).toBe(0.85);
+    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.22);
+    expect(CITY_CONFIG.lighting.hemiIntensity).toBe(0.14);
+    expect(CITY_CONFIG.lighting.envMapIntensity).toBe(0.15);
+    expect(CITY_CONFIG.interiors.litRatioUpper).toBe(0.75);
+    expect(CITY_CONFIG.interiors.litRatioStorefront).toBe(0.95);
     expect(CITY_CONFIG.bloom.strength).toBe(0.55);
 
     const parsed = JSON.parse(serializeCityConfig());
-    expect(parsed.lighting.sunColor).toBe('#6b8cff');
+    expect(parsed.lighting.sunColor).toBe('#587ec9');
 
     applyMoodPreset('overcast-rainy');
     expect(CITY_CONFIG.ultraRealism.asphaltWetness).toBe(0.85);

@@ -87,9 +87,33 @@ export class CityStreamer {
       CITY_CONFIG.streetscape.enabled &&
       CITY_CONFIG.streetscape.parkedCarsEnabled &&
       CITY_CONFIG.ultraRealism.carContactShadows;
+    const litUpper = CITY_CONFIG.interiors.litRatioUpper;
+    const litStorefront = CITY_CONFIG.interiors.litRatioStorefront;
+
     this.batchGroup.traverse((obj) => {
       if (obj.name.startsWith('interior-windows-')) {
         obj.visible = showInteriors;
+        if (obj instanceof THREE.InstancedMesh) {
+          const lightAttr = obj.geometry.getAttribute(
+            'aLightState',
+          ) as THREE.InstancedBufferAttribute | undefined;
+          if (lightAttr) {
+            const ratio = obj.name === 'interior-windows-storefront' ? litStorefront : litUpper;
+            let changed = false;
+            for (let i = 0; i < lightAttr.count; i++) {
+              // Deterministic fast hash per window instance for live ratio updates.
+              const h = (Math.imul(i + 1, 2654435761) >>> 0) / 0x100000000;
+              const nextVal = h < ratio ? 1.0 : 0.0;
+              if (lightAttr.getX(i) !== nextVal) {
+                lightAttr.setX(i, nextVal);
+                changed = true;
+              }
+            }
+            if (changed) {
+              lightAttr.needsUpdate = true;
+            }
+          }
+        }
       } else if (obj.name === 'prop-lamp-pool') {
         obj.visible = showPools;
       } else if (obj.name === 'prop-car-contact-shadow') {

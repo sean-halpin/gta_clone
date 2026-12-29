@@ -105,10 +105,15 @@ export class CityCellBuilder {
   }
 
   applyLiveConfig(): void {
+    const skyCol = new THREE.Color(CITY_CONFIG.skyDome.horizonColor);
+    const ambientScale = Math.max(0.18, Math.min(1.0, CITY_CONFIG.lighting.hemiIntensity / 0.8));
+
     for (const assets of this.windowAssets.values()) {
       assets.material.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
-      assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
+      assets.material.uniforms.uFresnelStrength.value =
+        CITY_CONFIG.interiors.fresnelReflection * (0.35 + ambientScale * 0.65);
       assets.material.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
+      assets.material.uniforms.uSkyColor.value.copy(skyCol);
     }
     this.streetscape.applyLiveConfig();
     this.buildingGenerator.applyLiveConfig();

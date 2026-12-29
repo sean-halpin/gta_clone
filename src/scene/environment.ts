@@ -21,13 +21,26 @@ const SUN_DISTANCE = 220;
 const SHADOW_HALF_EXTENT = 95;
 const SHADOW_SNAP_METERS = 16.0;
 
-function createSkyEnvironmentScene(): THREE.Scene {
+function createSkyEnvironmentScene(
+  zenithHex: string,
+  horizonHex: string,
+  groundHex: string,
+  sunHex: string,
+  sunGlowStrength: number,
+): THREE.Scene {
   const envScene = new THREE.Scene();
 
   const domeGeometry = new THREE.SphereGeometry(40, 24, 16);
   const domeMaterial = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    uniforms: {
+      uZenith: { value: new THREE.Color(zenithHex) },
+      uHorizon: { value: new THREE.Color(horizonHex) },
+      uGround: { value: new THREE.Color(groundHex) },
+      uSun: { value: new THREE.Color(sunHex) },
+      uSunGlow: { value: sunGlowStrength },
+    },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
@@ -36,21 +49,21 @@ function createSkyEnvironmentScene(): THREE.Scene {
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform vec3 uZenith;
+      uniform vec3 uHorizon;
+      uniform vec3 uGround;
+      uniform vec3 uSun;
+      uniform float uSunGlow;
       varying vec3 vDir;
       void main() {
         float h = vDir.y;
-        vec3 zenith = vec3(0.32, 0.58, 0.88);
-        vec3 horizon = vec3(0.84, 0.90, 0.96);
-        vec3 ground = vec3(0.17, 0.16, 0.15);
-
         vec3 sky = h >= 0.0
-          ? mix(horizon, zenith, pow(clamp(h, 0.0, 1.0), 0.55))
-          : mix(horizon * 0.55, ground, pow(clamp(-h, 0.0, 1.0), 0.45));
+          ? mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.55))
+          : mix(uHorizon * 0.45, uGround, pow(clamp(-h, 0.0, 1.0), 0.45));
 
-        // Subtle warm solar highlight for metallic trim & mullions.
         vec3 sunDir = normalize(vec3(0.49, 0.53, 0.69));
         float sunGlow = pow(max(dot(normalize(vDir), sunDir), 0.0), 48.0);
-        sky += vec3(1.0, 0.92, 0.78) * sunGlow * 0.65;
+        sky += uSun * sunGlow * uSunGlow;
 
         gl_FragColor = vec4(sky, 1.0);
       }
@@ -137,14 +150,34 @@ export function setupEnvironment(
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // 3. Procedural environment reflection map baked once via PMREMGenerator.
+  // 3. Procedural environment reflection map baked via PMREMGenerator (re-baked on sky color changes).
   let envRenderTarget: THREE.WebGLRenderTarget | null = null;
-  if (renderer) {
-    const pmrem = new THREE.PMREMGenerator(renderer);
+  let lastEnvKey = '';
+
+  const bakeEnvironment = (targetRenderer: THREE.WebGLRenderer): void => {
+    const key = `${CITY_CONFIG.skyDome.zenithColor}|${CITY_CONFIG.skyDome.horizonColor}|${CITY_CONFIG.lighting.hemiGroundColor}|${CITY_CONFIG.lighting.sunColor}`;
+    if (key === lastEnvKey && envRenderTarget) {
+      return;
+    }
+    lastEnvKey = key;
+
+    const pmrem = new THREE.PMREMGenerator(targetRenderer);
     pmrem.compileEquirectangularShader();
-    const envScene = createSkyEnvironmentScene();
-    envRenderTarget = pmrem.fromScene(envScene, 0.04);
+    const sunGlow = Math.min(0.7, CITY_CONFIG.lighting.sunIntensity * 0.25);
+    const envScene = createSkyEnvironmentScene(
+      CITY_CONFIG.skyDome.zenithColor,
+      CITY_CONFIG.skyDome.horizonColor,
+      CITY_CONFIG.lighting.hemiGroundColor,
+      CITY_CONFIG.lighting.sunColor,
+      sunGlow,
+    );
+    const nextRT = pmrem.fromScene(envScene, 0.04);
+    if (envRenderTarget) {
+      envRenderTarget.dispose();
+    }
+    envRenderTarget = nextRT;
     scene.environment = envRenderTarget.texture;
+    scene.environmentIntensity = CITY_CONFIG.lighting.envMapIntensity;
 
     envScene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
@@ -157,6 +190,10 @@ export function setupEnvironment(
       }
     });
     pmrem.dispose();
+  };
+
+  if (renderer) {
+    bakeEnvironment(renderer);
   }
 
   let lastSnapX = 0;
@@ -199,14 +236,17 @@ export function setupEnvironment(
       scene.fog = null;
     }
 
-    // Lighting & shadows
+    // Lighting, Hemisphere sky/ground bounce, & PMREM environment parity
     const l = CITY_CONFIG.lighting;
     sunLight.visible = l.enabled;
     hemiLight.visible = l.enabled;
     sunLight.color.set(l.sunColor);
     sunLight.intensity = l.sunIntensity;
+    hemiLight.color.set(l.hemiSkyColor);
+    hemiLight.groundColor.set(l.hemiGroundColor);
     hemiLight.intensity = l.hemiIntensity;
     sunLight.castShadow = l.shadowsEnabled;
+    scene.environmentIntensity = l.envMapIntensity;
 
     updateSunVector();
     sunLight.position.set(lastSnapX + sunOffset.x, sunOffset.y, lastSnapZ + sunOffset.z);
@@ -214,6 +254,7 @@ export function setupEnvironment(
     sunLight.target.updateMatrixWorld();
 
     if (targetRenderer) {
+      bakeEnvironment(targetRenderer);
       targetRenderer.toneMappingExposure = l.exposure;
       targetRenderer.shadowMap.enabled = l.shadowsEnabled;
       targetRenderer.shadowMap.autoUpdate = l.shadowAutoUpdate;

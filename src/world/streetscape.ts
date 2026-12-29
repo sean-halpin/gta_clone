@@ -1147,7 +1147,11 @@ export class StreetscapeLibrary {
       this.roadMaterial.needsUpdate = true;
     }
     this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
-    this.roadMaterial.envMapIntensity = 0.65 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35;
+    const env = CITY_CONFIG.lighting.envMapIntensity;
+    this.roadMaterial.envMapIntensity = env * (0.75 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35);
+    this.sidewalkMaterial.envMapIntensity = env * 0.65;
+    this.carBodyMaterial.envMapIntensity = env;
+    this.carGlassMaterial.envMapIntensity = env * 1.15;
     this.headlightMaterial.emissiveIntensity = CITY_CONFIG.streetscape.headlightIntensity;
   }
 

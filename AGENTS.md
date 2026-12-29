@@ -43,6 +43,8 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **No Per-Frame Shadow Re-Renders:** Always set `renderer.shadowMap.autoUpdate = false` and trigger `renderer.shadowMap.needsUpdate = true` only on initial load, when chunks stream in/out, or when the directional light's snapped target moves.
 - **Shadow Caster Budget:** Only primary building massing meshes (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire) may set `castShadow = true`. All small architectural trim, mullions, piers, belt courses, instanced windows, water-tower legs, and breakup props must set `castShadow = false` (with `receiveShadow = true`).
 - **Fill-Rate Cap:** Clamp `renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))` (never above `2`) and cap shadow maps at `2048x2048` using `THREE.PCFShadowMap` to maintain 120 FPS.
+- **No Unscaled Daytime Reflections at Night:** Whenever sky/fog presets change, `HemisphereLight` colors/intensity, `PMREM` environment reflections (`scene.environment` re-bake + `envMapIntensity`), and custom window shader `uSkyColor` reflections must all update together so night scenes never retain daytime ambient bounce.
+- **Dynamic Window Light Ratio:** Changing `litRatioUpper` or `litRatioStorefront` in `CITY_CONFIG` must update the `aLightState` instanced buffer attribute in real time without needing a full geometry rebuild.
 
 ## Procedural Materials & Vertex AO Standards
 
