@@ -24,17 +24,25 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     // Zero per-frame work when camera stays inside the same chunk coordinate.
     expect(manager.update(2, 2, activeKeys, false)).toBe(false);
 
-    // 100% opaque impostors (zero discard -> Early-Z + zero sky pinholes during chunk fade-in),
-    // local-origin bay alignment, scene-driven PBR sun/hemi/ambient lighting, and Fresnel glass reflection.
+    // 100% opaque Early-Z impostors (zero discard, vertex-shader handoff hiding, renderOrder > real chunks),
+    // packed Uint8 colors + vec4 layout metrics, vertex AO, axis-aligned bevels, and Three.js built-in post includes.
+    expect(manager.mesh.renderOrder).toBeGreaterThan(0);
+    expect(manager.material.fog).toBe(true);
+    expect(manager.material.toneMapped).toBe(true);
     expect(manager.material.fragmentShader).not.toContain('discard');
+    expect(manager.material.vertexShader).toContain('aVisibility');
+    expect(manager.material.vertexShader).toContain('vAo');
     expect(manager.material.fragmentShader).toContain('vLocalOrigin');
-    expect(manager.material.fragmentShader).toContain('uSunIntensity');
-    expect(manager.material.fragmentShader).toContain('uHemiIntensity');
-    expect(manager.material.fragmentShader).toContain('uAmbientIntensity');
-    expect(manager.material.fragmentShader).toContain('uImpostorGlassFresnel');
-    expect(manager.material.fragmentShader).toContain('uHeightFogFalloff');
-    expect(manager.material.fragmentShader).toContain('outerFade');
-    expect(manager.material.fragmentShader).toContain('isRoof');
+    expect(manager.material.fragmentShader).toContain('vLayoutMetrics');
+    expect(manager.material.fragmentShader).toContain('axisRight');
+    expect(manager.material.fragmentShader).toContain('#include <tonemapping_fragment>');
+    expect(manager.material.fragmentShader).toContain('#include <colorspace_fragment>');
+    expect(manager.material.fragmentShader).toContain('#include <fog_fragment>');
+    expect(manager.mesh.geometry.getAttribute('aMasonryColor').array).toBeInstanceOf(Uint8Array);
+    expect(manager.mesh.geometry.getAttribute('aSpandrelColor').array).toBeInstanceOf(Uint8Array);
+    expect(manager.mesh.geometry.getAttribute('aTrimColor').array).toBeInstanceOf(Uint8Array);
+    expect(manager.mesh.geometry.getAttribute('aLayoutMetrics').itemSize).toBe(4);
+    expect(manager.mesh.geometry.getAttribute('aVisibility').array).toBeInstanceOf(Uint8Array);
 
     manager.dispose();
   });

@@ -134,10 +134,15 @@ export interface CityRuntimeConfig {
     horizonImpostorsEnabled: boolean;
     infiniteGroundEnabled: boolean;
     impostorShaderDetail: boolean;
+    impostorEarlyZOrder: boolean;
     horizonRadius: number;
     impostorInwardEpsilon: number;
     impostorLightScale: number;
     impostorGlassFresnel: number;
+    impostorGlassSpecular: number;
+    impostorBevelStrength: number;
+    impostorVertexAoIntensity: number;
+    impostorNightWindowEmissive: number;
     fogDensity: number;
     heightFogFalloff: number;
     maxMidFogOpacity: number;
@@ -283,10 +288,15 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       horizonImpostorsEnabled: true,
       infiniteGroundEnabled: true,
       impostorShaderDetail: true,
+      impostorEarlyZOrder: true,
       horizonRadius: 2000,
       impostorInwardEpsilon: 0.08,
       impostorLightScale: 1.0,
       impostorGlassFresnel: 1.0,
+      impostorGlassSpecular: 0.35,
+      impostorBevelStrength: 0.45,
+      impostorVertexAoIntensity: 1.0,
+      impostorNightWindowEmissive: 1.0,
       fogDensity: 0.0018,
       heightFogFalloff: 0.65,
       maxMidFogOpacity: 0.82,

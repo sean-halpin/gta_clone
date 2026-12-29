@@ -383,7 +383,7 @@ function animate(now: number): void {
       camera.position.x,
       camera.position.z,
       cityStreamer.getActiveCellKeys(),
-      fadeFinished,
+      false,
     );
   }
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
