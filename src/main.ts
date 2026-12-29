@@ -51,6 +51,7 @@ renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
+renderer.sortObjects = true; // Enables front-to-back opaque Early-Z rejection.
 container.appendChild(renderer.domElement);
 
 const environment = setupEnvironment(scene, config, renderer);
@@ -178,6 +179,7 @@ const debugMenu = new DebugMenu({
   onRunOverlapCheck: runOverlapCheck,
   getTelemetry: () => {
     const { fps, avgMs } = frameStats.getStats();
+    const chunkStats = cityStreamer.getChunkStats();
     return {
       fps,
       avgMs,
@@ -187,6 +189,8 @@ const debugMenu = new DebugMenu({
       textures: renderer.info.memory.textures,
       shadowAutoUpdate: renderer.shadowMap.autoUpdate,
       shadowCasterCount: countShadowCasters(),
+      visibleChunks: chunkStats.visible,
+      totalChunks: chunkStats.total,
     };
   },
   onRunSceneAudit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
@@ -327,6 +331,7 @@ function animate(now: number): void {
   }
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
   cityStreamer.updateFade(dt);
+  cityStreamer.updateFrustum(camera);
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;

@@ -28,6 +28,7 @@ interface BatchBucket {
 export function buildGlobalInstancedBatches(
   cells: Iterable<THREE.Group>,
   cellFades?: ReadonlyMap<string, number>,
+  includePropsPredicate?: (cell: THREE.Group) => boolean,
 ): THREE.Group {
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
@@ -39,6 +40,7 @@ export function buildGlobalInstancedBatches(
 
   for (const cell of cells) {
     cell.updateMatrixWorld(true);
+    const includeProps = includePropsPredicate ? includePropsPredicate(cell) : true;
 
     cell.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -47,6 +49,7 @@ export function buildGlobalInstancedBatches(
       const geom = obj.geometry;
       const mat = obj.material;
       const name = obj.name || 'batched-mesh';
+      if (!includeProps && name.startsWith('prop-')) return;
 
       // Window geometries are per-chunk shells sharing base position/normal/uv BufferAttributes;
       // key by mesh name + material uuid so all windows of one style merge into 1 draw call.

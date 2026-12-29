@@ -20,8 +20,16 @@ export class CityStreamer {
   private readonly builder: CityCellBuilder;
   private readonly activeCells = new Map<string, THREE.Group>();
   private readonly cellFades = new Map<string, number>();
+  private readonly cellBounds = new Map<string, THREE.Box3>();
   private batchGroup: THREE.Group | null = null;
   private lastCenterKey: string | null = null;
+  private lastCamX = 0;
+  private lastCamZ = 0;
+  private visibleChunks = 0;
+
+  // Reusable frustum culling scratch objects (zero per-frame allocations).
+  private readonly frustum = new THREE.Frustum();
+  private readonly projScreenMatrix = new THREE.Matrix4();
 
   constructor(config: CityConfig) {
     this.config = config;
@@ -34,6 +42,8 @@ export class CityStreamer {
    * so callers using on-demand shadow maps can trigger `renderer.shadowMap.needsUpdate = true`.
    */
   update(worldX: number, worldZ: number): boolean {
+    this.lastCamX = worldX;
+    this.lastCamZ = worldZ;
     const center = worldToCell(worldX, worldZ, this.config);
     const centerKey = cellKey(center.cx, center.cz);
     if (centerKey === this.lastCenterKey) {
@@ -76,15 +86,24 @@ export class CityStreamer {
         this.builder.disposeCell(cellGroup);
         this.activeCells.delete(key);
         this.cellFades.delete(key);
+        this.cellBounds.delete(key);
       }
     }
 
     const isInitialLoad = this.activeCells.size === 0;
+    const halfCell = getCellSize(this.config) * 0.5;
     for (const coord of toAdd) {
       const cellData = generateCell(coord.cx, coord.cz, this.config);
       const cellGroup = this.builder.build(cellData);
       cellGroup.userData.cellKey = cellData.key;
       this.activeCells.set(cellData.key, cellGroup);
+      this.cellBounds.set(
+        cellData.key,
+        new THREE.Box3(
+          new THREE.Vector3(cellData.centerX - halfCell, 0, cellData.centerZ - halfCell),
+          new THREE.Vector3(cellData.centerX + halfCell, 150, cellData.centerZ + halfCell),
+        ),
+      );
       // Only newly entered perimeter chunks animate from 0.0 -> 1.0; existing chunks NEVER reset.
       const startFade = !isInitialLoad && CITY_CONFIG.streaming.ditherFadeEnabled ? 0.0 : 1.0;
       this.cellFades.set(cellData.key, startFade);
@@ -138,6 +157,52 @@ export class CityStreamer {
 
   getActiveCellCount(): number {
     return this.activeCells.size;
+  }
+
+  getChunkStats(): { visible: number; total: number } {
+    const total = this.activeCells.size;
+    return {
+      visible: CITY_CONFIG.streaming.frustumCullChunks ? this.visibleChunks : total,
+      total,
+    };
+  }
+
+  /**
+   * Evaluates camera frustum against precomputed chunk world Box3 bounds
+   * (zero allocations per frame) with a 1.2 * chunkSize safety radius around camera.
+   */
+  updateFrustum(camera: THREE.Camera): void {
+    const total = this.activeCells.size;
+    if (!CITY_CONFIG.streaming.frustumCullChunks || total === 0) {
+      this.visibleChunks = total;
+      return;
+    }
+
+    camera.updateMatrixWorld();
+    this.projScreenMatrix.multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse,
+    );
+    this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
+
+    const safetyDistSq = Math.pow(getCellSize(this.config) * 1.2, 2);
+    const camX = camera.position.x;
+    const camZ = camera.position.z;
+    let count = 0;
+
+    for (const [key, cell] of this.activeCells.entries()) {
+      const dx = cell.position.x - camX;
+      const dz = cell.position.z - camZ;
+      if (dx * dx + dz * dz <= safetyDistSq) {
+        count += 1;
+        continue;
+      }
+      const bounds = this.cellBounds.get(key);
+      if (!bounds || this.frustum.intersectsBox(bounds)) {
+        count += 1;
+      }
+    }
+    this.visibleChunks = count;
   }
 
   /**
@@ -206,6 +271,7 @@ export class CityStreamer {
     }
     this.activeCells.clear();
     this.cellFades.clear();
+    this.cellBounds.clear();
     this.lastCenterKey = null;
     this.update(worldX, worldZ);
     this.applyLiveConfig();
@@ -222,6 +288,7 @@ export class CityStreamer {
     }
     this.activeCells.clear();
     this.cellFades.clear();
+    this.cellBounds.clear();
     this.builder.dispose();
   }
 
@@ -230,7 +297,18 @@ export class CityStreamer {
       this.group.remove(this.batchGroup);
       disposeGlobalInstancedBatches(this.batchGroup);
     }
-    this.batchGroup = buildGlobalInstancedBatches(this.activeCells.values(), this.cellFades);
+    const maxDistSq = Math.pow(CITY_CONFIG.streaming.streetDetailRadius, 2);
+    const camX = this.lastCamX;
+    const camZ = this.lastCamZ;
+    this.batchGroup = buildGlobalInstancedBatches(
+      this.activeCells.values(),
+      this.cellFades,
+      (cell) => {
+        const dx = cell.position.x - camX;
+        const dz = cell.position.z - camZ;
+        return dx * dx + dz * dz <= maxDistSq;
+      },
+    );
     this.group.add(this.batchGroup);
     this.applyLiveConfig();
   }

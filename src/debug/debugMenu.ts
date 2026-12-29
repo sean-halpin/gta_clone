@@ -229,6 +229,8 @@ const SECTIONS: SectionDef[] = [
     controls: [
       { kind: 'bool', key: 'lockLoadRadiusToFog', label: 'Lock Load Radius to Fog' },
       { kind: 'range', key: 'chunkLoadRadius', label: 'Chunk Load Radius (m)', min: 150, max: 900, step: 10 },
+      { kind: 'range', key: 'streetDetailRadius', label: 'Street Detail Radius (m)', min: 80, max: 350, step: 10, requiresRebuild: true },
+      { kind: 'bool', key: 'frustumCullChunks', label: 'Frustum Cull Chunks' },
       { kind: 'range', key: 'fadeDurationSeconds', label: 'Dither Fade Duration (s)', min: 0.1, max: 2.0, step: 0.05 },
       { kind: 'bool', key: 'deterministicWindowHash', label: 'Deterministic Window Hash', requiresRebuild: true },
     ],
@@ -646,12 +648,18 @@ export class DebugMenu {
     const shadowClass = t.shadowAutoUpdate ? 'dd-tel-bad' : 'dd-tel-ok';
     const shadowText = t.shadowAutoUpdate ? 'ON (warn)' : 'OFF (cached)';
 
+    const chunksLine =
+      t.totalChunks !== undefined
+        ? `<div>Visible Chunks: <strong>${t.visibleChunks ?? t.totalChunks} / ${t.totalChunks}</strong></div>`
+        : '';
+
     this.telemetryEl.innerHTML =
       `<div>FPS: <span class="${fpsClass}">${t.fps}</span> (${t.avgMs.toFixed(1)}ms)</div>` +
       `<div>Calls: <span class="${callClass}">${t.drawCalls}</span></div>` +
       `<div>Tris: <strong>${formatTriangles(t.triangles)}</strong></div>` +
       `<div>Geo/Tex: ${t.geometries}/${t.textures}</div>` +
-      `<div style="grid-column:span 2">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>`;
+      chunksLine +
+      `<div style="grid-column:span ${t.totalChunks !== undefined ? 1 : 2}">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>`;
   }
 
   private runTimedRebuild(): void {

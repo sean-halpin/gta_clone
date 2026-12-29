@@ -22,6 +22,8 @@ export interface TelemetrySnapshot {
   textures: number;
   shadowAutoUpdate: boolean;
   shadowCasterCount: number;
+  visibleChunks?: number;
+  totalChunks?: number;
 }
 
 /**
@@ -116,6 +118,17 @@ export function auditScenePerformance(
 
     if (obj instanceof THREE.InstancedMesh) {
       instancedMeshes += 1;
+      if (obj.name.startsWith('prop-')) {
+        const indexCount = obj.geometry.index
+          ? obj.geometry.index.count
+          : obj.geometry.getAttribute('position')?.count ?? 0;
+        const trisPerInstance = Math.floor(indexCount / 3);
+        if (trisPerInstance > 600) {
+          warnings.push(
+            `Prop "${obj.name}" uses ${trisPerInstance} tris/instance (budget <= 500, warn > 600).`,
+          );
+        }
+      }
     } else {
       regularMeshes += 1;
     }

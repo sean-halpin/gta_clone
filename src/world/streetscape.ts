@@ -506,7 +506,7 @@ function createOrganicCanopyGeometry(): THREE.BufferGeometry {
   ];
 
   const parts = clusters.map(([x, y, z, r]) => {
-    const g = new THREE.SphereGeometry(r, 8, 6);
+    const g = new THREE.SphereGeometry(r, 6, 4);
     g.translate(x, y, z);
     return g;
   });
@@ -554,10 +554,11 @@ function createParkedCarGeometry(): THREE.BufferGeometry {
 
   const extruded = new THREE.ExtrudeGeometry(profile, {
     depth: 1.66,
+    curveSegments: 2,
     bevelEnabled: true,
     bevelThickness: 0.08,
     bevelSize: 0.08,
-    bevelSegments: 2,
+    bevelSegments: 1,
   });
   // Extrude runs along +Z; center width and rotate so X=width, Y=height, Z=length.
   extruded.translate(0, 0, -0.83);
