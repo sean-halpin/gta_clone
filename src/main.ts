@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CinematicFlybyController } from './camera/cinematicFlyby';
@@ -53,9 +54,26 @@ container.appendChild(renderer.domElement);
 const environment = setupEnvironment(scene, config, renderer);
 environment.updateShadowTarget(camera.position.x, camera.position.z);
 
+// Disable autoReset so we can snapshot real 3D scene draw calls/triangles right after RenderPass
+// before UnrealBloomPass / OutputPass overwrite renderer.info.render with fullscreen quads.
+renderer.info.autoReset = false;
+const sceneRenderStats = { calls: 0, triangles: 0 };
+
+class StatsCapturePass extends Pass {
+  constructor() {
+    super();
+    this.needsSwap = false;
+  }
+  render(r: THREE.WebGLRenderer): void {
+    sceneRenderStats.calls = r.info.render.calls;
+    sceneRenderStats.triangles = r.info.render.triangles;
+  }
+}
+
 // Lightweight half-resolution selective bloom (high luminance threshold preserves sunlit masonry).
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new StatsCapturePass());
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
   CITY_CONFIG.bloom.strength,
@@ -138,15 +156,15 @@ const debugMenu = new DebugMenu({
     return {
       fps,
       avgMs,
-      drawCalls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles,
+      drawCalls: sceneRenderStats.calls,
+      triangles: sceneRenderStats.triangles,
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
       shadowAutoUpdate: renderer.shadowMap.autoUpdate,
       shadowCasterCount: countShadowCasters(),
     };
   },
-  onRunSceneAudit: () => auditScenePerformance(scene, renderer),
+  onRunSceneAudit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
   onRunFpsAudit: (onProgress) =>
     runFeatureFpsAudit({
       applyLive: () => {
@@ -159,8 +177,8 @@ const debugMenu = new DebugMenu({
         renderer.shadowMap.needsUpdate = true;
       },
       getRenderInfo: () => ({
-        calls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
+        calls: sceneRenderStats.calls,
+        triangles: sceneRenderStats.triangles,
       }),
       onProgress,
     }),
@@ -219,10 +237,13 @@ function animate(now: number): void {
     renderer.shadowMap.needsUpdate = true;
   }
 
+  renderer.info.reset();
   if (CITY_CONFIG.bloom.enabled) {
     composer.render();
   } else {
     renderer.render(scene, camera);
+    sceneRenderStats.calls = renderer.info.render.calls;
+    sceneRenderStats.triangles = renderer.info.render.triangles;
   }
 }
 

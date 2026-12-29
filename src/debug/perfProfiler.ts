@@ -95,6 +95,7 @@ const DISALLOWED_SHADOW_PREFIXES = [
 export function auditScenePerformance(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
+  statsOverride?: { calls: number; triangles: number },
 ): SceneAuditReport {
   let regularMeshes = 0;
   let instancedMeshes = 0;
@@ -128,8 +129,8 @@ export function auditScenePerformance(
     }
   });
 
-  const drawCalls = renderer.info.render.calls;
-  const triangles = renderer.info.render.triangles;
+  const drawCalls = statsOverride ? statsOverride.calls : renderer.info.render.calls;
+  const triangles = statsOverride ? statsOverride.triangles : renderer.info.render.triangles;
   const geometries = renderer.info.memory.geometries;
   const textures = renderer.info.memory.textures;
   const pixelRatio = renderer.getPixelRatio();

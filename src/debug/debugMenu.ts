@@ -215,7 +215,8 @@ const STYLES = /* css */ `
     right: 0;
     height: 100vh;
     max-height: 100vh;
-    width: min(350px, calc(100vw - 42px));
+    width: min(360px, calc(100vw - 42px));
+    box-sizing: border-box;
     z-index: 9999;
     display: flex;
     flex-direction: column;
@@ -299,16 +300,18 @@ const STYLES = /* css */ `
     border-color: #60a5fa;
   }
   .dd-body {
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
-    padding: 8px;
+    padding: 8px 10px;
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
   .dd-section {
+    flex-shrink: 0;
     border: 1px solid rgba(148, 163, 184, 0.16);
     border-radius: 7px;
     background: rgba(30, 41, 59, 0.4);
@@ -321,7 +324,10 @@ const STYLES = /* css */ `
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 8px 10px;
+    min-height: 34px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    padding: 6px 10px;
     cursor: pointer;
     transition: background 0.12s ease;
   }
@@ -363,8 +369,8 @@ const STYLES = /* css */ `
   .dd-controls {
     display: none;
     flex-direction: column;
-    gap: 8px;
-    padding: 8px 10px 10px;
+    gap: 4px;
+    padding: 7px 10px 8px;
     border-top: 1px solid rgba(148, 163, 184, 0.12);
     background: rgba(15, 23, 42, 0.35);
   }
@@ -374,7 +380,7 @@ const STYLES = /* css */ `
   .dd-row {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    margin-bottom: 6px;
   }
   .dd-row.hidden {
     display: none;
@@ -384,35 +390,50 @@ const STYLES = /* css */ `
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    height: 26px;
   }
   .dd-label-line {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    font-size: 12px;
+  }
+  .dd-label-left {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
   }
   .dd-label {
     color: #cbd5e1;
-    font-size: 11px;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .dd-range-wrap {
     display: flex;
     align-items: center;
-    gap: 6px;
+    margin-top: 3px;
   }
   .dd-range-wrap input[type="range"] {
-    flex: 1;
+    width: 100%;
+    height: 4px;
+    margin: 0;
     accent-color: #60a5fa;
     cursor: pointer;
   }
   .dd-num {
     width: 58px;
+    height: 22px;
+    box-sizing: border-box;
     background: rgba(15, 23, 42, 0.92);
     border: 1px solid rgba(148, 163, 184, 0.3);
     border-radius: 4px;
     color: #f8fafc;
     font-size: 11px;
-    padding: 2px 4px;
+    padding: 0 5px;
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
@@ -811,10 +832,12 @@ export class DebugMenu {
 
           const labelLine = document.createElement('div');
           labelLine.className = 'dd-label-line';
+          const left = document.createElement('span');
+          left.className = 'dd-label-left';
           const lbl = document.createElement('span');
           lbl.className = 'dd-label';
           lbl.textContent = ctrl.label;
-          labelLine.append(lbl, this.makeBadge(ctrl.requiresRebuild));
+          left.append(lbl, this.makeBadge(ctrl.requiresRebuild));
 
           const wrap = document.createElement('div');
           wrap.className = 'dd-range-wrap';
@@ -850,7 +873,8 @@ export class DebugMenu {
             num.value = String(sectionObj[ctrl.key]);
           });
 
-          wrap.append(slider, num);
+          labelLine.append(left, num);
+          wrap.append(slider);
           row.append(labelLine, wrap);
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
