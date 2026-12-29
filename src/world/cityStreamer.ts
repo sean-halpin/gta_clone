@@ -392,8 +392,6 @@ export class CityStreamer {
         return dx * dx + dz * dz <= maxOuterSq;
       },
       this.chunkFadeBuffers,
-      camX,
-      camZ,
     );
     this.group.add(this.batchGroup);
     this.applyLiveConfig();

@@ -78,50 +78,6 @@ export interface TriangleConsumer {
   trisPerInstance: number;
   instanceCount: number;
   totalTriangles: number;
-  indexed: boolean;
-  cacheKey: string;
-}
-
-export interface PrefixGroupSummary {
-  prefix: string;
-  calls: number;
-  totalTriangles: number;
-  activeInstances: number;
-  capacityInstances: number;
-  indexedCount: number;
-  unindexedCount: number;
-  cacheKeys: string[];
-}
-
-export interface PassRenderStats {
-  shadow: { calls: number; triangles: number };
-  opaqueCity: { calls: number; triangles: number };
-  impostorsAndGround: { calls: number; triangles: number };
-  sky: { calls: number; triangles: number };
-  bloomPost: { calls: number; triangles: number };
-}
-
-export function classifyGeometryPrefix(name: string): string {
-  if (!name || name === 'unnamed-mesh' || name === 'batched-mesh') return 'shell/street';
-  if (name.startsWith('interior-windows-')) return 'interior-windows';
-  if (name.startsWith('window-')) return 'window-*';
-  if (name.startsWith('roof-')) return 'roof-*';
-  if (name.startsWith('storefront-')) return 'storefront-*';
-  if (name.startsWith('entrance-')) return 'entrance-*';
-  if (name.startsWith('crown-')) return 'crown-*';
-  if (name.startsWith('belt-')) return 'belt-*';
-  if (name.startsWith('setback-')) return 'setback-*';
-  if (name.startsWith('pier-') || name.startsWith('spandrel-') || name.startsWith('corner-') || name.startsWith('rusticated-')) {
-    return 'building-*';
-  }
-  if (name.startsWith('prop-parked-')) return 'prop-car-*';
-  if (name.startsWith('prop-lamp-')) return 'prop-lamp-*';
-  if (name.startsWith('prop-signal-')) return 'prop-signal-*';
-  if (name.startsWith('prop-tree-') || name.startsWith('park-tree-')) return 'prop-tree-*';
-  if (name.startsWith('prop-')) return 'prop-other-*';
-  if (name.startsWith('horizon-') || name.startsWith('infinite-')) return 'horizon-*';
-  if (name.startsWith('sky-')) return 'sky-*';
-  return 'other';
 }
 
 export interface SceneAuditReport {
@@ -140,10 +96,7 @@ export interface SceneAuditReport {
   doubleSideMaterials: number;
   activeInstances: number;
   capacityInstances: number;
-  unindexedGeometries: number;
   topConsumers: TriangleConsumer[];
-  prefixGroups: PrefixGroupSummary[];
-  passStats?: PassRenderStats;
   warnings: string[];
 }
 
@@ -314,25 +267,14 @@ export function auditScenePerformance(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   statsOverride?: { calls: number; triangles: number },
-  passStats?: PassRenderStats,
 ): SceneAuditReport {
   let regularMeshes = 0;
   let instancedMeshes = 0;
   let shadowCasters = 0;
   let activeInstances = 0;
   let capacityInstances = 0;
-  let unindexedGeometries = 0;
   const invalidShadowCasters: string[] = [];
   const consumers: TriangleConsumer[] = [];
-  const prefixMap = new Map<string, {
-    calls: number;
-    totalTriangles: number;
-    activeInstances: number;
-    capacityInstances: number;
-    indexedCount: number;
-    unindexedCount: number;
-    cacheKeys: Set<string>;
-  }>();
   const materials = new Set<THREE.Material>();
   let shadowMapSize = 'n/a';
   const warnings: string[] = [];
@@ -362,57 +304,16 @@ export function auditScenePerformance(
       capacityInstances += obj.instanceMatrix.count;
     }
 
-    const isIndexed = obj.geometry.index !== null;
-    if (!isIndexed) unindexedGeometries += 1;
-    const primaryMat = meshMaterials[0];
-    const cacheKey = primaryMat
-      ? (typeof primaryMat.customProgramCacheKey === 'function'
-          ? (() => {
-              try {
-                const k = primaryMat.customProgramCacheKey();
-                return k && k.length > 0 && !k.startsWith('function') ? k : primaryMat.type;
-              } catch {
-                return primaryMat.type;
-              }
-            })()
-          : primaryMat.type)
-      : 'none';
-
-    const consumerName = obj.name || 'unnamed-mesh';
     consumers.push({
-      name: consumerName,
+      name: obj.name || 'unnamed-mesh',
       trisPerInstance,
       instanceCount,
       totalTriangles,
-      indexed: isIndexed,
-      cacheKey,
     });
-
-    const prefix = classifyGeometryPrefix(consumerName);
-    let grp = prefixMap.get(prefix);
-    if (!grp) {
-      grp = {
-        calls: 0,
-        totalTriangles: 0,
-        activeInstances: 0,
-        capacityInstances: 0,
-        indexedCount: 0,
-        unindexedCount: 0,
-        cacheKeys: new Set<string>(),
-      };
-      prefixMap.set(prefix, grp);
-    }
-    grp.calls += 1;
-    grp.totalTriangles += totalTriangles;
-    grp.activeInstances += instanceCount;
-    grp.capacityInstances += isInst ? obj.instanceMatrix.count : 1;
-    if (isIndexed) grp.indexedCount += 1;
-    else grp.unindexedCount += 1;
-    grp.cacheKeys.add(cacheKey);
 
     if (isInst) {
       instancedMeshes += 1;
-      if (!obj.userData.isMergedBatch && obj.name.startsWith('prop-') && trisPerInstance > 600) {
+      if (obj.name.startsWith('prop-') && trisPerInstance > 600) {
         warnings.push(
           `Prop "${obj.name}" uses ${trisPerInstance} tris/instance (budget <= 500, warn > 600).`,
         );
@@ -465,18 +366,6 @@ export function auditScenePerformance(
 
   consumers.sort((a, b) => b.totalTriangles - a.totalTriangles);
   const topConsumers = consumers.slice(0, 8);
-  const prefixGroups: PrefixGroupSummary[] = [...prefixMap.entries()]
-    .map(([prefix, g]) => ({
-      prefix,
-      calls: g.calls,
-      totalTriangles: g.totalTriangles,
-      activeInstances: g.activeInstances,
-      capacityInstances: g.capacityInstances,
-      indexedCount: g.indexedCount,
-      unindexedCount: g.unindexedCount,
-      cacheKeys: [...g.cacheKeys].slice(0, 4),
-    }))
-    .sort((a, b) => b.totalTriangles - a.totalTriangles);
 
   return {
     regularMeshes,
@@ -494,10 +383,7 @@ export function auditScenePerformance(
     doubleSideMaterials,
     activeInstances,
     capacityInstances,
-    unindexedGeometries,
     topConsumers,
-    prefixGroups,
-    passStats,
     warnings,
   };
 }

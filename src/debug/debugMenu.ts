@@ -347,7 +347,6 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'outerDetailRadius', label: 'Outer Relief Radius (m)', min: 60, max: 300, step: 10, requiresRebuild: true },
       { kind: 'range', key: 'outerDetailPadding', label: 'Outer Detail Padding (m)', min: 0, max: 100, step: 5, requiresRebuild: true },
       { kind: 'bool', key: 'frustumCullChunks', label: 'Frustum Cull Chunks' },
-      { kind: 'bool', key: 'quadrantCullingEnabled', label: '4-Quadrant Pool Culling', requiresRebuild: true },
       { kind: 'bool', key: 'chunkShellDitherEnabled', label: 'Chunk Shell Dither (Early-Z)' },
       { kind: 'range', key: 'chunkFadeDuration', label: 'Chunk Fade Duration (s)', min: 0.1, max: 4.0, step: 0.05 },
       { kind: 'bool', key: 'shaderWindowTrim', label: 'Shader Window Trim' },
@@ -406,10 +405,7 @@ const SECTIONS: SectionDef[] = [
     title: 'Overlap & Joinery Diagnostics',
     toggleKey: 'unifiedCorners',
     toggleRequiresRebuild: true,
-    controls: [
-      { kind: 'bool', key: 'seamCalibrationMode', label: 'Seam Calibration Mode' },
-      { kind: 'bool', key: 'wireframeMode', label: 'Wireframe Visualizer' },
-    ],
+    controls: [{ kind: 'bool', key: 'seamCalibrationMode', label: 'Seam Calibration Mode' }],
     hasOverlapButton: true,
   },
   {
@@ -902,9 +898,8 @@ export class DebugMenu {
         }
         const gpuVal = sample.gpuAvgMs ?? sample.gpuMs;
         const gpu = gpuVal === undefined ? 'GPU pending' : `GPU ${gpuVal.toFixed(3)} ms`;
-        const cpu = sample.cpuMs <= 0 ? '<0.100 ms' : `${sample.cpuMs.toFixed(3)} ms`;
         const bakes = label.includes('bake') ? ` · #${sample.bakeCount}` : '';
-        return `<div class="dd-telemetry-wide">${label} <strong>CPU ${cpu} · ${gpu}${bakes}</strong></div>`;
+        return `<div class="dd-telemetry-wide">${label} <strong>CPU ${sample.cpuMs.toFixed(3)} ms · ${gpu}${bakes}</strong></div>`;
       }).join('');
   }
 
@@ -1488,35 +1483,24 @@ export class DebugMenu {
         meshAuditBtn.addEventListener('click', () => {
           const report = this.callbacks.onRunSceneAudit();
           console.log('[SCENE AUDIT]', report);
-          console.table(report.prefixGroups);
           console.table(report.topConsumers);
           const warnSummary =
             report.warnings.length > 0
               ? `Warnings (${report.warnings.length}): ${report.warnings[0]}`
               : 'All budgets OK.';
           resultEl.textContent =
-            `Meshes: ${report.regularMeshes} reg / ${report.instancedMeshes} inst · Casters: ${report.shadowCasters} · Unidx: ${report.unindexedGeometries} · DPR: ${report.pixelRatio.toFixed(2)} · ${warnSummary}`;
-          const prefixRows = report.prefixGroups
+            `Meshes: ${report.regularMeshes} reg / ${report.instancedMeshes} inst · Casters: ${report.shadowCasters} · DPR: ${report.pixelRatio.toFixed(2)} · ${warnSummary}`;
+          const rowsHtml = report.topConsumers
             .map(
-              (g) =>
-                `<tr><td>${g.prefix}</td><td>${g.calls}</td><td>${formatTriangles(g.totalTriangles)}</td><td>${g.indexedCount}/${g.indexedCount + g.unindexedCount}</td></tr>`,
+              (c) =>
+                `<tr><td>${c.name}</td><td>${c.trisPerInstance}</td><td>${c.instanceCount}</td><td>${formatTriangles(c.totalTriangles)}</td></tr>`,
             )
             .join('');
-          const passHtml = report.passStats
-            ? `<table class="dd-audit-table"><thead><tr><th>Pass</th><th>Calls</th><th>Tris</th></tr></thead><tbody>` +
-              `<tr><td>Shadow</td><td>${report.passStats.shadow.calls}</td><td>${formatTriangles(report.passStats.shadow.triangles)}</td></tr>` +
-              `<tr><td>Opaque City</td><td>${report.passStats.opaqueCity.calls}</td><td>${formatTriangles(report.passStats.opaqueCity.triangles)}</td></tr>` +
-              `<tr><td>Impostors+Ground</td><td>${report.passStats.impostorsAndGround.calls}</td><td>${formatTriangles(report.passStats.impostorsAndGround.triangles)}</td></tr>` +
-              `<tr><td>Sky</td><td>${report.passStats.sky.calls}</td><td>${report.passStats.sky.triangles}</td></tr>` +
-              `<tr><td>Bloom/Post</td><td>${report.passStats.bloomPost.calls}</td><td>${report.passStats.bloomPost.triangles}</td></tr>` +
-              `</tbody></table>`
-            : '';
           const diagHtml =
-            `<div class="dd-status">Programs: ${report.programs} · DoubleSide: ${report.doubleSideMaterials} · Instances: ${report.activeInstances} active / ${report.capacityInstances} capacity</div>`;
+            `<div class="dd-status">Programs: ${report.programs} · DoubleSide materials: ${report.doubleSideMaterials} · Instances: ${report.activeInstances} active / ${report.capacityInstances} capacity</div>`;
           auditOutput.innerHTML =
             diagHtml +
-            passHtml +
-            `<table class="dd-audit-table"><thead><tr><th>Prefix</th><th>Calls</th><th>Tris</th><th>Idx</th></tr></thead><tbody>${prefixRows}</tbody></table>`;
+            `<table class="dd-audit-table"><thead><tr><th>Top Mesh</th><th>Tris/i</th><th>Count</th><th>Total</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
         });
 
         const fpsAuditWrap = document.createElement('div');

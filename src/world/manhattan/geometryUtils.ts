@@ -198,9 +198,8 @@ export function stripHiddenBottomFaces<T extends THREE.BufferGeometry>(geometry:
 
 /**
  * Merges multiple indexed or non-indexed BufferGeometries with matching
- * position/normal/uv/color attributes into a single INDEXED BufferGeometry
- * (Uint16 when totalVertices <= 65535, Uint32 otherwise) so repeated vertices
- * share the GPU post-transform cache instead of duplicating 3x per triangle.
+ * position/normal/uv/color attributes into a single non-indexed BufferGeometry
+ * so they can be rendered via one THREE.InstancedMesh draw call.
  * Disposes the input part geometries after merging.
  */
 export function mergeBufferGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -208,12 +207,11 @@ export function mergeBufferGeometries(parts: THREE.BufferGeometry[]): THREE.Buff
     return new THREE.BufferGeometry();
   }
 
+  const normalized = parts.map((g) => (g.index ? g.toNonIndexed() : g));
+
   let totalVertices = 0;
-  let totalIndices = 0;
-  for (const g of parts) {
-    const count = g.attributes.position.count;
-    totalVertices += count;
-    totalIndices += g.index ? g.index.count : count;
+  for (const g of normalized) {
+    totalVertices += g.attributes.position.count;
   }
 
   const positions = new Float32Array(totalVertices * 3);
@@ -222,12 +220,8 @@ export function mergeBufferGeometries(parts: THREE.BufferGeometry[]): THREE.Buff
   const colors = new Float32Array(totalVertices * 3);
   colors.fill(1.0);
 
-  const indices =
-    totalVertices <= 65535 ? new Uint16Array(totalIndices) : new Uint32Array(totalIndices);
-
   let vOffset = 0;
-  let iOffset = 0;
-  for (const g of parts) {
+  for (const g of normalized) {
     const posAttr = g.attributes.position;
     const normAttr = g.attributes.normal;
     const uvAttr = g.attributes.uv;
@@ -245,25 +239,15 @@ export function mergeBufferGeometries(parts: THREE.BufferGeometry[]): THREE.Buff
       colors.set(colorAttr.array as Float32Array, vOffset * 3);
     }
 
-    if (g.index) {
-      const idxArr = g.index.array;
-      for (let i = 0; i < idxArr.length; i++) {
-        indices[iOffset + i] = idxArr[i] + vOffset;
-      }
-      iOffset += idxArr.length;
-    } else {
-      for (let i = 0; i < count; i++) {
-        indices[iOffset + i] = vOffset + i;
-      }
-      iOffset += count;
-    }
-
     vOffset += count;
     g.dispose();
   }
 
+  for (const g of parts) {
+    g.dispose();
+  }
+
   const merged = new THREE.BufferGeometry();
-  merged.setIndex(new THREE.BufferAttribute(indices, 1));
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
