@@ -1,0 +1,163 @@
+import type * as THREE from 'three';
+import { CITY_CONFIG, loadCityConfigFromJson, serializeCityConfig } from './cityConfig';
+
+export const STORAGE_KEY_CONFIG = 'gta_clone.cityConfig.v1';
+export const STORAGE_KEY_CAMERA = 'gta_clone.camera.v1';
+const SAVE_INTERVAL_MS = 3000;
+
+interface SavedCameraPose {
+  pos: [number, number, number];
+  quat: [number, number, number, number];
+  fov: number;
+}
+
+function getStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Restores saved CITY_CONFIG from localStorage before scene initialization. */
+export function restoreCityConfig(): boolean {
+  const store = getStorage();
+  if (!store) return false;
+  try {
+    const raw = store.getItem(STORAGE_KEY_CONFIG);
+    if (!raw) return false;
+    const res = loadCityConfigFromJson(raw);
+    if (!res.ok) return false;
+    // Never auto-enter Drive Mode on page load before Jolt WASM is ready.
+    CITY_CONFIG.driving.enabled = false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Writes the current CITY_CONFIG JSON to localStorage. */
+export function saveCityConfig(): void {
+  const store = getStorage();
+  if (!store) return;
+  try {
+    store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
+  } catch {
+    // Ignore quota/privacy errors cleanly.
+  }
+}
+
+/** Clears saved CITY_CONFIG (called by Debug Menu Reset). */
+export function clearPersistedConfig(): void {
+  const store = getStorage();
+  if (!store) return;
+  try {
+    store.removeItem(STORAGE_KEY_CONFIG);
+  } catch {
+    // Ignore privacy errors.
+  }
+}
+
+/** Restores saved camera position, rotation, and FOV if valid. */
+export function restoreCameraPose(camera: THREE.PerspectiveCamera): boolean {
+  const store = getStorage();
+  if (!store) return false;
+  try {
+    const raw = store.getItem(STORAGE_KEY_CAMERA);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<SavedCameraPose>;
+    if (
+      !Array.isArray(parsed.pos) ||
+      parsed.pos.length !== 3 ||
+      !Array.isArray(parsed.quat) ||
+      parsed.quat.length !== 4 ||
+      typeof parsed.fov !== 'number'
+    ) {
+      return false;
+    }
+    const vals = [...parsed.pos, ...parsed.quat, parsed.fov];
+    if (!vals.every((v) => Number.isFinite(v))) return false;
+    camera.position.set(parsed.pos[0], parsed.pos[1], parsed.pos[2]);
+    camera.quaternion.set(parsed.quat[0], parsed.quat[1], parsed.quat[2], parsed.quat[3]);
+    camera.fov = Math.max(25, Math.min(110, parsed.fov));
+    camera.updateProjectionMatrix();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Saves camera pose to localStorage only if it moved meaningfully since last save. */
+function serializeCameraPose(camera: THREE.PerspectiveCamera): string {
+  const payload: SavedCameraPose = {
+    pos: [
+      Number(camera.position.x.toFixed(2)),
+      Number(camera.position.y.toFixed(2)),
+      Number(camera.position.z.toFixed(2)),
+    ],
+    quat: [
+      Number(camera.quaternion.x.toFixed(4)),
+      Number(camera.quaternion.y.toFixed(4)),
+      Number(camera.quaternion.z.toFixed(4)),
+      Number(camera.quaternion.w.toFixed(4)),
+    ],
+    fov: Number(camera.fov.toFixed(1)),
+  };
+  return JSON.stringify(payload);
+}
+
+/**
+ * Low-overhead background session saver:
+ * - Zero per-frame work (runs on a 3s interval outside rAF)
+ * - Writes only when config is dirty or camera pose actually changed
+ * - Flushes automatically on pagehide / beforeunload
+ */
+export function createSessionSaver(camera: THREE.PerspectiveCamera, isActiveCameraSafe: () => boolean) {
+  let configDirty = false;
+  let lastSavedCamJson = '';
+  let timer: number | null = null;
+
+  const flush = () => {
+    const store = getStorage();
+    if (!store) return;
+    if (configDirty) {
+      configDirty = false;
+      saveCityConfig();
+    }
+    if (isActiveCameraSafe()) {
+      const json = serializeCameraPose(camera);
+      if (json !== lastSavedCamJson) {
+        lastSavedCamJson = json;
+        try {
+          store.setItem(STORAGE_KEY_CAMERA, json);
+        } catch {
+          // Ignore quota/privacy errors.
+        }
+      }
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    timer = window.setInterval(flush, SAVE_INTERVAL_MS);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+  }
+
+  return {
+    markConfigDirty: () => {
+      configDirty = true;
+    },
+    flush,
+    dispose: () => {
+      flush();
+      if (timer !== null && typeof window !== 'undefined') {
+        window.clearInterval(timer);
+        timer = null;
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', flush);
+        window.removeEventListener('beforeunload', flush);
+      }
+    },
+  };
+}

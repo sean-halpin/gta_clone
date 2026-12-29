@@ -11,6 +11,7 @@ import {
   resetCityConfig,
   serializeCityConfig,
 } from '../config/cityConfig';
+import { clearPersistedConfig } from '../config/persistence';
 import type { OverlapReport } from './overlapDetector';
 import type { AutoBalanceResult } from './autoBalancer';
 import {
@@ -1952,6 +1953,7 @@ export class DebugMenu {
     resetBtn.textContent = 'Reset';
     resetBtn.addEventListener('click', () => {
       resetCityConfig();
+      clearPersistedConfig();
       for (const refresh of this.refreshers) refresh();
       this.callbacks.onLiveUpdate('crowns', '*');
       this.runTimedRebuild();

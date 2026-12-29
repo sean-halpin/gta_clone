@@ -6,6 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CinematicFlybyController } from './camera/cinematicFlyby';
 import { CITY_CONFIG, type MoodPresetId, applyMoodPreset, serializeCityConfig } from './config/cityConfig';
+import { createSessionSaver, restoreCameraPose, restoreCityConfig } from './config/persistence';
 import { FlyCameraController } from './controls/flyCamera';
 import { autoBalanceCurrentLighting } from './debug/autoBalancer';
 import { DebugMenu } from './debug/debugMenu';
@@ -40,6 +41,7 @@ if (!container) {
 const fpsElement = document.getElementById('fps');
 
 const config = DEFAULT_CITY_CONFIG;
+restoreCityConfig();
 
 const scene = new THREE.Scene();
 
@@ -56,6 +58,7 @@ const camera = new THREE.PerspectiveCamera(
 );
 // Start floating down an avenue looking straight at the Art Deco, Beaux-Arts & International hero blocks.
 camera.position.set(19, 26, 48);
+restoreCameraPose(camera);
 
 const MAX_PIXEL_RATIO = 1.5;
 
@@ -192,6 +195,7 @@ const driveController = new DriveModeController(scene, camera, config);
 const drivingHud = new DrivingHud();
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
+const sessionSaver = createSessionSaver(camera, () => !driveController.isActive() && !flyby.isActive());
 const hudHintsElement = document.getElementById('hud-hints');
 let lastHudDriveActive: boolean | null = null;
 const updateHudHints = (driving: boolean): void => {
@@ -440,6 +444,7 @@ const debugMenu = new DebugMenu({
       refreshTextureAnisotropy();
     }
     if (section === 'diagnostics' && key === 'wireframeMode') syncWireframeMode();
+    sessionSaver.markConfigDirty();
     if (section === 'driving' || section === 'audio') {
       driveController.syncLiveTuning();
       if (key === 'enabled') {
@@ -491,6 +496,7 @@ const debugMenu = new DebugMenu({
     }
   },
   onRebuildCity: () => {
+    sessionSaver.markConfigDirty();
     rebuiltSinceRender = true;
     const x = seamFrozen ? seamAnchor.x : camera.position.x;
     const z = seamFrozen ? seamAnchor.y : camera.position.z;
@@ -991,6 +997,7 @@ window.addEventListener('beforeunload', () => {
   debugMenu.dispose();
   driveController.dispose();
   drivingHud.dispose();
+  sessionSaver.dispose();
   flyCamera.dispose();
   infiniteGround.dispose();
   horizonImpostors.dispose();
