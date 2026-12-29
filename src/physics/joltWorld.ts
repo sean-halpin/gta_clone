@@ -1145,6 +1145,10 @@ export class JoltPhysicsWorld {
     this.telemetry.physicsStepMs = performance.now() - t0;
   }
 
+  getCarVelocity(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.tmpVel);
+  }
+
   /** Copies interpolated chassis world position & quaternion into caller-provided objects. */
   getInterpolatedChassis(outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
     const alpha = THREE.MathUtils.clamp(this.accumulator / FIXED_DT, 0, 1);

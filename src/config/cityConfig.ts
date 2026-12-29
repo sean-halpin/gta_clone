@@ -227,6 +227,10 @@ export interface CityRuntimeConfig {
     digitalTriggerRampMs: number;
     stickDeadzone: number;
     cameraAutoCenterDelay: number;
+    cameraSpringSpeed: number;
+    cameraOrbitSensitivity: number;
+    cameraDriftAlign: number;
+    cameraDynamicFovMax: number;
     invertCameraY: boolean;
   };
   audio: {
@@ -521,7 +525,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       headlightsOn: false,
       digitalTriggerRampMs: 220,
       stickDeadzone: 0.09,
-      cameraAutoCenterDelay: 1.5,
+      cameraAutoCenterDelay: 1.4,
+      cameraSpringSpeed: 5.5,
+      cameraOrbitSensitivity: 2.6,
+      cameraDriftAlign: 0.65,
+      cameraDynamicFovMax: 59,
       invertCameraY: false,
     },
     audio: {

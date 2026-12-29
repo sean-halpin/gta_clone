@@ -12,6 +12,7 @@ import { VehicleContactShadowSystem } from '../effects/contactShadows';
 import { SkidmarkSystem } from '../effects/skidmarks';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
+import { VehicleCameraRig } from './vehicleCamera';
 
 export interface PropTransformSink {
   updateDynamicProp(propUid: string, matrix: THREE.Matrix4): boolean;
@@ -31,6 +32,8 @@ export class DriveModeController {
   private readonly wheelSpinAngle = [0, 0, 0, 0];
   private readonly carMat: THREE.MeshStandardMaterial;
   private readonly contactShadows: VehicleContactShadowSystem;
+  private readonly cameraRig = new VehicleCameraRig();
+  private readonly carVel = new THREE.Vector3();
   private readonly propSink?: PropTransformSink;
   private readonly tmpDynPos = new THREE.Vector3();
   private readonly tmpDynQuat = new THREE.Quaternion();
@@ -58,23 +61,9 @@ export class DriveModeController {
   private savedQuat = new THREE.Quaternion();
   private savedFov = 70;
 
-  // GTA V-style free camera orbit state
-  private orbitYaw = 0;
-  private orbitPitch = 0.14;
-  private orbitIdleSec = 0;
-  private cinematicTime = 0;
-
-  // Reusable camera/car scratch objects (zero per-frame allocations)
+  // Reusable car scratch objects (zero per-frame allocations)
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
-  private readonly camTargetPos = new THREE.Vector3();
-  private readonly camTargetLook = new THREE.Vector3();
-  private readonly camCurrentPos = new THREE.Vector3();
-  private readonly camCurrentLook = new THREE.Vector3();
-  private readonly fwd = new THREE.Vector3();
-  private readonly right = new THREE.Vector3();
-  private readonly up = new THREE.Vector3(0, 1, 0);
-  private readonly orbitOffset = new THREE.Vector3();
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false };
   private smoothSteer = 0;
 
@@ -168,9 +157,6 @@ export class DriveModeController {
   cycleCamera(): void {
     const idx = CAMERA_CYCLE.indexOf(CITY_CONFIG.driving.cameraView);
     CITY_CONFIG.driving.cameraView = CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length];
-    this.orbitYaw = 0;
-    this.orbitPitch = 0.14;
-    this.orbitIdleSec = 0;
   }
 
   cycleStability(): void {
@@ -245,18 +231,13 @@ export class DriveModeController {
     this.savedQuat.copy(this.camera.quaternion);
     this.savedFov = this.camera.fov;
     this.active = true;
-    this.orbitYaw = 0;
-    this.orbitPitch = 0.14;
-    this.orbitIdleSec = 0;
     CITY_CONFIG.driving.enabled = true;
     this.carGroup.visible = true;
     this.jolt.resetToNearestLane(this.camera.position.x, this.camera.position.z, Math.PI);
     this.jolt.getInterpolatedChassis(this.carPos, this.carQuat);
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
-    this.fwd.set(0, 0, 1).applyQuaternion(this.carQuat);
-    this.camCurrentPos.copy(this.carPos).addScaledVector(this.fwd, -6.2).setY(this.carPos.y + 2.2);
-    this.camCurrentLook.copy(this.carPos).addScaledVector(this.fwd, 4.0).setY(this.carPos.y + 1.0);
+    this.cameraRig.resetBehind(this.carQuat);
     this.audio.setDriveActive(true);
     void this.audio.ensureStarted();
   }
@@ -284,8 +265,7 @@ export class DriveModeController {
   resetCar(): void {
     this.jolt?.resetToNearestLane(this.carPos.x, this.carPos.z);
     this.skidmarks.clear();
-    this.orbitYaw = 0;
-    this.orbitPitch = 0.14;
+    this.cameraRig.resetBehind(this.carQuat);
   }
 
   syncLiveTuning(): void {
@@ -467,96 +447,31 @@ export class DriveModeController {
       CITY_CONFIG.driving.skidmarksOpacity,
     );
 
-    this.fwd.set(0, 0, 1).applyQuaternion(this.carQuat);
-    this.right.set(-1, 0, 0).applyQuaternion(this.carQuat);
-    const speedKmh = this.jolt.telemetry.speedKmh;
-    const speedRatio = Math.min(1, speedKmh / 200);
-    const view = CITY_CONFIG.driving.cameraView;
-
-    if (view === 'hood') {
-      this.camTargetPos.copy(this.carPos).addScaledVector(this.fwd, 0.45).addScaledVector(this.up, 0.92);
-      this.camTargetLook.copy(this.carPos).addScaledVector(this.fwd, lookBack ? -18.0 : 18.0).addScaledVector(this.up, 0.72);
-      this.camera.position.copy(this.camTargetPos);
-      this.camera.lookAt(this.camTargetLook);
+    // Update damped camera impact shake
+    if (this.camShakeAmp > 0.002) {
+      this.camShakePhase += dt * 42;
+      this.camShakeAmp *= Math.exp(-dt * 11);
     } else {
-      // Right-stick free 360° orbit + clamped pitch + GTA V auto-recenter while moving.
-      if (Math.abs(camOrbitX) > 0.01 || Math.abs(camOrbitY) > 0.01) {
-        this.orbitYaw -= camOrbitX * 2.6 * dt;
-        this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + camOrbitY * 1.45 * dt, -0.05, 0.72);
-        this.orbitIdleSec = 0;
-      } else {
-        this.orbitIdleSec += dt;
-        if (speedKmh > 6 && this.orbitIdleSec >= CITY_CONFIG.driving.cameraAutoCenterDelay) {
-          const recenter = 1 - Math.exp(-dt * 4.5);
-          this.orbitYaw *= 1 - recenter;
-          this.orbitPitch += (0.14 - this.orbitPitch) * recenter;
-        }
-      }
-
-      let dist = view === 'far-chase' ? 7.4 + speedRatio * 1.4 : 5.4 + speedRatio * 1.0;
-      let height = view === 'far-chase' ? 2.55 + speedRatio * 0.35 : 1.95 + speedRatio * 0.25;
-      let yawOffset = lookBack ? Math.PI : this.orbitYaw;
-
-      if (view === 'cinematic' && !lookBack) {
-        this.cinematicTime += dt;
-        yawOffset = Math.sin(this.cinematicTime * 0.45) * 0.55;
-        dist = 6.2 + Math.cos(this.cinematicTime * 0.32) * 1.1;
-        height = 1.65 + Math.sin(this.cinematicTime * 0.28) * 0.4;
-      }
-
-      const cosP = Math.cos(this.orbitPitch);
-      const sinP = Math.sin(this.orbitPitch);
-      const sinY = Math.sin(yawOffset);
-      const cosY = Math.cos(yawOffset);
-      // Local orbit direction around car rear (-fwd)
-      this.orbitOffset
-        .set(0, 0, 0)
-        .addScaledVector(this.fwd, -cosY * cosP * dist)
-        .addScaledVector(this.right, sinY * cosP * dist)
-        .addScaledVector(this.up, height + sinP * dist * 0.55);
-
-      this.camTargetPos.copy(this.carPos).add(this.orbitOffset);
-
-      // Clamp against nearby building box bounds so chase camera never clips inside walls.
-      const half = this.config.buildingSize * 0.5 + 0.55;
-      const bx = Math.round(this.camTargetPos.x / this.cellSize) * this.cellSize;
-      const bz = Math.round(this.camTargetPos.z / this.cellSize) * this.cellSize;
-      const dx = this.camTargetPos.x - bx;
-      const dz = this.camTargetPos.z - bz;
-      if (Math.abs(dx) < half && Math.abs(dz) < half) {
-        if (Math.abs(dx) > Math.abs(dz)) {
-          this.camTargetPos.x = bx + Math.sign(dx || 1) * half;
-        } else {
-          this.camTargetPos.z = bz + Math.sign(dz || 1) * half;
-        }
-      }
-
-      this.camTargetLook
-        .copy(this.carPos)
-        .addScaledVector(this.fwd, lookBack ? -4.5 : 4.2)
-        .addScaledVector(this.up, 0.85);
-
-      const damp = lookBack ? 1.0 : 1 - Math.exp(-dt * 9.5);
-      this.camCurrentPos.lerp(this.camTargetPos, damp);
-      this.camCurrentLook.lerp(this.camTargetLook, damp);
-      this.camera.position.copy(this.camCurrentPos);
-      if (this.camShakeAmp > 0.002) {
-        this.camShakePhase += dt * 42;
-        this.camera.position.x += Math.sin(this.camShakePhase) * this.camShakeAmp;
-        this.camera.position.y += Math.cos(this.camShakePhase * 1.3) * this.camShakeAmp * 0.7;
-        this.camShakeAmp *= Math.exp(-dt * 11);
-      } else {
-        this.camShakeAmp = 0;
-      }
-      this.camera.lookAt(this.camCurrentLook);
+      this.camShakeAmp = 0;
     }
 
-    // Subtle speed-widening FOV (48° -> 56°).
-    const targetFov = 48 + speedRatio * 8;
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-dt * 6.0));
-      this.camera.updateProjectionMatrix();
-    }
+    this.jolt.getCarVelocity(this.carVel);
+    this.cameraRig.update(this.camera, {
+      dt,
+      view: CITY_CONFIG.driving.cameraView,
+      carPos: this.carPos,
+      carQuat: this.carQuat,
+      carVel: this.carVel,
+      speedKmh: this.jolt.telemetry.speedKmh,
+      isReversing: this.jolt.telemetry.isReversing,
+      orbitX: camOrbitX,
+      orbitY: camOrbitY,
+      lookBack,
+      shakeAmp: this.camShakeAmp,
+      shakePhase: this.camShakePhase,
+      buildingSize: this.config.buildingSize,
+      cellSize: this.cellSize,
+    });
 
     return true;
   }
