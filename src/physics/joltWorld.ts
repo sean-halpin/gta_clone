@@ -908,12 +908,14 @@ export class JoltPhysicsWorld {
     }
   }
 
-  /** Sets forward (+Z) cruise speed while preserving live vertical velocity (for 200+ km/h bench). */
+  /** Sets forward (+Z) cruise speed while locking out lateral drift & yaw wobble (for 200+ km/h bench). */
   setForwardCruiseSpeed(speedKmh: number): void {
     const v = this.carBody.GetLinearVelocity();
     const targetZ = speedKmh / 3.6;
-    this.scratchVec.Set(v.GetX() * 0.25, v.GetY(), targetZ);
+    this.scratchVec.Set(0, v.GetY(), targetZ);
     this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
+    this.scratchVec.Set(0, 0, 0);
+    this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
     this.bodyInterface.ActivateBody(this.carBodyId);
   }
 
@@ -935,10 +937,15 @@ export class JoltPhysicsWorld {
     this.bodyInterface.ActivateBody(this.carBodyId);
   }
 
-  /** Re-centers the car on the nearest road lane. */
-  resetToNearestLane(worldX = this.currPos.x, worldZ = this.currPos.z, yaw = this.spawnYaw): void {
+  /** Re-centers the car on the nearest road lane (pass `laneOffsetX = 0` for exact centerline). */
+  resetToNearestLane(
+    worldX = this.currPos.x,
+    worldZ = this.currPos.z,
+    yaw = this.spawnYaw,
+    laneOffsetX = 2.6,
+  ): void {
     const aveX = (Math.floor(worldX / this.cellSize) + 0.5) * this.cellSize;
-    this.spawnPos.set(aveX + 2.6, 0.80, worldZ);
+    this.spawnPos.set(aveX + laneOffsetX, 0.80, worldZ);
     this.spawnYaw = yaw;
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
 

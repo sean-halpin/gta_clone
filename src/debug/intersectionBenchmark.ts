@@ -67,9 +67,10 @@ export function computeAutopilotInput(
   while (yawErr > Math.PI) yawErr -= Math.PI * 2;
   while (yawErr < -Math.PI) yawErr += Math.PI * 2;
 
+  // Gentle high-speed PD gains so 200+ km/h runs track dead-center with zero yank or spin-out.
   // In RH Y-up with +Z forward, +X is LEFT -> positive latErr needs LEFT steer (-1).
-  const rawSteer = -(latErr * 0.28 + yawErr * 1.15);
-  const steer = Math.max(-0.65, Math.min(0.65, rawSteer));
+  const rawSteer = -(latErr * 0.045 + yawErr * 0.55);
+  const steer = Math.max(-0.18, Math.min(0.18, rawSteer));
 
   const speedErr = BENCH_TARGET_SPEED_KMH - speedKmh;
   const throttle = speedErr > 0.5 ? Math.min(1, Math.max(0.25, speedErr / 25)) : 0;

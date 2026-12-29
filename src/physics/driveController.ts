@@ -198,7 +198,9 @@ export class DriveModeController {
 
   snapToAvenueCenterline(): number {
     const roadCenterX = (Math.floor(this.carPos.x / this.cellSize) + 0.5) * this.cellSize;
-    this.jolt?.resetToNearestLane(roadCenterX, this.carPos.z, 0);
+    // Pass laneOffsetX = 0 so the car sits EXACTLY on the unobstructed centerline (not +2.6m near curbs/cars!)
+    this.jolt?.resetToNearestLane(roadCenterX, this.carPos.z, 0, 0);
+    this.smoothSteer = 0;
     this.skidmarks.clear();
     this.cameraRig.resetBehind(this.carQuat);
     return roadCenterX;
