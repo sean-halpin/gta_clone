@@ -13,6 +13,7 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Camera-relative fading on a cached shadow map.** The player can move within one snapped cell while the map stays fixed. Use the snapped directional-light target to keep the fade aligned to the map.
 - **Reversed GLSL `smoothstep` edges.** GLSL leaves the result undefined when the lower edge is greater than or equal to the upper edge. Use ascending edges and invert the result for a falloff.
 - **4×4 Bayer thresholds for slow chunk handoffs.** Sixteen coverage levels create visible steps. Use the shared stable IGN threshold for the shell and glass.
+- **Stacked steering smoothing.** Keep gamepad axes raw after polling and remove controller/render-frame steering lerps. `SteeringFilter` owns shaping and rack response once per Jolt fixed step; a second smoothing stage adds latency and breaks 30/60/120 Hz parity.
 
 - **Shadow texture uploads during a city batch rebuild.** Dispatch the height sweep to its worker and publish the finished texture and transform together on a quiet frame.
 - **Full-strength HDR across every impostor tier.** Concentrate crown glow on the upper tiers of tall silhouettes, use varied window output, and attenuate both before distant bloom.

@@ -66,6 +66,10 @@ export interface DebugMenuCallbacks {
     loading: boolean;
     stats: {
       speedKmh: number;
+      steerRaw: number;
+      steerFilteredDeg: number;
+      steerMaxLockDeg: number;
+      steerDevice: 'gamepad' | 'keyboard';
       gear: number;
       rpm: number;
       slipAngleDeg: number;
@@ -511,6 +515,11 @@ const SECTIONS: SectionDef[] = [
           { value: 'custom', label: 'Custom' },
         ],
       },
+      { kind: 'range', key: 'steerGamma', label: 'Steering Gamma', min: 1.0, max: 2.8, step: 0.05 },
+      { kind: 'range', key: 'speedSensitivity', label: 'Speed Sensitivity', min: 0, max: 1, step: 0.05 },
+      { kind: 'range', key: 'turnInSpeed', label: 'Turn-In Speed', min: 1.5, max: 6.5, step: 0.1 },
+      { kind: 'range', key: 'returnMultiplier', label: 'Return / Counter-Steer Mult', min: 1, max: 4, step: 0.1 },
+      { kind: 'range', key: 'casterAssist', label: 'Caster Self-Steer Assist', min: 0, max: 1, step: 0.05 },
       {
         kind: 'select',
         key: 'stabilityMode',
@@ -546,9 +555,8 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'suspensionDamping', label: 'Suspension Damping', min: 0.3, max: 1.2, step: 0.05 },
       { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1 },
       { kind: 'range', key: 'engineTorqueScale', label: 'Engine Torque Scale', min: 0.5, max: 1.8, step: 0.05 },
-      { kind: 'range', key: 'speedSteerCurve', label: 'Speed-Steer Curve', min: 0.2, max: 1.5, step: 0.05 },
       { kind: 'range', key: 'digitalTriggerRampMs', label: 'Digital Trigger Ramp (ms)', min: 60, max: 450, step: 10 },
-      { kind: 'range', key: 'stickDeadzone', label: 'Stick Deadzone', min: 0.02, max: 0.25, step: 0.01 },
+      { kind: 'range', key: 'stickDeadzone', label: 'Camera Stick Deadzone', min: 0.02, max: 0.25, step: 0.01 },
       { kind: 'range', key: 'cameraAutoCenterDelay', label: 'Cam Auto-Center (s)', min: 0.4, max: 4.0, step: 0.1 },
       { kind: 'range', key: 'cameraSpringSpeed', label: 'Cam Spring Speed', min: 2.0, max: 12.0, step: 0.25 },
       { kind: 'range', key: 'cameraMaxTurnDegPerSec', label: 'Cam Max Turn (°/s)', min: 45, max: 260, step: 5 },
@@ -1253,7 +1261,7 @@ export class DebugMenu {
     }
     if (
       section === 'driving' &&
-      ['tireGripScale', 'rearGripScale', 'suspensionFrequency', 'suspensionDamping', 'antiRollStiffness', 'engineTorqueScale', 'speedSteerCurve'].includes(key) &&
+      ['tireGripScale', 'rearGripScale', 'suspensionFrequency', 'suspensionDamping', 'antiRollStiffness', 'engineTorqueScale', 'steerGamma', 'speedSensitivity', 'turnInSpeed', 'returnMultiplier', 'casterAssist'].includes(key) &&
       CITY_CONFIG.driving.handlingPreset !== 'custom'
     ) {
       CITY_CONFIG.driving.handlingPreset = 'custom';
@@ -1523,6 +1531,13 @@ export class DebugMenu {
       };
 
       for (const ctrl of section.controls) {
+        if (section.id === 'driving' && ctrl.key === 'steerGamma') {
+          const steeringHeading = document.createElement('div');
+          steeringHeading.className = 'dd-subheading';
+          steeringHeading.style.cssText = 'font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em;padding:7px 0 2px';
+          steeringHeading.textContent = 'Steering';
+          controls.appendChild(steeringHeading);
+        }
         if (ctrl.kind === 'range') {
           const row = document.createElement('div');
           row.className = 'dd-row';
@@ -1850,6 +1865,13 @@ export class DebugMenu {
         driveTelemetryEl.style.marginBottom = '4px';
         driveTelemetryEl.textContent = 'Mode: Free-Cam / No-Clip (press V or click Enter)';
 
+        const steeringTelemetryEl = document.createElement('div');
+        steeringTelemetryEl.className = 'dd-status';
+        steeringTelemetryEl.style.fontSize = '10px';
+        steeringTelemetryEl.style.minHeight = '14px';
+        steeringTelemetryEl.style.whiteSpace = 'nowrap';
+        steeringTelemetryEl.textContent = 'Steer: 0.00 → 0.0° · Lock 36.0°';
+
         const handlingBadgeEl = document.createElement('div');
         handlingBadgeEl.className = 'dd-status';
         handlingBadgeEl.style.fontSize = '10px';
@@ -1931,6 +1953,7 @@ export class DebugMenu {
         let lastDriveBtn = '';
         let lastDriveBtnCls = '';
         let lastDriveTxt = '';
+        let lastSteeringTxt = '';
         let lastPadTxt = '';
         let lastAuditTxt = '';
         let lastSkidTxt = '';
@@ -1957,6 +1980,7 @@ export class DebugMenu {
           if (resetCarBtn.disabled !== !dt.active) resetCarBtn.disabled = !dt.active;
           if (!dt.active || !dt.stats) {
             lastDriveTxt = setTxt(driveTelemetryEl, 'Mode: Free-Cam / No-Clip (press V or click Enter)', lastDriveTxt);
+            lastSteeringTxt = setTxt(steeringTelemetryEl, 'Steer: 0.00 → 0.0° · Max Lock 36.0°', lastSteeringTxt);
           } else {
             const s = dt.stats;
             const gearLabel = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
@@ -1965,6 +1989,11 @@ export class DebugMenu {
               driveTelemetryEl,
               `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Sim ${ratioTxt} · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`,
               lastDriveTxt,
+            );
+            lastSteeringTxt = setTxt(
+              steeringTelemetryEl,
+              `Steer ${s.steerDevice === 'gamepad' ? 'Pad' : 'Key'}: ${s.steerRaw.toFixed(2)} → ${s.steerFilteredDeg.toFixed(1)}° · Max Lock ${s.steerMaxLockDeg.toFixed(1)}°`,
+              lastSteeringTxt,
             );
           }
           const gp = dt.gamepad;
@@ -2007,7 +2036,7 @@ export class DebugMenu {
         this.refreshers.push(syncDriveUI);
         this.sectionRefreshers.push({ card, fn: syncDriveUI });
         syncDriveUI();
-        controls.prepend(driveRow, handlingBadgeEl, driveTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, resetPropsBtn, auditBtn, auditReadoutEl);
+        controls.prepend(driveRow, handlingBadgeEl, driveTelemetryEl, steeringTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, resetPropsBtn, auditBtn, auditReadoutEl);
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 

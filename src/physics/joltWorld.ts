@@ -3,6 +3,7 @@ import initJolt from 'jolt-physics/wasm-compat';
 import type JoltNS from 'jolt-physics';
 import { CITY_CONFIG } from '../config/cityConfig';
 import { getHandlingPreset } from './handlingPresets';
+import { SteeringFilter, type SteeringFilterTuning, type SteeringInputDevice } from './steeringFilter';
 import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
 import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
@@ -94,6 +95,10 @@ export interface DriveTelemetry {
   hornActive: boolean;
   canyonFactor: number;
   simSpeedRatio: number;
+  steerRaw: number;
+  steerFilteredDeg: number;
+  steerMaxLockDeg: number;
+  steerDevice: SteeringInputDevice;
 }
 
 export interface DriveInput {
@@ -102,6 +107,7 @@ export interface DriveInput {
   steer: number;     // -1 (left) .. +1 (right)
   handbrake: number; // 0..1
   reverse: boolean;
+  steerDevice?: SteeringInputDevice;
 }
 
 export type ColliderCategory = 'building' | 'curb' | 'pole' | 'parkedCar';
@@ -359,6 +365,16 @@ export class JoltPhysicsWorld {
   private b2dTimer = 0;
   private activeYawDamping = 0;
   private activeCounterSteer = 0;
+  private activeMaxSteerAngleDeg = 36;
+  private readonly steeringFilter = new SteeringFilter();
+  private readonly steeringTuning: SteeringFilterTuning = {
+    steerGamma: 1.85,
+    speedSensitivity: 0.82,
+    casterAssist: 0.35,
+    turnInSpeed: 3.8,
+    returnMultiplier: 2.3,
+    rackAccel: 24,
+  };
   private activeAeroDownforce = 0;
   private activeB2dEnabled = false;
   private activeHandbrakeTorque = 5400;
@@ -472,6 +488,10 @@ export class JoltPhysicsWorld {
     hornActive: false,
     canyonFactor: 0.65,
     simSpeedRatio: 1.0,
+    steerRaw: 0,
+    steerFilteredDeg: 0,
+    steerMaxLockDeg: 36,
+    steerDevice: 'keyboard',
   };
 
   // Hooks reserved for future Jolt XPBD soft bodies & contact-impulse car deformation.
@@ -861,6 +881,13 @@ export class JoltPhysicsWorld {
     this.activeAeroDownforce = preset?.aeroDownforceScale ?? 0;
     this.activeB2dEnabled = preset?.brakeToDriftAssist ?? false;
     this.activeHandbrakeTorque = preset?.handbrakeTorque ?? 5400;
+    this.activeMaxSteerAngleDeg = preset?.maxSteerDeg ?? 36;
+    this.steeringTuning.steerGamma = cfg.steerGamma;
+    this.steeringTuning.speedSensitivity = cfg.speedSensitivity;
+    this.steeringTuning.casterAssist = cfg.casterAssist;
+    this.steeringTuning.turnInSpeed = cfg.turnInSpeed;
+    this.steeringTuning.returnMultiplier = cfg.returnMultiplier;
+    this.steeringTuning.rackAccel = cfg.steeringRackAccel;
 
     const diffs = this.controller.GetDifferentials();
     if (diffs.size() > 0) {
@@ -1007,6 +1034,11 @@ export class JoltPhysicsWorld {
     yaw = this.spawnYaw,
     laneOffsetX = 2.6,
   ): void {
+    this.steeringFilter.reset();
+    this.telemetry.steerFilteredDeg = 0;
+    this.telemetry.steerRaw = 0;
+    this.telemetry.steerMaxLockDeg = this.activeMaxSteerAngleDeg;
+    this.telemetry.steerDevice = 'keyboard';
     const aveX = (Math.floor(worldX / this.cellSize) + 0.5) * this.cellSize;
     this.spawnPos.set(aveX + laneOffsetX, 0.80, worldZ);
     this.spawnYaw = yaw;
@@ -1422,13 +1454,8 @@ export class JoltPhysicsWorld {
     const speedMs = this.tmpVel.length();
     const speedKmh = speedMs * 3.6;
     const mode = CITY_CONFIG.driving.stabilityMode;
-    const steerCurve = CITY_CONFIG.driving.speedSteerCurve;
-    const highSpeedCut =
-      mode === 'dsc-on' ? 0.78 : mode === 'mdm' ? 0.62 : 0.42;
-    const steerScale = 1 - Math.min(highSpeedCut, (speedKmh / 180) * highSpeedCut * steerCurve);
-
     let forward = input.reverse ? -input.throttle : input.throttle;
-    let steer = input.steer * steerScale;
+    let steer = input.steer;
     this.currentHandbrake = input.handbrake;
     const slipAbs = Math.abs(this.telemetry.slipAngleDeg);
 
@@ -1470,12 +1497,6 @@ export class JoltPhysicsWorld {
       this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
     }
 
-    this.controller.SetDriverInput(
-      THREE.MathUtils.clamp(forward, -1, 1),
-      THREE.MathUtils.clamp(steer, -1, 1),
-      THREE.MathUtils.clamp(input.brake, 0, 1),
-      THREE.MathUtils.clamp(input.handbrake, 0, 1),
-    );
     if (Math.abs(forward) > 0.01 || input.brake > 0.01 || input.handbrake > 0.01) {
       this.bodyInterface.ActivateBody(this.carBodyId);
     }
@@ -1490,6 +1511,42 @@ export class JoltPhysicsWorld {
       this.preStepVel.set(preV.GetX(), preV.GetY(), preV.GetZ());
       const preW = this.carBody.GetAngularVelocity();
       this.preStepAngVel.set(preW.GetX(), preW.GetY(), preW.GetZ());
+
+      const vx = this.preStepVel.x;
+      const vz = this.preStepVel.z;
+      const qx = this.currQuat.x;
+      const qy = this.currQuat.y;
+      const qz = this.currQuat.z;
+      const qw = this.currQuat.w;
+      const forwardX = 2 * (qx * qz + qw * qy);
+      const forwardZ = 1 - 2 * (qx * qx + qy * qy);
+      const forwardSpeed = vx * forwardX + vz * forwardZ;
+      let betaDeg = 0;
+      const stepSpeedKmh = Math.hypot(vx, vz) * 3.6;
+      if (forwardSpeed > 4) {
+        const beta = Math.atan2(vx * forwardZ - vz * forwardX, forwardSpeed);
+        betaDeg = THREE.MathUtils.radToDeg(beta);
+      }
+      const maxSteerAngleDeg = this.activeMaxSteerAngleDeg;
+      const steerResult = this.steeringFilter.update(
+        THREE.MathUtils.clamp(steer, -1, 1),
+        FIXED_DT,
+        stepSpeedKmh,
+        betaDeg,
+        maxSteerAngleDeg,
+        input.steerDevice ?? 'keyboard',
+        this.steeringTuning,
+      );
+      this.telemetry.steerRaw = input.steer;
+      this.telemetry.steerFilteredDeg = steerResult.steerNorm * maxSteerAngleDeg;
+      this.telemetry.steerMaxLockDeg = steerResult.maxLockDeg;
+      this.telemetry.steerDevice = input.steerDevice ?? 'keyboard';
+      this.controller.SetDriverInput(
+        THREE.MathUtils.clamp(forward, -1, 1),
+        THREE.MathUtils.clamp(steerResult.steerNorm, -1, 1),
+        THREE.MathUtils.clamp(input.brake, 0, 1),
+        THREE.MathUtils.clamp(input.handbrake, 0, 1),
+      );
 
       this.joltInterface.Step(FIXED_DT, 1);
 

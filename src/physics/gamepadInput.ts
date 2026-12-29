@@ -173,9 +173,8 @@ export class GamepadDriveInput {
     // Optional L bumper (B4) modifier: 50% throttle cruise/control assist.
     if (pressed(4)) throttle *= 0.5;
 
-    // Left stick steering (+1 = right, -1 = left for Jolt SetDriverInput).
-    applyRadialDeadzone(pad.axes[0] ?? 0, pad.axes[1] ?? 0, tuning.stickDeadzone, this.stickTmp, 1.55);
-    const steer = this.stickTmp.x;
+    // Keep steering raw so the shared fixed-step rack owns deadzone, gamma and filtering.
+    const steer = Math.max(-1, Math.min(1, pad.axes[0] ?? 0));
 
     // Right stick free 360° camera orbit + clamped pitch.
     applyRadialDeadzone(pad.axes[2] ?? 0, pad.axes[3] ?? 0, tuning.stickDeadzone, this.stickTmp, 1.35);

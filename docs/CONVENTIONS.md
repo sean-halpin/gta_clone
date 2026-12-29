@@ -12,6 +12,7 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 - Separate **simulation/state** (movement, physics, collision, input state, rules) from **rendering** (Three.js scene graph, meshes, materials, cameras, lights).
 - Use a fixed timestep (or clamped delta time) for simulation updates.
 - Keep modules small and focused by responsibility.
+- Vehicle steering input uses one persistent, allocation-free filter inside the fixed Jolt step. Sample real `dt` seconds, keep raw keyboard/gamepad input upstream, and derive visual front-wheel angles from the simulated Jolt wheels. Preset changes and live controls update the same `CITY_CONFIG.driving` values.
 
 ## Three.js Guidelines
 

@@ -215,7 +215,12 @@ export interface CityRuntimeConfig {
     suspensionDamping: number;
     antiRollStiffness: number;
     engineTorqueScale: number;
-    speedSteerCurve: number;
+    steerGamma: number;
+    speedSensitivity: number;
+    turnInSpeed: number;
+    returnMultiplier: number;
+    casterAssist: number;
+    steeringRackAccel: number;
     showColliders: boolean;
     colliderShowPlayer: boolean;
     colliderShowCurbs: boolean;
@@ -558,7 +563,12 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       suspensionDamping: 0.62,
       antiRollStiffness: 1.0,
       engineTorqueScale: 1.0,
-      speedSteerCurve: 1.0,
+      steerGamma: 1.85,
+      speedSensitivity: 0.82,
+      turnInSpeed: 3.8,
+      returnMultiplier: 2.3,
+      casterAssist: 0.35,
+      steeringRackAccel: 24,
       showColliders: false,
       colliderShowPlayer: true,
       colliderShowCurbs: true,
@@ -1226,7 +1236,12 @@ export function applyHandlingPreset(id: Exclude<HandlingPresetId, 'custom'>): vo
   d.suspensionDamping = preset.suspensionDamping;
   d.antiRollStiffness = preset.antiRollScale;
   d.engineTorqueScale = preset.engineTorqueScale;
-  d.speedSteerCurve = preset.speedSteerCurve;
+  d.steerGamma = preset.steerGamma;
+  d.speedSensitivity = preset.speedSensitivity;
+  d.turnInSpeed = preset.turnInSpeed;
+  d.returnMultiplier = preset.returnMultiplier;
+  d.casterAssist = preset.casterAssist;
+  d.steeringRackAccel = preset.rackAccel;
   saveHandlingPresetId(preset.id);
   notifyCityConfigChange('driving', 'handlingPreset', false);
 }

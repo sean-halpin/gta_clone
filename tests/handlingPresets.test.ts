@@ -55,6 +55,12 @@ describe('Multi-Game Handling Presets', () => {
       expect(CITY_CONFIG.driving.suspensionDamping).toBe(p.suspensionDamping);
       expect(CITY_CONFIG.driving.antiRollStiffness).toBe(p.antiRollScale);
       expect(CITY_CONFIG.driving.engineTorqueScale).toBe(p.engineTorqueScale);
+      expect(CITY_CONFIG.driving.steerGamma).toBe(p.steerGamma);
+      expect(CITY_CONFIG.driving.speedSensitivity).toBe(p.speedSensitivity);
+      expect(CITY_CONFIG.driving.turnInSpeed).toBe(p.turnInSpeed);
+      expect(CITY_CONFIG.driving.returnMultiplier).toBe(p.returnMultiplier);
+      expect(CITY_CONFIG.driving.casterAssist).toBe(p.casterAssist);
+      expect(CITY_CONFIG.driving.steeringRackAccel).toBe(p.rackAccel);
     }
   });
 

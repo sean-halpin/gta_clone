@@ -67,11 +67,10 @@ export class DriveModeController {
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
   private readonly tmpWheelShift = { x: 0, y: 0, z: 0 };
-  private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false };
+  private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false, steerDevice: 'keyboard' };
   private autopilotOverride: DriveInput | null = null;
   private railCenterX: number | null = null;
   private railSpeedKmh = 205;
-  private smoothSteer = 0;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
@@ -202,7 +201,6 @@ export class DriveModeController {
     const roadCenterX = (Math.floor(this.carPos.x / this.cellSize) + 0.5) * this.cellSize;
     // Pass laneOffsetX = 0 so the car sits EXACTLY on the unobstructed centerline (not +2.6m near curbs/cars!)
     this.jolt?.resetToNearestLane(roadCenterX, this.carPos.z, 0, 0);
-    this.smoothSteer = 0;
     this.skidmarks.clear();
     this.cameraRig.resetBehind(this.carQuat);
     return roadCenterX;
@@ -372,10 +370,6 @@ export class DriveModeController {
     const rawSteer = usePad ? gp.steer : kbSteer;
     const handbrake = usePad ? gp.handbrake : kbHandbrake;
 
-    // Smooth steering for natural keyboard control; snappy response on gamepad stick.
-    const rate = usePad ? 16.0 : (rawSteer !== 0 ? 7.5 : 10.5);
-    this.smoothSteer += (rawSteer - this.smoothSteer) * (1 - Math.exp(-dt * rate));
-
     const speedKmh = this.jolt?.telemetry.speedKmh ?? 0;
     const wasReversing = this.input.reverse;
     const reversing = brake > 0.1 && throttle < 0.05 && (speedKmh < 3.0 || wasReversing);
@@ -383,7 +377,8 @@ export class DriveModeController {
     this.input.throttle = reversing ? brake : throttle;
     this.input.brake = reversing ? 0 : brake;
     this.input.reverse = reversing;
-    this.input.steer = this.smoothSteer;
+    this.input.steer = rawSteer;
+    this.input.steerDevice = usePad ? 'gamepad' : 'keyboard';
     this.input.handbrake = handbrake;
 
     if (this.jolt) {
