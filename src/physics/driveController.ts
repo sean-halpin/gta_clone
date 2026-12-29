@@ -168,16 +168,17 @@ export class DriveModeController {
   private pollInput(dt: number): void {
     let throttle = (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ? 1 : 0;
     let brake = (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ? 1 : 0;
+    // Jolt SetDriverInput expects +1 = steer right, -1 = steer left.
     let rawSteer =
-      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
-      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     let handbrake = this.keys.has('Space') ? 1 : 0;
 
-    // Optional Gamepad analog triggers + left stick steering.
+    // Optional Gamepad analog triggers + left stick steering (+1 = right, -1 = left).
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads.find((p) => p && p.connected);
     if (pad) {
-      const stickX = -(pad.axes[0] ?? 0);
+      const stickX = pad.axes[0] ?? 0;
       if (Math.abs(stickX) > 0.08) rawSteer = stickX;
       const rt = pad.buttons[7]?.value ?? 0;
       const lt = pad.buttons[6]?.value ?? 0;

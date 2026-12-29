@@ -21,10 +21,10 @@ const BMW_DIFF_RATIO = 3.15;
 const WHEEL_RADIUS = 0.335;
 const WHEEL_WIDTH = 0.25;
 const WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> = [
-  [-0.86, -0.18,  1.38, true],  // FL (steered)
-  [ 0.86, -0.18,  1.38, true],  // FR (steered)
-  [-0.86, -0.18, -1.38, false], // RL (driven)
-  [ 0.86, -0.18, -1.38, false], // RR (driven)
+  [-0.86, -0.18,  1.38, true],  // FR (steered; in RH Y-up +Z fwd, -X is right)
+  [ 0.86, -0.18,  1.38, true],  // FL (steered; +X is left)
+  [-0.86, -0.18, -1.38, false], // RR (driven)
+  [ 0.86, -0.18, -1.38, false], // RL (driven)
 ];
 
 export interface DriveTelemetry {
@@ -597,7 +597,8 @@ export class JoltPhysicsWorld {
     const jv = this.carBody.GetLinearVelocity();
     this.tmpVel.set(jv.GetX(), jv.GetY(), jv.GetZ());
     this.tmpFwd.set(0, 0, 1).applyQuaternion(this.currQuat);
-    this.tmpRight.set(1, 0, 0).applyQuaternion(this.currQuat);
+    // In RH Y-up with +Z forward, true car-right is (-1, 0, 0).
+    this.tmpRight.set(-1, 0, 0).applyQuaternion(this.currQuat);
 
     const vFwd = this.tmpVel.dot(this.tmpFwd);
     const vRight = this.tmpVel.dot(this.tmpRight);
