@@ -412,7 +412,9 @@ export class JoltPhysicsWorld {
   private readonly chunks = new Map<string, ChunkColliderRecord>();
   private readonly pendingAddKeys: string[] = [];
   private readonly pendingRemoveKeys: string[] = [];
+  private readonly pendingRemoveBodies: JoltNS.BodyID[] = [];
   private readonly shapeCache = new Map<string, JoltNS.Shape>();
+  lastStreamMs = 0;
   private lastCenterKey = '';
   private lastCanyonFactor = 0.65;
   private lastGear = 1;
@@ -999,9 +1001,15 @@ export class JoltPhysicsWorld {
     return s;
   }
 
-  /** Maintains a time-sliced 3×3 window of static blueprint colliders around the player car. */
+  /** Maintains a time-sliced 3×3 window of static blueprint colliders around the player car
+   *  with 30% block look-ahead prefetch and sub-chunk body-granularity removal budgeting. */
   updateChunkColliders(worldX: number, worldZ: number, forceSync = false): void {
-    const center = worldToCell(worldX, worldZ, this.config);
+    const tStream0 = performance.now();
+    // 30% block look-ahead along velocity so entering chunks queue before crossing crosswalk
+    const spd = Math.hypot(this.tmpVel.x, this.tmpVel.z);
+    const lookX = spd > 5 ? (this.tmpVel.x / spd) * this.cellSize * 0.30 : 0;
+    const lookZ = spd > 5 ? (this.tmpVel.z / spd) * this.cellSize * 0.30 : 0;
+    const center = worldToCell(worldX + lookX, worldZ + lookZ, this.config);
     const cKey = cellKey(center.cx, center.cz);
     if (cKey !== this.lastCenterKey) {
       this.lastCenterKey = cKey;
@@ -1034,34 +1042,47 @@ export class JoltPhysicsWorld {
       }
     }
 
-    if (this.pendingRemoveKeys.length === 0 && this.pendingAddKeys.length === 0) return;
-
-    // Time-slice: on normal driving frames process at most 1 exiting + 1 entering chunk per frame!
-    const maxOps = forceSync ? 99 : 1;
-    let ops = 0;
-    while (this.pendingRemoveKeys.length > 0 && ops < maxOps) {
-      const key = this.pendingRemoveKeys.shift()!;
-      const rec = this.chunks.get(key);
-      if (rec) {
-        for (const id of rec.bodyIds) {
-          const idx = id.GetIndex();
-          this.breakableByBodyIdx.delete(idx);
-          this.parkedCarByBodyIdx.delete(idx);
-          this.bodyInterface.RemoveBody(id);
-          this.bodyInterface.DestroyBody(id);
-        }
-        for (let i = this.dynamicParkedCars.length - 1; i >= 0; i--) {
-          if (this.dynamicParkedCars[i].chunkKey === key) {
-            this.dynamicParkedCars.splice(i, 1);
-          }
-        }
-        this.chunks.delete(key);
-        this.debugDirty = true;
-      }
-      ops++;
+    if (this.pendingRemoveKeys.length === 0 && this.pendingRemoveBodies.length === 0 && this.pendingAddKeys.length === 0) {
+      this.lastStreamMs = 0;
+      return;
     }
 
-    ops = 0;
+    // Drain exiting chunks at body granularity (max 6 bodies/frame) so destruction never spikes a crossing frame.
+    const maxOps = forceSync ? 99 : 1;
+    const maxBodiesToRemove = forceSync ? 9999 : 6;
+    if (this.pendingRemoveKeys.length > 0 && (forceSync || this.pendingRemoveBodies.length === 0)) {
+      let keysMoved = 0;
+      while (this.pendingRemoveKeys.length > 0 && keysMoved < maxOps) {
+        const key = this.pendingRemoveKeys.shift()!;
+        const rec = this.chunks.get(key);
+        if (rec) {
+          for (let i = 0; i < rec.bodyIds.length; i++) {
+            this.pendingRemoveBodies.push(rec.bodyIds[i]);
+          }
+          for (let i = this.dynamicParkedCars.length - 1; i >= 0; i--) {
+            if (this.dynamicParkedCars[i].chunkKey === key) {
+              this.dynamicParkedCars.splice(i, 1);
+            }
+          }
+          this.chunks.delete(key);
+          this.debugDirty = true;
+        }
+        keysMoved += 1;
+      }
+    }
+
+    let removedCount = 0;
+    while (this.pendingRemoveBodies.length > 0 && removedCount < maxBodiesToRemove) {
+      const id = this.pendingRemoveBodies.pop()!;
+      const idx = id.GetIndex();
+      this.breakableByBodyIdx.delete(idx);
+      this.parkedCarByBodyIdx.delete(idx);
+      this.bodyInterface.RemoveBody(id);
+      this.bodyInterface.DestroyBody(id);
+      removedCount += 1;
+    }
+
+    let ops = 0;
     while (this.pendingAddKeys.length > 0 && ops < maxOps) {
       const key = this.pendingAddKeys.shift()!;
       if (!this.chunks.has(key)) {
@@ -1073,6 +1094,7 @@ export class JoltPhysicsWorld {
       }
       ops++;
     }
+    this.lastStreamMs = performance.now() - tStream0;
 
     let total = 0;
     let buildings = 0;
@@ -1889,6 +1911,11 @@ export class JoltPhysicsWorld {
         this.bodyInterface.DestroyBody(id);
       }
     }
+    for (const id of this.pendingRemoveBodies) {
+      this.bodyInterface.RemoveBody(id);
+      this.bodyInterface.DestroyBody(id);
+    }
+    this.pendingRemoveBodies.length = 0;
     this.chunks.clear();
     this.pendingAddKeys.length = 0;
     this.pendingRemoveKeys.length = 0;
@@ -1933,6 +1960,11 @@ export class JoltPhysicsWorld {
         this.bodyInterface.DestroyBody(id);
       }
     }
+    for (const id of this.pendingRemoveBodies) {
+      this.bodyInterface.RemoveBody(id);
+      this.bodyInterface.DestroyBody(id);
+    }
+    this.pendingRemoveBodies.length = 0;
     this.chunks.clear();
     this.pendingAddKeys.length = 0;
     this.pendingRemoveKeys.length = 0;

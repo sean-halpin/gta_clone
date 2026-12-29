@@ -14,6 +14,12 @@ import { updateAnalyticNightUniforms } from './lighting/analyticNightLighting';
 import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
 import { FAA_BEACON_UNIFORMS } from './world/manhattan/ManhattanBuildingGenerator';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
+import { cellKey, worldToCell } from './world/cityLayout';
+import {
+  IntersectionBenchmarkProfiler,
+  type IntersectionBenchReport,
+  computeAutopilotInput,
+} from './debug/intersectionBenchmark';
 import {
   FrameStatsTracker,
   auditScenePerformance,
@@ -417,6 +423,54 @@ const applyCameraNear = () => {
   }
 };
 
+const benchProfiler = new IntersectionBenchmarkProfiler();
+let benchResolve: ((r: IntersectionBenchReport | null) => void) | null = null;
+
+async function run200KmhBenchmark(): Promise<IntersectionBenchReport | null> {
+  if (benchProfiler.active) return null;
+  if (flyby.isActive()) flyby.stop();
+  if (!driveController.isActive()) {
+    await driveController.enter();
+  }
+  const roadCenterX = driveController.snapToAvenueCenterline();
+  const pos = driveController.getCarPosition();
+  const c = worldToCell(pos.x, pos.z, config);
+  benchProfiler.start(roadCenterX, cellKey(c.cx, c.cz), 12);
+  console.log('[200KMH BENCH] Starting 12-intersection avenue run at x =', roadCenterX);
+  return new Promise((resolve) => {
+    benchResolve = resolve;
+  });
+}
+
+const finishBench = (aborted = false): void => {
+  if (!benchProfiler.active) return;
+  driveController.setAutopilotInput(null);
+  const report = benchProfiler.stop();
+  (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
+  if (!aborted) {
+    console.log('[200KMH BENCH SUMMARY]', report);
+    console.table(report.offsetBreakdown);
+  }
+  const res = benchResolve;
+  benchResolve = null;
+  res?.(aborted ? null : report);
+};
+
+// Trigger repeatable run via `?bench=200kmh` URL flag
+if (typeof window !== 'undefined' && window.location.search.includes('bench=200kmh')) {
+  window.setTimeout(() => {
+    void run200KmhBenchmark();
+  }, 1500);
+}
+
+const onBenchAbortKey = (e: KeyboardEvent): void => {
+  if (!benchProfiler.active) return;
+  if (e.code === 'Escape' || e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'KeyS') {
+    finishBench(true);
+  }
+};
+window.addEventListener('keydown', onBenchAbortKey);
+
 const debugMenu = new DebugMenu({
   onLiveUpdate: (section, key) => {
     if (key === 'timeOfDay') {
@@ -571,6 +625,8 @@ const debugMenu = new DebugMenu({
         resolve,
       };
     }),
+  onRun200KmhBench: () => run200KmhBenchmark(),
+  onGetLastBenchReport: () => benchProfiler.lastReport,
   onStartFlyby: () => {
     if (!flyby.isActive()) flyby.start(false);
     else if (flyby.isPaused()) flyby.resume();
@@ -839,6 +895,14 @@ function animate(now: number): void {
     fpsElapsed = 0;
   }
 
+  if (benchProfiler.active && driveController.isActive()) {
+    const bp = driveController.getCarPosition();
+    const spd = driveController.getTelemetry()?.speedKmh ?? 0;
+    driveController.setAutopilotInput(
+      computeAutopilotInput(bp.x, driveController.getCarYaw(), spd, benchProfiler.roadCenterX),
+    );
+  }
+  const tFrameCpuStart = performance.now();
   const drivingActive = driveController.update(dt);
   if (lastHudDriveActive === true && !drivingActive) {
     flyCamera.syncFromCamera();
@@ -887,11 +951,8 @@ function animate(now: number): void {
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = !seamFrozen && environment.updateShadowTarget(focusPos.x, focusPos.z);
-  // Stagger shadow-map re-bakes by 2 frames after chunk crossings so they never stack
-  // on the same frame as visual chunk uploads or Jolt collider streaming.
-  if (chunksChanged) {
-    deferredShadowRefreshFrames = 2;
-  } else if (sunMoved) {
+  // Only re-bake the 2048×2048 shadow map when the snapped directional light frustum actually moves!
+  if (sunMoved) {
     renderer.shadowMap.needsUpdate = true;
     deferredShadowRefreshFrames = 0;
   } else if (deferredShadowRefreshFrames > 0) {
@@ -986,6 +1047,31 @@ function animate(now: number): void {
   const totalRenderMs = performance.now() - tRenderStart;
   lastPassTimings.shadowBakeMs = shadowWillBake ? totalRenderMs : 0;
   lastPassTimings.renderMs = totalRenderMs;
+
+  if (benchProfiler.active && drivingActive) {
+    const cp = driveController.getCarPosition();
+    const cc = worldToCell(cp.x, cp.z, config);
+    const ck = cellKey(cc.cx, cc.cz);
+    const crossed = ck !== benchProfiler.lastCellKey;
+    benchProfiler.lastCellKey = ck;
+    const done = benchProfiler.record({
+      rafDeltaMs: rawDt * 1000,
+      cpuWorkMs: performance.now() - tFrameCpuStart,
+      blueprintGenMs: lastPassTimings.chunkGenMs,
+      cityBatcherMs: lastPassTimings.batchRebuildMs,
+      impostorUpdateMs: lastPassTimings.impostorUpdateMs,
+      joltStreamMs: driveController.getJoltStreamMs(),
+      joltStepMs: driveController.getTelemetry()?.physicsStepMs ?? 0,
+      shadowFlagMs: lastPassTimings.shadowSweepMs,
+      threeRenderMs: totalRenderMs,
+      uploadedBufferBytes: 0,
+      drawCalls: sceneRenderStats.calls,
+      triangles: sceneRenderStats.triangles,
+      shadowRebaked: shadowWillBake,
+      chunkBoundaryCrossed: crossed,
+    });
+    if (done) finishBench(false);
+  }
 
   const currentPrograms = renderer.info.programs?.length ?? 0;
   lastProgramsDelta = currentPrograms - lastProgramsCount;

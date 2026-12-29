@@ -37,6 +37,7 @@ import {
   type TelemetrySnapshot,
   formatTriangles,
 } from './perfProfiler';
+import type { IntersectionBenchReport } from './intersectionBenchmark';
 
 export interface DebugMenuCallbacks {
   onLiveUpdate: (section: CityConfigSection, key: string) => void;
@@ -46,6 +47,8 @@ export interface DebugMenuCallbacks {
   onRunSceneAudit: () => SceneAuditReport;
   onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
   onRunFlybyAudit: () => Promise<FlybySpikeAuditReport>;
+  onRun200KmhBench?: () => Promise<IntersectionBenchReport | null>;
+  onGetLastBenchReport?: () => IntersectionBenchReport | null;
   onStartFlyby: () => void;
   onRestartFlyby?: () => void;
   onSeekFlyby?: (progress: number) => void;
@@ -2416,9 +2419,57 @@ export class DebugMenu {
           }
         });
 
+        const benchBtn = document.createElement('button');
+        benchBtn.type = 'button';
+        benchBtn.className = 'dd-btn dd-btn-primary';
+        benchBtn.style.width = '100%';
+        benchBtn.style.marginTop = '4px';
+        benchBtn.textContent = 'Run 200 km/h Audit';
+        const benchCopyBtn = document.createElement('button');
+        benchCopyBtn.type = 'button';
+        benchCopyBtn.className = 'dd-btn';
+        benchCopyBtn.style.width = '100%';
+        benchCopyBtn.style.marginTop = '4px';
+        benchCopyBtn.textContent = 'Copy Audit Report';
+        const benchOut = document.createElement('div');
+        benchOut.className = 'dd-status';
+        benchOut.style.fontSize = '10px';
+        benchOut.textContent = '200 km/h bench: idle.';
+        benchBtn.addEventListener('click', async () => {
+          benchBtn.disabled = true;
+          benchBtn.textContent = 'Running 12 crossings...';
+          try {
+            const rep = await this.callbacks.onRun200KmhBench?.();
+            if (rep) {
+              benchOut.textContent =
+                `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | worst ${rep.worstFrameMs.toFixed(1)}ms | >9.5ms: ${rep.framesOver95Ms}`;
+            } else {
+              benchOut.textContent = 'Benchmark aborted or cancelled.';
+            }
+          } finally {
+            benchBtn.disabled = false;
+            benchBtn.textContent = 'Run 200 km/h Audit';
+          }
+        });
+        benchCopyBtn.addEventListener('click', async () => {
+          const rep = this.callbacks.onGetLastBenchReport?.();
+          if (!rep) {
+            benchOut.textContent = 'No benchmark report yet.';
+            return;
+          }
+          const json = JSON.stringify(rep, null, 2);
+          try {
+            await navigator.clipboard.writeText(json);
+            benchOut.textContent = 'Copied 200 km/h report JSON!';
+          } catch {
+            console.log('[200KMH BENCH REPORT]', json);
+            benchOut.textContent = 'Logged report JSON to console.';
+          }
+        });
+
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput);
-        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike' });
+        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchCopyBtn, benchOut);
+        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 200 kmh' });
       }
 
       card.appendChild(controls);

@@ -68,6 +68,7 @@ export class DriveModeController {
   private readonly carQuat = new THREE.Quaternion();
   private readonly tmpWheelShift = { x: 0, y: 0, z: 0 };
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false };
+  private autopilotOverride: DriveInput | null = null;
   private smoothSteer = 0;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
@@ -180,6 +181,27 @@ export class DriveModeController {
 
   getCarPosition(): THREE.Vector3 {
     return this.carPos;
+  }
+
+  getCarYaw(): number {
+    this.tmpEuler.setFromQuaternion(this.carQuat, 'YXZ');
+    return this.tmpEuler.y;
+  }
+
+  getJoltStreamMs(): number {
+    return this.jolt?.lastStreamMs ?? 0;
+  }
+
+  setAutopilotInput(inp: DriveInput | null): void {
+    this.autopilotOverride = inp;
+  }
+
+  snapToAvenueCenterline(): number {
+    const roadCenterX = (Math.floor(this.carPos.x / this.cellSize) + 0.5) * this.cellSize;
+    this.jolt?.resetToNearestLane(roadCenterX, this.carPos.z, 0);
+    this.skidmarks.clear();
+    this.cameraRig.resetBehind(this.carQuat);
+    return roadCenterX;
   }
 
   getTelemetry() {
@@ -366,7 +388,8 @@ export class DriveModeController {
     }
 
     const { camOrbitX, camOrbitY, lookBack } = this.pollInput(dt);
-    this.jolt.step(dt, this.input);
+    const activeInput = this.autopilotOverride ?? this.input;
+    this.jolt.step(dt, activeInput);
     this.jolt.getInterpolatedChassis(this.carPos, this.carQuat);
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
