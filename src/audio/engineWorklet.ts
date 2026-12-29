@@ -250,32 +250,37 @@ class BmwI6Processor extends AudioWorkletProcessor {
       }
       this.crankDeg = nextDeg;
 
-      // Continuous harmonic orders (1.5, 3rd fundamental, 6th, 9th) for silky I6 tone
+      // Continuous harmonic orders (1.5, 3rd fundamental, 6th, 9th) for a warm, creamy I6 tone
       const crankRad = this.crankDeg * (Math.PI / 180);
       const ord15 = Math.sin(crankRad * 1.5);
       const ord3 = Math.sin(crankRad * 3.0);
       const ord6 = Math.sin(crankRad * 6.0);
       const ord9 = Math.sin(crankRad * 9.0);
+      const ord12 = Math.sin(crankRad * 12.0);
       const harmonicCore =
-        ord3 * (0.48 + this.sLoad * 0.25) +
-        ord15 * (0.14 + this.sLoad * 0.14) +
-        ord6 * (0.20 + rpmNorm * 0.18) +
-        ord9 * (0.08 + rpmNorm * 0.12);
+        ord3 * (0.58 + this.sLoad * 0.22) +
+        ord15 * (0.20 + this.sLoad * 0.14) +
+        ord6 * (0.24 + rpmNorm * 0.18) +
+        ord9 * (0.09 + rpmNorm * 0.12) +
+        ord12 * (0.03 + rpmNorm * 0.06);
 
       const cutDip = 1 - this.sCut * 0.78;
       const barkBoost = 1 + this.sBark * 0.72;
-      const rawEng = (harmonicCore * 0.52 + (bankL + bankR) * 0.42) * cutDip * barkBoost * limGain;
+      // Emphasize clean harmonic orders at idle; blend cylinder transients smoothly under load.
+      const pulseBlend = 0.14 + this.sLoad * 0.28 + rpmNorm * 0.12;
+      const rawEng = (harmonicCore * 0.78 + (bankL + bankR) * pulseBlend) * cutDip * barkBoost * limGain;
 
-      // Intake airbox roar (load + RPM scaled filtered noise)
-      this.intakeLp += (wn * (0.08 + this.sLoad * 0.36) * (0.3 + rpmNorm * 0.7) - this.intakeLp) * (0.11 + rpmNorm * 0.14);
+      // Intake airbox roar STRICTLY gated by throttle/load (ZERO white noise at idle!)
+      const intakeGain = (this.sLoad * this.sLoad) * (0.04 + rpmNorm * 0.32);
+      this.intakeLp += (wn * intakeGain - this.intakeLp) * (0.09 + rpmNorm * 0.14);
 
-      // Dual short exhaust waveguide/comb resonances
-      const combInL = rawEng + bankL * 0.25 + wn * this.sBark * 0.18;
-      const combInR = rawEng + bankR * 0.25 + wn * this.sBark * 0.14;
+      // Dual short exhaust waveguide/comb resonances (gentle warm body, no noisy ringing)
+      const combInL = rawEng + bankL * 0.12 + wn * this.sBark * 0.14;
+      const combInR = rawEng + bankR * 0.12 + wn * this.sBark * 0.11;
       const cOutL = this.combL[this.combIdxL];
       const cOutR = this.combR[this.combIdxR];
-      this.combL[this.combIdxL] = Math.tanh(combInL + cOutL * 0.36);
-      this.combR[this.combIdxR] = Math.tanh(combInR + cOutR * 0.34);
+      this.combL[this.combIdxL] = Math.tanh(combInL + cOutL * 0.24);
+      this.combR[this.combIdxR] = Math.tanh(combInR + cOutR * 0.22);
       this.combIdxL = (this.combIdxL + 1) % this.combLenL;
       this.combIdxR = (this.combIdxR + 1) % this.combLenR;
 

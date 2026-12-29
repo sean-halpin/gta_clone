@@ -320,10 +320,10 @@ function makePillarStrut(
 }
 
 /** 20-segment sporty wheel with twin-5-spoke alloy rim, brake rotor, and red brake caliper. */
-function makeSportWheel(x: number, z: number, radius = 0.335, width = 0.25): TaggedPart[] {
+function makeSportWheel(x: number, z: number, radius = 0.335, width = 0.25, outerSignOverride?: number): TaggedPart[] {
   const out: TaggedPart[] = [];
   const segs = 20;
-  const outerSign = x < 0 ? -1 : 1;
+  const outerSign = outerSignOverride ?? (x < 0 ? -1 : 1);
   const innerSign = -outerSign;
 
   const tire = new THREE.CylinderGeometry(radius, radius, width, segs);
@@ -603,7 +603,8 @@ export interface SplitSportCoupeGeometries {
 /** Split wheel assembly centered at (0,0,0) axle: spinning tyre/rim/rotor + stationary caliper. */
 function makeSplitWheel(x: number, z: number, radius = 0.335, width = 0.25): SplitSportCoupeWheel {
   const outerSign = x < 0 ? -1 : 1;
-  const parts = makeSportWheel(0, 0, radius, width);
+  // Pass explicit outerSign so RHS (-X) wheels never invert rim/sidewall/caliper!
+  const parts = makeSportWheel(0, 0, radius, width, outerSign);
   // Shift vertically down by radius so geometric axle sits at exact (0, 0, 0)
   const spinParts: TaggedPart[] = [];
   const caliperParts: TaggedPart[] = [];
