@@ -122,15 +122,24 @@ function serializeCameraPose(camera: THREE.PerspectiveCamera): string {
  */
 export function createSessionSaver(camera: THREE.PerspectiveCamera, isActiveCameraSafe: () => boolean) {
   let configDirty = false;
+  let lastSavedConfigJson = '';
   let lastSavedCamJson = '';
   let timer: number | null = null;
 
   const flush = () => {
     const store = getStorage();
     if (!store) return;
-    if (configDirty) {
+    // Compare serialized CITY_CONFIG every 3s (and on unload) so even hotkey/gamepad
+    // mutations (e.g. B/- cameraView, D-Pad stability/headlights, M mute) are always saved.
+    const cfgJson = serializeCityConfig();
+    if (configDirty || cfgJson !== lastSavedConfigJson) {
       configDirty = false;
-      saveCityConfig();
+      lastSavedConfigJson = cfgJson;
+      try {
+        store.setItem(STORAGE_KEY_CONFIG, cfgJson);
+      } catch {
+        // Ignore quota/privacy errors.
+      }
     }
     if (isActiveCameraSafe()) {
       const json = serializeCameraPose(camera);
