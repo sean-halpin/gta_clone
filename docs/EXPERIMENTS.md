@@ -17,6 +17,11 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Chunk handoff buffer ranges
+
+- Indexed the contiguous fade ranges when building each instance batch. During playback only transitioning chunks write values, and each attribute holds one bounded pending upload range while culled.
+- On the same uncapped Chrome flight over `640m`, recurring fade work averaged `0.14ms` versus `0.56ms` on the prior commit. The 16 detailed rebuilds averaged `37.9ms` versus `44.4ms` and peaked at `43.3ms` versus `53.5ms`. The updated run reached `7.6ms` frame p95 with larger outliers, so it remains short of a hitch-free `120 FPS` lock.
+
 ### 2026-12-29 — Skyline-to-storefront flyby
 
 - Timed cubic shots keep the descent and street run on their respective centerlines. The rounded intersection turn shares its endpoint tangents with the two straight legs. Separate aim keys hold the window and storefront views.

@@ -5,6 +5,18 @@ import {
   getChunkFadeMaterial,
 } from '../lighting/analyticNightLighting';
 
+interface ChunkFadeRange {
+  key: string;
+  start: number;
+  end: number;
+}
+
+export interface ChunkFadeBufferRange {
+  attribute: THREE.InstancedBufferAttribute;
+  start: number;
+  end: number;
+}
+
 interface BatchBucket {
   name: string;
   baseGeometry: THREE.BufferGeometry;
@@ -16,9 +28,8 @@ interface BatchBucket {
   hasColors: boolean;
   blindHeights: number[];
   lightStates: number[];
-  chunkFades: number[];
   windowSeeds: number[];
-  cellKeys: string[];
+  fadeRanges: ChunkFadeRange[];
   hasWindowAttrs: boolean;
   hasChunkFadeAttr: boolean;
 }
@@ -46,6 +57,7 @@ export function buildGlobalInstancedBatches(
   cellFades?: ReadonlyMap<string, number>,
   includePropsPredicate?: (cell: THREE.Group) => boolean,
   includeOuterDetailPredicate?: (cell: THREE.Group) => boolean,
+  chunkFadeBuffers?: Map<string, ChunkFadeBufferRange[]>,
 ): THREE.Group {
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
@@ -120,13 +132,24 @@ export function buildGlobalInstancedBatches(
           hasColors: false,
           blindHeights: [],
           lightStates: [],
-          chunkFades: [],
           windowSeeds: [],
-          cellKeys: [],
+          fadeRanges: [],
           hasWindowAttrs: isWindow,
           hasChunkFadeAttr: isTransitioningShell,
         };
         buckets.set(key, bucket);
+      }
+
+      const sourceCount = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+      if ((isWindow || isTransitioningShell) && sourceCount > 0) {
+        const start = bucket.matrices.length;
+        const end = start + sourceCount;
+        const last = bucket.fadeRanges.at(-1);
+        if (last?.key === ownerCellKey) {
+          last.end = end;
+        } else {
+          bucket.fadeRanges.push({ key: ownerCellKey, start, end });
+        }
       }
 
       if (obj instanceof THREE.InstancedMesh) {
@@ -157,22 +180,13 @@ export function buildGlobalInstancedBatches(
           if (isWindow) {
             bucket.blindHeights.push(blindAttr ? blindAttr.getX(i) : 0);
             bucket.lightStates.push(lightAttr ? lightAttr.getX(i) : 0);
-            bucket.chunkFades.push(cellFadeVal);
             bucket.windowSeeds.push(seedAttr ? seedAttr.getX(i) : 0.3);
-            bucket.cellKeys.push(ownerCellKey);
-          } else if (isTransitioningShell) {
-            bucket.chunkFades.push(cellFadeVal);
-            bucket.cellKeys.push(ownerCellKey);
           }
         }
       } else {
         bucket.matrices.push(obj.matrixWorld.clone());
         if (bucket.hasColors) {
           bucket.colors.push(new THREE.Color(0xffffff));
-        }
-        if (isTransitioningShell) {
-          bucket.chunkFades.push(cellFadeVal);
-          bucket.cellKeys.push(ownerCellKey);
         }
       }
     });
@@ -199,21 +213,15 @@ export function buildGlobalInstancedBatches(
         new Float32Array(bucket.lightStates),
         1,
       );
-      const fadeAttr = new THREE.InstancedBufferAttribute(
-        new Float32Array(bucket.chunkFades),
-        1,
-      );
       const seedAttr = new THREE.InstancedBufferAttribute(
         new Float32Array(bucket.windowSeeds),
         1,
       );
       blindAttr.needsUpdate = true;
       lightAttr.needsUpdate = true;
-      fadeAttr.needsUpdate = true;
       seedAttr.needsUpdate = true;
       winGeom.setAttribute('aBlindHeight', blindAttr);
       winGeom.setAttribute('aLightState', lightAttr);
-      winGeom.setAttribute('aChunkFade', fadeAttr);
       winGeom.setAttribute('aWindowSeed', seedAttr);
       geometry = winGeom;
     } else if (bucket.hasChunkFadeAttr) {
@@ -223,13 +231,26 @@ export function buildGlobalInstancedBatches(
       for (const [attrName, attr] of Object.entries(bucket.baseGeometry.attributes)) {
         fadeGeom.setAttribute(attrName, attr);
       }
-      const fadeAttr = new THREE.InstancedBufferAttribute(
-        new Float32Array(bucket.chunkFades),
-        1,
-      );
-      fadeAttr.needsUpdate = true;
-      fadeGeom.setAttribute('aChunkFade', fadeAttr);
       geometry = fadeGeom;
+    }
+
+    if (bucket.hasWindowAttrs || bucket.hasChunkFadeAttr) {
+      const values = new Float32Array(count);
+      const attribute = new THREE.InstancedBufferAttribute(values, 1).setUsage(THREE.DynamicDrawUsage);
+      for (const { key, start, end } of bucket.fadeRanges) {
+        const fade = cellFades?.get(key) ?? 1;
+        values.fill(fade, start, end);
+        if (chunkFadeBuffers && fade < 0.999) {
+          const range = { attribute, start, end };
+          const buffers = chunkFadeBuffers.get(key);
+          if (buffers) {
+            buffers.push(range);
+          } else {
+            chunkFadeBuffers.set(key, [range]);
+          }
+        }
+      }
+      geometry.setAttribute('aChunkFade', attribute);
     }
 
     const mesh = new THREE.InstancedMesh(geometry, bucket.material, count);
@@ -237,7 +258,6 @@ export function buildGlobalInstancedBatches(
     mesh.castShadow = bucket.castShadow;
     mesh.receiveShadow = bucket.receiveShadow;
     if (bucket.hasWindowAttrs || bucket.hasChunkFadeAttr) {
-      mesh.userData.cellKeys = bucket.cellKeys;
       mesh.userData.hasChunkFade = true;
     }
 

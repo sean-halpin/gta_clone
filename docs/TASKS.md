@@ -19,6 +19,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Update chunk fades by contiguous instance ranges and bound deferred GPU uploads during the horizon handoff.
+
 - [x] Open the flyby at 140m, descend past windows and storefronts, and turn left for a two-block street run.
 
 - [x] Add one-tap horizon shadow heights and real PCF handoff, shader rooftops, HDR office and crown lighting, and a configurable distance shader LOD.

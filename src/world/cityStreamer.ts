@@ -3,6 +3,7 @@ import { CITY_CONFIG } from '../config/cityConfig';
 import { computeEffectiveChunkRadius } from '../utils/spatialHash';
 import {
   buildGlobalInstancedBatches,
+  type ChunkFadeBufferRange,
   disposeGlobalInstancedBatches,
 } from './cityBatcher';
 import { CityCellBuilder } from './cityBuilder';
@@ -21,6 +22,8 @@ export class CityStreamer {
   private readonly builder: CityCellBuilder;
   private readonly activeCells = new Map<string, THREE.Group>();
   private readonly chunkFadeProgress = new Map<string, number>();
+  private readonly chunkFadeBuffers = new Map<string, ChunkFadeBufferRange[]>();
+  private readonly dirtyFadeAttributes = new Set<THREE.InstancedBufferAttribute>();
   private readonly cellFades = new Map<string, number>();
   private readonly cellBounds = new Map<string, THREE.Box3>();
   private batchGroup: THREE.Group | null = null;
@@ -134,48 +137,47 @@ export class CityStreamer {
 
     for (const [key, progress] of this.chunkFadeProgress) {
       const next = Math.min(1, progress + step);
-      if (next >= 1 - 1e-9) {
+      const finished = next >= 1 - 1e-9;
+      // Preserve the full ramp before crossing the shared 0.999 handoff threshold.
+      const fade = finished ? 1 : Math.fround(0.9989999 * THREE.MathUtils.smoothstep(next, 0, 1));
+      if (fade !== this.cellFades.get(key)) {
+        this.cellFades.set(key, fade);
+        const ranges = this.chunkFadeBuffers.get(key);
+        if (ranges) {
+          for (const { attribute, start, end } of ranges) {
+            (attribute.array as Float32Array).fill(fade, start, end);
+            // Culled batches may miss several uploads. Keep a single bounded
+            // pending range until Three.js clears it after the next upload.
+            const pending = attribute.updateRanges[0];
+            if (pending) {
+              const uploadEnd = Math.max(end, pending.start + pending.count);
+              pending.start = Math.min(start, pending.start);
+              pending.count = uploadEnd - pending.start;
+            } else {
+              attribute.addUpdateRange(start, end - start);
+            }
+            this.dirtyFadeAttributes.add(attribute);
+          }
+        }
+      }
+      if (finished) {
         this.chunkFadeProgress.delete(key);
-        this.cellFades.set(key, 1);
+        this.chunkFadeBuffers.delete(key);
         anyFinished = true;
       } else {
         this.chunkFadeProgress.set(key, next);
-        // Keep the eased value below the shared 0.999 handoff threshold through the full ramp.
-        this.cellFades.set(key, Math.fround(0.9989999 * THREE.MathUtils.smoothstep(next, 0, 1)));
       }
     }
 
     if (anyFinished && this.chunkFadeProgress.size === 0 && CITY_CONFIG.streaming.chunkShellDitherEnabled) {
       // Collapse finished transitioning batches back into pure Early-Z opaque batches.
+      this.dirtyFadeAttributes.clear();
       this.rebuildGlobalBatches();
       return true;
     }
 
-    this.batchGroup.traverse((obj) => {
-      if (
-        !(obj instanceof THREE.InstancedMesh) ||
-        (!obj.name.startsWith('interior-windows-') && !obj.userData.hasChunkFade)
-      ) {
-        return;
-      }
-      const fadeAttr = obj.geometry.getAttribute(
-        'aChunkFade',
-      ) as THREE.InstancedBufferAttribute | undefined;
-      const cellKeys = obj.userData.cellKeys as string[] | undefined;
-      if (!fadeAttr || !cellKeys) return;
-
-      let dirty = false;
-      for (let i = 0; i < cellKeys.length; i++) {
-        const target = this.cellFades.get(cellKeys[i]) ?? 1.0;
-        if (fadeAttr.getX(i) !== target) {
-          fadeAttr.setX(i, target);
-          dirty = true;
-        }
-      }
-      if (dirty) {
-        fadeAttr.needsUpdate = true;
-      }
-    });
+    for (const attribute of this.dirtyFadeAttributes) attribute.needsUpdate = true;
+    this.dirtyFadeAttributes.clear();
     return anyFinished;
   }
 
@@ -352,6 +354,7 @@ export class CityStreamer {
     this.activeCells.clear();
     this.cellFades.clear();
     this.chunkFadeProgress.clear();
+    this.chunkFadeBuffers.clear();
     this.cellBounds.clear();
     this.lastCenterKey = null;
     this.update(worldX, worldZ);
@@ -370,6 +373,7 @@ export class CityStreamer {
     this.activeCells.clear();
     this.cellFades.clear();
     this.chunkFadeProgress.clear();
+    this.chunkFadeBuffers.clear();
     this.cellBounds.clear();
     this.builder.dispose();
   }
@@ -394,6 +398,7 @@ export class CityStreamer {
     const maxOuterSq = Math.pow(effectiveOuterRadius, 2);
     const camX = this.lastCamX;
     const camZ = this.lastCamZ;
+    this.chunkFadeBuffers.clear();
     this.batchGroup = buildGlobalInstancedBatches(
       this.activeCells.values(),
       this.cellFades,
@@ -407,6 +412,7 @@ export class CityStreamer {
         const dz = cell.position.z - camZ;
         return dx * dx + dz * dz <= maxOuterSq;
       },
+      this.chunkFadeBuffers,
     );
     this.group.add(this.batchGroup);
     this.applyLiveConfig();
