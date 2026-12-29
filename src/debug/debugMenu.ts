@@ -149,6 +149,16 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'bloom',
+    title: 'Selective Bloom',
+    toggleKey: 'enabled',
+    controls: [
+      { kind: 'range', key: 'strength', label: 'Bloom Strength', min: 0, max: 1.2, step: 0.02 },
+      { kind: 'range', key: 'threshold', label: 'Luminance Threshold', min: 0.5, max: 1.5, step: 0.02 },
+      { kind: 'range', key: 'radius', label: 'Bloom Radius', min: 0, max: 1.2, step: 0.02 },
+    ],
+  },
+  {
     id: 'diagnostics',
     title: 'Overlap & Joinery Diagnostics',
     toggleKey: 'unifiedCorners',

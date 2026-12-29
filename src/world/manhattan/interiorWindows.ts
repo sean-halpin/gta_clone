@@ -657,11 +657,11 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
     {
       uAtlas: { value: atlasTexture },
       uRoomDepth: { value: 1.75 },
-      uLitColor: { value: new THREE.Color(0xffcf87) },
-      uAmbientColor: { value: new THREE.Color(0x3a3530) },
+      uLitColor: { value: new THREE.Color(0xffcf82) },
+      uAmbientColor: { value: new THREE.Color(0x4a433a) },
       uBlindColor: { value: new THREE.Color(0x000000) },
       uSkyColor: { value: new THREE.Color(0x87ceeb) },
-      uFresnelStrength: { value: 0.34 },
+      uFresnelStrength: { value: 0.3 },
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;

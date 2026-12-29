@@ -15,12 +15,13 @@ describe('CITY_CONFIG', () => {
     expect(defaults.crowns.spireMinFloors).toBe(28);
     expect(defaults.crowns.spireProbability).toBe(0.15);
     expect(defaults.interiors.roomDepth).toBe(1.6);
-    expect(defaults.interiors.litRatioStorefront).toBe(0.75);
+    expect(defaults.interiors.litRatioStorefront).toBe(0.85);
     expect(defaults.fogSync.fogColor).toBe('#87b8de');
     expect(defaults.lighting.shadowAutoUpdate).toBe(false);
     expect(defaults.materials.bakedVertexAO).toBe(true);
     expect(defaults.streetscape.sidewalkHeight).toBe(0.15);
     expect(defaults.diagnostics.unifiedCorners).toBe(true);
+    expect(defaults.bloom.threshold).toBeGreaterThanOrEqual(0.85);
   });
 
   it('serializes cleanly to formatted JSON and notifies subscribers on change', () => {

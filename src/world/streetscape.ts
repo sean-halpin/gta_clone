@@ -176,10 +176,10 @@ function createLightPoolTexture(): THREE.Texture {
   return configureTexture(new THREE.CanvasTexture(canvas), false, true);
 }
 
-/** Procedural concrete sidewalk texture with 2.0m x 2.0m expansion joint grid. */
+/** Procedural weathered urban grey concrete sidewalk texture (#7d8187) with 2.0m x 2.0m expansion joints. */
 function createSidewalkTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
-    return makeFallbackTexture(32, [168, 166, 160, 255], true);
+    return makeFallbackTexture(32, [125, 129, 135, 255], true);
   }
 
   const size = 256;
@@ -195,12 +195,12 @@ function createSidewalkTexture(): THREE.Texture {
       const isRowJoint = y < 3 || y > size - 3;
       for (let x = 0; x < size; x++) {
         const isColJoint = x < 3 || x > size - 3;
-        const grain = (rand() - 0.5) * 16;
-        const base = isRowJoint || isColJoint ? 108 : 170 + grain;
+        const grain = (rand() - 0.5) * 18;
+        const base = isRowJoint || isColJoint ? 76 : 125 + grain;
         const idx = (y * size + x) * 4;
-        data[idx] = Math.round(base);
-        data[idx + 1] = Math.round(base - 2);
-        data[idx + 2] = Math.round(base - 6);
+        data[idx] = Math.round(Math.max(40, Math.min(200, base)));
+        data[idx + 1] = Math.round(Math.max(40, Math.min(200, base + 4)));
+        data[idx + 2] = Math.round(Math.max(40, Math.min(200, base + 10)));
         data[idx + 3] = 255;
       }
     }
@@ -210,6 +210,81 @@ function createSidewalkTexture(): THREE.Texture {
   const tex = configureTexture(new THREE.CanvasTexture(canvas), true, true);
   tex.repeat.set(0.5, 0.5);
   return tex;
+}
+
+/** Procedural NYC green street name blade CanvasTexture (256x64, crisp white border & text). */
+function createStreetSignTexture(label: string): THREE.Texture {
+  if (typeof document === 'undefined') {
+    return makeFallbackTexture(32, [20, 82, 48, 255], true);
+  }
+
+  const w = 256;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#145230';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 34px "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, w / 2, h / 2 + 2);
+  }
+
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
+}
+
+/** Procedural cast-iron tree-pit grate with dark soil and concentric radial rings/spokes. */
+function createTreeGrateTexture(): THREE.Texture {
+  if (typeof document === 'undefined') {
+    return makeFallbackTexture(32, [44, 36, 29, 255], true);
+  }
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Dark organic soil base
+    ctx.fillStyle = '#2b221a';
+    ctx.fillRect(0, 0, size, size);
+
+    // Cast-iron frame border
+    ctx.strokeStyle = '#3b4046';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, size - 10, size - 10);
+
+    // Concentric radial grate rings
+    const c = size / 2;
+    ctx.strokeStyle = '#434950';
+    ctx.lineWidth = 4;
+    for (const r of [24, 38, 52]) {
+      ctx.beginPath();
+      ctx.arc(c, c, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Radial spokes
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(c + Math.cos(a) * 14, c + Math.sin(a) * 14);
+      ctx.lineTo(c + Math.cos(a) * 58, c + Math.sin(a) * 58);
+      ctx.stroke();
+    }
+  }
+
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
 }
 
 /**
@@ -341,6 +416,23 @@ function createChamferedSidewalkGeometry(extent: number, height: number, chamfer
     bevelSegments: 1,
   });
   geom.rotateX(-Math.PI / 2);
+
+  // Darken vertical granite curb faces (#5a5e63) relative to weathered top (#7d8187).
+  const pos = geom.getAttribute('position');
+  const norm = geom.getAttribute('normal');
+  if (pos && norm) {
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const isTop = norm.getY(i) > 0.5;
+      const shade = isTop ? 1.0 : 0.72;
+      const idx = i * 3;
+      colors[idx] = shade;
+      colors[idx + 1] = shade;
+      colors[idx + 2] = shade;
+    }
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+
   geom.computeBoundingSphere();
   return geom;
 }
@@ -495,7 +587,10 @@ export class StreetscapeLibrary {
   private readonly signalRedGeom: THREE.SphereGeometry;
   private readonly signalAmberGeom: THREE.SphereGeometry;
   private readonly signalGreenGeom: THREE.SphereGeometry;
-  private readonly streetSignGeometry: THREE.BufferGeometry;
+  private readonly streetSignAveGeom: THREE.BufferGeometry;
+  private readonly streetSignCrossGeom: THREE.BufferGeometry;
+  private readonly streetSignAveMaterial: THREE.MeshStandardMaterial;
+  private readonly streetSignCrossMaterial: THREE.MeshStandardMaterial;
 
   // Organic multi-cluster street trees
   private readonly treePitGeometry: THREE.BoxGeometry;
@@ -518,7 +613,6 @@ export class StreetscapeLibrary {
   private readonly lampLensMaterial: THREE.MeshStandardMaterial;
   private readonly hydrantRedMaterial: THREE.MeshStandardMaterial;
   private readonly silverMaterial: THREE.MeshStandardMaterial;
-  private readonly streetSignMaterial: THREE.MeshStandardMaterial;
   private readonly signalRedLitMat: THREE.MeshStandardMaterial;
   private readonly signalRedDimMat: THREE.MeshStandardMaterial;
   private readonly signalAmberDimMat: THREE.MeshStandardMaterial;
@@ -545,6 +639,9 @@ export class StreetscapeLibrary {
     const sidewalkTex = createSidewalkTexture();
     const markingsTex = createRoadMarkingsTexture(cellSize, this.sidewalkExtent);
     const lightPoolTex = createLightPoolTexture();
+    const aveSignTex = createStreetSignTexture('5 AVE');
+    const crossSignTex = createStreetSignTexture('W 42 ST');
+    const treeGrateTex = createTreeGrateTexture();
     this.textures.push(
       asphalt.map,
       asphalt.bumpMap,
@@ -552,6 +649,9 @@ export class StreetscapeLibrary {
       sidewalkTex,
       markingsTex,
       lightPoolTex,
+      aveSignTex,
+      crossSignTex,
+      treeGrateTex,
     );
 
     this.roadGeometry = new THREE.PlaneGeometry(cellSize, cellSize);
@@ -585,7 +685,9 @@ export class StreetscapeLibrary {
     });
 
     this.sidewalkMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
       map: sidewalkTex,
+      vertexColors: true,
       roughness: 0.88,
       metalness: 0.04,
     });
@@ -630,10 +732,9 @@ export class StreetscapeLibrary {
       createBoxPart(0.09, 0.09, 2.4, 0, 5.35, 1.15),
       createBoxPart(0.28, 0.86, 0.24, 0, 4.92, 2.15),
     ]);
-    this.streetSignGeometry = mergeBufferGeometries([
-      createBoxPart(0.95, 0.2, 0.04, 0, 4.15, 0.0),
-      createBoxPart(0.04, 0.2, 0.95, 0, 4.38, 0.0),
-    ]);
+    // Readable NYC street name blade signs (#145230 green + crisp white text).
+    this.streetSignAveGeom = createBoxPart(0.95, 0.24, 0.04, 0, 4.16, 0.0);
+    this.streetSignCrossGeom = createBoxPart(0.04, 0.24, 0.95, 0, 4.42, 0.0);
     this.signalRedGeom = new THREE.SphereGeometry(0.08, 6, 6);
     this.signalRedGeom.translate(0, 5.18, 2.28);
     this.signalAmberGeom = new THREE.SphereGeometry(0.08, 6, 6);
@@ -671,16 +772,29 @@ export class StreetscapeLibrary {
     });
     this.hydrantRedMaterial = new THREE.MeshStandardMaterial({ color: 0xb82924, roughness: 0.45, metalness: 0.35 });
     this.silverMaterial = new THREE.MeshStandardMaterial({ color: 0xc2c8cf, roughness: 0.35, metalness: 0.8 });
-    this.streetSignMaterial = new THREE.MeshStandardMaterial({ color: 0x1c5e3a, roughness: 0.5, metalness: 0.2 });
+    this.streetSignAveMaterial = new THREE.MeshStandardMaterial({
+      map: aveSignTex,
+      roughness: 0.45,
+      metalness: 0.15,
+    });
+    this.streetSignCrossMaterial = new THREE.MeshStandardMaterial({
+      map: crossSignTex,
+      roughness: 0.45,
+      metalness: 0.15,
+    });
 
-    // Exclusive traffic signal lens materials (only ONE bulb brightly lit per head).
-    this.signalRedLitMat = new THREE.MeshStandardMaterial({ color: 0xff3b30, emissive: 0xff2a1f, emissiveIntensity: 2.5 });
+    // Exclusive traffic signal lens materials (only ONE bulb brightly lit at 3.0 per head).
+    this.signalRedLitMat = new THREE.MeshStandardMaterial({ color: 0xff3b30, emissive: 0xff2a1f, emissiveIntensity: 3.0 });
     this.signalRedDimMat = new THREE.MeshStandardMaterial({ color: 0x3b1a18, emissive: 0xff2a1f, emissiveIntensity: 0.05 });
     this.signalAmberDimMat = new THREE.MeshStandardMaterial({ color: 0x3b3114, emissive: 0xffaa00, emissiveIntensity: 0.05 });
-    this.signalGreenLitMat = new THREE.MeshStandardMaterial({ color: 0x30d158, emissive: 0x28c74f, emissiveIntensity: 2.5 });
+    this.signalGreenLitMat = new THREE.MeshStandardMaterial({ color: 0x30d158, emissive: 0x28c74f, emissiveIntensity: 3.0 });
     this.signalGreenDimMat = new THREE.MeshStandardMaterial({ color: 0x14381d, emissive: 0x28c74f, emissiveIntensity: 0.05 });
 
-    this.treePitMaterial = new THREE.MeshStandardMaterial({ color: 0x2c241d, roughness: 0.95, metalness: 0.0 });
+    this.treePitMaterial = new THREE.MeshStandardMaterial({
+      map: treeGrateTex,
+      roughness: 0.88,
+      metalness: 0.28,
+    });
     this.trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x5c4332, roughness: 0.92, metalness: 0.0 });
     this.foliageMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -801,12 +915,13 @@ export class StreetscapeLibrary {
       return group;
     }
 
-    // Corner traffic signals: Avenue pole = GREEN lit, Cross-street pole = RED lit.
-    signalAveMats.push(makeMat(lampEdge - 1.1, sy, lampEdge - 1.1, 0));
-    streetSignMats.push(makeMat(lampEdge - 1.1, sy, lampEdge - 1.1, 0));
+    // Corner traffic signals oriented to face oncoming traffic lanes:
+    // Avenue pole faces oncoming traffic (+Z / -Z) with GREEN lit; Cross-street faces (+X / -X) with RED lit.
+    signalAveMats.push(makeMat(lampEdge - 0.8, sy, lampEdge - 0.8, 0));
+    streetSignMats.push(makeMat(lampEdge - 0.8, sy, lampEdge - 0.8, 0));
 
-    signalCrossMats.push(makeMat(-lampEdge + 1.1, sy, -lampEdge + 1.1, Math.PI / 2));
-    streetSignMats.push(makeMat(-lampEdge + 1.1, sy, -lampEdge + 1.1, Math.PI / 2));
+    signalCrossMats.push(makeMat(-lampEdge + 0.8, sy, -lampEdge + 0.8, -Math.PI / 2));
+    streetSignMats.push(makeMat(-lampEdge + 0.8, sy, -lampEdge + 0.8, -Math.PI / 2));
 
     // Fire hydrants & trash bins near block corners
     hydrantMats.push(makeMat(-lampEdge + 2.4, sy, lampEdge, 0));
@@ -842,18 +957,21 @@ export class StreetscapeLibrary {
       }
     }
 
-    // Parked sedans / yellow cabs parallel along curb (0.3m clear of curb, skipping crosswalks & hydrants).
+    // Parked sedans / yellow cabs parallel along straight curb segments (0.3m clear of curb).
+    // Reliable 2–4 vehicles per block face while skipping crosswalks and hydrants.
     const carHalfW = 1.85 / 2;
     const carLaneOffset = curb + 0.3 + carHalfW;
     const carCandidates: Array<[number, number, number]> = [
-      [2.5, carLaneOffset, Math.PI / 2],
-      [-2.5, -carLaneOffset, -Math.PI / 2],
-      [carLaneOffset, -1.8, 0],
+      [2.8, carLaneOffset, Math.PI / 2],
+      [-2.8, carLaneOffset, Math.PI / 2],
+      [2.8, -carLaneOffset, -Math.PI / 2],
+      [-2.8, -carLaneOffset, -Math.PI / 2],
+      [carLaneOffset, -2.0, 0],
       [-carLaneOffset, 2.2, Math.PI],
     ];
     if (CITY_CONFIG.streetscape.parkedCarsEnabled) {
       for (const [cx, cz, rotY] of carCandidates) {
-        if (rand() < 0.55) {
+        if (rand() < 0.72) {
           const mat = makeMat(cx, 0.0, cz, rotY, 1);
           carMats.push(mat);
           const hex = PARKED_CAR_COLORS[Math.floor(rand() * PARKED_CAR_COLORS.length)];
@@ -909,7 +1027,8 @@ export class StreetscapeLibrary {
     addInst('prop-signal-amber-cross', this.signalAmberGeom, this.signalAmberDimMat, signalCrossMats);
     addInst('prop-signal-green-cross', this.signalGreenGeom, this.signalGreenDimMat, signalCrossMats);
 
-    addInst('prop-street-sign', this.streetSignGeometry, this.streetSignMaterial, streetSignMats);
+    addInst('prop-street-sign-ave', this.streetSignAveGeom, this.streetSignAveMaterial, streetSignMats);
+    addInst('prop-street-sign-cross', this.streetSignCrossGeom, this.streetSignCrossMaterial, streetSignMats);
     addInst('prop-tree-pit', this.treePitGeometry, this.treePitMaterial, treePitMats);
     addInst('prop-tree-trunk', this.treeTrunkGeometry, this.trunkMaterial, treeCanopyMats);
     addInst('prop-tree-canopy', this.treeCanopyGeometry, this.foliageMaterial, treeCanopyMats);
@@ -961,7 +1080,8 @@ export class StreetscapeLibrary {
     this.signalRedGeom.dispose();
     this.signalAmberGeom.dispose();
     this.signalGreenGeom.dispose();
-    this.streetSignGeometry.dispose();
+    this.streetSignAveGeom.dispose();
+    this.streetSignCrossGeom.dispose();
     this.treePitGeometry.dispose();
     this.treeTrunkGeometry.dispose();
     this.treeCanopyGeometry.dispose();
@@ -979,7 +1099,8 @@ export class StreetscapeLibrary {
     this.lampLensMaterial.dispose();
     this.hydrantRedMaterial.dispose();
     this.silverMaterial.dispose();
-    this.streetSignMaterial.dispose();
+    this.streetSignAveMaterial.dispose();
+    this.streetSignCrossMaterial.dispose();
     this.signalRedLitMat.dispose();
     this.signalRedDimMat.dispose();
     this.signalAmberDimMat.dispose();

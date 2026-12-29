@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { CITY_CONFIG } from './config/cityConfig';
 import { FlyCameraController } from './controls/flyCamera';
 import { DebugMenu } from './debug/debugMenu';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
@@ -47,6 +52,26 @@ container.appendChild(renderer.domElement);
 const environment = setupEnvironment(scene, config, renderer);
 environment.updateShadowTarget(camera.position.x, camera.position.z);
 
+// Lightweight half-resolution selective bloom (high luminance threshold preserves sunlit masonry).
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
+  CITY_CONFIG.bloom.strength,
+  CITY_CONFIG.bloom.radius,
+  CITY_CONFIG.bloom.threshold,
+);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+const syncBloomConfig = () => {
+  bloomPass.enabled = CITY_CONFIG.bloom.enabled;
+  bloomPass.strength = CITY_CONFIG.bloom.strength;
+  bloomPass.threshold = CITY_CONFIG.bloom.threshold;
+  bloomPass.radius = CITY_CONFIG.bloom.radius;
+};
+syncBloomConfig();
+
 const cityStreamer = new CityStreamer(config);
 scene.add(cityStreamer.group);
 cityStreamer.update(camera.position.x, camera.position.z);
@@ -75,10 +100,12 @@ const debugMenu = new DebugMenu({
   onLiveUpdate: () => {
     environment.applyLiveConfig(renderer);
     cityStreamer.applyLiveConfig();
+    syncBloomConfig();
   },
   onRebuildCity: () => {
     cityStreamer.rebuildAll(camera.position.x, camera.position.z);
     environment.applyLiveConfig(renderer);
+    syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
   },
   onRunOverlapCheck: runOverlapCheck,
@@ -101,6 +128,7 @@ const debugMenu = new DebugMenu({
       applyLive: () => {
         environment.applyLiveConfig(renderer);
         cityStreamer.applyLiveConfig();
+        syncBloomConfig();
       },
       rebuildCity: () => {
         cityStreamer.rebuildAll(camera.position.x, camera.position.z);
@@ -123,7 +151,12 @@ function handleResize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, CITY_CONFIG.lighting.pixelRatioCap || MAX_PIXEL_RATIO));
+  composer.setSize(window.innerWidth, window.innerHeight);
+  bloomPass.resolution.set(
+    Math.max(1, Math.floor(window.innerWidth / 2)),
+    Math.max(1, Math.floor(window.innerHeight / 2)),
+  );
 }
 window.addEventListener('resize', handleResize);
 
@@ -157,7 +190,11 @@ function animate(now: number): void {
     renderer.shadowMap.needsUpdate = true;
   }
 
-  renderer.render(scene, camera);
+  if (CITY_CONFIG.bloom.enabled) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 
 rafId = requestAnimationFrame(animate);
@@ -169,5 +206,6 @@ window.addEventListener('beforeunload', () => {
   flyCamera.dispose();
   cityStreamer.dispose();
   environment.dispose();
+  composer.dispose();
   renderer.dispose();
 });

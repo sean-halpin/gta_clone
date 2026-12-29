@@ -57,6 +57,12 @@ export interface CityRuntimeConfig {
     zenithColor: string;
     horizonColor: string;
   };
+  bloom: {
+    enabled: boolean;
+    strength: number;
+    threshold: number;
+    radius: number;
+  };
 }
 
 export type CityConfigSection = keyof CityRuntimeConfig;
@@ -75,7 +81,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       enabled: true,
       roomDepth: 1.6,
       litRatioUpper: 0.35,
-      litRatioStorefront: 0.75,
+      litRatioStorefront: 0.85,
       blindClosedRatio: 0.2,
       fresnelReflection: 0.45,
     },
@@ -120,6 +126,12 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       enabled: true,
       zenithColor: '#4a7fb5',
       horizonColor: '#87b8de',
+    },
+    bloom: {
+      enabled: true,
+      strength: 0.35,
+      threshold: 0.88,
+      radius: 0.55,
     },
   };
 }

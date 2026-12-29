@@ -60,6 +60,9 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Grounded Vehicle Silhouettes:** Instanced vehicles must include sloped glass windshields, grounded rubber tires (`y = 0.0m`), and emissive head/taillights (plus glowing roof signs on yellow cabs)—never bare rectangular boxes.
 - **Prop-to-Facade Clearance (`>= 4.0m`):** Street trees must maintain at least `4.0m` clearance from building entrance canopies and projecting signs to prevent foliage clipping.
 - **Sky-Fog Horizon Match:** Any sky dome shader must match `scene.fog.color` exactly at the horizon (`elevation = 0`) so distant buildings dissolve invisibly into the sky.
+- **Sidewalk & Curb Contrast:** Sidewalks must use weathered mid-grey concrete (`#7d8187`, `roughness >= 0.85`) with darker vertical curbs (`#5a5e63`)—never near-white materials that over-reflect hemisphere sky light.
+- **Grounded Prop Bases:** Street trees must always sit inside a sunken soil/iron tree-pit grate (`y = 0.155m`), and intersection signs must use readable `CanvasTexture` typography.
+- **High-Threshold Selective Bloom:** Any post-processing bloom pass must use a luminance threshold `>= 0.85` and half-resolution render targets so daylight masonry stays crisp while emissive lights glow cleanly at `120 FPS`.
 - **Prop Performance Budget:** All street furniture (lamps, pools, hydrants, traffic signals, street signs, manholes, grates, trash bins, parked cars/taxis, tree pits, trunks, and multi-cluster canopies) must use shared `InstancedMesh` batches with `castShadow = false` (and `receiveShadow = true`).
 
 ## Zero Z-Fighting & Corner Joinery Standards

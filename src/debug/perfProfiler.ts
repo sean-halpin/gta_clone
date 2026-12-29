@@ -208,6 +208,7 @@ const AUDIT_FEATURES: AuditFeatureToggle[] = [
   { label: 'Light Pools', requiresRebuild: false, set: (c, v) => { c.streetscape.lightPoolsEnabled = v; } },
   { label: 'Street Trees', requiresRebuild: true, set: (c, v) => { c.streetscape.treesEnabled = v; } },
   { label: 'Parked Cars', requiresRebuild: true, set: (c, v) => { c.streetscape.parkedCarsEnabled = v; } },
+  { label: 'Selective Bloom', requiresRebuild: false, set: (c, v) => { c.bloom.enabled = v; } },
 ];
 
 /**

@@ -53,13 +53,14 @@ describe('streetscape', () => {
     const crossGreen = (street.getObjectByName('prop-signal-green-cross') as THREE.InstancedMesh)
       .material as THREE.MeshStandardMaterial;
 
-    expect(aveGreen.emissiveIntensity).toBe(2.5);
+    expect(aveGreen.emissiveIntensity).toBe(3.0);
     expect(aveRed.emissiveIntensity).toBe(0.05);
-    expect(crossRed.emissiveIntensity).toBe(2.5);
+    expect(crossRed.emissiveIntensity).toBe(3.0);
     expect(crossGreen.emissiveIntensity).toBe(0.05);
 
     expect(street.getObjectByName('prop-lamp-lens')).toBeDefined();
-    expect(street.getObjectByName('prop-street-sign')).toBeDefined();
+    expect(street.getObjectByName('prop-street-sign-ave')).toBeDefined();
+    expect(street.getObjectByName('prop-street-sign-cross')).toBeDefined();
     expect(street.getObjectByName('prop-manhole')).toBeDefined();
     expect(street.getObjectByName('prop-storm-grate')).toBeDefined();
     expect(street.getObjectByName('prop-trash-bin')).toBeDefined();
