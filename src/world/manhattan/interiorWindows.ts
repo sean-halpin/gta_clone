@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
 import { ANALYTIC_NIGHT_UNIFORMS } from '../../lighting/analyticNightLighting';
-import { BAYER_4X4_GLSL, spatialHash } from '../../utils/spatialHash';
+import { CHUNK_FADE_GLSL, spatialHash } from '../../utils/spatialHash';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
 interface InteriorStyleVisuals {
@@ -168,7 +168,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying float vPaneSeed;
 
   #include <fog_pars_fragment>
-  ${BAYER_4X4_GLSL}
+  ${CHUNK_FADE_GLSL}
 
   // Evaluates anti-aliased mullion/frame mask & signed bevel normal offsets in tangent space.
   vec3 evalMullionLayer(vec2 uv, vec2 fw, float styleId) {
@@ -219,7 +219,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    if (uDitherFadeEnabled > 0.5 && vChunkFade < 0.999 && vChunkFade < bayer4x4(gl_FragCoord.xy)) {
+    if (uDitherFadeEnabled > 0.5 && discardChunkFragment(vChunkFade)) {
       discard;
     }
 

@@ -20,6 +20,9 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 - Handle viewport resize cleanly (update camera aspect, projection matrix, and renderer size/pixel ratio).
 - Reuse geometries and materials across repeated world objects (e.g. buildings, road segments, props) or use `InstancedMesh` where appropriate.
 
+- Anchor radial shadow fading to the cached light target in world XZ. Retain projected edge feathering where the light-space frustum crosses roofs and upper facades.
+- Share the screen-space IGN threshold across shell and glass shaders for chunk handoffs so both reveal the same pixels.
+
 ## Testing
 
 - Write unit tests for simulation, math, collision, and state transitions.

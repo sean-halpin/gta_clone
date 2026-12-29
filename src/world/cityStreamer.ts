@@ -20,6 +20,7 @@ export class CityStreamer {
   private readonly config: CityConfig;
   private readonly builder: CityCellBuilder;
   private readonly activeCells = new Map<string, THREE.Group>();
+  private readonly chunkFadeProgress = new Map<string, number>();
   private readonly cellFades = new Map<string, number>();
   private readonly cellBounds = new Map<string, THREE.Box3>();
   private batchGroup: THREE.Group | null = null;
@@ -87,6 +88,7 @@ export class CityStreamer {
         this.builder.disposeCell(cellGroup);
         this.activeCells.delete(key);
         this.cellFades.delete(key);
+        this.chunkFadeProgress.delete(key);
         this.cellBounds.delete(key);
       }
     }
@@ -108,6 +110,7 @@ export class CityStreamer {
       // Only newly entered perimeter chunks animate from 0.0 -> 1.0; existing chunks NEVER reset.
       const startFade = !isInitialLoad && CITY_CONFIG.streaming.ditherFadeEnabled ? 0.0 : 1.0;
       this.cellFades.set(cellData.key, startFade);
+      if (startFade === 0) this.chunkFadeProgress.set(cellData.key, 0);
     }
 
     if (toAdd.length > 0 || toRemove.length > 0) {
@@ -123,29 +126,26 @@ export class CityStreamer {
    * Returns true if any chunk just reached `1.0` so HorizonImpostorManager can hide its overlapping impostor.
    */
   updateFade(dt: number): boolean {
-    if (!this.batchGroup || dt <= 0) return false;
-    const duration = Math.max(0.05, CITY_CONFIG.streaming.fadeDurationSeconds);
-    const fadeEnabled = CITY_CONFIG.streaming.ditherFadeEnabled;
-    let anyChanged = false;
+    if (!this.batchGroup || dt <= 0 || this.chunkFadeProgress.size === 0) return false;
+    const configuredDuration = CITY_CONFIG.streaming.chunkFadeDuration;
+    const duration = Number.isFinite(configuredDuration) ? Math.max(0.05, configuredDuration) : 2;
+    const step = CITY_CONFIG.streaming.ditherFadeEnabled ? dt / duration : 1;
     let anyFinished = false;
-    let anyStillTransitioning = false;
 
-    for (const [key, fade] of this.cellFades.entries()) {
-      if (fade >= 1.0) continue;
-      const next = fadeEnabled ? Math.min(1.0, fade + dt / duration) : 1.0;
-      const clamped = next >= 0.999 ? 1.0 : next;
-      this.cellFades.set(key, clamped);
-      anyChanged = true;
-      if (clamped >= 1.0) {
+    for (const [key, progress] of this.chunkFadeProgress) {
+      const next = Math.min(1, progress + step);
+      if (next >= 1 - 1e-9) {
+        this.chunkFadeProgress.delete(key);
+        this.cellFades.set(key, 1);
         anyFinished = true;
       } else {
-        anyStillTransitioning = true;
+        this.chunkFadeProgress.set(key, next);
+        // Keep the eased value below the shared 0.999 handoff threshold through the full ramp.
+        this.cellFades.set(key, Math.fround(0.9989999 * THREE.MathUtils.smoothstep(next, 0, 1)));
       }
     }
 
-    if (!anyChanged) return false;
-
-    if (anyFinished && !anyStillTransitioning && CITY_CONFIG.streaming.chunkShellDitherEnabled) {
+    if (anyFinished && this.chunkFadeProgress.size === 0 && CITY_CONFIG.streaming.chunkShellDitherEnabled) {
       // Collapse finished transitioning batches back into pure Early-Z opaque batches.
       this.rebuildGlobalBatches();
       return true;
@@ -351,6 +351,7 @@ export class CityStreamer {
     }
     this.activeCells.clear();
     this.cellFades.clear();
+    this.chunkFadeProgress.clear();
     this.cellBounds.clear();
     this.lastCenterKey = null;
     this.update(worldX, worldZ);
@@ -368,6 +369,7 @@ export class CityStreamer {
     }
     this.activeCells.clear();
     this.cellFades.clear();
+    this.chunkFadeProgress.clear();
     this.cellBounds.clear();
     this.builder.dispose();
   }

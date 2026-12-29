@@ -10,6 +10,10 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Do not leak GPU resources in Three.js.** Dispose geometries, materials, textures, and render targets when removing objects or tearing down scenes.
 - **Do not mix pure game logic with WebGL rendering** when it can be separated; keep simulation code testable in Node without a browser/WebGL context.
 
+- **Camera-relative fading on a cached shadow map.** The player can move within one snapped cell while the map stays fixed. Use the snapped directional-light target to keep the fade aligned to the map.
+- **Reversed GLSL `smoothstep` edges.** GLSL leaves the result undefined when the lower edge is greater than or equal to the upper edge. Use ascending edges and invert the result for a falloff.
+- **4×4 Bayer thresholds for slow chunk handoffs.** Sixteen coverage levels create visible steps. Use the shared stable IGN threshold for the shell and glass.
+
 ## Dead Ends / Rejected Approaches
 
 - **Coplanar `Z = 0` back faces in modular facade parts.** Relief elements (Art Deco crown fins, gold trim bands, dentils, spandrel bars) that share `Z = 0` with a parapet/wall back face Z-fight badly when viewed from rooftops. Either place trim strictly in front of the wall plane (`z >= wallDepth`) or make vertical fins slightly thicker than the wall on both sides (`z < 0` to `z > wallDepth`).

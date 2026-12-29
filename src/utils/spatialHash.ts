@@ -60,7 +60,7 @@ export function computeEffectiveChunkRadius(
 
 /**
  * Lightweight 4x4 Bayer ordered-dithering threshold function in GLSL.
- * Used with opaque `discard` for zero-alpha-sorting chunk fade-in dissolves.
+ * Used with opaque `discard` for distance-based detail fades.
  */
 export const BAYER_4X4_GLSL = /* glsl */ `
 float bayer4x4(vec2 fragCoord) {
@@ -83,5 +83,14 @@ float bayer4x4(vec2 fragCoord) {
   if (idx == 13) return 7.0 / 16.0;
   if (idx == 14) return 13.0 / 16.0;
   return 5.0 / 16.0;
+}
+`;
+
+/** Stable screen-space threshold shared by shell and glass during the chunk handoff. */
+export const CHUNK_FADE_GLSL = /* glsl */ `
+bool discardChunkFragment(float fade) {
+  if (fade >= 0.999) return false;
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  return fade <= ign;
 }
 `;

@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Radial shadow fade and chunk handoff
+
+- Fade directional shadow samples from `60m` to `90m` in world XZ and keep the projected `22%` feather for oblique light and tall facades. The default caster unload boundary starts at least `266m` from the stream center. A caster between the shadow target and the near plane fits within `237m` of the snapped target even at a frustum corner, leaving more than `17m` of unload margin after allowing for snap slack. The detail cutoffs do not remove primary building casters.
+- Chrome verified the snapped shadow center stayed fixed through a move within one snap cell. The eased chunk coverage measured `0%`, `15.6%`, `49.9%`, and `84.3%` at half-second intervals, with the impostor kept alive until the two-second handoff.
+- Lighting calibration across all six keyframes measured `p10` luminance of `0.052–0.176` and `0.00%` clipping.
+- The Chrome FPS audit measured `60 FPS` (`16.63ms`) with a shadow delta of `0.00ms` at that cadence. The mesh audit matched the original commit at the same camera position with `149` draws and `1,605,250` triangles, above the `1M` triangle target.
+
 ### 2026-12-28 — Parallax Interior Mapping & City-Wide Instanced Window Batching
 
 - **Goal / Hypothesis:** Replace flat opaque glass panes, separate lit-pane meshes, and blind meshes with a single GLSL tangent-space parallax interior raycast shader per style to add convincing 3D room depth with zero corner clipping and fewer draw calls.

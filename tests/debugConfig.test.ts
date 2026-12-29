@@ -114,6 +114,9 @@ describe('CITY_CONFIG', () => {
 
   it('round-trips CITY_CONFIG through loadCityConfigFromJson and rejects invalid input', () => {
     CITY_CONFIG.lighting.hemiSkyColor = '#112233';
+    CITY_CONFIG.lighting.shadowFadeStart = 50;
+    CITY_CONFIG.lighting.shadowFadeEnd = 80;
+    CITY_CONFIG.streaming.chunkFadeDuration = 2.5;
     CITY_CONFIG.interiors.litWindowBrightness = 1.25;
     CITY_CONFIG.interiors.unlitWindowBrightness = 0.08;
     CITY_CONFIG.interiors.glassReflection = 0.22;
@@ -125,6 +128,13 @@ describe('CITY_CONFIG', () => {
     const okResult = loadCityConfigFromJson(dumped);
     expect(okResult).toEqual({ ok: true });
     expect(CITY_CONFIG.lighting.hemiSkyColor).toBe('#112233');
+    expect(CITY_CONFIG.lighting.shadowFadeStart).toBe(50);
+    expect(CITY_CONFIG.lighting.shadowFadeEnd).toBe(80);
+    expect(CITY_CONFIG.streaming.chunkFadeDuration).toBe(2.5);
+
+    expect(loadCityConfigFromJson('{"streaming":{"fadeDurationSeconds":1.5}}').ok).toBe(true);
+    expect(CITY_CONFIG.streaming.chunkFadeDuration).toBe(1.5);
+    expect(serializeCityConfig()).not.toContain('fadeDurationSeconds');
     expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(1.25);
     expect(CITY_CONFIG.interiors.unlitWindowBrightness).toBe(0.08);
     expect(CITY_CONFIG.interiors.glassReflection).toBe(0.22);

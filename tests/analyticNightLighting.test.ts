@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { applyMoodPreset, resetCityConfig } from '../src/config/cityConfig';
 import {
   ANALYTIC_NIGHT_UNIFORMS,
+  SHADOW_FADE_UNIFORMS,
   injectAnalyticNightLighting,
   updateAnalyticNightUniforms,
 } from '../src/lighting/analyticNightLighting';
@@ -35,7 +36,11 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('exp(');
     expect(fakeShader.fragmentShader).toContain('ribbonGlow');
     expect(fakeShader.fragmentShader).toContain('crownGlow');
+    expect(fakeShader.uniforms.uShadowCenter).toBe(SHADOW_FADE_UNIFORMS.uShadowCenter);
+    expect(fakeShader.fragmentShader).toContain('vAnalyticWorldPos.xz - uShadowCenter.xz');
+    expect(fakeShader.fragmentShader).toContain('mix( shadow, 1.0, shadowFade )');
     expect(fakeShader.fragmentShader).toContain('anShFeather');
+    expect(fakeShader.fragmentShader).not.toContain('discardChunkFragment');
     expect(fakeShader.fragmentShader).toContain('anReliefAO');
     expect(fakeShader.vertexShader).toContain('anMorph');
 

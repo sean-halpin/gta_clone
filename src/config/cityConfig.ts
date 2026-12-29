@@ -1,3 +1,6 @@
+export const SHADOW_HALF_EXTENT = 95;
+export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
+
 export interface CityRuntimeConfig {
   crowns: {
     enabled: boolean;
@@ -50,6 +53,8 @@ export interface CityRuntimeConfig {
     exposure: number;
     shadowsEnabled: boolean;
     shadowAutoUpdate: boolean;
+    shadowFadeStart: number;
+    shadowFadeEnd: number;
     pixelRatioCap: number;
   };
   materials: {
@@ -121,7 +126,7 @@ export interface CityRuntimeConfig {
     frustumCullChunks: boolean;
     ditherFadeEnabled: boolean;
     chunkShellDitherEnabled: boolean;
-    fadeDurationSeconds: number;
+    chunkFadeDuration: number;
     deterministicWindowHash: boolean;
     shaderWindowTrim: boolean;
     analyticalMasonryRelief: boolean;
@@ -205,6 +210,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       exposure: 1.05,
       shadowsEnabled: true,
       shadowAutoUpdate: false,
+      shadowFadeStart: 60,
+      shadowFadeEnd: 90,
       pixelRatioCap: 1.5,
     },
     materials: {
@@ -276,7 +283,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       frustumCullChunks: true,
       ditherFadeEnabled: true,
       chunkShellDitherEnabled: true,
-      fadeDurationSeconds: 0.6,
+      chunkFadeDuration: 2.0,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
       analyticalMasonryRelief: true,
@@ -573,7 +580,15 @@ export function loadCityConfigFromJson(
     for (const section of sections) {
       const incoming = parsed[section];
       if (incoming && typeof incoming === 'object' && !Array.isArray(incoming)) {
-        Object.assign(CITY_CONFIG[section], incoming);
+        if (section === 'streaming') {
+          const { fadeDurationSeconds, ...streaming } = incoming as Record<string, unknown>;
+          if (!('chunkFadeDuration' in streaming) && typeof fadeDurationSeconds === 'number') {
+            streaming.chunkFadeDuration = fadeDurationSeconds;
+          }
+          Object.assign(CITY_CONFIG.streaming, streaming);
+        } else {
+          Object.assign(CITY_CONFIG[section], incoming);
+        }
       }
     }
     notifyCityConfigChange('lighting', 'load-json', false);

@@ -19,6 +19,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Fade directional shadows to fully lit before the shadow border and ease the impostor handoff over two seconds with IGN. Expose live controls in the debug drawer.
+
 - [x] Initialize `.gitignore`, `AGENTS.md`, and agent documentation under `docs/`.
 - [x] Set up Vite + TypeScript + Three.js + Vitest toolchain.
 - [x] Implement deterministic procedural city grid generator (`src/world/rng.ts`, `src/world/cityLayout.ts`, `src/world/config.ts`).

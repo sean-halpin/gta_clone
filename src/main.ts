@@ -375,8 +375,8 @@ function animate(now: number): void {
       renderer.shadowMap.needsUpdate = true;
     }
   }
+  const fadeFinished = cityStreamer.updateFade(rawDt);
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
-  const fadeFinished = cityStreamer.updateFade(dt);
   cityStreamer.updateFrustum(camera);
   infiniteGround.update(camera.position.x, camera.position.z);
   if (chunksChanged || fadeFinished) {

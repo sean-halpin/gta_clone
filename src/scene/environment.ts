@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CITY_CONFIG } from '../config/cityConfig';
+import { CITY_CONFIG, MAX_SHADOW_FADE_END, SHADOW_HALF_EXTENT } from '../config/cityConfig';
+import { SHADOW_FADE_UNIFORMS } from '../lighting/analyticNightLighting';
 import { type CityConfig, getCellSize } from '../world/config';
 
 export interface EnvironmentController {
@@ -19,7 +20,6 @@ export interface EnvironmentController {
 const SUN_AZIMUTH_RAD = THREE.MathUtils.degToRad(35);
 const SUN_ELEVATION_RAD = THREE.MathUtils.degToRad(32);
 const SUN_DISTANCE = 220;
-const SHADOW_HALF_EXTENT = 95;
 const SHADOW_MAP_SIZE = 2048;
 const SHADOW_TEXEL_SIZE = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
 // Snap to exact integer multiples of shadow-map texels so moving across chunks never shimmers shadows.
@@ -208,6 +208,7 @@ export function setupEnvironment(
 
   let lastSnapX = 0;
   let lastSnapZ = 0;
+  SHADOW_FADE_UNIFORMS.uShadowCenter.value.set(0, 0, 0);
 
   const updateSunVector = () => {
     const az = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunAzimuth);
@@ -259,6 +260,17 @@ export function setupEnvironment(
     ambientLight.color.set(l.ambientColor);
     ambientLight.intensity = l.ambientIntensity;
     sunLight.castShadow = l.shadowsEnabled;
+    const fadeEnd = THREE.MathUtils.clamp(
+      Number.isFinite(l.shadowFadeEnd) ? l.shadowFadeEnd : MAX_SHADOW_FADE_END,
+      1,
+      MAX_SHADOW_FADE_END,
+    );
+    SHADOW_FADE_UNIFORMS.uShadowFadeEnd.value = fadeEnd;
+    SHADOW_FADE_UNIFORMS.uShadowFadeStart.value = THREE.MathUtils.clamp(
+      Number.isFinite(l.shadowFadeStart) ? l.shadowFadeStart : fadeEnd * (2 / 3),
+      0,
+      fadeEnd - 1,
+    );
     scene.environmentIntensity = l.envMapIntensity;
 
     updateSunVector();
@@ -288,6 +300,8 @@ export function setupEnvironment(
     sunLight.target.position.set(snapX, 0, snapZ);
     sunLight.position.set(snapX + sunOffset.x, sunOffset.y, snapZ + sunOffset.z);
     sunLight.target.updateMatrixWorld();
+    // The shadow camera's optical axis crosses the ground at this snapped target.
+    SHADOW_FADE_UNIFORMS.uShadowCenter.value.copy(sunLight.target.position);
     skyDomeMesh.position.set(snapX, 0, snapZ);
     return true;
   };
