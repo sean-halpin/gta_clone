@@ -48,8 +48,8 @@ export class DriveModeController {
     // Reuse our single PS3-era BMW coupe geometry & shader (zero extra shader programs!).
     this.carGeom = createSportCoupeGeometry();
     this.carMat = createSportCoupeMaterial();
-    // Apply Portimao Blue metallic paint tint directly to the player's coupe.
-    this.carMat.color.setHex(SPORT_COUPE_PALETTE[3]);
+    // Apply vibrant Portimao Blue metallic paint directly to the player's coupe.
+    this.carMat.color.setHex(SPORT_COUPE_PALETTE[1]);
     this.carMesh = new THREE.Mesh(this.carGeom, this.carMat);
     this.carMesh.name = 'player-bmw-coupe';
     this.carMesh.castShadow = true;

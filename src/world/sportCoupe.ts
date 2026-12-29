@@ -3,15 +3,15 @@ import { CITY_CONFIG } from '../config/cityConfig';
 import { injectAnalyticNightLighting } from '../lighting/analyticNightLighting';
 import { ensureSequentialIndex, stripHiddenBottomFaces } from './manhattan/geometryUtils';
 
-/** Curated sporty BMW-inspired metallic paint palette (sRGB hex, applied via instanceColor). */
+/** Curated bright sporty BMW-inspired metallic paint palette (avoids near-black in shaded canyons). */
 export const SPORT_COUPE_PALETTE = [
-  0xf2f3f5, // Alpine White
-  0x14161a, // Sapphire Black
-  0x4a5058, // Mineral Grey
-  0x1b4d8e, // Portimao Blue
-  0xadb4bc, // Frozen Silver
-  0x9e1b24, // Melbourne Red
-  0x153d2e, // British Racing Green
+  0xf2f4f7, // Alpine White
+  0x2268cc, // Portimao Blue
+  0xbec6cf, // Frozen Silver
+  0xc0242c, // Melbourne Red
+  0x1d7a5a, // Isle of Man Green
+  0x7a838e, // Brooklyn Grey
+  0x2a4578, // Tanzanite Metallic
 ] as const;
 
 export const SPORT_COUPE_PART = {
@@ -22,6 +22,7 @@ export const SPORT_COUPE_PART = {
   HEADLIGHT: 4,
   TAILLIGHT: 5,
   CALIPER: 6,
+  INTERIOR: 7,
 } as const;
 
 export const SPORT_COUPE_UNIFORMS = {
@@ -40,6 +41,7 @@ interface TaggedPart {
   geom: THREE.BufferGeometry;
   partId: number;
   ao?: number;
+  smooth?: boolean;
 }
 
 function makeBox(
@@ -66,36 +68,142 @@ function makeBox(
 }
 
 /**
- * Smooth lofted cross-section builder along Z for the curved hood, flared fenders,
- * crisp beltline shoulder crease, side skirts, and sculpted rear deck/bumper.
- * Uses smooth vertex normals across curved panels, with hard edges at nose/tail caps.
+ * Computes semi-circular wheel-arch cutout lift along Z for the front (+1.38m)
+ * and rear (-1.38m) axles so lower flanks arch cleanly over the tires.
  */
-interface LoftStation {
+function archCutoutY(z: number, baseBot: number): number {
+  const archR = 0.405;
+  const archPeakY = 0.335 + archR; // ~0.74m arch lip apex
+  for (const axleZ of [-1.38, 1.38]) {
+    const dz = Math.abs(z - axleZ);
+    if (dz < archR) {
+      const h = Math.sqrt(Math.max(0, archR * archR - dz * dz));
+      const y = 0.31 + h * 0.96;
+      if (y > baseBot) return Math.min(archPeakY, y);
+    }
+  }
+  return baseBot;
+}
+
+/**
+ * Flared fender lip bulge around front and rear wheel arches.
+ */
+function fenderFlareX(z: number): number {
+  let flare = 0;
+  for (const axleZ of [-1.38, 1.38]) {
+    const dz = Math.abs(z - axleZ);
+    if (dz < 0.62) {
+      const t = 1 - dz / 0.62;
+      flare = Math.max(flare, t * t * 0.065);
+    }
+  }
+  return flare;
+}
+
+interface BodyStation {
   z: number;
   halfWBot: number;
-  halfWMid: number; // flared fender / beltline peak
-  halfWTop: number; // hood/deck shoulder edge
+  halfWMid: number;
+  halfWTop: number;
   yBot: number;
   yMid: number;
   yTop: number;
-  crown: number;    // subtle upward curvature (power dome / roof arch)
+  crown: number;
 }
 
-function makeLoftedBody(stations: LoftStation[], partId: number): TaggedPart {
-  // Half-profile around right side (+X) then mirrored to left (-X):
-  // 0: center-top, 1: mid-top, 2: shoulder, 3: beltline-mid (flared), 4: rocker-bot
-  // Duplicate shoulder index for crisp beltline specular crease!
-  const ringPoints = (s: LoftStation): Array<[number, number]> => [
-    [-s.halfWBot, s.yBot],
-    [-s.halfWMid, s.yMid],
-    [-s.halfWTop, s.yTop],
-    [-s.halfWTop * 0.52, s.yTop + s.crown * 0.72],
-    [0, s.yTop + s.crown],
-    [s.halfWTop * 0.52, s.yTop + s.crown * 0.72],
-    [s.halfWTop, s.yTop],
-    [s.halfWMid, s.yMid],
-    [s.halfWBot, s.yBot],
-  ];
+/**
+ * Splits vertices along styling creases (> ~36° angle) so curved hood/fender panels
+ * stay silky smooth while beltline, hood edge, and bumper seams catch razor-crisp highlights.
+ */
+function applyCreasedNormals(geometry: THREE.BufferGeometry, creaseDeg = 36): THREE.BufferGeometry {
+  const nonIdx = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  const pos = nonIdx.getAttribute('position');
+  const uv = nonIdx.getAttribute('uv');
+  const triCount = Math.floor(pos.count / 3);
+
+  const faceNormals: THREE.Vector3[] = new Array(triCount);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = t * 3;
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i0 + 1);
+    c.fromBufferAttribute(pos, i0 + 2);
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    const n = new THREE.Vector3().crossVectors(ab, ac);
+    if (n.lengthSq() > 1e-12) n.normalize();
+    faceNormals[t] = n;
+  }
+
+  // Group triangles sharing identical quantized vertex position.
+  const bucket = new Map<string, number[]>();
+  const keyOf = (i: number) =>
+    `${Math.round(pos.getX(i) * 500)},${Math.round(pos.getY(i) * 500)},${Math.round(pos.getZ(i) * 500)}`;
+  for (let i = 0; i < pos.count; i++) {
+    const k = keyOf(i);
+    const list = bucket.get(k);
+    if (list) list.push(Math.floor(i / 3));
+    else bucket.set(k, [Math.floor(i / 3)]);
+  }
+
+  const cosThresh = Math.cos(THREE.MathUtils.degToRad(creaseDeg));
+  const outNormals = new Float32Array(pos.count * 3);
+  const acc = new THREE.Vector3();
+
+  for (let i = 0; i < pos.count; i++) {
+    const myTri = Math.floor(i / 3);
+    const myN = faceNormals[myTri];
+    acc.copy(myN);
+    const neighbors = bucket.get(keyOf(i))!;
+    for (let k = 0; k < neighbors.length; k++) {
+      const nt = neighbors[k];
+      if (nt === myTri) continue;
+      const nn = faceNormals[nt];
+      if (myN.dot(nn) >= cosThresh) {
+        acc.add(nn);
+      }
+    }
+    if (acc.lengthSq() > 1e-12) acc.normalize();
+    outNormals[i * 3] = acc.x;
+    outNormals[i * 3 + 1] = acc.y;
+    outNormals[i * 3 + 2] = acc.z;
+  }
+
+  nonIdx.setAttribute('normal', new THREE.BufferAttribute(outNormals, 3));
+  if (!uv) {
+    nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
+  }
+  ensureSequentialIndex(nonIdx);
+  geometry.dispose();
+  return nonIdx;
+}
+
+/**
+ * 16-station cross-section loft with tumblehome flanks, power-dome hood,
+ * tapered nose/tail, real semi-circular wheel-arch cutouts, and creased normals.
+ */
+function makeSculptedBody(stations: BodyStation[], partId: number): TaggedPart {
+  const ring = (s: BodyStation): Array<[number, number]> => {
+    const flare = fenderFlareX(s.z);
+    const archY = archCutoutY(s.z, s.yBot);
+    const archMid = Math.max(s.yMid, archY + 0.03);
+    return [
+      [-(s.halfWBot + flare * 0.85), archY],
+      [-(s.halfWMid + flare), archMid],
+      [-s.halfWTop, s.yTop],
+      [-s.halfWTop * 0.44, s.yTop + s.crown * 0.72], // hood crease / power dome edge
+      [0, s.yTop + s.crown],
+      [s.halfWTop * 0.44, s.yTop + s.crown * 0.72],
+      [s.halfWTop, s.yTop],
+      [s.halfWMid + flare, archMid],
+      [s.halfWBot + flare * 0.85, archY],
+    ];
+  };
 
   const cols = 9;
   const rows = stations.length;
@@ -105,7 +213,7 @@ function makeLoftedBody(stations: LoftStation[], partId: number): TaggedPart {
 
   for (let r = 0; r < rows; r++) {
     const s = stations[r];
-    const pts = ringPoints(s);
+    const pts = ring(s);
     const v = r / (rows - 1);
     for (let c = 0; c < cols; c++) {
       pos.push(pts[c][0], pts[c][1], s.z);
@@ -127,11 +235,10 @@ function makeLoftedBody(stations: LoftStation[], partId: number): TaggedPart {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   g.setIndex(idx);
-  g.computeVertexNormals();
 
-  // Separate crisp front & rear end-caps so bumper faces have flat forward/back normals.
-  const makeCap = (s: LoftStation, flip: boolean): THREE.BufferGeometry => {
-    const pts = ringPoints(s);
+  // Add crisp front & rear bumper caps.
+  const makeCap = (s: BodyStation, flip: boolean): THREE.BufferGeometry => {
+    const pts = ring(s);
     const shape = new THREE.Shape();
     shape.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
@@ -140,18 +247,15 @@ function makeLoftedBody(stations: LoftStation[], partId: number): TaggedPart {
     if (flip) cap.rotateY(Math.PI);
     cap.translate(0, 0, s.z);
     ensureSequentialIndex(cap);
-    cap.computeVertexNormals();
     return cap;
   };
 
-  const frontCap = makeCap(stations[rows - 1], false);
-  const rearCap = makeCap(stations[0], true);
-  // Combine body + caps into one indexed BufferGeometry while preserving sharp cap normals.
-  const merged = mergeRawIndexed([g, frontCap, rearCap]);
-  return { geom: merged, partId, ao: 1.0 };
+  const combined = mergeRaw([g, makeCap(stations[rows - 1], false), makeCap(stations[0], true)]);
+  const creased = applyCreasedNormals(combined, 38);
+  return { geom: creased, partId, ao: 1.0 };
 }
 
-function mergeRawIndexed(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
+function mergeRaw(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
   let tv = 0;
   let ti = 0;
   for (const g of geoms) {
@@ -159,7 +263,6 @@ function mergeRawIndexed(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
     ti += g.index ? g.index.count : g.attributes.position.count;
   }
   const pos = new Float32Array(tv * 3);
-  const norm = new Float32Array(tv * 3);
   const uv = new Float32Array(tv * 2);
   const idx = tv <= 65535 ? new Uint16Array(ti) : new Uint32Array(ti);
   let vo = 0;
@@ -167,7 +270,6 @@ function mergeRawIndexed(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
   for (const g of geoms) {
     const c = g.attributes.position.count;
     pos.set(g.attributes.position.array as Float32Array, vo * 3);
-    if (g.attributes.normal) norm.set(g.attributes.normal.array as Float32Array, vo * 3);
     if (g.attributes.uv) uv.set(g.attributes.uv.array as Float32Array, vo * 2);
     if (g.index) {
       const a = g.index.array;
@@ -183,52 +285,47 @@ function mergeRawIndexed(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const out = new THREE.BufferGeometry();
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
   out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return out;
 }
 
-/** Smoothly extruded profile along X with bevels for the Hofmeister kink greenhouse & roof cap. */
-function makeExtrudedSideProfile(
-  points: ReadonlyArray<[number, number]>,
-  width: number,
-  bevelSize: number,
-  partId: number,
-  ao = 1.0,
-): TaggedPart {
-  const shape = new THREE.Shape();
-  shape.moveTo(points[0][0], points[0][1]);
-  for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1]);
-  shape.closePath();
-
-  const innerW = Math.max(0.1, width - bevelSize * 2);
-  const g = new THREE.ExtrudeGeometry(shape, {
-    depth: innerW,
-    bevelEnabled: bevelSize > 0,
-    bevelThickness: bevelSize,
-    bevelSize,
-    bevelSegments: 2,
-    curveSegments: 2,
-  });
-  g.translate(0, 0, -innerW * 0.5);
-  g.rotateY(-Math.PI / 2);
-  ensureSequentialIndex(g);
-  stripHiddenBottomFaces(g);
-  g.computeVertexNormals();
-  return { geom: g, partId, ao };
+/** Dark recessed inner wheel-well arch liner arched OVER the top of each tire. */
+function makeWheelWell(x: number, z: number): TaggedPart {
+  const outerSign = x < 0 ? -1 : 1;
+  const g = new THREE.CylinderGeometry(0.395, 0.395, 0.34, 14, 1, true, 0, Math.PI);
+  // rotateZ(PI/2) maps (r*sin(t), y, r*cos(t)) -> (-y, r*sin(t), r*cos(t)); t in [0, PI] arches over +Y.
+  g.rotateZ(Math.PI / 2);
+  g.translate(x - outerSign * 0.04, 0.335, z);
+  return { geom: g, partId: SPORT_COUPE_PART.TRIM_TIRE, ao: 0.45 };
 }
 
-/**
- * 20-segment sporty wheel with beveled sidewall tire, inner cap stripped,
- * multi-spoke twin-Y alloy rim, dark brake rotor disc, and crimson caliper hint.
- */
+/** Sloped pillar strut between two 3D points (A, B, and Hofmeister-kink C pillars). */
+function makePillarStrut(
+  p0: [number, number, number],
+  p1: [number, number, number],
+  w: number,
+  d: number,
+  partId: number,
+): TaggedPart {
+  const v0 = new THREE.Vector3(...p0);
+  const v1 = new THREE.Vector3(...p1);
+  const len = v0.distanceTo(v1);
+  const g = new THREE.BoxGeometry(w, len, d);
+  const dir = new THREE.Vector3().subVectors(v1, v0).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  g.applyQuaternion(q);
+  const mid = new THREE.Vector3().addVectors(v0, v1).multiplyScalar(0.5);
+  g.translate(mid.x, mid.y, mid.z);
+  return { geom: g, partId, ao: 1.0 };
+}
+
+/** 20-segment sporty wheel with twin-5-spoke alloy rim, brake rotor, and red brake caliper. */
 function makeSportWheel(x: number, z: number, radius = 0.335, width = 0.25): TaggedPart[] {
   const out: TaggedPart[] = [];
   const segs = 20;
   const outerSign = x < 0 ? -1 : 1;
   const innerSign = -outerSign;
 
-  // Tire cylinder (outer & tread only; inner hub cap stripped).
   const tire = new THREE.CylinderGeometry(radius, radius, width, segs);
   tire.rotateY(Math.PI / segs);
   tire.rotateZ(Math.PI / 2);
@@ -247,57 +344,40 @@ function makeSportWheel(x: number, z: number, radius = 0.335, width = 0.25): Tag
     tire.setIndex(kept);
   }
   tire.translate(x, radius, z);
-  out.push({ geom: tire, partId: SPORT_COUPE_PART.TRIM_TIRE, ao: 0.75 });
+  out.push({ geom: tire, partId: SPORT_COUPE_PART.TRIM_TIRE, ao: 0.76 });
 
   const faceX = x + outerSign * (width * 0.5 + 0.008);
 
-  // Dark brake rotor behind spokes (slightly recessed).
   const rotor = new THREE.CircleGeometry(radius * 0.52, 14);
   rotor.rotateY(outerSign < 0 ? -Math.PI / 2 : Math.PI / 2);
-  rotor.translate(faceX - outerSign * 0.012, radius, z);
-  out.push({ geom: rotor, partId: SPORT_COUPE_PART.TRIM_TIRE, ao: 0.95 });
+  rotor.translate(faceX - outerSign * 0.014, radius, z);
+  out.push({ geom: rotor, partId: SPORT_COUPE_PART.TRIM_TIRE, ao: 0.92 });
 
-  // Sporty brake caliper accent peeking between alloy spokes.
+  // Red brake caliper accent.
   out.push(
-    makeBox(
-      0.03,
-      0.13,
-      0.075,
-      faceX - outerSign * 0.008,
-      radius + 0.05,
-      z + 0.09,
-      SPORT_COUPE_PART.CALIPER,
-      false,
-      1.0,
-    ),
+    makeBox(0.032, 0.135, 0.078, faceX - outerSign * 0.008, radius + 0.045, z + 0.095, SPORT_COUPE_PART.CALIPER, false, 1.0),
   );
 
-  // Outer alloy rim lip ring.
-  const rimRing = new THREE.RingGeometry(radius * 0.56, radius * 0.69, 20);
+  // Outer rim barrel lip.
+  const rimRing = new THREE.RingGeometry(radius * 0.57, radius * 0.70, 20);
   rimRing.rotateY(outerSign < 0 ? -Math.PI / 2 : Math.PI / 2);
   rimRing.translate(faceX + outerSign * 0.002, radius, z);
   out.push({ geom: rimRing, partId: SPORT_COUPE_PART.ALLOY, ao: 1.0 });
 
-  // Center alloy hub cap.
+  // Center hub cap.
   const hub = new THREE.CircleGeometry(radius * 0.16, 10);
   hub.rotateY(outerSign < 0 ? -Math.PI / 2 : Math.PI / 2);
-  hub.translate(faceX + outerSign * 0.006, radius, z);
+  hub.translate(faceX + outerSign * 0.007, radius, z);
   out.push({ geom: hub, partId: SPORT_COUPE_PART.ALLOY, ao: 1.0 });
 
-  // 5 sporty twin-spoke alloy blades (10 crisp thin spokes).
+  // 5 sporty twin-spoke alloy blades (10 spokes).
   for (let s = 0; s < 5; s++) {
     const baseAngle = (s / 5) * Math.PI * 2;
     for (const off of [-0.14, 0.14]) {
       const ang = baseAngle + off;
-      const spokeLen = radius * 0.44;
-      const rMid = radius * 0.37;
-      const spoke = new THREE.BoxGeometry(0.018, spokeLen, 0.026);
+      const spoke = new THREE.BoxGeometry(0.018, radius * 0.44, 0.025);
       spoke.rotateX(ang);
-      spoke.translate(
-        faceX + outerSign * 0.003,
-        radius + Math.cos(ang) * rMid,
-        z + Math.sin(ang) * rMid,
-      );
+      spoke.translate(faceX + outerSign * 0.003, radius + Math.cos(ang) * radius * 0.37, z + Math.sin(ang) * radius * 0.37);
       out.push({ geom: spoke, partId: SPORT_COUPE_PART.ALLOY, ao: 1.0 });
     }
   }
@@ -306,7 +386,7 @@ function makeSportWheel(x: number, z: number, radius = 0.335, width = 0.25): Tag
 }
 
 function makeExhaustTip(x: number, y: number, z: number): TaggedPart {
-  const tip = new THREE.CylinderGeometry(0.048, 0.052, 0.12, 12, 1, true);
+  const tip = new THREE.CylinderGeometry(0.044, 0.048, 0.12, 10, 1, true);
   tip.rotateX(Math.PI / 2);
   tip.translate(x, y, z);
   return { geom: tip, partId: SPORT_COUPE_PART.ALLOY, ao: 1.0 };
@@ -346,7 +426,7 @@ function mergeTaggedParts(parts: TaggedPart[]): THREE.BufferGeometry {
     for (let i = 0; i < count; i++) {
       const c3 = (vOffset + i) * 3;
       const y = posAttr.getY(i);
-      const yAo = 0.78 + 0.22 * Math.max(0, Math.min(1, y / 0.55));
+      const yAo = 0.80 + 0.20 * Math.max(0, Math.min(1, y / 0.52));
       const vAo = ao * yAo;
       colors[c3] = vAo;
       colors[c3 + 1] = vAo;
@@ -384,130 +464,144 @@ function mergeTaggedParts(parts: TaggedPart[]): THREE.BufferGeometry {
 }
 
 /**
- * Builds one PS3-era (GT5 / GTA IV) sporty BMW-inspired coupe geometry
- * (~2.5k–4.5k tris, 100% indexed, bottom -Y faces stripped, nose facing +Z, wheels flush at y = 0).
+ * Rebuilt procedural BMW M4-inspired coupe geometry:
+ * - 16-station curved tumblehome loft with real semi-circular wheel-arch cutouts & creased normals
+ * - Recessed inner wheel-well liners + flared fender lips
+ * - Distinct painted A/C pillars (Hofmeister kink), thin black B-pillars, curved roof skin
+ * - Dark cabin interior tub + 2 seat silhouettes behind reflective Fresnel glass
+ * - Recessed twin kidney grilles, dual-angel-eye LED headlights, L-taillights, quad exhausts
  */
 export function createSportCoupeGeometry(): THREE.BufferGeometry {
   const parts: TaggedPart[] = [];
 
-  // 1. Sculpted lofted lower chassis: curved hood with power dome, flared fenders, beltline crease, sculpted rear bumper.
+  // 1. Sculpted 16-station body loft with wheel-arch cutouts & crisp creased normals.
   parts.push(
-    makeLoftedBody(
+    makeSculptedBody(
       [
-        { z: -2.32, halfWBot: 0.78, halfWMid: 0.86, halfWTop: 0.76, yBot: 0.27, yMid: 0.56, yTop: 0.86, crown: 0.03 },
-        { z: -2.14, halfWBot: 0.84, halfWMid: 0.92, halfWTop: 0.82, yBot: 0.26, yMid: 0.60, yTop: 0.94, crown: 0.04 },
-        { z: -1.68, halfWBot: 0.88, halfWMid: 0.96, halfWTop: 0.85, yBot: 0.25, yMid: 0.62, yTop: 0.95, crown: 0.04 }, // rear fender flare
-        { z: -1.25, halfWBot: 0.88, halfWMid: 0.97, halfWTop: 0.85, yBot: 0.26, yMid: 0.63, yTop: 0.96, crown: 0.04 }, // rear wheel arch peak
-        { z: -0.78, halfWBot: 0.85, halfWMid: 0.92, halfWTop: 0.84, yBot: 0.24, yMid: 0.60, yTop: 0.94, crown: 0.03 },
-        { z:  0.00, halfWBot: 0.85, halfWMid: 0.91, halfWTop: 0.84, yBot: 0.24, yMid: 0.59, yTop: 0.92, crown: 0.03 }, // waist / door crease
-        { z:  0.80, halfWBot: 0.86, halfWMid: 0.92, halfWTop: 0.84, yBot: 0.24, yMid: 0.58, yTop: 0.90, crown: 0.04 }, // windshield cowl
-        { z:  1.38, halfWBot: 0.88, halfWMid: 0.96, halfWTop: 0.84, yBot: 0.25, yMid: 0.57, yTop: 0.84, crown: 0.06 }, // front fender flare + power dome
-        { z:  1.88, halfWBot: 0.85, halfWMid: 0.92, halfWTop: 0.80, yBot: 0.24, yMid: 0.52, yTop: 0.74, crown: 0.05 }, // sculpted hood taper
-        { z:  2.22, halfWBot: 0.78, halfWMid: 0.85, halfWTop: 0.72, yBot: 0.24, yMid: 0.46, yTop: 0.62, crown: 0.03 }, // aggressive nose
-        { z:  2.33, halfWBot: 0.70, halfWMid: 0.78, halfWTop: 0.66, yBot: 0.25, yMid: 0.43, yTop: 0.56, crown: 0.02 },
+        { z: -2.32, halfWBot: 0.78, halfWMid: 0.85, halfWTop: 0.74, yBot: 0.27, yMid: 0.56, yTop: 0.85, crown: 0.03 },
+        { z: -2.20, halfWBot: 0.84, halfWMid: 0.91, halfWTop: 0.80, yBot: 0.26, yMid: 0.60, yTop: 0.95, crown: 0.045 }, // integrated ducktail lip
+        { z: -1.96, halfWBot: 0.86, halfWMid: 0.92, halfWTop: 0.82, yBot: 0.25, yMid: 0.61, yTop: 0.92, crown: 0.035 }, // trunk deck dip
+        { z: -1.68, halfWBot: 0.88, halfWMid: 0.93, halfWTop: 0.84, yBot: 0.25, yMid: 0.62, yTop: 0.93, crown: 0.03 },
+        { z: -1.38, halfWBot: 0.88, halfWMid: 0.93, halfWTop: 0.84, yBot: 0.25, yMid: 0.63, yTop: 0.93, crown: 0.03 }, // rear arch apex
+        { z: -1.04, halfWBot: 0.87, halfWMid: 0.92, halfWTop: 0.84, yBot: 0.24, yMid: 0.61, yTop: 0.92, crown: 0.025 },
+        { z: -0.68, halfWBot: 0.85, halfWMid: 0.90, halfWTop: 0.83, yBot: 0.24, yMid: 0.59, yTop: 0.90, crown: 0.025 },
+        { z:  0.00, halfWBot: 0.84, halfWMid: 0.89, halfWTop: 0.82, yBot: 0.24, yMid: 0.58, yTop: 0.89, crown: 0.025 }, // waist
+        { z:  0.64, halfWBot: 0.85, halfWMid: 0.90, halfWTop: 0.82, yBot: 0.24, yMid: 0.58, yTop: 0.89, crown: 0.035 }, // cowl base
+        { z:  0.96, halfWBot: 0.86, halfWMid: 0.91, halfWTop: 0.83, yBot: 0.24, yMid: 0.57, yTop: 0.86, crown: 0.055 }, // hood power dome start
+        { z:  1.38, halfWBot: 0.88, halfWMid: 0.92, halfWTop: 0.83, yBot: 0.25, yMid: 0.56, yTop: 0.82, crown: 0.065 }, // front arch apex + dome peak
+        { z:  1.72, halfWBot: 0.87, halfWMid: 0.91, halfWTop: 0.81, yBot: 0.25, yMid: 0.53, yTop: 0.76, crown: 0.055 },
+        { z:  1.98, halfWBot: 0.84, halfWMid: 0.89, halfWTop: 0.78, yBot: 0.24, yMid: 0.50, yTop: 0.70, crown: 0.04 },
+        { z:  2.18, halfWBot: 0.79, halfWMid: 0.84, halfWTop: 0.72, yBot: 0.24, yMid: 0.46, yTop: 0.63, crown: 0.025 },
+        { z:  2.30, halfWBot: 0.71, halfWMid: 0.78, halfWTop: 0.65, yBot: 0.25, yMid: 0.44, yTop: 0.57, crown: 0.015 },
+        { z:  2.34, halfWBot: 0.66, halfWMid: 0.73, halfWTop: 0.60, yBot: 0.26, yMid: 0.42, yTop: 0.54, crown: 0.01 },
       ],
       SPORT_COUPE_PART.PAINT,
     ),
   );
 
-  // 2. Sculpted Hofmeister-kink fastback greenhouse (dark reflective glass + interior silhouette tint).
-  parts.push(
-    makeExtrudedSideProfile(
-      [
-        [-1.56, 0.94], // rear glass base
-        [-1.12, 1.18], // fastback sweep
-        [-0.72, 1.35], // C-pillar roof rear
-        [0.16, 1.36],  // roof peak front
-        [0.86, 0.90],  // windshield base
-        [0.82, 0.88],  // cowl tuck
-        [-0.86, 0.92], // Hofmeister kink lower edge
-        [-1.18, 0.97], // subtle upward kink
-        [-1.48, 0.92], // rear deck tuck
-      ],
-      1.56,
-      0.035,
-      SPORT_COUPE_PART.GLASS,
-      1.0,
-    ),
-  );
+  // 2. Dark recessed inner wheel wells inside all 4 arch cutouts.
+  parts.push(makeWheelWell(-0.88,  1.38));
+  parts.push(makeWheelWell( 0.88,  1.38));
+  parts.push(makeWheelWell(-0.88, -1.38));
+  parts.push(makeWheelWell( 0.88, -1.38));
 
-  // Painted roof skin cap sitting cleanly on top of the greenhouse (0.015m proud to avoid Z-fighting).
-  parts.push(
-    makeExtrudedSideProfile(
-      [
-        [-0.74, 1.34],
-        [0.18, 1.35],
-        [0.15, 1.39],
-        [-0.70, 1.38],
-      ],
-      1.48,
-      0.02,
-      SPORT_COUPE_PART.PAINT,
-      1.0,
-    ),
-  );
+  // 3. Dark cabin interior tub + 2 sculpted bucket seat silhouettes with headrests.
+  parts.push(makeBox(1.42, 0.22, 1.85, 0, 0.90, -0.32, SPORT_COUPE_PART.INTERIOR, true, 0.75));
+  for (const sx of [-0.36, 0.36]) {
+    parts.push(makeBox(0.42, 0.34, 0.14, sx, 1.06, -0.45, SPORT_COUPE_PART.INTERIOR, false, 0.85, -0.18)); // backrest
+    parts.push(makeBox(0.20, 0.15, 0.10, sx, 1.26, -0.51, SPORT_COUPE_PART.INTERIOR, false, 0.9, -0.12));  // headrest
+  }
+  // Dashboard brow visible through windshield.
+  parts.push(makeBox(1.36, 0.16, 0.38, 0, 0.96, 0.58, SPORT_COUPE_PART.INTERIOR, false, 0.82));
 
-  // 3. Lower sporty side skirts connecting front & rear wheel arches.
-  parts.push(makeBox(0.10, 0.11, 2.02, -0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
-  parts.push(makeBox(0.10, 0.11, 2.02,  0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
+  // 4. Curved painted roof panel (sits crisply atop the pillars).
+  parts.push(makeBox(1.32, 0.055, 1.06, 0, 1.355, -0.26, SPORT_COUPE_PART.PAINT, false, 1.0));
+  parts.push(makeBox(1.30, 0.032, 0.18, 0, 1.345,  0.30, SPORT_COUPE_PART.PAINT, false, 1.0, 0.18));
+  parts.push(makeBox(1.30, 0.032, 0.20, 0, 1.335, -0.82, SPORT_COUPE_PART.PAINT, false, 1.0, -0.22));
 
-  // 4. Trunk lip spoiler (sculpted ducktail blade).
-  parts.push(makeBox(1.42, 0.045, 0.16, 0, 0.98, -2.18, SPORT_COUPE_PART.TRIM_TIRE, false, 0.82, -0.18));
+  // 5. Distinct painted A-pillars, thin matte-black B-pillars, and sculpted Hofmeister-kink C-pillars.
+  for (const sx of [-1, 1]) {
+    // A-pillar (painted)
+    parts.push(makePillarStrut([sx * 0.79, 0.89, 0.86], [sx * 0.65, 1.34, 0.28], 0.068, 0.082, SPORT_COUPE_PART.PAINT));
+    // B-pillar (thin matte black trim)
+    parts.push(makePillarStrut([sx * 0.79, 0.90, -0.26], [sx * 0.65, 1.34, -0.24], 0.042, 0.065, SPORT_COUPE_PART.TRIM_TIRE));
+    // C-pillar (painted wide sweep into BMW Hofmeister kink!)
+    parts.push(makePillarStrut([sx * 0.78, 0.93, -1.42], [sx * 0.65, 1.33, -0.80], 0.095, 0.16, SPORT_COUPE_PART.PAINT));
+    parts.push(makePillarStrut([sx * 0.80, 0.91, -1.04], [sx * 0.78, 0.98, -1.24], 0.065, 0.11, SPORT_COUPE_PART.PAINT));
+    // Thin black window beltline trim strip.
+    parts.push(makeBox(0.032, 0.028, 1.98, sx * 0.80, 0.91, -0.18, SPORT_COUPE_PART.TRIM_TIRE, false, 0.85));
+  }
 
-  // 5. Recessed twin BMW-style kidney grilles + bright alloy surround frames.
+  // 6. Recessed highly reflective glazing (windshield, fastback rear glass, and side windows).
+  parts.push(makeBox(1.36, 0.68, 0.035, 0, 1.12, 0.56, SPORT_COUPE_PART.GLASS, false, 1.0, -0.92)); // windshield
+  parts.push(makeBox(1.32, 0.74, 0.035, 0, 1.13, -1.16, SPORT_COUPE_PART.GLASS, false, 1.0, 1.02)); // fastback rear
+  for (const sx of [-1, 1]) {
+    parts.push(makeBox(0.025, 0.42, 1.44, sx * 0.71, 1.12, -0.24, SPORT_COUPE_PART.GLASS, false, 1.0, 0, 0, sx * 0.28));
+  }
+
+  // 7. Lower side skirts & front splitter + side brake ducts.
+  parts.push(makeBox(0.11, 0.09, 1.96, -0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
+  parts.push(makeBox(0.11, 0.09, 1.96,  0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
+  parts.push(makeBox(1.52, 0.048, 0.12, 0, 0.25, 2.31, SPORT_COUPE_PART.TRIM_TIRE, true, 0.7));
+  for (const sx of [-0.56, 0.56]) {
+    parts.push(makeBox(0.32, 0.14, 0.06, sx, 0.33, 2.29, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));
+  }
+
+  // 8. Front recessed twin kidney grilles + chrome/alloy surround frames.
   for (const sx of [-0.22, 0.22]) {
-    parts.push(makeBox(0.32, 0.22, 0.04, sx, 0.48, 2.33, SPORT_COUPE_PART.ALLOY, false, 1.0));
-    parts.push(makeBox(0.26, 0.17, 0.05, sx, 0.48, 2.34, SPORT_COUPE_PART.TRIM_TIRE, false, 0.65));
+    parts.push(makeBox(0.33, 0.22, 0.035, sx, 0.46, 2.33, SPORT_COUPE_PART.ALLOY, false, 1.0));
+    parts.push(makeBox(0.27, 0.17, 0.045, sx, 0.46, 2.34, SPORT_COUPE_PART.TRIM_TIRE, false, 0.55));
   }
-  // Lower front splitter & side air intakes.
-  parts.push(makeBox(1.58, 0.055, 0.12, 0, 0.25, 2.30, SPORT_COUPE_PART.TRIM_TIRE, true, 0.7));
-  parts.push(makeBox(0.34, 0.14, 0.06, -0.58, 0.32, 2.28, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));
-  parts.push(makeBox(0.34, 0.14, 0.06,  0.58, 0.32, 2.28, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));
 
-  // 6. Sculpted rear diffuser + dual chrome exhaust tips.
-  parts.push(makeBox(1.44, 0.13, 0.07, 0, 0.30, -2.31, SPORT_COUPE_PART.TRIM_TIRE, true, 0.7));
-  parts.push(makeExhaustTip(-0.46, 0.29, -2.34));
-  parts.push(makeExhaustTip( 0.46, 0.29, -2.34));
-
-  // 7. Angled low-profile side mirrors with stalks.
+  // 9. Recessed angled dual-angel-eye LED headlights (+Z) & wide wrap-around L-taillights (-Z).
   for (const sx of [-1, 1]) {
-    parts.push(makeBox(0.11, 0.04, 0.08, sx * 0.88, 0.90, 0.56, SPORT_COUPE_PART.TRIM_TIRE, false, 0.8));
-    parts.push(makeBox(0.19, 0.085, 0.13, sx * 0.98, 0.93, 0.54, SPORT_COUPE_PART.PAINT, false, 0.98, 0, sx * -0.15));
+    parts.push(makeBox(0.34, 0.09, 0.055, sx * 0.57, 0.56, 2.27, SPORT_COUPE_PART.TRIM_TIRE, false, 0.8, 0, sx * 0.22));
+    // Twin angel-eye DRL rings/pods inside headlight housing.
+    parts.push(makeBox(0.105, 0.055, 0.06, sx * 0.51, 0.56, 2.285, SPORT_COUPE_PART.HEADLIGHT, false, 1.0, 0, sx * 0.22));
+    parts.push(makeBox(0.105, 0.055, 0.06, sx * 0.64, 0.56, 2.265, SPORT_COUPE_PART.HEADLIGHT, false, 1.0, 0, sx * 0.22));
+    // Wrap-around L-shaped LED taillight bar.
+    parts.push(makeBox(0.42, 0.072, 0.055, sx * 0.57, 0.72, -2.30, SPORT_COUPE_PART.TAILLIGHT, false, 1.0, 0, sx * -0.15));
+    parts.push(makeBox(0.08, 0.095, 0.055, sx * 0.74, 0.69, -2.27, SPORT_COUPE_PART.TAILLIGHT, false, 1.0, 0, sx * -0.25));
   }
 
-  // 8. Angled swept-back LED headlight housings + slim L-shaped taillights.
+  // 10. Recessed rear diffuser + flush quad chrome exhaust tips.
+  parts.push(makeBox(1.48, 0.14, 0.075, 0, 0.30, -2.30, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));
+  parts.push(makeExhaustTip(-0.52, 0.29, -2.34));
+  parts.push(makeExhaustTip(-0.40, 0.29, -2.34));
+  parts.push(makeExhaustTip( 0.40, 0.29, -2.34));
+  parts.push(makeExhaustTip( 0.52, 0.29, -2.34));
+
+  // 11. Tapered aerodynamic side mirrors on thin angled stalks.
   for (const sx of [-1, 1]) {
-    parts.push(makeBox(0.34, 0.095, 0.06, sx * 0.58, 0.57, 2.28, SPORT_COUPE_PART.TRIM_TIRE, false, 0.8, 0, sx * 0.22));
-    parts.push(makeBox(0.28, 0.062, 0.065, sx * 0.58, 0.57, 2.29, SPORT_COUPE_PART.HEADLIGHT, false, 1.0, 0, sx * 0.22));
-    parts.push(makeBox(0.38, 0.075, 0.06, sx * 0.60, 0.71, -2.30, SPORT_COUPE_PART.TAILLIGHT, false, 1.0, 0, sx * -0.16));
+    parts.push(makePillarStrut([sx * 0.81, 0.90, 0.52], [sx * 0.94, 0.96, 0.50], 0.032, 0.055, SPORT_COUPE_PART.TRIM_TIRE));
+    parts.push(makeBox(0.18, 0.075, 0.12, sx * 0.98, 0.96, 0.50, SPORT_COUPE_PART.PAINT, false, 1.0, 0, sx * -0.18));
   }
 
-  // 9. Four 20-segment sporty wheels with twin-5-spoke alloy rims, brake rotors & crimson calipers.
-  parts.push(...makeSportWheel(-0.88, 1.38));
-  parts.push(...makeSportWheel( 0.88, 1.38));
-  parts.push(...makeSportWheel(-0.88, -1.38));
-  parts.push(...makeSportWheel( 0.88, -1.38));
+  // 12. Four 20-segment sporty wheels with twin-5-spoke alloy rims & red calipers flush in the flared arches.
+  parts.push(...makeSportWheel(-0.90,  1.38));
+  parts.push(...makeSportWheel( 0.90,  1.38));
+  parts.push(...makeSportWheel(-0.90, -1.38));
+  parts.push(...makeSportWheel( 0.90, -1.38));
 
   return mergeTaggedParts(parts);
 }
 
 /**
- * Creates the single shared multi-part PBR material for the PS3-era sporty coupe.
- * Uses `aCarPart` + `instanceColor` so body paint, tinted cabin glass (with subtle interior hint),
- * matte rubber/trim, alloy rims, LED headlights/taillights, and crimson calipers all render
- * in ONE draw call with vertex-scale distance shrink (zero fragment `discard`).
+ * Single shared multi-part PBR material (`sport-coupe-v3`) with crisp metallic clearcoat,
+ * bright Fresnel sky-reflective glazing over dark interior silhouettes, matte trim/rubber,
+ * bright twin-spoke alloys, red calipers, and night/Golden-Hour HDR LED lamps.
  */
 export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.22,
-    metalness: 0.82,
+    roughness: 0.18,
+    metalness: 0.65,
     vertexColors: true,
-    envMapIntensity: 1.45,
+    envMapIntensity: 1.75,
   });
 
   injectAnalyticNightLighting(mat, {
-    streetScale: 1.08,
+    streetScale: 1.12,
     storefrontScale: 1.0,
     distanceFade: false,
     distanceShrink: false,
@@ -557,71 +651,87 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         '#include <color_fragment>',
         `#include <color_fragment>
         if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
-          // Dark reflective cabin glass with subtle charcoal interior/seat silhouette hint (no pitch-black void).
-          diffuseColor.rgb = vec3( 0.032, 0.044, 0.058 );
+          // Bright sky-tinted reflective glazing over dark interior silhouette (no black void).
+          diffuseColor.rgb = vec3( 0.09, 0.13, 0.18 );
         } else if ( vCarPart > 1.5 && vCarPart < 2.5 ) {
-          diffuseColor.rgb = vec3( 0.018, 0.020, 0.022 ) * vColor.rgb;
+          diffuseColor.rgb = vec3( 0.022, 0.024, 0.026 ) * vColor.rgb;
         } else if ( vCarPart > 2.5 && vCarPart < 3.5 ) {
-          diffuseColor.rgb = vec3( 0.72, 0.75, 0.79 );
+          diffuseColor.rgb = vec3( 0.78, 0.81, 0.85 );
         } else if ( vCarPart > 3.5 && vCarPart < 4.5 ) {
-          diffuseColor.rgb = vec3( 0.90, 0.96, 1.0 );
+          diffuseColor.rgb = vec3( 0.94, 0.98, 1.0 );
         } else if ( vCarPart > 4.5 && vCarPart < 5.5 ) {
-          diffuseColor.rgb = vec3( 0.78, 0.03, 0.03 );
-        } else if ( vCarPart > 5.5 ) {
-          diffuseColor.rgb = vec3( 0.65, 0.05, 0.04 );
+          diffuseColor.rgb = vec3( 0.84, 0.04, 0.04 );
+        } else if ( vCarPart > 5.5 && vCarPart < 6.5 ) {
+          diffuseColor.rgb = vec3( 0.78, 0.06, 0.05 );
+        } else if ( vCarPart > 6.5 ) {
+          diffuseColor.rgb = vec3( 0.055, 0.058, 0.064 ) * vColor.rgb;
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         if ( vCarPart < 0.5 ) {
-          roughnessFactor = mix( 0.32, 0.18, clamp( uCarMetallic, 0.0, 1.0 ) );
+          roughnessFactor = mix( 0.28, 0.16, clamp( uCarMetallic, 0.0, 1.0 ) );
         } else if ( vCarPart < 1.5 ) {
-          roughnessFactor = 0.07;
+          roughnessFactor = 0.04;
         } else if ( vCarPart < 2.5 ) {
           roughnessFactor = 0.88;
         } else if ( vCarPart < 3.5 ) {
-          roughnessFactor = 0.20;
+          roughnessFactor = 0.18;
         } else if ( vCarPart < 5.5 ) {
-          roughnessFactor = 0.16;
+          roughnessFactor = 0.14;
+        } else if ( vCarPart < 6.5 ) {
+          roughnessFactor = 0.32;
         } else {
-          roughnessFactor = 0.36;
+          roughnessFactor = 0.92;
         }`,
       )
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
         if ( vCarPart < 0.5 ) {
-          metalnessFactor = clamp( uCarMetallic, 0.0, 1.0 );
+          metalnessFactor = clamp( uCarMetallic * 0.78, 0.0, 0.82 );
         } else if ( vCarPart < 1.5 ) {
-          metalnessFactor = 0.90;
+          metalnessFactor = 0.94;
         } else if ( vCarPart < 2.5 ) {
           metalnessFactor = 0.05;
         } else if ( vCarPart < 3.5 ) {
-          metalnessFactor = 0.94;
+          metalnessFactor = 0.95;
         } else if ( vCarPart < 5.5 ) {
-          metalnessFactor = 0.12;
-        } else {
+          metalnessFactor = 0.15;
+        } else if ( vCarPart < 6.5 ) {
           metalnessFactor = 0.45;
+        } else {
+          metalnessFactor = 0.04;
         }`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         {
-          float carGlowGate = clamp( uNightFactor * 1.15 + smoothstep( 0.15, 0.8, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 ) * 0.45, 0.0, 1.0 );
-          if ( vCarPart > 3.5 && vCarPart < 4.5 ) {
-            totalEmissiveRadiance += vec3( 0.92, 0.96, 1.0 ) * ( uCarNightLights * 1.65 * carGlowGate );
+          vec3 cV = normalize( cameraPosition - vAnalyticWorldPos );
+          vec3 cN = normalize( vAnalyticWorldNormal );
+          float cFresnel = pow( clamp( 1.0 - max( dot( cN, cV ), 0.0 ), 0.0, 1.0 ), 3.5 );
+          if ( vCarPart < 0.5 ) {
+            // Subtle clearcoat sky Fresnel rim so body creases read vividly in shaded canyons.
+            totalEmissiveRadiance += mix( uAnFogColor, vec3( 0.82, 0.90, 1.0 ), 0.45 ) * ( cFresnel * 0.16 * ( 1.0 - uNightFactor * 0.65 ) );
+          } else if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
+            // Bright Fresnel sky reflection on greenhouse glass (eliminates pitch-black void).
+            totalEmissiveRadiance += mix( uAnFogColor, vec3( 0.78, 0.88, 1.0 ), 0.55 ) * ( ( 0.09 + cFresnel * 0.52 ) * ( 1.0 - uNightFactor * 0.55 ) );
+          } else if ( vCarPart > 3.5 && vCarPart < 4.5 ) {
+            float carGlow = clamp( 0.35 + uNightFactor * 1.15 + smoothstep( 0.15, 0.8, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 ) * 0.45, 0.0, 1.5 );
+            totalEmissiveRadiance += vec3( 0.94, 0.98, 1.0 ) * ( uCarNightLights * 1.65 * carGlow );
           } else if ( vCarPart > 4.5 && vCarPart < 5.5 ) {
-            totalEmissiveRadiance += vec3( 1.0, 0.06, 0.04 ) * ( uCarNightLights * 1.45 * carGlowGate );
+            float carGlow = clamp( 0.25 + uNightFactor * 1.15 + smoothstep( 0.15, 0.8, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 ) * 0.45, 0.0, 1.5 );
+            totalEmissiveRadiance += vec3( 1.0, 0.06, 0.04 ) * ( uCarNightLights * 1.45 * carGlow );
           }
         }`,
       );
   };
 
-  mat.customProgramCacheKey = () => 'sport-coupe-v2';
+  mat.customProgramCacheKey = () => 'sport-coupe-v3';
   mat.userData.analyticNightOptions = {
-    streetScale: 1.08,
+    streetScale: 1.12,
     storefrontScale: 1.0,
     distanceFade: false,
     distanceShrink: false,
