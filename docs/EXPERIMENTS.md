@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Skyline reveal turn and different hero building
+
+- **Goal / Hypothesis:** Have the flyby start alongside a different building than the original origin-adjacent tower, keep the storefront/window/roof beats mostly intact, and finish by looking out across the skyline with a cinematic turn of at least `100°`.
+- **Approach:** Changed default `CITY_CONFIG.flyby.heroSeedOffset` from `0` to `1` (second-ranked tower selection, `(-2, 1)` vs `(-1, 0)`). Kept Acts I–III camera/look beats, restructured `lookAtCurve` into act-aligned keyframe groups (`3 + 4 + 3 + 4` segments, uniform `getPoint` parameter mapped via `lookCurveParamFromS(s)`) so spatial arc length cannot skew gaze timing. Added four Act IV skyline look targets derived from the camera's forward path at `s = 0.85/0.90/0.95/1.0` with yaw `-95°/-45°/+5°/+30°` and gentle downward pitch, lifting off the roof crest and sweeping `~178°` from start to end of Act IV.
+- **Result:** `tsc --noEmit` + `vite build` clean; `vitest run` 16 files / 58 tests pass including new roof-look, `>= 100°` Act IV yaw-sweep, and distinct-hero assertions. Simulated sweep measured `178.4°` in Act IV, peak yaw rate `~73°/s` during the initial roof-to-skyline lift, and `2.98m` minimum building clearance.
+- **Decision:** Keep.
+
 ### 2026-12-29 — Four-act rooftop-to-skyline drone flyby
 
 - **Goal / Hypothesis:** Replace the old fixed-lane skyline descent with a richer single-take architectural drone shot that starts at storefront level, climbs parallax windows, crests a weathered rooftop, and holds on the skyline `+100m` above local roofs, with scrubbable playback and tunable route controls.

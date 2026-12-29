@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Retarget the flyby's default hero tower (`heroSeedOffset: 1`) to a different building and extend Act IV into a cinematic `>= 100°` skyline pan (`~178°` yaw reveal) using act-aligned look spline keyframes, with roof-view and yaw-sweep regression tests.
+
 - [x] Replace the skyline-to-storefront flyby with a dynamic four-act single-take drone flyby (Street/Storefronts → Window Climb → Rooftop Crest → Skyline +100m): hero-tower selection from shared layout/rooftop silhouettes, decoupled centripetal CatmullRom position & lookAt splines, weighted act pacing, damped smoothing/FOV breathing/roll cap/gimbal drift/loop, chunk pre-warm, pause/restart/seek/act-jump scrubber controls, new `CITY_CONFIG.flyby` tunables, and updated `tests/cinematicFlyby.test.ts`.
 
 - [x] Reserve fixed-height telemetry rows so live FPS and GPU readings leave the drawer controls in place.

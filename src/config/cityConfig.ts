@@ -378,7 +378,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       cameraDamping: 6.5,
       gimbalDrift: 0.02,
       loop: false,
-      heroSeedOffset: 0,
+      heroSeedOffset: 1,
       aspectPreset: 'reels-9-16',
       reelsWidth: 1080,
       reelsHeight: 1920,

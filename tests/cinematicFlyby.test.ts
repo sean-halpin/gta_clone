@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CinematicFlybyController } from '../src/camera/cinematicFlyby';
+import { buildFourActFlybyRoute, CinematicFlybyController } from '../src/camera/cinematicFlyby';
 import { CITY_CONFIG, serializeCityConfig } from '../src/config/cityConfig';
 import { CityCellBuilder } from '../src/world/cityBuilder';
 import { generateCell } from '../src/world/cityLayout';
@@ -41,12 +41,28 @@ describe('cinematicFlyby', () => {
 
     let minClearance = Infinity;
     let sawWindowFov = false;
+    let sawRoofLook = false;
     let sawSkylineFov = false;
+    let act4YawSweepDeg = 0;
+    let previousYaw: number | null = null;
+    const aim = new THREE.Vector3();
     const samples = 800;
     const dt = CITY_CONFIG.flyby.durationSeconds / samples;
     for (let i = 1; i <= samples; i++) {
       expect(flyby.update(dt)).toBe(true);
+      const u = i / samples;
+      camera.getWorldDirection(aim);
+      const yaw = Math.atan2(aim.x, -aim.z) * 180 / Math.PI;
+      const pitch = Math.asin(THREE.MathUtils.clamp(aim.y, -1, 1)) * 180 / Math.PI;
+      if (previousYaw !== null && u > 0.78) {
+        let dYaw = yaw - previousYaw;
+        if (dYaw > 180) dYaw -= 360;
+        if (dYaw < -180) dYaw += 360;
+        act4YawSweepDeg += dYaw;
+      }
+      previousYaw = yaw;
       if (i > samples * 0.3 && i < samples * 0.55 && camera.fov < 44) sawWindowFov = true;
+      if (u > 0.6 && u < 0.78 && pitch < -20) sawRoofLook = true;
       if (i > samples * 0.85 && camera.fov > 52) sawSkylineFov = true;
       // Only test strict exterior clearance around blocks away from the start/end padding
       for (const box of bounds) {
@@ -56,10 +72,22 @@ describe('cinematicFlyby', () => {
 
     expect(minClearance).toBeGreaterThan(2);
     expect(sawWindowFov).toBe(true);
+    expect(sawRoofLook).toBe(true);
     expect(sawSkylineFov).toBe(true);
+    expect(act4YawSweepDeg).toBeGreaterThanOrEqual(100);
     expect(camera.position.y).toBeCloseTo(metrics.skylineTargetY, 0);
     expect(block).toBeGreaterThan(0);
     flyby.dispose();
+  });
+
+  it('starts alongside a different hero building than the origin pick', () => {
+    expect(CITY_CONFIG.flyby.heroSeedOffset).toBe(1);
+    const defaultRoute = buildFourActFlybyRoute(DEFAULT_CITY_CONFIG, CITY_CONFIG.flyby);
+    const originRoute = buildFourActFlybyRoute(DEFAULT_CITY_CONFIG, {
+      ...CITY_CONFIG.flyby,
+      heroSeedOffset: 0,
+    });
+    expect([defaultRoute.heroCx, defaultRoute.heroCz]).not.toEqual([originRoute.heroCx, originRoute.heroCz]);
   });
 
   it('supports pause, resume, seek, act readout, and restores camera on stop', () => {
@@ -103,6 +131,7 @@ describe('cinematicFlyby', () => {
       windowClimbStandoff: 10.0,
       fovBreathing: true,
       maxBankDeg: 2.0,
+      heroSeedOffset: 1,
       aspectPreset: 'reels-9-16',
       reelsWidth: 1080,
       reelsHeight: 1920,

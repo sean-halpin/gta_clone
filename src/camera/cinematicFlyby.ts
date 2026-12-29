@@ -33,6 +33,36 @@ export interface FlybyRouteMetrics {
 
 const MAX_DT_CLAMP = 0.05;
 
+/**
+ * Look-target spline keyframes are grouped by act so each act's gaze beats align
+ * with its camera choreography independent of spatial arc length:
+ *   Act I [3 segs], Act II [4 segs], Act III [3 segs], Act IV skyline sweep [4 segs].
+ */
+const LOOK_ACT_SEGMENTS = [3, 4, 3, 4] as const;
+const LOOK_TOTAL_SEGMENTS = LOOK_ACT_SEGMENTS.reduce((sum, n) => sum + n, 0);
+const LOOK_CUMULATIVE_SEGMENTS = [
+  0,
+  LOOK_ACT_SEGMENTS[0],
+  LOOK_ACT_SEGMENTS[0] + LOOK_ACT_SEGMENTS[1],
+  LOOK_ACT_SEGMENTS[0] + LOOK_ACT_SEGMENTS[1] + LOOK_ACT_SEGMENTS[2],
+  LOOK_TOTAL_SEGMENTS,
+];
+// Spline parameter s boundaries for each act (must match paceProgress()).
+const ACT_S_BOUNDS = [0, 0.24, 0.56, 0.80, 1] as const;
+
+/** Maps position-spline parameter s -> uniform Catmull keyframe parameter on lookAtCurve. */
+function lookCurveParamFromS(s: number): number {
+  const c = Math.max(0, Math.min(1, s));
+  let act = 0;
+  while (act < 3 && c > ACT_S_BOUNDS[act + 1]) act += 1;
+  const s0 = ACT_S_BOUNDS[act];
+  const s1 = ACT_S_BOUNDS[act + 1];
+  const local = s1 > s0 ? Math.max(0, Math.min(1, (c - s0) / (s1 - s0))) : 0;
+  const segStart = LOOK_CUMULATIVE_SEGMENTS[act];
+  const segCount = LOOK_ACT_SEGMENTS[act];
+  return (segStart + local * segCount) / LOOK_TOTAL_SEGMENTS;
+}
+
 function smoothstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return c * c * (3 - 2 * c);
@@ -191,31 +221,62 @@ export function buildFourActFlybyRoute(
     new THREE.Vector3(hero.centerX + block * 2.12, skylineTargetY, hero.centerZ - block * 1.25),
   ];
 
-  // Decoupled look-at target curve: leads turns & tilts up organically slightly before lifts.
+  const positionCurve = new THREE.CatmullRomCurve3(posPts, false, 'centripetal', 0.5);
+  positionCurve.updateArcLengths();
+
+  const faceX = hero.centerX + halfBldg;
+  const act1LookA = new THREE.Vector3(faceX, streetY + 0.4, hero.centerZ + 4.0);
+  const act1LookB = new THREE.Vector3(faceX, streetY + 1.0, hero.centerZ - 4.5);
+  const act1LookC = new THREE.Vector3(faceX, Math.max(8, hero.roofH * 0.16), hero.centerZ - halfBldg + 1.0);
+  const act2LookA = new THREE.Vector3(hero.centerX + halfBldg * 0.65, hero.roofH * 0.34, hero.centerZ + 1.0);
+  const act2LookB = new THREE.Vector3(hero.centerX + halfBldg * 0.35, hero.roofH * 0.66, hero.centerZ - 1.5);
+  const act2LookC = new THREE.Vector3(hero.centerX, hero.roofH * 0.96, hero.centerZ);
+  const act3LookA = new THREE.Vector3(hero.centerX, hero.roofH + 1.0, hero.centerZ + 2.0);
+  const act3LookB = new THREE.Vector3(hero.centerX - block * 0.25, hero.roofH * 0.62, hero.centerZ + block * 0.15);
+  const act3LookC = new THREE.Vector3(hero.centerX - block * 0.4, localPeakRoofHeight * 0.45, hero.centerZ + block * 0.6);
+
+  // Act IV: lift gaze from the roof crest out across the horizon, then pan a wide
+  // cinematic skyline reveal (>= 100 degrees, ~180 degrees total) as the camera glides.
+  const SKYLINE_LOOK_S = [0.85, 0.90, 0.95, 1.0];
+  const SKYLINE_LOOK_YAW_DEG = [-95, -45, 5, 30];
+  const SKYLINE_LOOK_PITCH_DEG = [-8, -6, -4.5, -3.5];
+  const SKYLINE_LOOK_RADIUS_BLOCKS = [2.8, 3.4, 3.6, 3.8];
+  const skylineLookPts: THREE.Vector3[] = SKYLINE_LOOK_S.map((s, i) => {
+    const cam = positionCurve.getPointAt(s, new THREE.Vector3());
+    const yaw = THREE.MathUtils.degToRad(SKYLINE_LOOK_YAW_DEG[i]);
+    const pitch = THREE.MathUtils.degToRad(SKYLINE_LOOK_PITCH_DEG[i]);
+    const radius = block * SKYLINE_LOOK_RADIUS_BLOCKS[i];
+    return new THREE.Vector3(
+      cam.x + Math.sin(yaw) * Math.cos(pitch) * radius,
+      cam.y + Math.sin(pitch) * radius,
+      cam.z - Math.cos(yaw) * Math.cos(pitch) * radius,
+    );
+  });
+
+  // Decoupled look-at target curve (act-aligned keyframe groups: 3 + 4 + 3 + 4 segments).
   const lookPts: THREE.Vector3[] = [
-    // Act I: oblique ~30-45 deg grazing angle into ground-floor storefronts & awnings
-    new THREE.Vector3(hero.centerX + halfBldg, streetY + 0.4, hero.centerZ + 4.0),
-    new THREE.Vector3(hero.centerX + halfBldg, streetY + 1.0, hero.centerZ - 4.5),
-    new THREE.Vector3(hero.centerX + halfBldg, Math.max(8, hero.roofH * 0.16), hero.centerZ - halfBldg + 1.0),
+    // Act I: oblique grazing angle into ground-floor storefronts & awnings
+    act1LookA,
+    act1LookA.clone().lerp(act1LookB, 0.5),
+    act1LookB,
+    act1LookC,
 
     // Act II: oblique parallax gaze sweeping across interior-windows-* & corner setbacks
-    new THREE.Vector3(hero.centerX + halfBldg * 0.65, hero.roofH * 0.34, hero.centerZ + 1.0),
-    new THREE.Vector3(hero.centerX + halfBldg * 0.35, hero.roofH * 0.66, hero.centerZ - 1.5),
-    new THREE.Vector3(hero.centerX, hero.roofH * 0.96, hero.centerZ),
+    act2LookA,
+    act2LookA.clone().lerp(act2LookB, 0.5),
+    act2LookB,
+    act2LookC,
 
-    // Act III: pitched slightly downward (~15-25 deg) grazing gravel, parapet grime, & HVAC clutter
-    new THREE.Vector3(hero.centerX, hero.roofH + 1.0, hero.centerZ + 2.0),
-    new THREE.Vector3(hero.centerX - block * 0.25, hero.roofH * 0.62, hero.centerZ + block * 0.15),
-    new THREE.Vector3(hero.centerX - block * 0.4, localPeakRoofHeight * 0.45, hero.centerZ + block * 0.6),
+    // Act III: pitched downward across gravel, parapet grime, & HVAC clutter
+    act3LookA,
+    act3LookB,
+    act3LookC,
 
-    // Act IV: level out smoothly across full financial-district skyline & horizon
-    new THREE.Vector3(hero.centerX - block * 0.6, localPeakRoofHeight * 0.58, hero.centerZ + block * 0.85),
-    new THREE.Vector3(hero.centerX - block * 0.78, localPeakRoofHeight * 0.64, hero.centerZ + block * 1.15),
+    // Act IV: roof-to-horizon lift + wide skyline pan
+    ...skylineLookPts,
   ];
 
-  const positionCurve = new THREE.CatmullRomCurve3(posPts, false, 'centripetal', 0.5);
   const lookAtCurve = new THREE.CatmullRomCurve3(lookPts, false, 'centripetal', 0.5);
-  positionCurve.updateArcLengths();
   lookAtCurve.updateArcLengths();
 
   return {
@@ -468,7 +529,7 @@ export class CinematicFlybyController {
     const s = paceProgress(u);
 
     this.route.positionCurve.getPointAt(s, this.targetPosScratch);
-    this.route.lookAtCurve.getPointAt(s, this.targetLookScratch);
+    this.route.lookAtCurve.getPoint(lookCurveParamFromS(s), this.targetLookScratch);
 
     // Critically damped / exponential position smoothing (zero spline kinks).
     const damping = Math.max(1, cfg.cameraDamping);
