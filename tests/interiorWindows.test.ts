@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
+import { FACADE_BAY_STRIDE, ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT } from '../src/lighting/facadeLighting';
+import { HorizonImpostorManager } from '../src/world/horizonImpostors';
+import { ManhattanBuildingGenerator } from '../src/world/manhattan/ManhattanBuildingGenerator';
 import { CityStreamer } from '../src/world/cityStreamer';
 import {
   StyleWindowBatch,
@@ -79,6 +82,30 @@ describe('interiorWindows', () => {
     mesh!.geometry.dispose();
     mesh!.dispose();
     batch.dispose();
+  });
+
+  it('uses the same room hash on both paths and preserves oriented bay keys in real windows', () => {
+    const generator = new ManhattanBuildingGenerator();
+    const windows: Parameters<ManhattanBuildingGenerator['generate']>[1] = [];
+    const building = generator.generate({
+      style: 'art-deco', seed: 777, floorCount: 6, widthBays: 6, depthBays: 6, setbackSteps: 0,
+    }, windows);
+    const forward = windows.find(window => window.rotY === 0 && window.x === -10);
+    const back = windows.find(window => window.rotY === Math.PI && window.x === -10);
+    expect(forward).toMatchObject({ floorIndex: 0, bayIndex: 0, y: 5 + WINDOW_BLUEPRINT['art-deco'].centerY });
+    expect(back).toMatchObject({ floorIndex: 0, bayIndex: FACADE_BAY_STRIDE });
+
+    const ring = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
+    const real = createInteriorWindowMaterial('art-deco');
+    expect(real.vertexShader).toContain(ROOM_OCCUPANCY_GLSL);
+    expect(ring.material.fragmentShader).toContain(ROOM_OCCUPANCY_GLSL);
+    expect(real.uniforms.uWindowEmission).toBe(ring.material.uniforms.uWindowEmission);
+    expect(real.vertexShader).toContain('vWindowFogDepth = -mvPosition.z');
+    building.traverse(obj => { if (obj instanceof THREE.InstancedMesh) obj.dispose(); });
+    generator.dispose();
+    real.uniforms.uAtlas.value.dispose();
+    real.dispose();
+    ring.dispose();
   });
 
   it('collapses streamed city windows into global per-style InstancedMeshes under 150 total calls', () => {

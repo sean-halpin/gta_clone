@@ -62,7 +62,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: isIntl ? 0.9 : 0.6,
             vertexColors: true,
           }),
-          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, crownBoost: 1.3, vertexMorph: true },
+          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, vertexMorph: true },
         ),
         baseWall: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -76,7 +76,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: isArtDeco ? 0.75 : isIntl ? 0.85 : 0.6,
             vertexColors: true,
           }),
-          { streetScale: 0.85, storefrontScale: 1.15, isBuildingFacade: true, crownBoost: 0.5 },
+          { streetScale: 0.85, storefrontScale: 1.15, isBuildingFacade: true },
         ),
         trim: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -90,7 +90,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: isIntl ? 1.0 : isArtDeco ? 0.9 : 0.65,
             vertexColors: true,
           }),
-          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, crownBoost: 1.3, vertexMorph: true },
+          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, vertexMorph: true },
         ),
         dentil: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -103,7 +103,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: 0.65,
             vertexColors: true,
           }),
-          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, crownBoost: 1.4 },
+          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true },
         ),
         spandrel: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -126,7 +126,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: isIntl ? 1.15 : 0.95,
             vertexColors: true,
           }),
-          { streetScale: 0.85, storefrontScale: 0.9, isBuildingFacade: true, crownBoost: 1.1 },
+          { streetScale: 0.85, storefrontScale: 0.9, isBuildingFacade: true },
         ),
         glass: new THREE.MeshPhysicalMaterial({
           color: p.glass,
@@ -168,7 +168,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: isArtDeco ? 1.0 : 0.7,
             vertexColors: true,
           }),
-          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true, crownBoost: 1.85 },
+          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true },
         ),
         metal: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -179,7 +179,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: 0.9,
             vertexColors: true,
           }),
-          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true, crownBoost: 1.85, distanceFade: true },
+          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true, distanceFade: true },
         ),
         roof: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({

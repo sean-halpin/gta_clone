@@ -22,6 +22,7 @@ export interface CityRuntimeConfig {
     blindClosedRatio: number;
     fresnelReflection: number;
     litWindowBrightness: number;
+    windowEmissiveScale: number;
     unlitWindowBrightness: number;
     glassReflection: number;
     colorTempVariation: boolean;
@@ -131,6 +132,7 @@ export interface CityRuntimeConfig {
   };
   diagnostics: {
     unifiedCorners: boolean;
+    seamCalibrationMode: boolean;
   };
   flyby: {
     durationSeconds: number;
@@ -175,7 +177,9 @@ export interface CityRuntimeConfig {
     impostorGlassSpecular: number;
     impostorBevelStrength: number;
     impostorVertexAoIntensity: number;
-    impostorNightWindowEmissive: number;
+    openGlassArea: number;
+    envAmbientLiftColor: string;
+    envAmbientLiftIntensity: number;
     shadowHeightMapEnabled: boolean;
     shadowHeightResolution: '256' | '512';
     shadowHeightSoftness: number;
@@ -187,7 +191,6 @@ export interface CityRuntimeConfig {
     crownUplightIntensity: number;
     floorBandWeight: number;
     nightPodiumBounce: number;
-    hdrEmissiveScale: number;
     farBloomAttenuation: number;
     shaderLodDistance: number;
     fogDensity: number;
@@ -218,6 +221,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       blindClosedRatio: 0.2,
       fresnelReflection: 0.45,
       litWindowBrightness: 0.75,
+      windowEmissiveScale: 1,
       unlitWindowBrightness: 0.04,
       glassReflection: 0.45,
       colorTempVariation: true,
@@ -327,6 +331,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     diagnostics: {
       unifiedCorners: true,
+      seamCalibrationMode: false,
     },
     flyby: {
       durationSeconds: 28,
@@ -371,7 +376,9 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorGlassSpecular: 0.35,
       impostorBevelStrength: 0.45,
       impostorVertexAoIntensity: 1.0,
-      impostorNightWindowEmissive: 1.0,
+      openGlassArea: 0.55,
+      envAmbientLiftColor: '#c4a682',
+      envAmbientLiftIntensity: 0.18,
       shadowHeightMapEnabled: true,
       shadowHeightResolution: '256',
       shadowHeightSoftness: 5,
@@ -383,7 +390,6 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       crownUplightIntensity: 1,
       floorBandWeight: 1,
       nightPodiumBounce: 0.36,
-      hdrEmissiveScale: 2.8,
       farBloomAttenuation: 0.35,
       shaderLodDistance: 800,
       fogDensity: 0.0018,

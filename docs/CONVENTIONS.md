@@ -31,6 +31,12 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 - Blend directional atmosphere and fog in scene-linear space before output tone mapping. Keep directional texture coordinates and the horizon texel-center mapping shared between producers and receivers.
 - Query GPU sky and cloud timings asynchronously and report unavailable samples as such. CPU submission and GPU execution times describe different costs.
 
+## Real and Impostor Parity
+
+Keep footprints, tier and podium heights, crowns, spires, bulkheads, rooftop footprints, and facade colors in a shared blueprint. A room key comprises the building seed, floor index, and face-indexed bay index. Both render paths use the shared window dimensions, room occupancy and palette, emissive limits, selective bloom, glass area, crown flags and uplighting, and podium bounce. Update shadow handoff, rooftop and cloud shadows, AO, environment ambient lift, sun and hemisphere light, directional elevation fog, and the linear-to-ACES pipeline together.
+
+Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** pass in **Crisp Morning**, **Golden Hour**, **Dusk / Night**, and **Overcast Rainy**. Check the raw comparison with the stream frozen, then restore fog and bloom and verify the handoff in the normal view.
+
 ## Testing
 
 - Write unit tests for simulation, math, collision, and state transitions.

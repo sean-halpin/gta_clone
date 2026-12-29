@@ -9,7 +9,6 @@ import {
 import { CityCellBuilder } from './cityBuilder';
 import { type CityConfig, getCellSize } from './config';
 import { cellKey, diffCells, generateCell, parseCellKey, worldToCell } from './cityLayout';
-import { computeWindowLightState } from './manhattan/interiorWindows';
 
 /**
  * Streams a bounded window of procedurally generated city cells around a world position.
@@ -294,45 +293,10 @@ export class CityStreamer {
       CITY_CONFIG.streetscape.enabled &&
       CITY_CONFIG.streetscape.parkedCarsEnabled &&
       CITY_CONFIG.ultraRealism.carContactShadows;
-    const litUpper = CITY_CONFIG.interiors.litRatioUpper;
-    const litStorefront = CITY_CONFIG.interiors.litRatioStorefront;
-
     this.batchGroup.traverse((obj) => {
       if (obj.name.startsWith('interior-windows-')) {
+        // Generated room occupancy is evaluated from the shared shader uniforms.
         obj.visible = showInteriors;
-        if (obj instanceof THREE.InstancedMesh) {
-          const lightAttr = obj.geometry.getAttribute(
-            'aLightState',
-          ) as THREE.InstancedBufferAttribute | undefined;
-          if (lightAttr) {
-            const ratio = obj.name === 'interior-windows-storefront' ? litStorefront : litUpper;
-            const matArr = obj.instanceMatrix.array;
-            const useSpatial = CITY_CONFIG.streaming.deterministicWindowHash;
-            let changed = false;
-            for (let i = 0; i < lightAttr.count; i++) {
-              // Stateless world-coordinate hash + office floor banding ensures consistent window ribbons.
-              const mBase = i * 16;
-              const nextVal = useSpatial
-                ? computeWindowLightState(
-                    matArr[mBase + 12],
-                    matArr[mBase + 13],
-                    matArr[mBase + 14],
-                    ratio,
-                    obj.name,
-                  )
-                : ((Math.imul(i + 1, 2654435761) >>> 0) / 0x100000000) < ratio
-                  ? 1.0
-                  : 0.0;
-              if (lightAttr.getX(i) !== nextVal) {
-                lightAttr.setX(i, nextVal);
-                changed = true;
-              }
-            }
-            if (changed) {
-              lightAttr.needsUpdate = true;
-            }
-          }
-        }
       } else if (obj.name === 'prop-lamp-pool') {
         obj.visible = showPools;
       } else if (obj.name === 'prop-lamp-cone') {

@@ -103,7 +103,7 @@ export function setupEnvironment(
     if (!sky && targetRenderer) sky = new AtmosphericSky(targetRenderer, scene, config);
     sky?.applyConfig();
 
-    if (CITY_CONFIG.fogSync.enabled) {
+    if (CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode) {
       if (scene.fog instanceof THREE.Fog) {
         scene.fog.color.copy(horizonCol);
         scene.fog.near = CITY_CONFIG.fogSync.fogNear;

@@ -3,6 +3,7 @@ import { CITY_CONFIG } from '../../config/cityConfig';
 import {
   computeNightFactor,
   injectAnalyticNightLighting,
+  getIlluminatedCrownMaterial,
 } from '../../lighting/analyticNightLighting';
 import { SlotOccupancyTracker } from '../../debug/overlapDetector';
 import {
@@ -35,6 +36,7 @@ import {
   getWindowCenterY,
   getWindowPlaneOffset,
 } from './interiorWindows';
+import { getFacadeBayIndex, WINDOW_BLUEPRINT } from '../../lighting/facadeLighting';
 import { ManhattanMaterialLibrary, type StyleMaterialSet } from './materials';
 import {
   ARCHITECTURAL_STYLES,
@@ -50,6 +52,8 @@ export interface WindowPlacement {
   z: number;
   rotY: number;
   style: ArchitecturalStyle;
+  floorIndex: number;
+  bayIndex: number;
 }
 
 export type ArtDecoCrownType = 'parapet' | 'ziggurat' | 'spire';
@@ -122,6 +126,7 @@ export interface CrownBoxSpec {
   depth: number;
   /** True for dark/metallic spires or trim accents, false for primary wall/masonry crowns. */
   isSpireOrTrim?: boolean;
+  illuminated?: boolean;
 }
 
 /**
@@ -156,12 +161,13 @@ export function computeRooftopSilhouetteBoxes(
       let span = Math.min(topW, topD) * 0.56;
       for (let t = 0; t < crown.baseTierCount; t++) {
         const tierH = 2.1 + crownRand() * 0.9;
-        boxes.push({ offsetX: topX, bottomY: cursorY, height: tierH, offsetZ: topZ, width: span, depth: span });
+        boxes.push({ illuminated: true, offsetX: topX, bottomY: cursorY, height: tierH, offsetZ: topZ, width: span, depth: span });
         cursorY += tierH;
         span *= 0.68;
       }
       const capH = 1.6 + crownRand() * 1.4;
       boxes.push({
+        illuminated: true,
         offsetX: topX,
         bottomY: cursorY,
         height: capH,
@@ -176,7 +182,8 @@ export function computeRooftopSilhouetteBoxes(
       for (let t = 0; t < crown.baseTierCount; t++) {
         const tierH = 2.6 + crownRand() * 1.2;
         boxes.push({
-          offsetX: topX,
+          illuminated: true,
+        offsetX: topX,
           bottomY: cursorY,
           height: tierH,
           offsetZ: topZ,
@@ -188,6 +195,7 @@ export function computeRooftopSilhouetteBoxes(
       }
       const spireSpan = Math.max(0.75, crown.spireRadius * 1.7);
       boxes.push({
+        illuminated: true,
         offsetX: topX,
         bottomY: cursorY,
         height: crown.spireHeight,
@@ -335,6 +343,7 @@ function addInstancedModule(
   matrices: THREE.Matrix4[],
   castShadow = true,
   receiveShadow = true,
+  illuminated = false,
 ): void {
   if (matrices.length === 0) return;
 
@@ -342,7 +351,7 @@ function addInstancedModule(
     [MaterialSlot, THREE.BufferGeometry]
   >) {
     if (!geometry) continue;
-    const mesh = new THREE.InstancedMesh(geometry, materials[slot], matrices.length);
+    const mesh = new THREE.InstancedMesh(geometry, illuminated ? getIlluminatedCrownMaterial(materials[slot]) : materials[slot], matrices.length);
     mesh.name = `${name}-${slot}`;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = receiveShadow;
@@ -512,6 +521,7 @@ export class ManhattanBuildingGenerator {
     const storefrontMatrices: THREE.Matrix4[] = [];
     const storefrontWindowMatrices: THREE.Matrix4[] = [];
     const storefrontLightStates: number[] = [];
+    const storefrontRoomKeys: number[] = [];
     const awningMatrices: THREE.Matrix4[] = [];
     const awningColors: THREE.Color[] = [];
     const rusticatedMatrices: THREE.Matrix4[] = [];
@@ -612,9 +622,10 @@ export class ManhattanBuildingGenerator {
         storefrontMatrices.push(makeMatrix(x, 0, z, rotY));
         // Parallax retail storefront interior (always open blinds, lit ratio from CITY_CONFIG).
         storefrontWindowMatrices.push(
-          makeMatrix(x + Math.sin(rotY) * 0.12, 2.42, z + Math.cos(rotY) * 0.12, rotY),
+          makeMatrix(x + Math.sin(rotY) * 0.12, WINDOW_BLUEPRINT.storefront.centerY, z + Math.cos(rotY) * 0.12, rotY),
         );
         storefrontLightStates.push(rand() < CITY_CONFIG.interiors.litRatioStorefront ? 1.0 : 0.0);
+        storefrontRoomKeys.push(config.seed & 0x00ffffff, 0, getFacadeBayIndex(face, i, count), config.seed >>> 24);
 
         // Awning diversity driven by CITY_CONFIG.streetscape.awningCoverage.
         if (style !== 'international' && rand() < CITY_CONFIG.streetscape.awningCoverage) {
@@ -708,6 +719,8 @@ export class ManhattanBuildingGenerator {
             z: z + Math.cos(rotY) * planeOffset,
             rotY,
             style,
+            floorIndex: Math.round((fy - layout.baseHeight) / floorH),
+            bayIndex: getFacadeBayIndex(face, i, count),
           });
 
           // Secondary breakup props: fire escapes, AC units, flagpoles
@@ -802,6 +815,7 @@ export class ManhattanBuildingGenerator {
       );
       storeGeom.setAttribute('aBlindHeight', blindAttr);
       storeGeom.setAttribute('aLightState', lightAttr);
+      storeGeom.setAttribute('aRoomKey', new THREE.InstancedBufferAttribute(new Float32Array(storefrontRoomKeys), 4));
 
       const storeMesh = new THREE.InstancedMesh(
         storeGeom,
@@ -850,7 +864,7 @@ export class ManhattanBuildingGenerator {
       const pos = new THREE.Vector3();
       for (const wp of windowPlacements) {
         pos.set(wp.x, wp.y, wp.z);
-        batch.addWindow(pos, wp.rotY, rand);
+        batch.addWindow(pos, wp.rotY, rand, undefined, config.seed, wp.floorIndex, wp.bayIndex);
       }
       const windowMesh = batch.finalize();
       if (windowMesh) {
@@ -922,12 +936,12 @@ export class ManhattanBuildingGenerator {
           cursorY += tierH;
           span *= 0.68;
         }
-        addInstancedModule(group, 'roof-ziggurat', assets.roofProps.zigguratTier, matSet, tierMatrices);
+        addInstancedModule(group, 'roof-ziggurat', assets.roofProps.zigguratTier, matSet, tierMatrices, true, true, true);
 
         const capH = 1.6 + crownRand() * 1.4;
         addInstancedModule(group, 'roof-ziggurat-cap', assets.roofProps.zigguratCap, matSet, [
           makeScaledMatrix(topX, cursorY, topZ, span * 1.02, capH, span * 1.02),
-        ]);
+        ], true, true, true);
       } else {
         // Rare height-gated landmark spire (floorCount >= 28 && rng() < 0.15).
         const lanternMatrices: THREE.Matrix4[] = [];
@@ -940,11 +954,11 @@ export class ManhattanBuildingGenerator {
           cursorY += tierH;
           radius *= 0.62;
         }
-        addInstancedModule(group, 'roof-lantern', assets.roofProps.lanternTier, matSet, lanternMatrices);
+        addInstancedModule(group, 'roof-lantern', assets.roofProps.lanternTier, matSet, lanternMatrices, true, true, true);
 
         addInstancedModule(group, 'roof-spire', assets.roofProps.spireNeedle, matSet, [
           makeScaledMatrix(topX, cursorY, topZ, crown.spireRadius, crown.spireHeight, crown.spireRadius),
-        ]);
+        ], true, true, true);
       }
       }
     } else {
@@ -1044,7 +1058,6 @@ export class ManhattanBuildingGenerator {
     this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.glassReflection;
     this.storefrontMaterial.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
     this.storefrontMaterial.uniforms.uNightFactor.value = nightFactor;
-    this.storefrontMaterial.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness * 1.35;
     this.storefrontMaterial.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
     this.storefrontMaterial.uniforms.uSkyColor.value.copy(skyCol);
     this.storefrontMaterial.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.0, ambientVal * 0.9);

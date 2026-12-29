@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Real-vs-impostor lighting calibration and Seam Calibration Mode
+
+- **Goal / Hypothesis:** Eliminate luminance, color-temperature, bloom, and crown-uplight jumps between real 3D buildings and `HorizonImpostorManager` impostors across the 320m handoff while preserving 100% opaque Early-Z impostors and shared fog.
+- **Approach:** Extracted shared window blueprint ratios, room occupancy/hash, palettes, `0.88` peak HDR cap, and crown uplight GLSL into `src/lighting/facadeLighting.ts`; packed `aWindowMetrics` and `aTierBounds.z` illuminated-crown flags; added `openGlassArea` and `uEnvAmbientLift` uniforms; wired all controls plus **Seam Calibration Mode** (`diagnostics.seamCalibrationMode`) into `src/debug/debugMenu.ts`.
+- **Result:** Headless Chromium (Metal/WebGL) verified all 7 UI labels, zero console/GLSL/page errors, and `seamState()` toggling cleanly (`frozen: true, fog: false, bloom: false, linear: true` -> `frozen: false, fog: true, bloom: true, linear: false`) across `Crisp Morning`, `Golden Hour`, `Dusk / Night`, and `Overcast Rainy` in both raw and normal modes. Visual inspection confirmed smooth masonry/window continuity and no white flat-roof caps. Scene audit measured `286` draw calls and `1.64M` triangles (`horizon-impostor-ring`: `14,839` instances, `178,068` tris, 1 draw), matching the prior handoff baseline (`288` draws, `1.65M` tris).
+- **Decision:** Keep.
+
 ### 2026-12-29 — Stable debug drawer telemetry
 
 - Fixed row heights and placeholders prevent optional samples and changing values from moving controls. Short viewports scroll the telemetry independently.

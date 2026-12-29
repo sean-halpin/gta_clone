@@ -29,6 +29,7 @@ interface BatchBucket {
   blindHeights: number[];
   lightStates: number[];
   windowSeeds: number[];
+  roomKeys: number[];
   fadeRanges: ChunkFadeRange[];
   hasWindowAttrs: boolean;
   hasChunkFadeAttr: boolean;
@@ -133,6 +134,7 @@ export function buildGlobalInstancedBatches(
           blindHeights: [],
           lightStates: [],
           windowSeeds: [],
+          roomKeys: [],
           fadeRanges: [],
           hasWindowAttrs: isWindow,
           hasChunkFadeAttr: isTransitioningShell,
@@ -164,6 +166,7 @@ export function buildGlobalInstancedBatches(
           ? (geom.getAttribute('aWindowSeed') as THREE.InstancedBufferAttribute | undefined)
           : undefined;
 
+        const room = isWindow ? geom.getAttribute('aRoomKey') : undefined;
         for (let i = 0; i < count; i++) {
           obj.getMatrixAt(i, instMat);
           worldMat.multiplyMatrices(obj.matrixWorld, instMat);
@@ -181,6 +184,7 @@ export function buildGlobalInstancedBatches(
             bucket.blindHeights.push(blindAttr ? blindAttr.getX(i) : 0);
             bucket.lightStates.push(lightAttr ? lightAttr.getX(i) : 0);
             bucket.windowSeeds.push(seedAttr ? seedAttr.getX(i) : 0.3);
+            bucket.roomKeys.push(room?.getX(i) ?? -1, room?.getY(i) ?? 0, room?.getZ(i) ?? 0, room?.getW(i) ?? 0);
           }
         }
       } else {
@@ -223,6 +227,7 @@ export function buildGlobalInstancedBatches(
       winGeom.setAttribute('aBlindHeight', blindAttr);
       winGeom.setAttribute('aLightState', lightAttr);
       winGeom.setAttribute('aWindowSeed', seedAttr);
+      winGeom.setAttribute('aRoomKey', new THREE.InstancedBufferAttribute(new Float32Array(bucket.roomKeys), 4));
       geometry = winGeom;
     } else if (bucket.hasChunkFadeAttr) {
       // Lightweight wrapper sharing all base attributes + per-instance aChunkFade for transitioning chunks.

@@ -34,6 +34,7 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
   uniform float uMaxMidFogOpacity;
   uniform float uHorizonRadius;
   uniform float uHeightFogEnabled;
+  uniform float uSeamCalibration;
 
   varying vec3 vWorldPos;
   varying float vFogDepth;
@@ -106,7 +107,7 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     // Synchronized height-aware atmospheric haze + 220m outer horizon fade.
     float camDist = length(vWorldPos - cameraPosition);
     float outerFade = 1.0 - smoothstep(max(200.0, uHorizonRadius - 220.0), uHorizonRadius, camDist);
-    float fogFactor = 1.0 - outerFade;
+    float fogFactor = (1.0 - outerFade) * (1.0 - uSeamCalibration);
     if (uHeightFogEnabled > 0.5) {
       fogFactor = max(fogFactor, computeSharedHeightFogFactor(vWorldPos, vFogDepth,
         uFogDensity, uHeightFogFalloff, uMaxMidFogOpacity, uHorizonRadius));
@@ -159,6 +160,7 @@ export class InfiniteGroundPlane {
         uMaxMidFogOpacity: ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity,
         uHorizonRadius: ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius,
         uHeightFogEnabled: ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled,
+        uSeamCalibration: ANALYTIC_NIGHT_UNIFORMS.uSeamCalibration,
       },
       vertexShader: GROUND_VERTEX_SHADER,
       fragmentShader: GROUND_FRAGMENT_SHADER,

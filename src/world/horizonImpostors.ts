@@ -7,6 +7,10 @@ import {
 import { generateCell } from './cityLayout';
 import { type CityConfig, getCellSize } from './config';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
+import {
+  CROWN_UPLIGHT_GLSL, FACADE_BAY_STRIDE, FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL,
+  ROOM_OCCUPANCY_GLSL, STOREFRONT_WINDOW_RATIOS, WINDOW_BLUEPRINT,
+} from '../lighting/facadeLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { HorizonShadowMap } from './horizonShadowMap';
 import {
@@ -17,7 +21,6 @@ import { type ArchitecturalStyle, METRIC, STYLE_PALETTES } from './manhattan/typ
 
 const MAX_IMPOSTOR_INSTANCES = 28000;
 const IMPOSTOR_REBUILD_STRIDE_CELLS = 5;
-const SIDEWALK_Y = 0.15;
 
 const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aMasonryColor;
@@ -25,7 +28,8 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aTrimColor;
   attribute vec4 aLayoutMetrics; // (floorHeight, bayWidth, podiumHeight, buildingSeed)
   attribute float aStyleId;
-  attribute vec3 aTierBounds; // bottom, top, main roof height
+  attribute vec3 aTierBounds; // bottom, top, illuminated-crown bit
+  attribute vec4 aWindowMetrics; // width ratio, height ratio, center height ratio, high seed bits
   attribute vec2 aLocalOrigin;
   attribute float aVisibility;
 
@@ -37,7 +41,8 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
   varying vec3 vMasonryColor;
   varying vec3 vSpandrelColor;
   varying vec3 vTrimColor;
-  varying vec4 vLayoutMetrics;
+  flat varying vec4 vLayoutMetrics;
+  flat varying vec4 vWindowMetrics;
   varying float vStyleId;
   varying vec3 vTierBounds;
   varying vec2 vLocalOrigin;
@@ -56,6 +61,7 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
     vSpandrelColor = aSpandrelColor;
     vTrimColor = aTrimColor;
     vLayoutMetrics = aLayoutMetrics;
+    vWindowMetrics = aWindowMetrics;
     vStyleId = aStyleId;
     vTierBounds = aTierBounds;
     vLocalOrigin = aLocalOrigin;
@@ -89,26 +95,21 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
  */
 const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform float uNightFactor;
-  uniform float uCrownUplighting;
   uniform float uImpostorShaderDetail;
   uniform float uImpostorLightScale;
   uniform float uImpostorGlassFresnel;
   uniform float uImpostorGlassSpecular;
   uniform float uImpostorBevelStrength;
-  uniform float uImpostorNightWindowEmissive;
-  uniform float uLitRatioUpper;
-  uniform float uOfficeFloorBanding;
   uniform float uShaderLodDistance;
   uniform float uShaderRooftops;
   uniform float uParapetShadowStrength;
   uniform float uRoofEquipment;
-  uniform float uCrownMood;
-  uniform float uCrownUplightIntensity;
-  uniform float uFloorBandWeight;
-  uniform float uNightPodiumBounce;
-  uniform float uHdrEmissiveScale;
+  uniform float uSharedPodiumBounce;
   uniform float uFarBloomAttenuation;
-  uniform float uWindowBrightness;
+  uniform float uOpenGlassArea;
+  uniform vec4 uEnvAmbientLift;
+  uniform float uSidewalkY;
+  uniform float uUpperFacadeBrightness;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uSunIntensity;
@@ -134,7 +135,8 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vMasonryColor;
   varying vec3 vSpandrelColor;
   varying vec3 vTrimColor;
-  varying vec4 vLayoutMetrics;
+  flat varying vec4 vLayoutMetrics;
+  flat varying vec4 vWindowMetrics;
   varying float vStyleId;
   varying vec3 vTierBounds;
   varying vec2 vLocalOrigin;
@@ -146,6 +148,9 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   ${HORIZON_SHADOW_GLSL}
   ${ATMOSPHERE_FOG_GLSL}
   ${CITY_CLOUD_SHADOW_GLSL}
+  ${ROOM_OCCUPANCY_GLSL}
+  ${ROOM_EMISSION_GLSL}
+  ${CROWN_UPLIGHT_GLSL}
 
   float hash31(vec3 p) {
     return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
@@ -206,18 +211,18 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     bool isRoof = vLocalNormal.y > 0.5;
     bool isCrownPart = vStyleId > 2.5;
     float camDist = length(vWorldPos - cameraPosition);
-    float lodDetail = 1.0 - smoothstep(uShaderLodDistance - 100.0, uShaderLodDistance, camDist);
+    float lodDetail = 1.0 - smoothstep(max(332.0, uShaderLodDistance - 100.0), uShaderLodDistance, camDist);
     float hdrDistance = mix(1.0, uFarBloomAttenuation, smoothstep(320.0, uHorizonRadius, camDist));
-    float hdrScale = uHdrEmissiveScale * hdrDistance;
     float floorH = max(2.5, vLayoutMetrics.x);
     float bayW = max(2.0, vLayoutMetrics.y);
     float podiumH = vLayoutMetrics.z;
-    float bSeed = vLayoutMetrics.w;
+    float bSeed = mod(vLayoutMetrics.w, 65536.0) / 65535.0;
 
     vec3 axisRight = abs(vLocalNormal.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
     vec3 axisUp = vec3(0.0, 1.0, 0.0);
     float localHoriz = abs(N.x) > 0.5 ? (vWorldPos.z - vLocalOrigin.y) : (vWorldPos.x - vLocalOrigin.x);
-    float relY = max(0.0, vWorldPos.y - (0.15 + podiumH));
+    float facadeY = vWorldPos.y - uSidewalkY;
+    float relY = max(0.0, facadeY - podiumH);
     vec2 grid = vec2(localHoriz / bayW, relY / floorH);
     vec2 bayUv = fract(grid);
     vec2 fw = max(fwidth(grid), vec2(0.004));
@@ -239,9 +244,13 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     float macroShadow = ndl > 0.0 ? sampleMacroShadow(vWorldPos, N) * cityCloudLight(vWorldPos) : 1.0;
     vec3 directDiff = uSunColor * (uSunIntensity * ndl * macroShadow / 3.14159265);
     vec3 indirectDiff = (hemi * uHemiIntensity + uAmbientColor * uAmbientIntensity) / 3.14159265;
+    indirectDiff += uEnvAmbientLift.rgb * uEnvAmbientLift.a;
+    float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 0.95 * uNightFactor;
+    indirectDiff += vec3(0.075, 0.135, 0.195) * upperLift *
+      smoothstep(8.0, 22.0, vWorldPos.y) * (0.55 + 0.45 * max(N.y, 0.0));
     float lightScale = uImpostorLightScale * vAo;
     vec3 canyonBounce = vec3(1.0, 0.84, 0.58) *
-      (exp(-max(0.0, vWorldPos.y) * 0.08) * uNightFactor * uNightPodiumBounce);
+      (exp(-max(0.0, vWorldPos.y) * 0.08) * uNightFactor * uSharedPodiumBounce);
     vec3 light = (directDiff + indirectDiff) * lightScale + canyonBounce;
     float distFromTop = max(0.0, vTierBounds.y - vWorldPos.y);
     vec3 col;
@@ -256,22 +265,19 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     } else if (isCrownPart || uImpostorShaderDetail < 0.5) {
       col = vMasonryColor * light;
     } else {
-      float floorIdx = floor(grid.y);
-      bool isPodium = vWorldPos.y < (0.15 + podiumH);
-      float commercial = max(step(1.5, vStyleId), step(vStyleId, 0.5) * step(18.0, vWorldPos.y));
-      float bandWeight = uLitRatioUpper > 0.02 && uLitRatioUpper < 0.85
-        ? uOfficeFloorBanding * uFloorBandWeight * commercial : 0.0;
-      float occupied = bandWeight > 0.0 && uNightFactor > 0.0
-        ? step(hash31(vec3(bSeed * 53.0, floorIdx, 10.0)), min(0.65, uLitRatioUpper * 0.92))
-        : 0.0;
-      float glow = uImpostorNightWindowEmissive * uWindowBrightness * hdrScale;
-      float farOccupancy = mix(uLitRatioUpper, mix(0.07, 0.82, occupied), bandWeight);
-      vec3 farTint = vec3(1.0, 0.80, 0.55);
-      float farBand = smoothstep(0.19 - fw.y, 0.19 + fw.y, bayUv.y)
-                    * (1.0 - smoothstep(0.87 - fw.y, 0.87 + fw.y, bayUv.y));
-      float farGlowMask = mix(0.68, farBand, detailFilter);
+      bool isPodium = facadeY < podiumH;
+      float face = abs(N.x) > 0.5 ? (N.x > 0.0 ? 2.0 : 3.0) : (N.z > 0.0 ? 0.0 : 1.0);
+      float bay = floor(grid.x);
+      float style = isPodium ? 3.0 : vStyleId;
+      float floorIdx = isPodium ? 0.0 : floor(grid.y);
+      vec4 roomKey = vec4(vLayoutMetrics.w, floorIdx, bay + face * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
+      vec3 metrics = isPodium ? vec3(${STOREFRONT_WINDOW_RATIOS.join(', ')}) : vWindowMetrics.xyz;
+      float paneY = isPodium ? facadeY / podiumH : bayUv.y;
+      vec2 panePos = vec2(bayUv.x - 0.5, paneY - metrics.z);
+      float litProbability = facadeRoomProbability(roomKey, style) * uWindowOccupancy.w;
+      vec3 meanRoom = facadeRoomEmission(0.58, style, vec3(0.69)) * (hdrDistance * uOpenGlassArea);
       vec3 farFacade = mix(vMasonryColor, vSpandrelColor, 0.42) * light;
-      farFacade += farTint * (farOccupancy * farGlowMask * glow * uNightFactor * 0.32);
+      farFacade += meanRoom * (litProbability * metrics.x * metrics.y);
       col = farFacade;
 
       if (lodDetail > 0.0) {
@@ -286,93 +292,65 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
         vec3 H = normalize(L + V);
         float sunGlint = pow(max(dot(N, H), 0.0), 48.0) * uSunIntensity * uImpostorGlassSpecular * (1.0 - uNightFactor * 0.75) * macroShadow;
 
-        float winHash = hash31(vec3(bSeed * 97.0, floorIdx, floor(grid.x)));
-        float blindDrop = winHash < 0.22 ? (0.35 + fract(winHash * 17.3) * 0.45) : 0.0;
-        float inBlind = step(1.0 - blindDrop, bayUv.y) * detailFilter;
-        vec3 blindDay = mix(vec3(0.32, 0.30, 0.27), vec3(0.015, 0.018, 0.024), uNightFactor) * (0.45 + 0.55 * light);
-        float litMask = mix(step(1.0 - uLitRatioUpper, winHash),
-          mix(step(0.93, winHash), step(0.18, winHash), occupied), bandWeight);
+        float litMask = facadeRoomLit(roomKey, style);
+        float roomSeed = facadeRoomHash(roomKey, 127u);
+        vec2 paneHalf = metrics.xy * 0.5;
+        vec2 paneFw = isPodium ? vec2(fw.x, max(fwidth(facadeY / podiumH), 0.004)) : fw;
+        vec2 edge = 1.0 - smoothstep(paneHalf - paneFw, paneHalf + paneFw, abs(panePos));
+        float paneMask = edge.x * edge.y;
+        if (isPodium) {
+          float count = round((abs(N.x) > 0.5 ? vRoofMetrics.w : vRoofMetrics.z) / bayW);
+          float orderedBay = face == 1.0 || face == 2.0 ? count - 1.0 - bay : bay;
+          bool entrance = face < 2.0 && orderedBay == floor(count * 0.5);
+          bool stoneCorner = vStyleId == 1.0 && (bay == 0.0 || bay == count - 1.0);
+          if (entrance || stoneCorner) paneMask = 0.0;
+        }
 
-        vec3 litTint = winHash < 0.60 ? vec3(1.0, 0.78, 0.44) : vec3(0.82, 0.90, 1.0);
+        vec2 paneUv = panePos / metrics.xy + 0.5;
+        float paneUvY = paneUv.y;
+        float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), paneUvY);
         vec3 interiorDark = mix(vec3(0.038, 0.056, 0.082), vec3(0.010, 0.018, 0.032), uNightFactor);
-        vec3 interiorBase = mix(interiorDark, blindDay, inBlind * (1.0 - litMask * uNightFactor));
-        vec3 glassRefl = envRefl * (schlick * uEnvMapIntensity * uImpostorGlassFresnel * mix(0.95, 0.55, uNightFactor)) + uSunColor * sunGlint;
-        vec3 unlitGlass = interiorBase + glassRefl;
-        float fixtureBrightness = mix(0.38, 1.0, smoothstep(0.72, 0.96, winHash));
-        vec3 litRoom = litTint * (glow * fixtureBrightness) + glassRefl * 0.35;
-        vec3 winCol = mix(unlitGlass, litRoom, litMask * uNightFactor);
-
-        // Subtle recessed jamb shadow along upper & sun-facing inner window border (matches analyticalMasonryRelief)
-        float sunSideSign = dot(axisRight, L);
-        float jambSide = sunSideSign >= 0.0
-          ? (1.0 - smoothstep(0.16, 0.26, bayUv.x))
-          : smoothstep(0.74, 0.84, bayUv.x);
-        float jambTop = smoothstep(0.76, 0.88, bayUv.y);
-        float jambShadow = 1.0 - clamp(jambTop * 0.42 + jambSide * 0.28, 0.0, 0.55) * uImpostorBevelStrength * detailFilter;
-        winCol *= mix(jambShadow, 1.0, litMask * uNightFactor * 0.7);
+        vec3 blindDark = mix(vec3(0.32, 0.30, 0.27), vec3(0.015, 0.018, 0.024), uNightFactor);
+        vec3 glassRefl = envRefl * (schlick * uEnvMapIntensity * uImpostorGlassFresnel * mix(0.95, 0.37, uNightFactor))
+          + uSunColor * sunGlint;
+        // Preserve the darker floor edge of the room atlas and the curtain-wall mullions.
+        float roomAlbedo = mix(0.41, 0.69, smoothstep(0.12, 0.74, paneUvY));
+        vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) * (hdrDistance * uOpenGlassArea);
+        room *= mix(1.0, 0.37, blind);
+        vec3 winCol = mix(mix(interiorDark, blindDark, blind), room, litMask) + glassRefl * 0.45;
+        if (!isPodium && vStyleId > 1.5) {
+          float divider = min(abs(paneUv.x - 0.3333), abs(paneUv.x - 0.6667));
+          float frameWidth = max(0.011, 0.35 * paneFw.x / metrics.x);
+          float mullion = 1.0 - smoothstep(frameWidth, frameWidth * 1.45, divider);
+          winCol = mix(winCol, vTrimColor * light * 0.48, mullion);
+        }
 
         vec3 wallBase = vMasonryColor * light;
         vec3 spandrelBase = vSpandrelColor * light;
         vec3 trimBase = vTrimColor * light;
-
-        if (vStyleId < 0.5) {
-          // ART DECO: Masonry piers flanking blueprint spandrel columns + recessed glass
-          float inBayX = smoothstep(0.16 - fw.x, 0.16 + fw.x, bayUv.x)
-                       * (1.0 - smoothstep(0.84 - fw.x, 0.84 + fw.x, bayUv.x));
-          float inWinY = smoothstep(0.26 - fw.y, 0.26 + fw.y, bayUv.y)
-                       * (1.0 - smoothstep(0.88 - fw.y, 0.88 + fw.y, bayUv.y));
-          vec3 detailed = mix(wallBase, spandrelBase, inBayX);
-          detailed = mix(detailed, winCol, inBayX * inWinY);
-          vec3 avgFacade = mix(wallBase, mix(spandrelBase, winCol, 0.62), 0.68);
-          col = mix(avgFacade, detailed, detailFilter);
+        vec3 wall = wallBase;
+        if (isPodium) {
+          wall = spandrelBase * 0.92;
+        } else if (vStyleId < 0.5) {
+          float bayIn = 1.0 - smoothstep(0.33 - fw.x, 0.34 + fw.x, abs(panePos.x));
+          wall = mix(wallBase, spandrelBase, bayIn);
         } else if (vStyleId < 1.5) {
-          // BEAUX-ARTS: Limestone piers, belt-course trim bands, dark top cornice & rusticated podium
-          float inBayX = smoothstep(0.17 - fw.x, 0.17 + fw.x, bayUv.x)
-                       * (1.0 - smoothstep(0.83 - fw.x, 0.83 + fw.x, bayUv.x));
-          float inWinY = smoothstep(0.25 - fw.y, 0.25 + fw.y, bayUv.y)
-                       * (1.0 - smoothstep(0.86 - fw.y, 0.86 + fw.y, bayUv.y));
           float beltLine = 1.0 - smoothstep(0.0, 0.09, fract(relY / (floorH * 4.0)));
           float corniceBand = 1.0 - smoothstep(0.25, 1.35, distFromTop);
-          vec3 stoneWall = mix(wallBase, trimBase * 0.78, beltLine * 0.45) * (1.0 - corniceBand * 0.34);
-          vec3 detailed = mix(stoneWall, winCol, inBayX * inWinY);
-          vec3 avgFacade = mix(stoneWall, winCol, 0.40);
-          col = mix(avgFacade, detailed, detailFilter);
+          wall = mix(wallBase, trimBase * 0.78, beltLine * 0.45) * (1.0 - corniceBand * 0.34);
         } else {
-          // INTERNATIONAL: Reflective curtain-wall glass + blueprint aluminum mullions & spandrels
-          float mEdge = 1.0 - smoothstep(0.05 - fw.x, 0.05 + fw.x, min(bayUv.x, 1.0 - bayUv.x));
           float mSub = 1.0 - smoothstep(0.025 - fw.x, 0.025 + fw.x, min(abs(bayUv.x - 0.333), abs(bayUv.x - 0.667)));
-          float spandrel = 1.0 - smoothstep(0.20 - fw.y, 0.20 + fw.y, bayUv.y);
-          float mullionMask = clamp(max(max(mEdge, mSub * 0.7), spandrel), 0.0, 1.0);
-          vec3 steelFrame = mix(trimBase, spandrelBase, spandrel * 0.65) + envRefl * (0.12 * uEnvMapIntensity);
-          vec3 detailed = mix(winCol, steelFrame, mullionMask);
-          vec3 avgFacade = mix(winCol, steelFrame, 0.32);
-          col = mix(avgFacade, detailed, detailFilter);
+          wall = mix(spandrelBase, trimBase, mSub);
         }
 
-        // Ground-floor podium stone/granite framing & warm retail glow band
-        if (isPodium) {
-          float storeBand = (1.0 - smoothstep(podiumH - 1.1, podiumH, vWorldPos.y - 0.15))
-                          * smoothstep(0.12, 0.20, bayUv.x) * (1.0 - smoothstep(0.80, 0.88, bayUv.x));
-          vec3 podiumFrame = spandrelBase * 0.92;
-          vec3 retailGlow = vec3(0.95, 0.68, 0.34) * glow;
-          col = mix(podiumFrame, mix(unlitGlass, retailGlow, uNightFactor), storeBand * 0.82);
-        }
-
-        col = mix(farFacade, col, lodDetail);
+        vec3 detailed = mix(wall, winCol, paneMask);
+        col = mix(farFacade, detailed, lodDetail * mix(0.46, 1.0, detailFilter));
       }
     }
 
-    // Warm style-dependent wash shared by detailed and far tiers. The fade reaches
-    // zero below the upper 6m; HDR output stays in scene-linear space for bloom.
-    float crownMood = max(uNightFactor, uCrownMood);
-    if (!isRoof && crownMood > 0.01 && vTierBounds.z > 65.0 && distFromTop < 6.0) {
-      vec3 crownTint = bSeed < (vStyleId > 1.5 && !isCrownPart ? 0.35 : 0.65)
-        ? vec3(1.0, 0.73, 0.36) : vec3(0.88, 0.94, 1.0);
-      float wash = exp(-distFromTop * 0.65) * (1.0 - smoothstep(3.0, 6.0, distFromTop));
-      float tierStrength = mix(0.22, 1.0, step(vTierBounds.z - 0.1, vTierBounds.y));
-      float tallMask = smoothstep(65.0, 95.0, vTierBounds.z);
-      col += crownTint * (wash * tierStrength * tallMask * uCrownUplighting *
-        uCrownUplightIntensity * crownMood * hdrScale * 0.48);
+    // Only the procedural landmark components carry the matching real-geometry flag.
+    if (vTierBounds.z > 0.5) {
+      col += illuminatedCrown(vWorldPos.y - vTierBounds.x, N.y);
     }
 
     gl_FragColor = vec4(col, 1.0);
@@ -453,6 +431,7 @@ export class HorizonImpostorManager {
   private readonly trimColors = new Uint8Array(MAX_IMPOSTOR_INSTANCES * 3);
   private readonly layoutMetrics = new Float32Array(MAX_IMPOSTOR_INSTANCES * 4);
   private readonly styleIds = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
+  private readonly windowMetrics = new Float32Array(MAX_IMPOSTOR_INSTANCES * 4);
   private readonly tierBounds = new Float32Array(MAX_IMPOSTOR_INSTANCES * 3);
   private readonly localOrigins = new Float32Array(MAX_IMPOSTOR_INSTANCES * 2);
   private readonly visibilityFlags = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
@@ -462,6 +441,7 @@ export class HorizonImpostorManager {
   private readonly trimAttr: THREE.InstancedBufferAttribute;
   private readonly layoutAttr: THREE.InstancedBufferAttribute;
   private readonly styleAttr: THREE.InstancedBufferAttribute;
+  private readonly windowMetricsAttr: THREE.InstancedBufferAttribute;
   private readonly boundsAttr: THREE.InstancedBufferAttribute;
   private readonly originAttr: THREE.InstancedBufferAttribute;
   private readonly visibilityAttr: THREE.InstancedBufferAttribute;
@@ -472,6 +452,7 @@ export class HorizonImpostorManager {
   private ringZ = Number.POSITIVE_INFINITY;
   private lastHorizonRadius = -1;
   private lastInwardEpsilon = -1;
+  private readonly envTint = new THREE.Color();
 
   constructor(config: CityConfig) {
     this.config = config;
@@ -483,6 +464,7 @@ export class HorizonImpostorManager {
     this.trimAttr = new THREE.InstancedBufferAttribute(this.trimColors, 3, true);
     this.layoutAttr = new THREE.InstancedBufferAttribute(this.layoutMetrics, 4);
     this.styleAttr = new THREE.InstancedBufferAttribute(this.styleIds, 1, false);
+    this.windowMetricsAttr = new THREE.InstancedBufferAttribute(this.windowMetrics, 4);
     this.boundsAttr = new THREE.InstancedBufferAttribute(this.tierBounds, 3);
     this.originAttr = new THREE.InstancedBufferAttribute(this.localOrigins, 2);
     this.visibilityAttr = new THREE.InstancedBufferAttribute(this.visibilityFlags, 1, true);
@@ -493,6 +475,7 @@ export class HorizonImpostorManager {
     this.geometry.setAttribute('aLayoutMetrics', this.layoutAttr);
     this.geometry.setAttribute('aStyleId', this.styleAttr);
     this.geometry.setAttribute('aTierBounds', this.boundsAttr);
+    this.geometry.setAttribute('aWindowMetrics', this.windowMetricsAttr);
     this.geometry.setAttribute('aLocalOrigin', this.originAttr);
     this.geometry.setAttribute('aVisibility', this.visibilityAttr);
 
@@ -501,20 +484,18 @@ export class HorizonImpostorManager {
       toneMapped: true,
       uniforms: {
         ...HORIZON_SHADOW_UNIFORMS,
+        ...FACADE_LIGHT_UNIFORMS,
+        uOpenGlassArea: { value: CITY_CONFIG.horizon.openGlassArea },
+        uEnvAmbientLift: { value: new THREE.Vector4() },
+        uSidewalkY: { value: CITY_CONFIG.streetscape.sidewalkHeight },
+        uUpperFacadeBrightness: ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness,
         ...ATMOSPHERE_UNIFORMS,
-        uCrownMood: { value: 0 },
         uShaderLodDistance: { value: CITY_CONFIG.horizon.shaderLodDistance },
         uShaderRooftops: { value: CITY_CONFIG.horizon.shaderRooftopsEnabled ? 1 : 0 },
         uParapetShadowStrength: { value: CITY_CONFIG.horizon.parapetShadowStrength },
         uRoofEquipment: { value: CITY_CONFIG.horizon.roofEquipmentEnabled ? 1 : 0 },
-        uCrownUplightIntensity: { value: CITY_CONFIG.horizon.crownUplightIntensity },
-        uFloorBandWeight: { value: CITY_CONFIG.horizon.floorBandWeight },
-        uNightPodiumBounce: { value: CITY_CONFIG.horizon.nightPodiumBounce },
-        uHdrEmissiveScale: { value: CITY_CONFIG.horizon.hdrEmissiveScale },
         uFarBloomAttenuation: { value: CITY_CONFIG.horizon.farBloomAttenuation },
-        uWindowBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
-        uCrownUplighting: ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting,
         uImpostorShaderDetail: { value: CITY_CONFIG.horizon.impostorShaderDetail ? 1.0 : 0.0 },
         uImpostorFogEnabled: { value: CITY_CONFIG.horizon.impostorFogEnabled ? 1.0 : 0.0 },
         uImpostorLightScale: { value: CITY_CONFIG.horizon.impostorLightScale },
@@ -522,9 +503,6 @@ export class HorizonImpostorManager {
         uImpostorGlassSpecular: { value: CITY_CONFIG.horizon.impostorGlassSpecular },
         uImpostorBevelStrength: { value: CITY_CONFIG.horizon.impostorBevelStrength },
         uVertexAoIntensity: { value: CITY_CONFIG.horizon.impostorVertexAoIntensity },
-        uImpostorNightWindowEmissive: { value: CITY_CONFIG.horizon.impostorNightWindowEmissive },
-        uLitRatioUpper: { value: CITY_CONFIG.interiors.litRatioUpper },
-        uOfficeFloorBanding: { value: CITY_CONFIG.interiors.officeFloorBanding ? 1.0 : 0.0 },
         uSunDir: { value: new THREE.Vector3(0.49, 0.53, 0.69) },
         uSunColor: { value: new THREE.Color(CITY_CONFIG.lighting.sunColor) },
         uSunIntensity: { value: CITY_CONFIG.lighting.sunIntensity },
@@ -605,6 +583,7 @@ export class HorizonImpostorManager {
     const crownDetailSq = Math.pow(Math.min(horizonRadius, 1200), 2);
     const bayW = METRIC.bayWidth;
     const floorH = METRIC.shaftFloorHeight;
+    const sidewalkY = CITY_CONFIG.streetscape.sidewalkHeight;
 
     let idx = 0;
     const matrices = this.mesh.instanceMatrix.array;
@@ -625,10 +604,11 @@ export class HorizonImpostorManager {
       spandrelHex: number,
       trimHex: number,
       podiumH: number,
-      seedNorm: number,
-      roofY: number,
+      seed: number,
+      style: ArchitecturalStyle,
       visibleByte: number,
       applyEpsilon = true,
+      illuminated = false,
     ) => {
       if (idx >= MAX_IMPOSTOR_INSTANCES) return;
       const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2) : w;
@@ -652,12 +632,17 @@ export class HorizonImpostorManager {
       this.layoutMetrics[mOff] = floorH;
       this.layoutMetrics[mOff + 1] = bayW;
       this.layoutMetrics[mOff + 2] = podiumH;
-      this.layoutMetrics[mOff + 3] = seedNorm;
+      this.layoutMetrics[mOff + 3] = seed & 0x00ffffff;
 
       this.styleIds[idx] = styleId;
       this.tierBounds[idx * 3] = bottomY;
       this.tierBounds[idx * 3 + 1] = bottomY + height;
-      this.tierBounds[idx * 3 + 2] = roofY;
+      this.tierBounds[idx * 3 + 2] = illuminated ? 1 : 0;
+      const window = WINDOW_BLUEPRINT[style];
+      this.windowMetrics[mOff] = window.width / bayW;
+      this.windowMetrics[mOff + 1] = window.height / floorH;
+      this.windowMetrics[mOff + 2] = window.centerY / floorH;
+      this.windowMetrics[mOff + 3] = seed >>> 24;
       this.localOrigins[idx * 2] = originX;
       this.localOrigins[idx * 2 + 1] = originZ;
       this.visibilityFlags[idx] = visibleByte;
@@ -683,9 +668,7 @@ export class HorizonImpostorManager {
         const palette = STYLE_PALETTES[cell.building.style];
         const sId = styleToId(cell.building.style);
         const trimHex = cell.building.style === 'international' ? palette.mullion : palette.trim;
-        const seedNorm = ((cell.building.seed >>> 0) & 0xffff) / 65535.0;
 
-        const roofY = SIDEWALK_Y + layout.totalHeight;
         const baseW = cell.building.widthBays * bayW;
         const baseD = cell.building.depthBays * bayW;
 
@@ -693,7 +676,7 @@ export class HorizonImpostorManager {
           pushBox(
             key,
             wx,
-            SIDEWALK_Y,
+            sidewalkY,
             layout.totalHeight,
             wz,
             baseW,
@@ -705,8 +688,8 @@ export class HorizonImpostorManager {
             palette.spandrel,
             trimHex,
             layout.baseHeight,
-            seedNorm,
-            roofY,
+            cell.building.seed,
+            cell.building.style,
             visibleByte,
           );
         } else {
@@ -715,7 +698,7 @@ export class HorizonImpostorManager {
           pushBox(
             key,
             wx + firstTier.offsetX,
-            SIDEWALK_Y,
+            sidewalkY,
             lowerH,
             wz + firstTier.offsetZ,
             baseW,
@@ -727,8 +710,8 @@ export class HorizonImpostorManager {
             palette.spandrel,
             trimHex,
             layout.baseHeight,
-            seedNorm,
-            roofY,
+            cell.building.seed,
+            cell.building.style,
             visibleByte,
           );
 
@@ -739,7 +722,7 @@ export class HorizonImpostorManager {
             pushBox(
               key,
               wx + tier.offsetX,
-              SIDEWALK_Y + tier.startY,
+              sidewalkY + tier.startY,
               tier.height,
               wz + tier.offsetZ,
               tw,
@@ -751,8 +734,8 @@ export class HorizonImpostorManager {
               palette.spandrel,
               trimHex,
               layout.baseHeight,
-              seedNorm,
-              roofY,
+              cell.building.seed,
+              cell.building.style,
               visibleByte,
             );
           }
@@ -765,7 +748,7 @@ export class HorizonImpostorManager {
               pushBox(
                 key,
                 wx + cb.offsetX,
-                SIDEWALK_Y + cb.bottomY,
+                sidewalkY + cb.bottomY,
                 cb.height,
                 wz + cb.offsetZ,
                 cb.width,
@@ -777,10 +760,11 @@ export class HorizonImpostorManager {
                 palette.spandrel,
                 trimHex,
                 layout.baseHeight,
-                seedNorm,
-                roofY,
+                cell.building.seed,
+                cell.building.style,
                 visibleByte,
                 !cb.isSpireOrTrim,
+                cb.illuminated ?? false,
               );
             }
           }
@@ -790,7 +774,7 @@ export class HorizonImpostorManager {
 
     this.mesh.count = idx;
     for (const attr of [this.mesh.instanceMatrix, this.masonryAttr, this.spandrelAttr,
-      this.trimAttr, this.layoutAttr, this.styleAttr, this.boundsAttr, this.originAttr, this.visibilityAttr]) {
+      this.trimAttr, this.layoutAttr, this.styleAttr, this.boundsAttr, this.windowMetricsAttr, this.originAttr, this.visibilityAttr]) {
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, idx * attr.itemSize);
       attr.needsUpdate = true;
@@ -834,27 +818,22 @@ export class HorizonImpostorManager {
     u.uShaderRooftops.value = CITY_CONFIG.horizon.shaderRooftopsEnabled ? 1 : 0;
     u.uParapetShadowStrength.value = CITY_CONFIG.horizon.parapetShadowStrength;
     u.uRoofEquipment.value = CITY_CONFIG.horizon.roofEquipmentEnabled ? 1 : 0;
-    u.uCrownUplightIntensity.value = CITY_CONFIG.horizon.crownUplightIntensity;
-    u.uFloorBandWeight.value = CITY_CONFIG.horizon.floorBandWeight;
-    u.uNightPodiumBounce.value = CITY_CONFIG.horizon.nightPodiumBounce;
-    u.uHdrEmissiveScale.value = CITY_CONFIG.horizon.hdrEmissiveScale;
     u.uFarBloomAttenuation.value = CITY_CONFIG.horizon.farBloomAttenuation;
-    u.uWindowBrightness.value = CITY_CONFIG.interiors.enabled ? CITY_CONFIG.interiors.litWindowBrightness : 0;
-    const hour = CITY_CONFIG.lighting.timeOfDay;
-    const dusk = THREE.MathUtils.smoothstep(hour, 15.75, 18.5);
-    const dawn = 1 - THREE.MathUtils.smoothstep(hour, 5.25, 7.5);
-    u.uCrownMood.value = Math.max(dawn, dusk);
+    this.envTint.set(CITY_CONFIG.horizon.envAmbientLiftColor)
+      .lerp(u.uHemiSkyColor.value.set(CITY_CONFIG.lighting.hemiSkyColor),
+        (1 - ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value) * 0.65);
+    u.uEnvAmbientLift.value.set(this.envTint.r, this.envTint.g, this.envTint.b,
+      CITY_CONFIG.horizon.envAmbientLiftIntensity * CITY_CONFIG.lighting.envMapIntensity);
+    u.uOpenGlassArea.value = CITY_CONFIG.horizon.openGlassArea;
+    u.uSidewalkY.value = CITY_CONFIG.streetscape.sidewalkHeight;
 
     u.uImpostorShaderDetail.value = CITY_CONFIG.horizon.impostorShaderDetail ? 1.0 : 0.0;
-    u.uImpostorFogEnabled.value = CITY_CONFIG.horizon.impostorFogEnabled ? 1.0 : 0.0;
+    u.uImpostorFogEnabled.value = CITY_CONFIG.horizon.impostorFogEnabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
     u.uImpostorLightScale.value = CITY_CONFIG.horizon.impostorLightScale;
     u.uImpostorGlassFresnel.value = CITY_CONFIG.horizon.impostorGlassFresnel;
     u.uImpostorGlassSpecular.value = CITY_CONFIG.horizon.impostorGlassSpecular;
     u.uImpostorBevelStrength.value = CITY_CONFIG.horizon.impostorBevelStrength;
     u.uVertexAoIntensity.value = CITY_CONFIG.horizon.impostorVertexAoIntensity;
-    u.uImpostorNightWindowEmissive.value = CITY_CONFIG.horizon.impostorNightWindowEmissive;
-    u.uLitRatioUpper.value = CITY_CONFIG.interiors.litRatioUpper;
-    u.uOfficeFloorBanding.value = CITY_CONFIG.interiors.officeFloorBanding ? 1.0 : 0.0;
 
     const angles = getSunAngles();
     const az = THREE.MathUtils.degToRad(angles.sunAzimuth);

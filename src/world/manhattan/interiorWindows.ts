@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS } from '../../lighting/atmosphere';
 import { ANALYTIC_NIGHT_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../../lighting/analyticNightLighting';
+import { FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL, ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT } from '../../lighting/facadeLighting';
 import { CHUNK_FADE_GLSL, spatialHash } from '../../utils/spatialHash';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
@@ -11,15 +12,11 @@ interface InteriorStyleVisuals {
   floor: string;
   accent: string;
   furniture: string;
-  litColor: number;
   ambientColor: number;
   blindColor: number;
   roomDepth: number;
   fresnelStrength: number;
-  litProbability: number;
   skyColor: number;
-  windowWidth: number;
-  windowHeight: number;
 }
 
 const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
@@ -29,15 +26,11 @@ const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
     floor: '#5d4430',
     accent: '#9a7a42',
     furniture: '#47362b',
-    litColor: 0xffd78c, // Warm tungsten
     ambientColor: 0x3b3d42,
     blindColor: 0xcabfa8,
     roomDepth: 1.5,
     fresnelStrength: 0.42,
-    litProbability: 0.24,
     skyColor: 0x87ceeb,
-    windowWidth: 2.86,
-    windowHeight: 2.32,
   },
   'beaux-arts': {
     wall: '#d8cfc0',
@@ -45,15 +38,11 @@ const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
     floor: '#6b4f35',
     accent: '#8c7d65',
     furniture: '#533c2c',
-    litColor: 0xffe0a3, // Soft amber residential lamp
     ambientColor: 0x3c3e45,
     blindColor: 0xe6decb,
     roomDepth: 1.4,
     fresnelStrength: 0.36,
-    litProbability: 0.28,
     skyColor: 0x87ceeb,
-    windowWidth: 2.78,
-    windowHeight: 2.24,
   },
   international: {
     wall: '#cfd6dc',
@@ -61,15 +50,11 @@ const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
     floor: '#58626b',
     accent: '#7d8a96',
     furniture: '#3d4750',
-    litColor: 0xffe8c8, // Slightly warmed office glow so glass towers don't blow out white
     ambientColor: 0x304556,
     blindColor: 0xbac4cd,
     roomDepth: 1.75,
     fresnelStrength: 0.56,
-    litProbability: 0.3,
     skyColor: 0x87ceeb,
-    windowWidth: 3.96,
-    windowHeight: 2.78,
   },
 };
 
@@ -78,6 +63,9 @@ const VERTEX_SHADER = /* glsl */ `
   attribute float aLightState;
   attribute float aChunkFade;
   attribute float aWindowSeed;
+  attribute vec4 aRoomKey; // low 24 seed bits, floor, oriented bay, high seed bits
+  uniform float uStyleId;
+  ${ROOM_OCCUPANCY_GLSL}
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -85,20 +73,22 @@ const VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldUp;
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
-  varying float vBlindHeight;
-  varying float vLightState;
+  varying float vWindowFogDepth;
+  flat varying float vBlindHeight;
+  flat varying float vLightState;
   varying float vChunkFade;
-  varying float vWindowSeed;
+  flat varying float vWindowSeed;
   varying float vPaneSeed;
 
   #include <fog_pars_vertex>
 
   void main() {
     vUv = uv;
-    vBlindHeight = aBlindHeight;
-    vLightState = aLightState;
+    bool sharedRoom = aRoomKey.x >= 0.0;
+    vBlindHeight = sharedRoom ? (uStyleId < 2.5 ? facadeBlindHeight(aRoomKey) : 0.0) : aBlindHeight;
+    vLightState = sharedRoom ? facadeRoomLit(aRoomKey, uStyleId) : aLightState;
     vChunkFade = aChunkFade;
-    vWindowSeed = aWindowSeed;
+    vWindowSeed = sharedRoom ? facadeRoomHash(aRoomKey, 127u) : aWindowSeed;
 
     mat4 instMat = modelMatrix * instanceMatrix;
     vec4 worldPosition = instMat * vec4(position, 1.0);
@@ -122,6 +112,7 @@ const VERTEX_SHADER = /* glsl */ `
 
     vec4 mvPosition = viewMatrix * worldPosition;
     gl_Position = projectionMatrix * mvPosition;
+    vWindowFogDepth = -mvPosition.z;
     #include <fog_vertex>
   }
 `;
@@ -129,17 +120,14 @@ const VERTEX_SHADER = /* glsl */ `
 const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uAtlas;
   uniform float uRoomDepth;
-  uniform vec3 uLitColor;
   uniform vec3 uAmbientColor;
   uniform vec3 uBlindColor;
   uniform vec3 uSkyColor;
   uniform float uFresnelStrength;
   uniform float uGlassWarping;
   uniform float uNightFactor;
-  uniform float uLitBrightness;
   uniform float uUnlitBrightness;
   uniform float uDitherFadeEnabled;
-  uniform float uColorTempVariation;
   uniform float uShaderWindowTrim;
   uniform float uStyleId;
   uniform vec3 uTrimColor;
@@ -162,16 +150,18 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldUp;
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
-  varying float vBlindHeight;
-  varying float vLightState;
+  varying float vWindowFogDepth;
+  flat varying float vBlindHeight;
+  flat varying float vLightState;
   varying float vChunkFade;
-  varying float vWindowSeed;
+  flat varying float vWindowSeed;
   varying float vPaneSeed;
 
   #include <fog_pars_fragment>
   ${CHUNK_FADE_GLSL}
   ${ATMOSPHERE_FOG_GLSL}
   ${SHARED_HEIGHT_FOG_GLSL}
+  ${ROOM_EMISSION_GLSL}
 
   // Evaluates anti-aliased mullion/frame mask & signed bevel normal offsets in tangent space.
   vec3 evalMullionLayer(vec2 uv, vec2 fw, float styleId) {
@@ -262,13 +252,15 @@ const FRAGMENT_SHADER = /* glsl */ `
       vec3 nightReveal = uJambColor * (0.14 + 0.14 * max(revealN.y, 0.0)) * cornerAO;
       vec3 revealCol = mix(dayReveal, nightReveal, uNightFactor);
       if (uAnHeightFogEnabled > 0.5) {
-        float fogFactor = computeSharedHeightFogFactor(vWorldPos, vFogDepth, uAnFogDensity,
+        float fogFactor = computeSharedHeightFogFactor(vWorldPos, vWindowFogDepth, uAnFogDensity,
           uAnHeightFogFalloff, uAnMaxMidFogOpacity, uAnHorizonRadius);
         if (fogFactor > 0.001) {
           revealCol = mix(revealCol, atmosphericFogColor(vWorldPos, uAnFogColor), fogFactor);
         }
       }
       gl_FragColor = vec4(revealCol, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
       return;
     }
 
@@ -323,7 +315,7 @@ const FRAGMENT_SHADER = /* glsl */ `
       vec3 blindBase = uBlindColor * slatShade * (1.0 - ladderMask);
       float unlitBlindBase = mix(0.28, 0.012, uNightFactor);
       vec3 blindUnlit = blindBase * unlitBlindBase;
-      vec3 blindLitRoom = clamp(blindBase * mix(vec3(1.0), uLitColor, 0.65) * (uLitBrightness * 1.1), 0.0, 0.85);
+      vec3 blindLitRoom = facadeRoomEmission(vWindowSeed, uStyleId, blindBase * 0.82);
       behindGlassColor = mix(blindUnlit, blindLitRoom, vLightState);
     } else {
       // Parallax interior room box raycast in tangent space: X/Y in [-1, 1], Z in [-uRoomDepth, 0].
@@ -357,33 +349,12 @@ const FRAGMENT_SHADER = /* glsl */ `
 
       vec3 texColor = texture2D(uAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
 
-      // Per-window Kelvin color temperature variation + brightness multiplier via aWindowSeed.
-      vec3 tempColor = uLitColor;
-      float perWinMult = 1.0;
-      float subSeed = fract(vWindowSeed * 17.3);
-      if (uColorTempVariation > 0.5) {
-        if (vWindowSeed < 0.50) {
-          tempColor = vec3(1.0, 0.616, 0.259);
-          perWinMult = mix(0.45, 0.80, subSeed);
-        } else if (vWindowSeed < 0.80) {
-          tempColor = vec3(1.0, 0.831, 0.580);
-          perWinMult = mix(0.55, 0.85, subSeed);
-        } else if (vWindowSeed < 0.95) {
-          tempColor = vec3(0.722, 0.816, 0.922);
-          perWinMult = mix(0.45, 0.70, subSeed);
-        } else {
-          tempColor = vec3(0.365, 0.529, 0.722);
-          perWinMult = 0.30;
-        }
-      }
-
       float ao = mix(1.0, 0.52, depthFrac);
       vec3 dayDimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 5.0, 0.0) * ao;
       vec3 nightDarkGlass = vec3(0.005, 0.012, 0.022) + envReflection * 0.35;
       vec3 dimRoom = mix(dayDimRoom, nightDarkGlass, uNightFactor);
 
-      vec3 rawLit = texColor * mix(vec3(1.0), tempColor, 0.78) * (uLitBrightness * 1.35 * perWinMult) * ao;
-      vec3 litRoom = clamp(rawLit, 0.0, 0.88);
+      vec3 litRoom = facadeRoomEmission(vWindowSeed, uStyleId, texColor * ao);
       behindGlassColor = mix(dimRoom, litRoom, vLightState);
     }
 
@@ -419,7 +390,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     }
 
     if (uAnHeightFogEnabled > 0.5) {
-      float fogFactor = computeSharedHeightFogFactor(vWorldPos, vFogDepth, uAnFogDensity,
+      float fogFactor = computeSharedHeightFogFactor(vWorldPos, vWindowFogDepth, uAnFogDensity,
         uAnHeightFogFalloff, uAnMaxMidFogOpacity, uAnHorizonRadius);
       if (fogFactor > 0.001) {
         surfaceColor = mix(surfaceColor, atmosphericFogColor(vWorldPos, uAnFogColor), fogFactor);
@@ -430,6 +401,8 @@ const FRAGMENT_SHADER = /* glsl */ `
     if (uAnHeightFogEnabled <= 0.5) {
       #include <fog_fragment>
     }
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -600,17 +573,14 @@ export function createInteriorWindowMaterial(
     {
       uAtlas: { value: texture },
       uRoomDepth: { value: visuals.roomDepth },
-      uLitColor: { value: new THREE.Color(visuals.litColor) },
       uAmbientColor: { value: new THREE.Color(visuals.ambientColor) },
       uBlindColor: { value: new THREE.Color(visuals.blindColor) },
       uSkyColor: { value: new THREE.Color(visuals.skyColor) },
       uFresnelStrength: { value: visuals.fresnelStrength },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
       uNightFactor: { value: 0.0 },
-      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
-      uColorTempVariation: { value: CITY_CONFIG.interiors.colorTempVariation ? 1.0 : 0.0 },
       uShaderWindowTrim: { value: CITY_CONFIG.streaming.shaderWindowTrim ? 1.0 : 0.0 },
       uStyleId: { value: style === 'international' ? 2.0 : style === 'beaux-arts' ? 1.0 : 0.0 },
       uTrimColor: {
@@ -623,7 +593,7 @@ export function createInteriorWindowMaterial(
           style === 'international' ? 0x4e5966 : style === 'beaux-arts' ? 0xc8c0b2 : 0xb5aa96,
         ),
       },
-      uWindowSize: { value: new THREE.Vector2(visuals.windowWidth, visuals.windowHeight) },
+      uWindowSize: { value: new THREE.Vector2(WINDOW_BLUEPRINT[style].width, WINDOW_BLUEPRINT[style].height) },
       uWindowRecessDepth: { value: CITY_CONFIG.interiors.windowRecessDepth },
       uMullionBevelStrength: { value: CITY_CONFIG.interiors.mullionBevelStrength },
       uBlindParallaxOffset: { value: CITY_CONFIG.interiors.blindParallaxOffset },
@@ -634,6 +604,7 @@ export function createInteriorWindowMaterial(
   // UniformsUtils.merge clones uniform values; restore direct texture & shared fog uniform references.
   uniforms.uAtlas.value = texture;
   uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+  Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
@@ -673,11 +644,10 @@ export class StyleWindowBatch {
   private blindHeights: number[] = [];
   private lightStates: number[] = [];
   private windowSeeds: number[] = [];
+  private roomKeys: number[] = [];
 
   constructor(style: ArchitecturalStyle, sharedAssets?: SharedWindowStyleAssets) {
     this.style = style;
-    const visuals = INTERIOR_VISUALS[style];
-
     if (sharedAssets) {
       this.atlasTexture = sharedAssets.atlasTexture;
       this.material = sharedAssets.material;
@@ -686,7 +656,7 @@ export class StyleWindowBatch {
     } else {
       this.atlasTexture = createStyleInteriorTexture(style);
       this.material = createInteriorWindowMaterial(style, this.atlasTexture);
-      this.geometry = new THREE.PlaneGeometry(visuals.windowWidth, visuals.windowHeight);
+      this.geometry = new THREE.PlaneGeometry(WINDOW_BLUEPRINT[style].width, WINDOW_BLUEPRINT[style].height);
       this.ownsSharedAssets = true;
     }
   }
@@ -701,12 +671,23 @@ export class StyleWindowBatch {
     rotationY: number,
     rng: () => number,
     worldHashPos?: THREE.Vector3,
+    buildingSeed = -1,
+    floorIndex = 0,
+    bayIndex = 0,
   ): void {
     this.dummy.position.copy(position);
     this.dummy.rotation.set(0, rotationY, 0);
     this.dummy.scale.set(1, 1, 1);
     this.dummy.updateMatrix();
     this.matrices.push(this.dummy.matrix.clone());
+
+    if (buildingSeed >= 0) {
+      this.roomKeys.push(buildingSeed & 0x00ffffff, floorIndex, bayIndex, buildingSeed >>> 24);
+      this.blindHeights.push(0);
+      this.lightStates.push(0);
+      this.windowSeeds.push(0);
+      return;
+    }
 
     const useSpatial = CITY_CONFIG.streaming.deterministicWindowHash;
     const hp = worldHashPos ?? position;
@@ -733,6 +714,7 @@ export class StyleWindowBatch {
 
     const winSeed = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 3) : rng();
     this.windowSeeds.push(winSeed);
+    this.roomKeys.push(-1, 0, 0, 0);
   }
 
   getCount(): number {
@@ -744,6 +726,7 @@ export class StyleWindowBatch {
     this.blindHeights = [];
     this.lightStates = [];
     this.windowSeeds = [];
+    this.roomKeys = [];
   }
 
   /**
@@ -778,6 +761,7 @@ export class StyleWindowBatch {
     meshGeometry.setAttribute('aLightState', lightAttr);
     meshGeometry.setAttribute('aChunkFade', fadeAttr);
     meshGeometry.setAttribute('aWindowSeed', seedAttr);
+    meshGeometry.setAttribute('aRoomKey', new THREE.InstancedBufferAttribute(new Float32Array(this.roomKeys), 4));
 
     const mesh = new THREE.InstancedMesh(meshGeometry, this.material, count);
     mesh.name = `interior-windows-${this.style}`;
@@ -803,10 +787,9 @@ export class StyleWindowBatch {
 }
 
 export function createSharedWindowStyleAssets(style: ArchitecturalStyle): SharedWindowStyleAssets {
-  const visuals = INTERIOR_VISUALS[style];
   const atlasTexture = createStyleInteriorTexture(style);
   const material = createInteriorWindowMaterial(style, atlasTexture);
-  const geometry = new THREE.PlaneGeometry(visuals.windowWidth, visuals.windowHeight);
+  const geometry = new THREE.PlaneGeometry(WINDOW_BLUEPRINT[style].width, WINDOW_BLUEPRINT[style].height);
   return { geometry, material, atlasTexture };
 }
 
@@ -821,7 +804,7 @@ export function getWindowPlaneOffset(style: ArchitecturalStyle): number {
 }
 
 export function getWindowCenterY(style: ArchitecturalStyle): number {
-  return style === 'international' ? 2.11 : 1.99;
+  return WINDOW_BLUEPRINT[style].centerY;
 }
 
 export function createWindowRng(seed: number): () => number {
@@ -875,15 +858,11 @@ export function createStorefrontInteriorTexture(): THREE.Texture {
       floor: '#423326',
       accent: '#b88c52',
       furniture: '#332419',
-      litColor: 0xffcf87,
       ambientColor: 0x3b3d42,
       blindColor: 0x000000,
       roomDepth: 1.8,
       fresnelStrength: 0.35,
-      litProbability: 0.75,
       skyColor: 0x87ceeb,
-      windowWidth: 3.3,
-      windowHeight: 3.4,
     });
   }
 
@@ -982,17 +961,14 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
     {
       uAtlas: { value: atlasTexture },
       uRoomDepth: { value: 1.75 },
-      uLitColor: { value: new THREE.Color(0xffc770) },
       uAmbientColor: { value: new THREE.Color(0x4a433a) },
       uBlindColor: { value: new THREE.Color(0x000000) },
       uSkyColor: { value: new THREE.Color(0x87ceeb) },
       uFresnelStrength: { value: 0.3 },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
       uNightFactor: { value: 0.0 },
-      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness * 1.35 },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
-      uColorTempVariation: { value: 0.0 },
       uShaderWindowTrim: { value: 0.0 },
       uStyleId: { value: 3.0 },
       uTrimColor: { value: new THREE.Color(0x4a433a) },
@@ -1006,6 +982,7 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
   ]);
   uniforms.uAtlas.value = atlasTexture;
   uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+  Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;

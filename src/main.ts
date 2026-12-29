@@ -91,8 +91,15 @@ const bloomPass = new UnrealBloomPass(
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
+const seamAnchor = new THREE.Vector2();
+let seamFrozen = false;
+const useBloom = () => CITY_CONFIG.bloom.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode;
 const syncBloomConfig = () => {
-  bloomPass.enabled = CITY_CONFIG.bloom.enabled;
+  const freeze = CITY_CONFIG.diagnostics.seamCalibrationMode;
+  if (freeze && !seamFrozen) seamAnchor.set(camera.position.x, camera.position.z);
+  seamFrozen = freeze;
+  renderer.toneMapping = freeze ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+  bloomPass.enabled = useBloom();
   bloomPass.strength = CITY_CONFIG.bloom.strength;
   bloomPass.threshold = CITY_CONFIG.bloom.threshold;
   bloomPass.radius = CITY_CONFIG.bloom.radius;
@@ -114,8 +121,8 @@ let rebuiltSinceRender = false;
 scene.add(horizonImpostors.mesh);
 horizonImpostors.applyLiveConfig();
 horizonImpostors.update(
-  camera.position.x,
-  camera.position.z,
+  seamFrozen ? seamAnchor.x : camera.position.x,
+  seamFrozen ? seamAnchor.y : camera.position.z,
   cityStreamer.getActiveCellKeys(),
   true,
 );
@@ -196,8 +203,8 @@ const debugMenu = new DebugMenu({
       key === 'load-json'
     ) {
       rebuiltSinceRender = horizonImpostors.update(
-        camera.position.x,
-        camera.position.z,
+        seamFrozen ? seamAnchor.x : camera.position.x,
+        seamFrozen ? seamAnchor.y : camera.position.z,
         cityStreamer.getActiveCellKeys(),
         true,
       ) || rebuiltSinceRender;
@@ -220,16 +227,13 @@ const debugMenu = new DebugMenu({
   },
   onRebuildCity: () => {
     rebuiltSinceRender = true;
-    cityStreamer.rebuildAll(camera.position.x, camera.position.z);
+    const x = seamFrozen ? seamAnchor.x : camera.position.x;
+    const z = seamFrozen ? seamAnchor.y : camera.position.z;
+    cityStreamer.rebuildAll(x, z);
     environment.applyLiveConfig(renderer);
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
-    horizonImpostors.update(
-      camera.position.x,
-      camera.position.z,
-      cityStreamer.getActiveCellKeys(),
-      true,
-    );
+    horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true);
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
   },
@@ -290,7 +294,7 @@ const debugMenu = new DebugMenu({
       },
       renderFrame: () => {
         renderer.info.reset();
-        if (CITY_CONFIG.bloom.enabled) {
+        if (useBloom()) {
           composer.render();
         } else {
           renderer.render(scene, camera);
@@ -343,7 +347,7 @@ if (import.meta.env.DEV) {
         },
         renderFrame: () => {
           renderer.info.reset();
-          if (CITY_CONFIG.bloom.enabled) {
+          if (useBloom()) {
             composer.render();
           } else {
             renderer.render(scene, camera);
@@ -355,6 +359,13 @@ if (import.meta.env.DEV) {
       sky: environment.sky?.skyTimer.measurement,
       cloud: environment.sky?.cloudTimer.measurement,
       lut: environment.sky?.lutTimer.measurement,
+    }),
+    seamState: () => ({
+      frozen: seamFrozen,
+      fog: scene.fog !== null,
+      bloom: bloomPass.enabled,
+      linear: renderer.toneMapping === THREE.NoToneMapping,
+      realCells: [...cityStreamer.getActiveCellKeys()],
     }),
     getConfig: () => JSON.parse(serializeCityConfig()),
     audit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
@@ -412,13 +423,13 @@ function animate(now: number): void {
       renderer.shadowMap.needsUpdate = true;
     }
   }
-  const fadeFinished = cityStreamer.updateFade(rawDt);
-  const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
+  const fadeFinished = !seamFrozen && cityStreamer.updateFade(rawDt);
+  const chunksChanged = !seamFrozen && cityStreamer.update(camera.position.x, camera.position.z);
   cityStreamer.updateFrustum(camera);
-  infiniteGround.update(camera.position.x, camera.position.z);
+  if (!seamFrozen) infiniteGround.update(camera.position.x, camera.position.z);
   if (chunksChanged || fadeFinished) {
     horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
-  } else if (!rebuiltSinceRender && horizonImpostors.needsRecenter(camera.position.x, camera.position.z)) {
+  } else if (!seamFrozen && !rebuiltSinceRender && horizonImpostors.needsRecenter(camera.position.x, camera.position.z)) {
     // Repack the padded impostor ring separately from the detailed chunk upload.
     rebuiltSinceRender = horizonImpostors.update(
       camera.position.x,
@@ -427,14 +438,15 @@ function animate(now: number): void {
     );
   }
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
-  const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
+  const sunMoved = !seamFrozen && environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;
   }
   const shadowHeights = horizonImpostors.shadowHeightMap;
   const shadowWasUpdating = shadowHeights.updating;
   const quietFrame = !chunksChanged && !fadeFinished && !rebuiltSinceRender;
-  shadowHeights.update(camera.position.x, camera.position.z, quietFrame);
+  shadowHeights.update(seamFrozen ? seamAnchor.x : camera.position.x,
+    seamFrozen ? seamAnchor.y : camera.position.z, quietFrame);
   environment.updateSky(camera, dt, now * 0.001,
     quietFrame && !shadowWasUpdating && !shadowHeights.updating &&
       (!renderer.shadowMap.enabled || !CITY_CONFIG.lighting.enabled || !renderer.shadowMap.needsUpdate),
@@ -442,7 +454,7 @@ function animate(now: number): void {
   rebuiltSinceRender = false;
 
   renderer.info.reset();
-  if (CITY_CONFIG.bloom.enabled) {
+  if (useBloom()) {
     composer.render();
   } else {
     renderer.render(scene, camera);

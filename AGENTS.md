@@ -44,7 +44,7 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Shadow Caster Budget:** Only primary building massing meshes (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire) may set `castShadow = true`. All small architectural trim, mullions, piers, belt courses, instanced windows, water-tower legs, and breakup props must set `castShadow = false` (with `receiveShadow = true`).
 - **Fill-Rate Cap:** Clamp `renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))` (never above `2`) and cap shadow maps at `2048x2048` using `THREE.PCFShadowMap` to maintain 120 FPS.
 - **No Unscaled Daytime Reflections at Night:** Whenever sky/fog presets change, `HemisphereLight` colors/intensity, `PMREM` environment reflections (`scene.environment` re-bake + `envMapIntensity`), and custom window shader `uSkyColor` reflections must all update together so night scenes never retain daytime ambient bounce.
-- **Dynamic Window Light Ratio:** Changing `litRatioUpper` or `litRatioStorefront` in `CITY_CONFIG` must update the `aLightState` instanced buffer attribute in real time without needing a full geometry rebuild.
+- **Dynamic Window Light Ratio:** Changing `litRatioUpper` or `litRatioStorefront` in `CITY_CONFIG` must update the shared room-occupancy uniforms in real time without rebuilding geometry. Blueprint room keys remain fixed while their occupancy thresholds change.
 - **No Crushed Black Shadows (`#000000`):** Night presets must always pair cool twilight `HemisphereLight` sky fill (`#2d4d7c`) with warm amber urban ground bounce (`#52351a`, `hemiIntensity >= 0.45`) and moonlight (`>= 0.40`) so architectural masonry and normal maps stay readable.
 - **Non-Emissive Road Markings:** Road paint materials must never use emissive colors or pure `#ffffff` albedo; use lit `MeshStandardMaterial` with diffuse albedo `<= #b8bec4` so markings darken naturally at night.
 - **Adaptive Glass Fresnel (`uFresnelStrength` & `uNightFactor`):** Suppress Fresnel sky reflections (`<= 0.10`, `#050a14`) and unlit ambient (`~0.03`) via `uNightFactor` at night so unlit glass looks genuinely dark and never brighter than surrounding masonry.
@@ -121,6 +121,16 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Architectural Glass Variation & Single-Sheet Glass Bowing:** Window shaders must use half-wave pillow/tilt curvature (`sin(uv * PI)`, amplitude `<= 0.015`) rather than multi-cycle sine waves that create visible swirl bands, paired with an urban canyon reflection gradient below the horizon.
 - **3-Layer Parallax Window Stack:** Procedural shader windows (`createInteriorWindowMaterial`) must maintain distinct depth layers along `-vViewDirTangent` (raycast exterior jamb reveal -> beveled normal-shaded PBR mullions & glass -> parallax-offset 3D slatted blinds behind glass -> interior room box). Never render mullions as flat unlit 2D colors or return from the blind branch before compositing exterior glass Fresnel reflections.
 
+## Real and Impostor Building Sync Contract
+
+Real 3D buildings and horizon impostors must stay in sync. Update both render paths when either changes.
+
+- Share the building blueprint for footprints, tier and podium heights, crowns, spires, bulkheads, and rooftop footprints.
+- Share masonry, spandrel, and trim colors, `floorHeight`, `bayWidth`, exact window width and height ratios, and the face-indexed `(buildingSeed, floorIndex, bayIndex)` room key. Keep hashing and occupancy thresholds identical in both shaders.
+- Sync window palettes, emissive intensity and peak HDR limits, selective bloom thresholds, open-glass attenuation, crown flags and intensity, and street-canyon/podium bounce.
+- Sync PCF-to-macro shadows, parapet and HVAC shadows, cloud shadows, vertex and analytic AO, `uEnvAmbientLift`, sun and hemisphere lighting, directional elevation fog, and the scene-linear to ACES pipeline.
+- When building, lighting, or shader code changes, run **Seam Calibration Mode** under **Crisp Morning**, **Golden Hour**, **Dusk / Night**, and **Overcast Rainy**. Inspect neighbors or compare the same facade across the frozen handoff. Check silhouettes, room occupancy, color and luminance in the raw view, then restore fog and bloom and check the transition again.
+
 ## Atmospheric Sky and Weather
 
 - Draw the sky after opaque buildings and impostors using `gl_Position = pos.xyww` with `LessEqualDepth`, depth testing, and depth writes disabled. Keep sky radiance in the linear HDR scene until ACES output, with final IGN dithering on the visible sky.
@@ -181,7 +191,7 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 ## Night-Time Photorealism Standards
 
 - **Blue-Hour Atmospheric Baseline:** Night/dusk skyline renders must use luminous Blue-Hour twilight sky/fog (`zenith: #1f4e6e`, `horizon: #3b7394`, `fogColor: #2c5d7c`, `hemiSky: #4d88ad`, `hemiGround: #7a4b22`, `hemiIntensity: 1.05`, `envMapIntensity: 0.95`) rather than `#000000` black voids so distant building silhouettes and curtain-wall glass reflections stay legible.
-- **Crown Uplighting & FAA Beacons:** Tall skyscrapers (`floorCount >= 22`) must feature warm/white architectural crown & setback uplighting (`CITY_CONFIG.crowns.crownUplighting`, default `1.1`) and instanced pulsing red FAA rooftop/spire beacons (`prop-faa-beacon`, 1 draw call).
+- **Crown Uplighting & FAA Beacons:** Ornamental crowns and spires use shared warm architectural uplighting (`CITY_CONFIG.crowns.crownUplighting`, default `1.1`). Tall skyscrapers (`floorCount >= 22`) support instanced pulsing red FAA rooftop/spire beacons (`prop-faa-beacon`, 1 draw call).
 - **Floor-Correlated Office Lighting:** Tall commercial towers (`international` and upper `art-deco`) must correlate `aLightState` horizontally by `floorY` (`computeWindowLightState` when `officeFloorBanding: true`) so ~25% of floors form realistic lit open-plan office bands (`75–90%` lit across the floor) rather than uncorrelated checkerboard noise.
 - **Zero Dynamic `SpotLight` / `PointLight` Loops:** Never add `THREE.SpotLight` or `THREE.PointLight` pools to a Forward-Rendered Three.js city scene (even `15–20` lights tank fragment fill-rate from 120 FPS to ~20 FPS). Always implement streetlamp, intersection, golden avenue river, and storefront light spill via **world-space analytic grid math inside `onBeforeCompile`** (`src/lighting/analyticNightLighting.ts`, `< 0.05ms` total GPU cost across infinite blocks).
 - **C1-Continuous Analytic Grid Math:** World-space periodic shader lighting must always sum across neighboring grid cells (`-1, 0, +1` lamp intervals and `2×2` nearest intersections with Gaussian falloff `exp(-d2 * k)` decaying to `< 0.002` inside the search radius) or use continuous trigonometric waves—never single-cell `mod()` distance checks or un-blended `sign()`/`step()` jumps that produce hard rectangular tile seams.

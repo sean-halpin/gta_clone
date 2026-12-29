@@ -24,6 +24,9 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 
 - Letting optional telemetry rows change the pinned debug header height moves controls under the pointer. Reserve each row and prevent values from wrapping.
 
+- Shader-local room hashes and independent impostor emissive gains make lit rooms jump across the seam. Use the same blueprint keys, thresholds, palettes, and peak cap in both render paths.
+- Ordinary flat roofs have no illuminated crown flag. Keep the shared crown wash on the actual ornamental tiers and spires.
+
 ## Dead Ends / Rejected Approaches
 
 - **Coplanar `Z = 0` back faces in modular facade parts.** Relief elements (Art Deco crown fins, gold trim bands, dentils, spandrel bars) that share `Z = 0` with a parapet/wall back face Z-fight badly when viewed from rooftops. Either place trim strictly in front of the wall plane (`z >= wallDepth`) or make vertical fins slightly thicker than the wall on both sides (`z < 0` to `z > wallDepth`).

@@ -71,7 +71,7 @@ export class CityCellBuilder {
         }
         this.tmpPos.set(wp.x, wp.y + sidewalkH, wp.z);
         this.tmpWorldHashPos.set(cell.centerX + wp.x, wp.y + sidewalkH, cell.centerZ + wp.z);
-        batch.addWindow(this.tmpPos, wp.rotY, rng, this.tmpWorldHashPos);
+        batch.addWindow(this.tmpPos, wp.rotY, rng, this.tmpWorldHashPos, cell.building.seed, wp.floorIndex, wp.bayIndex);
       }
 
       for (const batch of styleBatches.values()) {
@@ -118,11 +118,7 @@ export class CityCellBuilder {
       assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.glassReflection;
       assets.material.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
       assets.material.uniforms.uNightFactor.value = nightFactor;
-      assets.material.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness;
       assets.material.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
-      assets.material.uniforms.uColorTempVariation.value = CITY_CONFIG.interiors.colorTempVariation
-        ? 1.0
-        : 0.0;
       assets.material.uniforms.uDitherFadeEnabled.value = CITY_CONFIG.streaming.ditherFadeEnabled
         ? 1.0
         : 0.0;

@@ -5,6 +5,7 @@ import {
   ANALYTIC_NIGHT_UNIFORMS,
   SHADOW_FADE_UNIFORMS,
   injectAnalyticNightLighting,
+  getIlluminatedCrownMaterial,
   updateAnalyticNightUniforms,
 } from '../src/lighting/analyticNightLighting';
 
@@ -27,7 +28,7 @@ describe('analyticNightLighting', () => {
       ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness,
     );
     expect(fakeShader.uniforms.uStreetLightColor.value.getHexString()).toBe('ffd996');
-    expect(fakeShader.uniforms.uCrownUplighting).toBe(ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting);
+    expect(fakeShader.fragmentShader).not.toContain("illuminatedCrown(");
     expect(fakeShader.uniforms.uAvenueGlowIntensity).toBe(
       ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity,
     );
@@ -35,7 +36,6 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('intBase');
     expect(fakeShader.fragmentShader).toContain('exp(');
     expect(fakeShader.fragmentShader).toContain('ribbonGlow');
-    expect(fakeShader.fragmentShader).toContain('crownGlow');
     expect(fakeShader.uniforms.uShadowCenter).toBe(SHADOW_FADE_UNIFORMS.uShadowCenter);
     expect(fakeShader.fragmentShader).toContain('vAnalyticWorldPos.xz - uShadowCenter.xz');
     expect(fakeShader.fragmentShader).toContain('mix( macroShadow, shadow, anShFeather )');
@@ -43,6 +43,11 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).not.toContain('discardChunkFragment');
     expect(fakeShader.fragmentShader).toContain('anReliefAO');
     expect(fakeShader.vertexShader).toContain('anMorph');
+
+    const crown = getIlluminatedCrownMaterial(mat);
+    expect(getIlluminatedCrownMaterial(mat)).toBe(crown);
+    expect(crown.userData.analyticNightOptions.illuminatedCrown).toBe(true);
+    expect(crown.userData.analyticNightOptions.distanceFade).toBe(false);
 
     applyMoodPreset('dusk-night');
     updateAnalyticNightUniforms();

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from './atmosphere';
+import { CROWN_UPLIGHT_GLSL, FACADE_LIGHT_UNIFORMS, updateFacadeLightUniforms } from './facadeLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
 import { BAYER_4X4_GLSL, CHUNK_FADE_GLSL } from '../utils/spatialHash';
 
@@ -14,7 +15,6 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uAvenueGlowIntensity: { value: CITY_CONFIG.streetscape.avenueGlowIntensity },
   uStorefrontSpillIntensity: { value: CITY_CONFIG.streetscape.storefrontSpillIntensity },
   uUpperFacadeBrightness: { value: CITY_CONFIG.lighting.upperFacadeBrightness },
-  uCrownUplighting: { value: CITY_CONFIG.crowns.crownUplighting },
   uDetailFadeNear: { value: CITY_CONFIG.streaming.detailFadeNear },
   uDetailFadeFar: { value: CITY_CONFIG.streaming.detailFadeFar },
   uSmoothDetailDither: { value: CITY_CONFIG.streaming.smoothDetailDither ? 1.0 : 0.0 },
@@ -25,7 +25,8 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uHeightFogFalloff: { value: CITY_CONFIG.horizon.heightFogFalloff },
   uMaxMidFogOpacity: { value: CITY_CONFIG.horizon.maxMidFogOpacity },
   uHorizonRadius: { value: CITY_CONFIG.horizon.horizonRadius },
-  uHeightFogEnabled: { value: CITY_CONFIG.fogSync.enabled ? 1.0 : 0.0 },
+  uHeightFogEnabled: { value: CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0 },
+  uSeamCalibration: { value: CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0 },
   uBlockPitch: { value: 38.0 },
   uBuildingHalf: { value: 12.0 },
   uStreetLightColor: { value: new THREE.Color('#ffd996') }, // Golden-white NYC avenue river glow
@@ -52,8 +53,8 @@ export interface AnalyticNightInjectOptions {
   storefrontScale?: number;
   /** Enables upper-skyscraper twilight readability & architectural crown uplighting. */
   isBuildingFacade?: boolean;
-  /** Boosts architectural floodlighting on crown/trim/accent/spire materials. */
-  crownBoost?: number;
+  /** Enables shared uplighting on the ornamental crown pieces. */
+  illuminatedCrown?: boolean;
   /** Enables smooth 4x4 Bayer distance dither dissolve (detailFadeNear -> detailFadeFar). */
   distanceFade?: boolean;
   /** Enables continuous vertex-shader extrusion morph (detailFadeFar -> detailFadeNear) for 3D trim. */
@@ -73,6 +74,7 @@ export function updateAnalyticNightUniforms(): void {
   const nightFactor = enabled ? computeNightFactor() : 0.0;
 
   ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value = nightFactor;
+  updateFacadeLightUniforms(nightFactor);
   ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity.value =
     CITY_CONFIG.streetscape.streetLightIntensity;
   ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity.value =
@@ -81,7 +83,6 @@ export function updateAnalyticNightUniforms(): void {
     CITY_CONFIG.streetscape.storefrontSpillIntensity;
   ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness.value =
     CITY_CONFIG.lighting.upperFacadeBrightness;
-  ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting.value = CITY_CONFIG.crowns.crownUplighting;
   ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear.value = CITY_CONFIG.streaming.detailFadeNear;
   ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar.value = Math.max(
     CITY_CONFIG.streaming.detailFadeNear + 5,
@@ -105,7 +106,8 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff.value = CITY_CONFIG.horizon.heightFogFalloff;
   ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity.value = CITY_CONFIG.horizon.maxMidFogOpacity;
   ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius.value = CITY_CONFIG.horizon.horizonRadius;
-  ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled.value = CITY_CONFIG.fogSync.enabled ? 1.0 : 0.0;
+  ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled.value = CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
+  ANALYTIC_NIGHT_UNIFORMS.uSeamCalibration.value = CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0;
 }
 
 const VERTEX_PARS = /* glsl */ `
@@ -173,11 +175,11 @@ export const SHARED_HEIGHT_FOG_GLSL = /* glsl */ `
 
 const FRAGMENT_PARS = /* glsl */ `
   uniform float uNightFactor;
+  uniform float uSharedPodiumBounce;
   uniform float uStreetLightIntensity;
   uniform float uAvenueGlowIntensity;
   uniform float uStorefrontSpillIntensity;
   uniform float uUpperFacadeBrightness;
-  uniform float uCrownUplighting;
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
   uniform float uSmoothDetailDither;
@@ -195,7 +197,6 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uAnalyticStreetScale;
   uniform float uAnalyticStorefrontScale;
   uniform float uAnalyticIsBuilding;
-  uniform float uAnalyticCrownBoost;
   uniform float uAnalyticDistanceFade;
 
   #ifdef USE_SHADOWMAP
@@ -344,28 +345,16 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
 
       vec3 analyticDiffuse = ( uStreetLightColor * clampedDiff + storeGlow ) * diffuseColor.rgb;
       vec3 analyticSpecular = uStreetLightColor * clampedSpec;
-      outgoingLight += ( analyticDiffuse + analyticSpecular ) * uNightFactor * anHeightFade;
+      outgoingLight += ( analyticDiffuse + analyticSpecular ) * uNightFactor * anHeightFade * (uSharedPodiumBounce / 0.36);
     }
 
-    // 3. Upper-skyscraper Blue-Hour twilight fill & architectural crown/setback floodlighting.
+    // 3. Upper-skyscraper Blue-Hour twilight fill.
     if ( uAnalyticIsBuilding > 0.5 ) {
       float upperMask = smoothstep( 8.0, 22.0, vAnalyticWorldPos.y );
       float skyFacing = 0.55 + 0.45 * max( anN.y, 0.0 );
       vec3 twilightFill = vec3( 0.075, 0.135, 0.195 ) * diffuseColor.rgb * skyFacing;
       float upperLift = max( 0.0, uUpperFacadeBrightness - 0.30 ) * 0.95;
       outgoingLight += twilightFill * upperMask * upperLift * uNightFactor;
-
-      // Architectural crown, setback & spire uplighting (Empire State / Chrysler floodlight wash).
-      if ( uCrownUplighting > 0.01 && vAnalyticWorldPos.y > 26.0 ) {
-        vec2 bCell = floor( ( vAnalyticWorldPos.xz + uBlockPitch * 0.5 ) / uBlockPitch );
-        float bHash = fract( sin( dot( bCell, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
-        // 65% warm architectural gold (#ffd28a), 35% crisp architectural ice-white (#e8f2ff)
-        vec3 crownTint = bHash < 0.65 ? vec3( 1.0, 0.824, 0.541 ) : vec3( 0.910, 0.949, 1.0 );
-        float tierGrad = smoothstep( 26.0, 56.0, vAnalyticWorldPos.y ) * ( 0.45 + 0.55 * smoothstep( 0.0, 1.0, fract( vAnalyticWorldPos.y * 0.075 ) ) );
-        float upWash = ( 0.35 + 0.65 * max( 1.0 - abs( anN.y ), 0.35 ) );
-        vec3 crownGlow = crownTint * ( 0.18 + 0.82 * diffuseColor.rgb ) * ( tierGrad * upWash * 0.24 * uCrownUplighting * uAnalyticCrownBoost );
-        outgoingLight += crownGlow * uNightFactor;
-      }
     }
   }
   #include <opaque_fragment>
@@ -422,7 +411,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const streetScale = options.streetScale ?? 1.0;
   const storefrontScale = options.storefrontScale ?? 1.0;
   const isBuildingFacade = options.isBuildingFacade ? 1.0 : 0.0;
-  const crownBoost = options.crownBoost ?? 1.0;
+  const crownLit = Boolean(options.illuminatedCrown);
   const hasDistanceFade = Boolean(options.distanceFade);
   const distanceFade = hasDistanceFade ? 1.0 : 0.0;
   const vertexMorph = options.vertexMorph ? 1.0 : 0.0;
@@ -431,19 +420,39 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
 
   material.userData.analyticNightOptions = { ...options };
 
-  const vertexPars = hasChunkFade ? `${VERTEX_PARS}\n${CHUNK_FADE_VERTEX_PARS}` : VERTEX_PARS;
-  const vertexBody = hasChunkFade ? `${CHUNK_FADE_VERTEX_BODY}\n${VERTEX_BODY}` : VERTEX_BODY;
-  const fragmentPars = hasChunkFade ? `${FRAGMENT_PARS}\n${CHUNK_FADE_FRAGMENT_PARS}` : FRAGMENT_PARS;
-  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${FRAGMENT_BODY_CORE}`;
+  const crownVarying = crownLit ? 'varying float vCrownHeight;' : '';
+  const crownVertex = crownLit ? /* glsl */ `
+    vCrownHeight = transformed.y;
+    #ifdef USE_INSTANCING
+      vCrownHeight *= length(instanceMatrix[1].xyz);
+    #endif
+  ` : '';
+  const crownFragment = crownLit ? /* glsl */ `
+    outgoingLight += illuminatedCrown(vCrownHeight, normalize(vAnalyticWorldNormal).y);
+  ` : '';
+
+  const vertexPars = `${VERTEX_PARS}
+${crownVarying}
+${hasChunkFade ? CHUNK_FADE_VERTEX_PARS : ''}`;
+  const vertexBody = `${hasChunkFade ? CHUNK_FADE_VERTEX_BODY : ''}
+${VERTEX_BODY}
+${crownVertex}`;
+  const fragmentPars = `${FRAGMENT_PARS}
+${crownVarying}
+${crownLit ? CROWN_UPLIGHT_GLSL : ''}
+${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}`;
+  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${crownFragment}${FRAGMENT_BODY_CORE}`;
+
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS);
+    shader.uniforms.uSharedPodiumBounce = FACADE_LIGHT_UNIFORMS.uSharedPodiumBounce;
+    if (crownLit) shader.uniforms.uSharedCrown = FACADE_LIGHT_UNIFORMS.uSharedCrown;
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
     shader.uniforms.uStreetLightIntensity = ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity;
     shader.uniforms.uAvenueGlowIntensity = ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity;
     shader.uniforms.uStorefrontSpillIntensity = ANALYTIC_NIGHT_UNIFORMS.uStorefrontSpillIntensity;
     shader.uniforms.uUpperFacadeBrightness = ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness;
-    shader.uniforms.uCrownUplighting = ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting;
     shader.uniforms.uDetailFadeNear = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear;
     shader.uniforms.uDetailFadeFar = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar;
     shader.uniforms.uSmoothDetailDither = ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither;
@@ -462,7 +471,6 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uAnalyticStreetScale = { value: streetScale };
     shader.uniforms.uAnalyticStorefrontScale = { value: storefrontScale };
     shader.uniforms.uAnalyticIsBuilding = { value: isBuildingFacade };
-    shader.uniforms.uAnalyticCrownBoost = { value: crownBoost };
     shader.uniforms.uAnalyticDistanceFade = { value: distanceFade };
     shader.uniforms.uAnalyticVertexMorph = { value: vertexMorph };
 
@@ -479,8 +487,29 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v11-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}-${chunkFade}`;
+    `analytic-night-v12-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${vertexMorph}-${chunkFade}`;
   return material;
+}
+
+const illuminatedCrownMaterials = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+
+export function getIlluminatedCrownMaterial(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const cached = illuminatedCrownMaterials.get(material);
+  if (cached) return cached;
+  const variant = injectAnalyticNightLighting(material.clone(), {
+    ...material.userData.analyticNightOptions,
+    illuminatedCrown: true,
+    distanceFade: false,
+    vertexMorph: false,
+  });
+  // Crown glass uses the same controlled HDR wash as the rest of the crown.
+  variant.emissiveIntensity = 0;
+  material.addEventListener('dispose', () => {
+    variant.dispose();
+    illuminatedCrownMaterials.delete(material);
+  });
+  illuminatedCrownMaterials.set(material, variant);
+  return variant;
 }
 
 const distanceFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
