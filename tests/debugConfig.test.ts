@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CITY_CONFIG,
+  MOOD_PRESETS,
+  applyMoodPreset,
   createDefaultCityConfig,
   notifyCityConfigChange,
   resetCityConfig,
@@ -39,5 +41,27 @@ describe('CITY_CONFIG', () => {
     resetCityConfig();
     expect(CITY_CONFIG.lighting.sunIntensity).toBe(2.5);
     unsub();
+  });
+
+  it('applies all four mood presets cleanly and serializes them via Dump JSON', () => {
+    expect(MOOD_PRESETS.map((p) => p.id)).toEqual([
+      'crisp-morning',
+      'golden-hour',
+      'dusk-night',
+      'overcast-rainy',
+    ]);
+
+    applyMoodPreset('dusk-night');
+    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.35);
+    expect(CITY_CONFIG.interiors.litRatioUpper).toBe(0.85);
+    expect(CITY_CONFIG.bloom.strength).toBe(0.55);
+
+    const parsed = JSON.parse(serializeCityConfig());
+    expect(parsed.lighting.sunColor).toBe('#6b8cff');
+
+    applyMoodPreset('overcast-rainy');
+    expect(CITY_CONFIG.ultraRealism.asphaltWetness).toBe(0.85);
+
+    resetCityConfig();
   });
 });

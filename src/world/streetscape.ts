@@ -132,19 +132,20 @@ function createAsphaltMaps(): {
       const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        // Worn tire tracks (~0.42 = 107), damp patches (~0.28 = 71), shoulder aggregate (~0.85 = 217).
+        // Softer worn tire tracks (~0.48) vs. surrounding asphalt (~0.78), modulated by tireTrackContrast.
         const track = Math.min(
           1,
-          Math.exp(-Math.pow((u - 0.25) / 0.085, 2)) +
-            Math.exp(-Math.pow((u - 0.75) / 0.085, 2)),
+          Math.exp(-Math.pow((u - 0.25) / 0.1, 2)) +
+            Math.exp(-Math.pow((u - 0.75) / 0.1, 2)),
         );
         const dampPatch = Math.pow(
           Math.max(0, Math.sin(u * Math.PI * 2 + 0.6) * Math.sin(v * Math.PI * 2 - 0.4)),
           1.4,
         );
 
-        let rough = 0.85 - track * 0.43 - dampPatch * 0.24 + (rand() - 0.5) * 0.08;
-        rough = Math.max(0.28, Math.min(0.92, rough));
+        const trackDrop = 0.3 * CITY_CONFIG.streetscape.tireTrackContrast;
+        let rough = 0.78 - track * trackDrop - dampPatch * 0.14 + (rand() - 0.5) * 0.08;
+        rough = Math.max(0.32, Math.min(0.9, rough));
         const byte = Math.round(rough * 255);
         const idx = (y * size + x) * 4;
         data[idx] = byte;
@@ -423,6 +424,20 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
       const stopY = crossY - end * (crossBandLen / 2 + 1.5);
       ctx.fillRect(px(roadCenterX - roadHalf / 2 + 0.25), px(stopY - 0.3), px(roadHalf - 0.5), px(0.6));
     }
+  }
+
+  // Subtle asphalt grain speckles punched through painted markings for realistic wear.
+  const wear = Math.max(0, Math.min(1, CITY_CONFIG.streetscape.markingWear));
+  if (wear > 0.01) {
+    const wearRand = createSeededRandom(799);
+    const speckleCount = Math.round(wear * 1600);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.45 + wear * 0.35})`;
+    for (let i = 0; i < speckleCount; i++) {
+      ctx.fillRect(wearRand() * size, wearRand() * size, 1.5 + wearRand() * 2.5, 1.5 + wearRand() * 2.5);
+    }
+    ctx.restore();
   }
 
   return configureTexture(new THREE.CanvasTexture(canvas), false, true);
@@ -996,12 +1011,12 @@ export class StreetscapeLibrary {
     grateMats.push(makeMat(-curb + 4.0, 0.012, -curb - 0.3, 0));
 
     // Multi-cluster street trees in 1.2m x 1.2m sidewalk pits.
-    // Enforce >= 4.0m clearance from entrance canopies/signs (centered at x=0 on +Z/-Z faces).
+    // Enforce >= 5.0m clearance from entrance canopies/awnings/signs (centered at x=0 on +Z/-Z faces).
     const treeCandidates: Array<[number, number]> = [
-      [7.5, curb - 1.05],
-      [-7.5, -curb + 1.05],
-      [curb - 1.05, 6.2],
-      [-curb + 1.05, -6.2],
+      [8.2, curb - 1.05],
+      [-8.2, -curb + 1.05],
+      [curb - 1.05, 6.8],
+      [-curb + 1.05, -6.8],
     ];
     if (CITY_CONFIG.streetscape.treesEnabled) {
       for (const [tx, tz] of treeCandidates) {
@@ -1013,29 +1028,35 @@ export class StreetscapeLibrary {
       }
     }
 
-    // Parked sedans / yellow cabs parallel along straight curb segments (0.3m clear of curb),
-    // facing WITH traffic on both sides of the two-way street.
+    // Parked sedans / yellow cabs strictly parallel to curb (0.35m from curb edge),
+    // >= 6.0m center-to-center longitudinal spacing, facing WITH right-hand traffic flow.
     const carHalfW = 1.85 / 2;
-    const carLaneOffset = curb + 0.3 + carHalfW;
+    const carLaneOffset = curb + 0.35 + carHalfW;
     const carCandidates: Array<[number, number, number]> = [
-      [2.8, carLaneOffset, Math.PI / 2],
-      [-2.8, carLaneOffset, Math.PI / 2],
-      [2.8, -carLaneOffset, -Math.PI / 2],
-      [-2.8, -carLaneOffset, -Math.PI / 2],
-      [carLaneOffset, -2.0, Math.PI],
-      [-carLaneOffset, 2.2, 0],
+      [3.5, carLaneOffset, Math.PI / 2],
+      [-3.5, carLaneOffset, Math.PI / 2],
+      [3.5, -carLaneOffset, -Math.PI / 2],
+      [-3.5, -carLaneOffset, -Math.PI / 2],
+      [carLaneOffset, -3.2, Math.PI],
+      [-carLaneOffset, 3.2, 0],
     ];
-    if (CITY_CONFIG.streetscape.parkedCarsEnabled) {
+    const maxCars = Math.max(0, Math.min(carCandidates.length, Math.round(CITY_CONFIG.streetscape.carsPerBlock)));
+    const sedanPalette = PARKED_CAR_COLORS.filter((c) => c !== 0xe8b923);
+    if (CITY_CONFIG.streetscape.parkedCarsEnabled && maxCars > 0) {
+      let spawned = 0;
       for (const [cx, cz, rotY] of carCandidates) {
-        if (rand() < 0.72) {
-          const mat = makeMat(cx, 0.0, cz, rotY, 1);
-          carMats.push(mat);
-          const hex = PARKED_CAR_COLORS[Math.floor(rand() * PARKED_CAR_COLORS.length)];
-          carColors.push(new THREE.Color(hex));
-          if (hex === 0xe8b923) {
-            taxiMats.push(mat);
-          }
+        if (spawned >= maxCars) break;
+        const mat = makeMat(cx, 0.0, cz, rotY, 1);
+        carMats.push(mat);
+        const isTaxi = rand() < CITY_CONFIG.streetscape.taxiRatio;
+        const hex = isTaxi
+          ? 0xe8b923
+          : sedanPalette[Math.floor(rand() * sedanPalette.length)];
+        carColors.push(new THREE.Color(hex));
+        if (isTaxi) {
+          taxiMats.push(mat);
         }
+        spawned += 1;
       }
     }
 
@@ -1127,6 +1148,7 @@ export class StreetscapeLibrary {
     }
     this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
     this.roadMaterial.envMapIntensity = 0.65 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35;
+    this.headlightMaterial.emissiveIntensity = CITY_CONFIG.streetscape.headlightIntensity;
   }
 
   dispose(): void {

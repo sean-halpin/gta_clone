@@ -1,6 +1,8 @@
 import {
   CITY_CONFIG,
   type CityConfigSection,
+  MOOD_PRESETS,
+  applyMoodPreset,
   notifyCityConfigChange,
   resetCityConfig,
   serializeCityConfig,
@@ -66,11 +68,13 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     defaultExpanded: true,
     controls: [
+      { kind: 'color', key: 'sunColor', label: 'Sun Color' },
       { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 5, step: 0.05 },
       { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1 },
       { kind: 'range', key: 'sunElevation', label: 'Sun Elevation (°)', min: 5, max: 85, step: 1 },
       { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.05 },
       { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 2, step: 0.05 },
+      { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.5, max: 1.8, step: 0.02 },
       { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },
       { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update' },
       { kind: 'range', key: 'pixelRatioCap', label: 'Pixel Ratio Cap', min: 1, max: 3, step: 0.1 },
@@ -137,6 +141,11 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'awningCoverage', label: 'Awning Coverage', min: 0, max: 1, step: 0.05, requiresRebuild: true },
       { kind: 'bool', key: 'treesEnabled', label: 'Street Trees', requiresRebuild: true },
       { kind: 'bool', key: 'parkedCarsEnabled', label: 'Parked Cars & Taxis', requiresRebuild: true },
+      { kind: 'range', key: 'carsPerBlock', label: 'Cars Per Block', min: 0, max: 6, step: 1, requiresRebuild: true },
+      { kind: 'range', key: 'taxiRatio', label: 'Yellow Taxi Ratio', min: 0, max: 1, step: 0.05, requiresRebuild: true },
+      { kind: 'range', key: 'headlightIntensity', label: 'Headlight Intensity', min: 0.5, max: 4.0, step: 0.1 },
+      { kind: 'range', key: 'tireTrackContrast', label: 'Tire Track Contrast', min: 0, max: 1, step: 0.05, requiresRebuild: true },
+      { kind: 'range', key: 'markingWear', label: 'Marking Wear', min: 0, max: 1, step: 0.05, requiresRebuild: true },
     ],
   },
   {
@@ -460,6 +469,15 @@ const STYLES = /* css */ `
     color: #94a3b8;
     font-weight: 600;
   }
+  .dd-presets {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px;
+  }
+  .dd-preset-btn {
+    padding: 4px 6px;
+    font-size: 10px;
+  }
 `;
 
 export class DebugMenu {
@@ -684,7 +702,28 @@ export class DebugMenu {
     telemetry.textContent = 'Telemetry paused (closed).';
     this.telemetryEl = telemetry;
 
-    header.append(headerTop, telemetry, toolbar);
+    // One-click Mood & Time-of-Day Preset bar
+    const presetsWrap = document.createElement('div');
+    presetsWrap.className = 'dd-presets';
+    for (const preset of MOOD_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dd-btn dd-preset-btn';
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        applyMoodPreset(preset.id);
+        for (const refresh of this.refreshers) refresh();
+        this.callbacks.onLiveUpdate('lighting', `preset:${preset.id}`);
+        if (preset.requiresRebuild) {
+          this.runTimedRebuild();
+        } else if (this.statusEl) {
+          this.statusEl.textContent = `Applied preset: ${preset.label}`;
+        }
+      });
+      presetsWrap.appendChild(btn);
+    }
+
+    header.append(headerTop, telemetry, presetsWrap, toolbar);
     this.root.appendChild(header);
 
     // Scrollable section list

@@ -203,6 +203,7 @@ export function setupEnvironment(
     const l = CITY_CONFIG.lighting;
     sunLight.visible = l.enabled;
     hemiLight.visible = l.enabled;
+    sunLight.color.set(l.sunColor);
     sunLight.intensity = l.sunIntensity;
     hemiLight.intensity = l.hemiIntensity;
     sunLight.castShadow = l.shadowsEnabled;
@@ -213,6 +214,7 @@ export function setupEnvironment(
     sunLight.target.updateMatrixWorld();
 
     if (targetRenderer) {
+      targetRenderer.toneMappingExposure = l.exposure;
       targetRenderer.shadowMap.enabled = l.shadowsEnabled;
       targetRenderer.shadowMap.autoUpdate = l.shadowAutoUpdate;
       targetRenderer.shadowMap.needsUpdate = true;

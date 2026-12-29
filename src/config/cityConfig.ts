@@ -23,11 +23,13 @@ export interface CityRuntimeConfig {
   };
   lighting: {
     enabled: boolean;
+    sunColor: string;
     sunIntensity: number;
     sunAzimuth: number;
     sunElevation: number;
     hemiIntensity: number;
     envMapIntensity: number;
+    exposure: number;
     shadowsEnabled: boolean;
     shadowAutoUpdate: boolean;
     pixelRatioCap: number;
@@ -48,9 +50,11 @@ export interface CityRuntimeConfig {
     awningCoverage: number;
     treesEnabled: boolean;
     parkedCarsEnabled: boolean;
-  };
-  diagnostics: {
-    unifiedCorners: boolean;
+    carsPerBlock: number;
+    taxiRatio: number;
+    headlightIntensity: number;
+    tireTrackContrast: number;
+    markingWear: number;
   };
   skyDome: {
     enabled: boolean;
@@ -68,6 +72,9 @@ export interface CityRuntimeConfig {
     asphaltWetness: number;
     glassWarping: number;
     carContactShadows: boolean;
+  };
+  diagnostics: {
+    unifiedCorners: boolean;
   };
 }
 
@@ -99,11 +106,13 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     lighting: {
       enabled: true,
+      sunColor: '#fff2dc',
       sunIntensity: 2.5,
       sunAzimuth: 35,
       sunElevation: 32,
       hemiIntensity: 0.8,
       envMapIntensity: 0.8,
+      exposure: 1.05,
       shadowsEnabled: true,
       shadowAutoUpdate: false,
       pixelRatioCap: 1.5,
@@ -124,9 +133,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       awningCoverage: 0.55,
       treesEnabled: true,
       parkedCarsEnabled: true,
-    },
-    diagnostics: {
-      unifiedCorners: true,
+      carsPerBlock: 4,
+      taxiRatio: 0.35,
+      headlightIntensity: 1.8,
+      tireTrackContrast: 0.55,
+      markingWear: 0.25,
     },
     skyDome: {
       enabled: true,
@@ -141,12 +152,103 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     ultraRealism: {
       normalMaps: true,
-      asphaltWetness: 0.5,
+      asphaltWetness: 0.45,
       glassWarping: 0.025,
       carContactShadows: true,
     },
+    diagnostics: {
+      unifiedCorners: true,
+    },
   };
 }
+
+export type MoodPresetId = 'crisp-morning' | 'golden-hour' | 'dusk-night' | 'overcast-rainy';
+
+export interface MoodPreset {
+  id: MoodPresetId;
+  label: string;
+  requiresRebuild: boolean;
+  apply: (cfg: CityRuntimeConfig) => void;
+}
+
+export const MOOD_PRESETS: readonly MoodPreset[] = [
+  {
+    id: 'crisp-morning',
+    label: 'Crisp Morning',
+    requiresRebuild: true,
+    apply: (c) => {
+      c.lighting.sunColor = '#fff2dc';
+      c.lighting.sunElevation = 32;
+      c.lighting.sunIntensity = 2.5;
+      c.lighting.hemiIntensity = 0.8;
+      c.lighting.exposure = 1.05;
+      c.skyDome.zenithColor = '#4a7fb5';
+      c.skyDome.horizonColor = '#87b8de';
+      c.fogSync.fogColor = '#87b8de';
+      c.interiors.litRatioUpper = 0.35;
+      c.interiors.litRatioStorefront = 0.85;
+      c.streetscape.lightPoolIntensity = 0.65;
+      c.ultraRealism.asphaltWetness = 0.45;
+      c.bloom.strength = 0.35;
+    },
+  },
+  {
+    id: 'golden-hour',
+    label: 'Golden Hour',
+    requiresRebuild: false,
+    apply: (c) => {
+      c.lighting.sunColor = '#ffaa5e';
+      c.lighting.sunElevation = 14;
+      c.lighting.sunIntensity = 3.0;
+      c.lighting.hemiIntensity = 0.65;
+      c.lighting.exposure = 1.08;
+      c.skyDome.zenithColor = '#3f5f8c';
+      c.skyDome.horizonColor = '#d9a077';
+      c.fogSync.fogColor = '#d9a077';
+      c.streetscape.lightPoolIntensity = 0.78;
+      c.ultraRealism.asphaltWetness = 0.52;
+      c.bloom.strength = 0.48;
+    },
+  },
+  {
+    id: 'dusk-night',
+    label: 'Dusk / Night',
+    requiresRebuild: true,
+    apply: (c) => {
+      c.lighting.sunColor = '#6b8cff';
+      c.lighting.sunElevation = 18;
+      c.lighting.sunIntensity = 0.35;
+      c.lighting.hemiIntensity = 0.35;
+      c.lighting.exposure = 1.02;
+      c.skyDome.zenithColor = '#0d1829';
+      c.skyDome.horizonColor = '#1b2b42';
+      c.fogSync.fogColor = '#1b2b42';
+      c.interiors.litRatioUpper = 0.85;
+      c.interiors.litRatioStorefront = 0.95;
+      c.streetscape.lightPoolIntensity = 1.1;
+      c.ultraRealism.asphaltWetness = 0.6;
+      c.bloom.strength = 0.55;
+    },
+  },
+  {
+    id: 'overcast-rainy',
+    label: 'Overcast Rainy',
+    requiresRebuild: false,
+    apply: (c) => {
+      c.lighting.sunColor = '#d8e2eb';
+      c.lighting.sunElevation = 48;
+      c.lighting.sunIntensity = 1.1;
+      c.lighting.hemiIntensity = 0.95;
+      c.lighting.exposure = 0.98;
+      c.skyDome.zenithColor = '#54606b';
+      c.skyDome.horizonColor = '#6e7b85';
+      c.fogSync.fogColor = '#6e7b85';
+      c.streetscape.lightPoolIntensity = 0.85;
+      c.ultraRealism.asphaltWetness = 0.85;
+      c.bloom.strength = 0.38;
+    },
+  },
+];
 
 /**
  * Single source of truth for all runtime toggles, shader parameters,
@@ -175,6 +277,14 @@ export function notifyCityConfigChange(
   for (const listener of listeners) {
     listener(section, key, requiresRebuild);
   }
+}
+
+export function applyMoodPreset(id: MoodPresetId): MoodPreset | undefined {
+  const preset = MOOD_PRESETS.find((p) => p.id === id);
+  if (!preset) return undefined;
+  preset.apply(CITY_CONFIG);
+  notifyCityConfigChange('lighting', `preset:${id}`, preset.requiresRebuild);
+  return preset;
 }
 
 export function resetCityConfig(): void {

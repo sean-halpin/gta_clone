@@ -58,7 +58,8 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Traffic Signal Exclusivity:** Only one signal lens (Red, Amber, or Green at `emissiveIntensity: 2.5`) may be lit per signal head at any time; inactive lenses stay dark (`emissiveIntensity: 0.05`).
 - **Ground-Floor Realism:** Ground-floor retail bays must use fog-synced interior parallax shaders (never flat solid quads) with solid 3D pitched wedge awnings (`height >= 0.45m`, `projection = 1.1m`, closed side cheeks/valances), varied awning presence (`~55%` coverage), and classic NYC fabric colors.
 - **Grounded Vehicle Silhouettes:** Instanced vehicles must include sloped glass windshields, grounded rubber tires (`y = 0.0m`), and emissive head/taillights (plus glowing roof signs on yellow cabs)—never bare rectangular boxes.
-- **Prop-to-Facade Clearance (`>= 4.0m`):** Street trees must maintain at least `4.0m` clearance from building entrance canopies and projecting signs to prevent foliage clipping.
+- **Right-Hand Traffic & Curb Spacing Rules:** Parked vehicles must always orient with right-hand traffic flow, sit `0.35m` from the curb, and maintain `>= 6.0m` center-to-center longitudinal spacing.
+- **Prop-to-Awning Clearance (`>= 5.0m`):** Street trees must maintain at least `5.0m` clearance from building awnings, entrance canopies, and projecting signs to prevent foliage clipping.
 - **Sky-Fog Horizon Match:** Any sky dome shader must match `scene.fog.color` exactly at the horizon (`elevation = 0`) so distant buildings dissolve invisibly into the sky.
 - **Sidewalk & Curb Contrast:** Sidewalks must use weathered mid-grey concrete (`#7d8187`, `roughness >= 0.85`) with darker vertical curbs (`#5a5e63`)—never near-white materials that over-reflect hemisphere sky light.
 - **Grounded Prop Bases:** Street trees must always sit inside a sunken soil/iron tree-pit grate (`y = 0.155m`), and intersection signs must use readable `CanvasTexture` typography.
@@ -75,7 +76,7 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 ## Debug Menu & Configuration Standards
 
-- **Single Source of Truth (`CITY_CONFIG`):** Every new architectural feature, shader effect, or performance optimization added to the project **must** register its enable toggle and tunable parameters inside `CITY_CONFIG` (`src/config/cityConfig.ts`) and expose a corresponding expandable row in `src/debug/debugMenu.ts`.
+- **Single Source of Truth (`CITY_CONFIG`):** Every new architectural feature, shader effect, lighting/weather preset, or density parameter added to the project **must** register its enable toggle and tunable parameters inside `CITY_CONFIG` (`src/config/cityConfig.ts`), expose a corresponding control in `src/debug/debugMenu.ts`, and serialize cleanly via **Dump JSON**.
 - **Input Isolation:** The RHS debug drawer must isolate pointer, wheel, and keyboard events (`stopPropagation()`) so interacting with sliders or buttons never rotates the camera or triggers pointer-lock.
 - **Zero Overhead When Closed:** Do not run per-frame DOM updates inside `requestAnimationFrame` when the debug drawer is collapsed.
 
