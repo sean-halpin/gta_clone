@@ -154,6 +154,10 @@ export class DriveModeController {
     return this.audio.status;
   }
 
+  getColliderAuditReport() {
+    return this.jolt?.getColliderAuditReport() ?? null;
+  }
+
   async enter(): Promise<void> {
     if (this.active || this.initializing) return;
     if (!this.jolt) {

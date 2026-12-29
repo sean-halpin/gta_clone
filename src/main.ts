@@ -586,6 +586,7 @@ const debugMenu = new DebugMenu({
     stats: driveController.getTelemetry(),
     gamepad: driveController.getGamepadState(),
     audio: driveController.getAudioStatus(),
+    colliderAudit: driveController.getColliderAuditReport(),
   }),
   onAutoBalance: () =>
     autoBalanceCurrentLighting({

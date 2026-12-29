@@ -63,6 +63,14 @@ export interface DebugMenuCallbacks {
       squeal: number;
       boost: number;
     };
+    colliderAudit?: {
+      counts: { buildings: number; curbs: number; poles: number; parkedCars: number; total: number };
+      playerVisualSize: [number, number, number];
+      playerPhysicsSize: [number, number, number];
+      playerComOffset: [number, number, number];
+      collisionLayerOk: boolean;
+      lastImpact: { category: string; point: [number, number, number]; impulse: number } | null;
+    } | null;
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -477,7 +485,13 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'cameraAutoCenterDelay', label: 'Cam Auto-Center (s)', min: 0.4, max: 4.0, step: 0.1 },
       { kind: 'bool', key: 'invertCameraY', label: 'Invert Camera Y' },
       { kind: 'bool', key: 'headlightsOn', label: 'Headlights (D-Right)' },
-      { kind: 'bool', key: 'showColliders', label: 'Show Physics Colliders' },
+      { kind: 'bool', key: 'showColliders', label: 'Show Live Jolt Colliders' },
+      { kind: 'bool', key: 'colliderShowPlayer', label: '  Show Player Hull & Wheels' },
+      { kind: 'bool', key: 'colliderShowCurbs', label: '  Show Curbs & Sidewalks' },
+      { kind: 'bool', key: 'colliderShowPoles', label: '  Show Poles & Props' },
+      { kind: 'bool', key: 'colliderShowBuildings', label: '  Show Buildings' },
+      { kind: 'bool', key: 'colliderShowParkedCars', label: '  Show Parked Cars' },
+      { kind: 'bool', key: 'colliderShowContacts', label: '  Show CoM & Contacts' },
       { kind: 'bool', key: 'showHud', label: 'Show Driving HUD' },
     ],
   },
@@ -1591,6 +1605,33 @@ export class DebugMenu {
         padAudioEl.style.color = '#cbd5e1';
         padAudioEl.textContent = 'Pad: None · Audio: Standby';
 
+        const auditBtn = document.createElement('button');
+        auditBtn.type = 'button';
+        auditBtn.className = 'dd-btn';
+        auditBtn.style.width = '100%';
+        auditBtn.style.marginBottom = '4px';
+        auditBtn.textContent = 'Run Collider Audit';
+        const auditReadoutEl = document.createElement('div');
+        auditReadoutEl.className = 'dd-status';
+        auditReadoutEl.style.fontSize = '10px';
+        auditReadoutEl.style.color = '#94a3b8';
+        auditReadoutEl.style.marginBottom = '6px';
+        auditReadoutEl.textContent = 'Colliders: enter Drive Mode to audit.';
+        auditBtn.addEventListener('click', () => {
+          const dt = this.callbacks.getDriveTelemetry?.();
+          const rep = dt?.colliderAudit;
+          if (!rep) {
+            auditReadoutEl.textContent = 'Enter Drive Mode first to inspect live Jolt bodies.';
+            return;
+          }
+          console.log('[JOLT COLLIDER AUDIT]', rep);
+          const imp = rep.lastImpact
+            ? `${rep.lastImpact.category} @ (${rep.lastImpact.point.join(',')}) ${rep.lastImpact.impulse} N·s`
+            : 'none';
+          auditReadoutEl.textContent =
+            `Bld:${rep.counts.buildings} Curb:${rep.counts.curbs} Pole:${rep.counts.poles} Car:${rep.counts.parkedCars} | CoM:(${rep.playerComOffset.join(',')}) | Hit:${imp}`;
+        });
+
         const syncDriveUI = () => {
           const dt = this.callbacks.getDriveTelemetry?.();
           if (!dt) return;
@@ -1619,11 +1660,17 @@ export class DebugMenu {
             ? `${au.active ? (au.muted ? 'Muted' : 'Worklet ON') : 'Standby'} · Sq ${(au.squeal * 100).toFixed(0)}% · Boost ${(au.boost * 100).toFixed(0)}%`
             : 'Standby';
           padAudioEl.textContent = `Pad: ${padLabel} | Audio: ${auLabel}`;
+          const rep = dt.colliderAudit;
+          if (rep) {
+            const imp = rep.lastImpact ? `${rep.lastImpact.category} ${rep.lastImpact.impulse}N·s` : 'none';
+            auditReadoutEl.textContent =
+              `3×3: Bld ${rep.counts.buildings} · Curb ${rep.counts.curbs} · Pole ${rep.counts.poles} · Cars ${rep.counts.parkedCars} | Hit: ${imp}`;
+          }
         };
 
         this.refreshers.push(syncDriveUI);
         syncDriveUI();
-        controls.prepend(driveRow, driveTelemetryEl, padAudioEl);
+        controls.prepend(driveRow, driveTelemetryEl, padAudioEl, auditBtn, auditReadoutEl);
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 

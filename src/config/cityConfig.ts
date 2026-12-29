@@ -207,6 +207,12 @@ export interface CityRuntimeConfig {
     engineTorqueScale: number;
     speedSteerCurve: number;
     showColliders: boolean;
+    colliderShowPlayer: boolean;
+    colliderShowCurbs: boolean;
+    colliderShowPoles: boolean;
+    colliderShowBuildings: boolean;
+    colliderShowParkedCars: boolean;
+    colliderShowContacts: boolean;
     showHud: boolean;
     headlightsOn: boolean;
     digitalTriggerRampMs: number;
@@ -487,6 +493,12 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       engineTorqueScale: 1.0,
       speedSteerCurve: 1.0,
       showColliders: false,
+      colliderShowPlayer: true,
+      colliderShowCurbs: true,
+      colliderShowPoles: true,
+      colliderShowBuildings: true,
+      colliderShowParkedCars: true,
+      colliderShowContacts: false,
       showHud: true,
       headlightsOn: false,
       digitalTriggerRampMs: 220,

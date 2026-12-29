@@ -506,6 +506,107 @@ function createChamferedSidewalkGeometry(extent: number, height: number, chamfer
   return geom;
 }
 
+export interface CellStreetPropPlacement {
+  lamps: Array<{ x: number; z: number; rotY: number }>;
+  signals: Array<{ x: number; z: number; rotY: number; isAve: boolean }>;
+  hydrants: Array<{ x: number; z: number; rotY: number }>;
+  trashBins: Array<{ x: number; z: number }>;
+  trees: Array<{ x: number; z: number; rotY: number; scale: number }>;
+  parkedCars: Array<{ x: number; z: number; rotY: number; colorHex: number }>;
+}
+
+/**
+ * Single deterministic source of truth for street-level props & parked BMW placement.
+ * Shared by both visual InstancedMesh rendering and JoltPhysics.js 3×3 static colliders
+ * so physics never drifts from what is rendered.
+ */
+export function computeCellStreetProps(
+  seed: number,
+  sidewalkExtent: number,
+): CellStreetPropPlacement {
+  const rand = createSeededRandom(seed ^ 0x41c64e6d);
+  const curb = sidewalkExtent / 2;
+  const lampEdge = curb - STREET_ELEVATION.lampCurbInset;
+
+  const spacing = Math.max(10, CITY_CONFIG.streetscape.streetlampSpacing);
+  const usableSpan = Math.max(4, sidewalkExtent - 11.0);
+  const lampsPerSide = Math.max(1, Math.min(4, Math.floor(usableSpan / spacing) + 1));
+
+  const lamps: CellStreetPropPlacement['lamps'] = [];
+  if (CITY_CONFIG.streetscape.enabled) {
+    for (let i = 0; i < lampsPerSide; i++) {
+      const t = lampsPerSide === 1 ? 0 : (i / (lampsPerSide - 1)) * 2 - 1;
+      const offset = t * (usableSpan * 0.48);
+      lamps.push({ x: offset, z: lampEdge, rotY: 0 });
+      lamps.push({ x: offset, z: -lampEdge, rotY: Math.PI });
+      lamps.push({ x: lampEdge, z: offset, rotY: Math.PI / 2 });
+      lamps.push({ x: -lampEdge, z: offset, rotY: -Math.PI / 2 });
+    }
+  }
+
+  const signals: CellStreetPropPlacement['signals'] = [];
+  const hydrants: CellStreetPropPlacement['hydrants'] = [];
+  const trashBins: CellStreetPropPlacement['trashBins'] = [];
+  const trees: CellStreetPropPlacement['trees'] = [];
+  const parkedCars: CellStreetPropPlacement['parkedCars'] = [];
+
+  if (!CITY_CONFIG.streetscape.enabled) {
+    return { lamps, signals, hydrants, trashBins, trees, parkedCars };
+  }
+
+  signals.push({ x: lampEdge - 0.8, z: lampEdge - 0.8, rotY: 0, isAve: true });
+  signals.push({ x: -lampEdge + 0.8, z: -lampEdge + 0.8, rotY: -Math.PI / 2, isAve: false });
+
+  hydrants.push({ x: -lampEdge + 2.4, z: lampEdge, rotY: 0 });
+  trashBins.push({ x: lampEdge - 2.3, z: lampEdge - 0.15 });
+  if (rand() < 0.7) {
+    hydrants.push({ x: lampEdge - 2.4, z: -lampEdge, rotY: Math.PI });
+  }
+  if (rand() < 0.65) {
+    trashBins.push({ x: -lampEdge + 2.3, z: -lampEdge + 0.15 });
+  }
+
+  const treeCandidates: Array<[number, number]> = [
+    [8.2, curb - 1.05],
+    [-8.2, -curb + 1.05],
+    [curb - 1.05, 6.8],
+    [-curb + 1.05, -6.8],
+  ];
+  if (CITY_CONFIG.streetscape.treesEnabled) {
+    const canopyScale = Math.max(0.6, Math.min(1.6, CITY_CONFIG.trees.canopyScale));
+    for (const [tx, tz] of treeCandidates) {
+      if (rand() < 0.65) {
+        const scale = (0.85 + rand() * 0.32) * canopyScale;
+        const rotY = rand() * Math.PI * 2;
+        trees.push({ x: tx, z: tz, rotY, scale });
+      }
+    }
+  }
+
+  const carHalfW = 1.85 / 2;
+  const carLaneOffset = curb + 0.35 + carHalfW;
+  const carCandidates: Array<[number, number, number]> = [
+    [3.5, carLaneOffset, Math.PI / 2],
+    [-3.5, carLaneOffset, Math.PI / 2],
+    [3.5, -carLaneOffset, -Math.PI / 2],
+    [-3.5, -carLaneOffset, -Math.PI / 2],
+    [carLaneOffset, -3.2, Math.PI],
+    [-carLaneOffset, 3.2, 0],
+  ];
+  if (
+    CITY_CONFIG.streetscape.parkedCarsEnabled &&
+    CITY_CONFIG.streetscape.carSpawnChance > 0 &&
+    rand() < CITY_CONFIG.streetscape.carSpawnChance
+  ) {
+    const slot = Math.floor(rand() * carCandidates.length);
+    const [cx, cz, rotY] = carCandidates[slot];
+    const colorHex = SPORT_COUPE_PALETTE[Math.floor(rand() * SPORT_COUPE_PALETTE.length)];
+    parkedCars.push({ x: cx, z: cz, rotY, colorHex });
+  }
+
+  return { lamps, signals, hydrants, trashBins, trees, parkedCars };
+}
+
 /**
  * Shared streetscape geometry & material library reused across all streamed city cells.
  * All street furniture, light pools, clutter, and parked cars use InstancedMesh with
@@ -913,7 +1014,6 @@ export class StreetscapeLibrary {
   buildCellStreetscape(seed: number): THREE.Group {
     const group = new THREE.Group();
     group.name = 'streetscape';
-    const rand = createSeededRandom(seed ^ 0x41c64e6d);
 
     // 1. Roadway asphalt at y = 0.0m
     const roadMesh = new THREE.Mesh(this.roadGeometry, this.roadMaterial);
@@ -940,6 +1040,7 @@ export class StreetscapeLibrary {
     const sy = CITY_CONFIG.streetscape.sidewalkHeight;
     const curb = this.sidewalkExtent / 2;
     const lampEdge = curb - STREET_ELEVATION.lampCurbInset; // 0.45m inward from curb edge
+    const props = computeCellStreetProps(seed, this.sidewalkExtent);
 
     const lampMats: THREE.Matrix4[] = [];
     const coneMats: THREE.Matrix4[] = [];
@@ -966,54 +1067,35 @@ export class StreetscapeLibrary {
       return this.dummy.matrix.clone();
     };
 
-    // Streetlamps spaced dynamically by CITY_CONFIG.streetscape.streetlampSpacing,
-    // 0.45m inward from curb, set back >= 2.0m from crosswalk ramps, arm pointing OVER roadway.
-    const spacing = Math.max(10, CITY_CONFIG.streetscape.streetlampSpacing);
-    const usableSpan = Math.max(4, this.sidewalkExtent - 11.0);
-    const lampsPerSide = Math.max(1, Math.min(4, Math.floor(usableSpan / spacing) + 1));
-
-    const lampPlacements: Array<[number, number, number]> = [];
-    for (let i = 0; i < lampsPerSide; i++) {
-      const t = lampsPerSide === 1 ? 0 : (i / (lampsPerSide - 1)) * 2 - 1;
-      const offset = t * (usableSpan * 0.48);
-      lampPlacements.push([offset, lampEdge, 0]); // +Z roadward
-      lampPlacements.push([offset, -lampEdge, Math.PI]); // -Z roadward
-      lampPlacements.push([lampEdge, offset, Math.PI / 2]); // +X roadward
-      lampPlacements.push([-lampEdge, offset, -Math.PI / 2]); // -X roadward
-    }
-
-    if (CITY_CONFIG.streetscape.enabled) {
-      for (const [lx, lz, rotY] of lampPlacements) {
-        lampMats.push(makeMat(lx, sy, lz, rotY));
-        coneMats.push(makeMat(lx + Math.sin(rotY) * 1.4, sy + 2.75, lz + Math.cos(rotY) * 1.4, rotY));
-        if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
-          poolMats.push(makeMat(lx + Math.sin(rotY) * 1.8, 0.016, lz + Math.cos(rotY) * 1.8, 0, 1.0));
-        }
-      }
-    }
-
     if (!CITY_CONFIG.streetscape.enabled) {
       return group;
     }
 
-    // Corner traffic signals oriented to face oncoming traffic lanes:
-    // Avenue pole faces oncoming traffic (+Z / -Z) with GREEN lit; Cross-street faces (+X / -X) with RED lit.
-    signalAveMats.push(makeMat(lampEdge - 0.8, sy, lampEdge - 0.8, 0));
-    signalGreenSpillMats.push(makeMat(lampEdge - 0.4, 0.014, lampEdge + 1.4, 0));
-    streetSignMats.push(makeMat(lampEdge - 0.8, sy, lampEdge - 0.8, 0));
-
-    signalCrossMats.push(makeMat(-lampEdge + 0.8, sy, -lampEdge + 0.8, -Math.PI / 2));
-    signalRedSpillMats.push(makeMat(-lampEdge - 1.4, 0.014, -lampEdge + 0.4, 0));
-    streetSignMats.push(makeMat(-lampEdge + 0.8, sy, -lampEdge + 0.8, -Math.PI / 2));
-
-    // Fire hydrants & trash bins near block corners
-    hydrantMats.push(makeMat(-lampEdge + 2.4, sy, lampEdge, 0));
-    trashMats.push(makeMat(lampEdge - 2.3, sy, lampEdge - 0.15, 0));
-    if (rand() < 0.7) {
-      hydrantMats.push(makeMat(lampEdge - 2.4, sy, -lampEdge, Math.PI));
+    for (const lp of props.lamps) {
+      lampMats.push(makeMat(lp.x, sy, lp.z, lp.rotY));
+      coneMats.push(makeMat(lp.x + Math.sin(lp.rotY) * 1.4, sy + 2.75, lp.z + Math.cos(lp.rotY) * 1.4, lp.rotY));
+      if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
+        poolMats.push(makeMat(lp.x + Math.sin(lp.rotY) * 1.8, 0.016, lp.z + Math.cos(lp.rotY) * 1.8, 0, 1.0));
+      }
     }
-    if (rand() < 0.65) {
-      trashMats.push(makeMat(-lampEdge + 2.3, sy, -lampEdge + 0.15, 0));
+
+    // Corner traffic signals oriented to face oncoming traffic lanes:
+    for (const sig of props.signals) {
+      if (sig.isAve) {
+        signalAveMats.push(makeMat(sig.x, sy, sig.z, sig.rotY));
+        signalGreenSpillMats.push(makeMat(lampEdge - 0.4, 0.014, lampEdge + 1.4, 0));
+      } else {
+        signalCrossMats.push(makeMat(sig.x, sy, sig.z, sig.rotY));
+        signalRedSpillMats.push(makeMat(-lampEdge - 1.4, 0.014, -lampEdge + 0.4, 0));
+      }
+      streetSignMats.push(makeMat(sig.x, sy, sig.z, sig.rotY));
+    }
+
+    for (const h of props.hydrants) {
+      hydrantMats.push(makeMat(h.x, sy, h.z, h.rotY));
+    }
+    for (const tr of props.trashBins) {
+      trashMats.push(makeMat(tr.x, sy, tr.z, 0));
     }
 
     // Manhole covers along lane centers & storm grates near curb corners
@@ -1022,50 +1104,14 @@ export class StreetscapeLibrary {
     grateMats.push(makeMat(curb - 4.0, 0.012, curb + 0.3, 0));
     grateMats.push(makeMat(-curb + 4.0, 0.012, -curb - 0.3, 0));
 
-    // Multi-cluster street trees in 1.2m x 1.2m sidewalk pits.
-    // Enforce >= 5.0m clearance from entrance canopies/awnings/signs (centered at x=0 on +Z/-Z faces).
-    const treeCandidates: Array<[number, number]> = [
-      [8.2, curb - 1.05],
-      [-8.2, -curb + 1.05],
-      [curb - 1.05, 6.8],
-      [-curb + 1.05, -6.8],
-    ];
-    if (CITY_CONFIG.streetscape.treesEnabled) {
-      const canopyScale = Math.max(0.6, Math.min(1.6, CITY_CONFIG.trees.canopyScale));
-      for (const [tx, tz] of treeCandidates) {
-        if (rand() < 0.65) {
-          const s = (0.85 + rand() * 0.32) * canopyScale;
-          treePitMats.push(makeMat(tx, sy, tz, 0, 1));
-          treeCanopyMats.push(makeMat(tx, sy, tz, rand() * Math.PI * 2, s));
-        }
-      }
+    for (const t of props.trees) {
+      treePitMats.push(makeMat(t.x, sy, t.z, 0, 1));
+      treeCanopyMats.push(makeMat(t.x, sy, t.z, t.rotY, t.scale));
     }
 
-    // Parked sedans / yellow cabs strictly parallel to curb (0.35m from curb edge),
-    // >= 6.0m center-to-center longitudinal spacing, facing WITH right-hand traffic flow.
-    const carHalfW = 1.85 / 2;
-    const carLaneOffset = curb + 0.35 + carHalfW;
-    const carCandidates: Array<[number, number, number]> = [
-      [3.5, carLaneOffset, Math.PI / 2],
-      [-3.5, carLaneOffset, Math.PI / 2],
-      [3.5, -carLaneOffset, -Math.PI / 2],
-      [-3.5, -carLaneOffset, -Math.PI / 2],
-      [carLaneOffset, -3.2, Math.PI],
-      [-carLaneOffset, 3.2, 0],
-    ];
-    // Strict placement rule: at most 1 sporty coupe per street segment/block,
-    // parked parallel along a right-hand curb with >= 2.5m clearance from crosswalks/poles.
-    if (
-      CITY_CONFIG.streetscape.parkedCarsEnabled &&
-      CITY_CONFIG.streetscape.carSpawnChance > 0 &&
-      rand() < CITY_CONFIG.streetscape.carSpawnChance
-    ) {
-      const slot = Math.floor(rand() * carCandidates.length);
-      const [cx, cz, rotY] = carCandidates[slot];
-      const mat = makeMat(cx, 0.0, cz, rotY, 1);
-      carMats.push(mat);
-      const hex = SPORT_COUPE_PALETTE[Math.floor(rand() * SPORT_COUPE_PALETTE.length)];
-      carColors.push(new THREE.Color(hex));
+    for (const c of props.parkedCars) {
+      carMats.push(makeMat(c.x, 0.0, c.z, c.rotY, 1));
+      carColors.push(new THREE.Color(c.colorHex));
     }
 
     const addInst = (

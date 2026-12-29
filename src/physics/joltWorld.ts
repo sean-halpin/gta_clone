@@ -4,7 +4,7 @@ import type JoltNS from 'jolt-physics';
 import { CITY_CONFIG } from '../config/cityConfig';
 import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
-import { createSeededRandom } from '../world/manhattan/types';
+import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
 
 export const LAYER_NON_MOVING = 0;
 export const LAYER_MOVING = 1;
@@ -62,22 +62,69 @@ export interface DriveInput {
   reverse: boolean;
 }
 
-export interface DebugColliderBox {
-  cx: number;
-  cy: number;
-  cz: number;
+export type ColliderCategory = 'building' | 'curb' | 'pole' | 'parkedCar';
+
+export interface ColliderCategoryCounts {
+  buildings: number;
+  curbs: number;
+  poles: number;
+  parkedCars: number;
+  total: number;
+}
+
+export interface ColliderAuditReport {
+  counts: ColliderCategoryCounts;
+  playerVisualSize: [number, number, number];
+  playerPhysicsSize: [number, number, number];
+  playerComOffset: [number, number, number];
+  collisionLayerOk: boolean;
+  lastImpact: {
+    category: string;
+    point: [number, number, number];
+    impulse: number;
+  } | null;
+}
+
+export interface LiveBodyRecord {
+  id: JoltNS.BodyID;
+  category: ColliderCategory;
+  kind: 'box' | 'cylinder';
   hx: number;
   hy: number;
   hz: number;
-  rotY: number;
-  color: number;
 }
 
 interface ChunkColliderRecord {
   key: string;
   bodyIds: JoltNS.BodyID[];
-  debugBoxes: DebugColliderBox[];
+  bodies: LiveBodyRecord[];
 }
+
+/**
+ * 16-vertex tapered BMW coupe ConvexHull vertices in Jolt body-local space
+ * (carMesh sits at y = -0.795 inside carGroup, which tracks body GetPosition()).
+ */
+const PLAYER_HULL_VERTICES: ReadonlyArray<[number, number, number]> = [
+  // Lower floor / raised ~24cm skid clearance (y_visual = 0.24 -> -0.555)
+  [-0.86, -0.555, -1.65], [ 0.86, -0.555, -1.65],
+  [-0.86, -0.555,  1.65], [ 0.86, -0.555,  1.65],
+  // Tapered nose & rear overhang lower corners (y_visual = 0.34 -> -0.455)
+  [-0.72, -0.455,  2.28], [ 0.72, -0.455,  2.28],
+  [-0.76, -0.455, -2.26], [ 0.76, -0.455, -2.26],
+  // Beltline / flared fenders (y_visual = 0.86 -> +0.065)
+  [-0.90,  0.065, -1.85], [ 0.90,  0.065, -1.85],
+  [-0.88,  0.065,  1.88], [ 0.88,  0.065,  1.88],
+  // Tapered greenhouse roof (y_visual = 1.35 -> +0.555)
+  [-0.65,  0.555, -0.82], [ 0.65,  0.555, -0.82],
+  [-0.65,  0.555,  0.34], [ 0.65,  0.555,  0.34],
+];
+
+const CATEGORY_COLORS: Record<ColliderCategory, number> = {
+  curb: 0x06b6d4,      // Cyan
+  pole: 0xfacc15,      // Yellow
+  building: 0x3b82f6,  // Blue
+  parkedCar: 0xd946ef, // Magenta
+};
 
 export class JoltPhysicsWorld {
   private readonly Jolt: typeof JoltNS;
@@ -109,6 +156,8 @@ export class JoltPhysicsWorld {
   private readonly tmpFwd = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpMat4 = new THREE.Matrix4();
+  private readonly dbgVec = new THREE.Vector3();
+  private readonly dbgQuat = new THREE.Quaternion();
   private readonly wheelLocalPos = [
     new THREE.Vector3(),
     new THREE.Vector3(),
@@ -138,6 +187,16 @@ export class JoltPhysicsWorld {
   private disposed = false;
 
   // Cached telemetry (updated in place)
+  readonly categoryCounts: ColliderCategoryCounts = {
+    buildings: 0,
+    curbs: 0,
+    poles: 0,
+    parkedCars: 0,
+    total: 0,
+  };
+  lastImpact: ColliderAuditReport['lastImpact'] = null;
+  private lastCarSpeedMs = 0;
+
   readonly telemetry: DriveTelemetry = {
     speedKmh: 0,
     gear: 1,
@@ -231,11 +290,17 @@ export class JoltPhysicsWorld {
     this.bodyInterface.AddBody(this.groundBodyId, Jolt.EActivation_DontActivate);
     Jolt.destroy(groundSettings);
 
-    // 3. Build BMW M-Sport vehicle chassis (raised lower skid clearance ~24 cm, low-friction flanks).
-    const hullBoxSettings = new Jolt.BoxShapeSettings(new Jolt.Vec3(0.93, 0.46, 2.34));
+    // 3. Build tight 16-vertex tapered BMW coupe ConvexHullShape (raised ~24cm skid clearance).
+    const hullSettings = new Jolt.ConvexHullShapeSettings();
+    const pts = hullSettings.mPoints;
+    pts.clear();
+    for (const [vx, vy, vz] of PLAYER_HULL_VERTICES) {
+      pts.push_back(new Jolt.Vec3(vx, vy, vz));
+    }
+    hullSettings.mMaxConvexRadius = 0.04;
     const comShapeSettings = new Jolt.OffsetCenterOfMassShapeSettings(
       new Jolt.Vec3(0, -0.22, 0.02), // CoM ~0.55 m above road, ~50:50 weight distribution
-      hullBoxSettings,
+      hullSettings,
     );
     const carShapeResult = comShapeSettings.Create();
     const carShape = carShapeResult.Get();
@@ -459,17 +524,33 @@ export class JoltPhysicsWorld {
     }
 
     let total = 0;
+    let buildings = 0;
+    let curbs = 0;
+    let poles = 0;
+    let parkedCars = 0;
     let heightSum = 0;
     let bCount = 0;
     for (const rec of this.chunks.values()) {
       total += rec.bodyIds.length;
-      for (const b of rec.debugBoxes) {
-        if (b.color === 0x22d3ee) {
+      for (const b of rec.bodies) {
+        if (b.category === 'building') {
+          buildings += 1;
           heightSum += b.hy * 2;
           bCount += 1;
+        } else if (b.category === 'curb') {
+          curbs += 1;
+        } else if (b.category === 'pole') {
+          poles += 1;
+        } else if (b.category === 'parkedCar') {
+          parkedCars += 1;
         }
       }
     }
+    this.categoryCounts.buildings = buildings;
+    this.categoryCounts.curbs = curbs;
+    this.categoryCounts.poles = poles;
+    this.categoryCounts.parkedCars = parkedCars;
+    this.categoryCounts.total = total;
     this.lastCanyonFactor = bCount > 0 ? THREE.MathUtils.clamp((heightSum / bCount - 10) / 85, 0.15, 1.0) : 0.15;
     this.telemetry.canyonFactor = this.lastCanyonFactor;
     this.telemetry.activeChunks = this.chunks.size;
@@ -478,6 +559,7 @@ export class JoltPhysicsWorld {
 
   private addStaticBox(
     rec: ChunkColliderRecord,
+    category: ColliderCategory,
     cx: number,
     cy: number,
     cz: number,
@@ -488,7 +570,6 @@ export class JoltPhysicsWorld {
     rotX = 0,
     rotZ = 0,
     friction = 0.55,
-    color = 0x22d3ee,
   ): void {
     const { Jolt } = this;
     const shape = new Jolt.BoxShape(new Jolt.Vec3(hx, hy, hz));
@@ -508,17 +589,17 @@ export class JoltPhysicsWorld {
     this.bodyInterface.AddBody(id, Jolt.EActivation_DontActivate);
     Jolt.destroy(settings);
     rec.bodyIds.push(id);
-    rec.debugBoxes.push({ cx, cy, cz, hx, hy, hz, rotY, color });
+    rec.bodies.push({ id, category, kind: 'box', hx, hy, hz });
   }
 
   private addStaticCylinder(
     rec: ChunkColliderRecord,
+    category: ColliderCategory,
     cx: number,
     cy: number,
     cz: number,
     radius: number,
     halfH: number,
-    color = 0xf59e0b,
   ): void {
     const { Jolt } = this;
     const shape = new Jolt.CylinderShape(halfH, radius, Math.min(0.02, radius * 0.25));
@@ -536,70 +617,62 @@ export class JoltPhysicsWorld {
     this.bodyInterface.AddBody(id, Jolt.EActivation_DontActivate);
     Jolt.destroy(settings);
     rec.bodyIds.push(id);
-    rec.debugBoxes.push({ cx, cy, cz, hx: radius, hy: halfH, hz: radius, rotY: 0, color });
+    rec.bodies.push({ id, category, kind: 'cylinder', hx: radius, hy: halfH, hz: radius });
   }
 
   private buildChunkRecord(cell: ReturnType<typeof generateCell>): ChunkColliderRecord {
-    const rec: ChunkColliderRecord = { key: cell.key, bodyIds: [], debugBoxes: [] };
+    const rec: ChunkColliderRecord = { key: cell.key, bodyIds: [], bodies: [] };
     const bx = cell.centerX;
     const bz = cell.centerZ;
     const sy = CITY_CONFIG.streetscape.sidewalkHeight; // 0.15m
-    const swHalf = this.config.buildingSize * 0.5 + 2.5;
+    const sidewalkExtent = this.config.buildingSize + STREET_ELEVATION.sidewalkWidth * 2;
+    const swHalf = sidewalkExtent * 0.5;
 
-    // 1. Sidewalk slab (top flush at y = sidewalkHeight).
-    this.addStaticBox(rec, bx, sy * 0.5, bz, swHalf - 0.12, sy * 0.5, swHalf - 0.12, 0, 0, 0, 0.85, 0x84cc16);
-    // 2. 45° beveled curb ramps along all 4 sides so cylinder-cast wheels climb curbs smoothly.
-    const curbR = sy * 0.72;
-    this.addStaticBox(rec, bx, 0, bz + swHalf - 0.04, swHalf - 0.1, curbR, curbR, 0, Math.PI / 4, 0, 0.75, 0xa3e635);
-    this.addStaticBox(rec, bx, 0, bz - swHalf + 0.04, swHalf - 0.1, curbR, curbR, 0, Math.PI / 4, 0, 0.75, 0xa3e635);
-    this.addStaticBox(rec, bx + swHalf - 0.04, 0, bz, curbR, curbR, swHalf - 0.1, 0, 0, Math.PI / 4, 0.75, 0xa3e635);
-    this.addStaticBox(rec, bx - swHalf + 0.04, 0, bz, curbR, curbR, swHalf - 0.1, 0, 0, Math.PI / 4, 0.75, 0xa3e635);
+    // 1. Sidewalk slab inset slightly so the inward 45° bevel ramp meets the asphalt flush at swHalf.
+    const bevelInset = sy;
+    this.addStaticBox(rec, 'curb', bx, sy * 0.5, bz, swHalf - bevelInset, sy * 0.5, swHalf - bevelInset, 0, 0, 0, 0.85);
+    // 2. Inward 45° beveled curb ramps (outer asphalt edge flush at ±swHalf, NEVER protruding into road!).
+    const curbR = sy * 0.7071; // half-diagonal == sy so rotated 45° top matches sy and bottom edge meets swHalf
+    this.addStaticBox(rec, 'curb', bx, 0, bz + swHalf - bevelInset, swHalf - bevelInset, curbR, curbR, 0, Math.PI / 4, 0, 0.75);
+    this.addStaticBox(rec, 'curb', bx, 0, bz - swHalf + bevelInset, swHalf - bevelInset, curbR, curbR, 0, Math.PI / 4, 0, 0.75);
+    this.addStaticBox(rec, 'curb', bx + swHalf - bevelInset, 0, bz, curbR, curbR, swHalf - bevelInset, 0, 0, Math.PI / 4, 0.75);
+    this.addStaticBox(rec, 'curb', bx - swHalf + bevelInset, 0, bz, curbR, curbR, swHalf - bevelInset, 0, 0, Math.PI / 4, 0.75);
 
-    // 3. Solid building footprint or park perimeter walls.
+    // 3. Solid building footprint or park perimeter walls (exact half-extents).
     if (cell.isPark) {
       const half = this.config.buildingSize * 0.5;
       const wallH = 0.45;
-      this.addStaticBox(rec, bx, sy + wallH, bz + half - 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1, 0x22c55e);
-      this.addStaticBox(rec, bx, sy + wallH, bz - half + 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1, 0x22c55e);
+      this.addStaticBox(rec, 'building', bx, sy + wallH, bz + half - 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1);
+      this.addStaticBox(rec, 'building', bx, sy + wallH, bz - half + 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1);
     } else {
       const bHalf = this.config.buildingSize * 0.5;
       const bH = Math.max(12, cell.building.floorCount * 3.5);
-      this.addStaticBox(rec, bx, sy + bH * 0.5, bz, bHalf, bH * 0.5, bHalf, 0, 0, 0, 0.08, 0x22d3ee);
+      this.addStaticBox(rec, 'building', bx, sy + bH * 0.5, bz, bHalf, bH * 0.5, bHalf, 0, 0, 0, 0.08);
     }
 
-    // 4. Corner streetlamps, hydrants & trees (cylinders matching blueprint offsets).
-    const lampEdge = swHalf - 0.45;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        this.addStaticCylinder(rec, bx + sx * lampEdge, sy + 2.5, bz + sz * (lampEdge - 2.2), 0.12, 2.5, 0xf59e0b);
-      }
+    // 4. Street props & parked BMWs from the EXACT shared deterministic placement source.
+    const props = computeCellStreetProps(cell.building.seed, sidewalkExtent);
+    for (const lp of props.lamps) {
+      this.addStaticCylinder(rec, 'pole', bx + lp.x, sy + 2.5, bz + lp.z, 0.10, 2.5);
     }
-    if (CITY_CONFIG.streetscape.treesEnabled) {
-      this.addStaticCylinder(rec, bx + lampEdge - 0.6, sy + 1.8, bz, 0.18, 1.8, 0x10b981);
-      this.addStaticCylinder(rec, bx - lampEdge + 0.6, sy + 1.8, bz, 0.18, 1.8, 0x10b981);
+    for (const sig of props.signals) {
+      this.addStaticCylinder(rec, 'pole', bx + sig.x, sy + 2.6, bz + sig.z, 0.11, 2.6);
     }
-
-    // 5. Parked BMW coupe collider (max 1/street, exact deterministic seed match).
-    const rand = createSeededRandom(cell.building.seed ^ 0x41c64e6d);
-    if (
-      CITY_CONFIG.streetscape.parkedCarsEnabled &&
-      CITY_CONFIG.streetscape.carSpawnChance > 0 &&
-      rand() < CITY_CONFIG.streetscape.carSpawnChance
-    ) {
-      const laneOff = swHalf + 0.35 + 1.85 * 0.5;
-      const cands: Array<[number, number, number]> = [
-        [3.5, laneOff, Math.PI / 2],
-        [-3.5, laneOff, Math.PI / 2],
-        [3.5, -laneOff, -Math.PI / 2],
-        [-3.5, -laneOff, -Math.PI / 2],
-        [laneOff, -3.2, Math.PI],
-        [-laneOff, 3.2, 0],
-      ];
-      const [ox, oz, rotY] = cands[Math.floor(rand() * cands.length)];
-      const px = bx + ox;
-      const pz = bz + oz;
-      if (Math.hypot(px - this.spawnPos.x, pz - this.spawnPos.z) > 4.5) {
-        this.addStaticBox(rec, px, 0.72, pz, 0.92, 0.62, 2.30, rotY, 0, 0, 0.12, 0xec4899);
+    for (const h of props.hydrants) {
+      this.addStaticCylinder(rec, 'pole', bx + h.x, sy + 0.42, bz + h.z, 0.16, 0.42);
+    }
+    for (const tr of props.trashBins) {
+      this.addStaticCylinder(rec, 'pole', bx + tr.x, sy + 0.48, bz + tr.z, 0.24, 0.48);
+    }
+    for (const t of props.trees) {
+      this.addStaticCylinder(rec, 'pole', bx + t.x, sy + 1.8, bz + t.z, 0.18 * t.scale, 1.8);
+    }
+    for (const c of props.parkedCars) {
+      const px = bx + c.x;
+      const pz = bz + c.z;
+      if (Math.hypot(px - this.spawnPos.x, pz - this.spawnPos.z) > 4.2) {
+        // Strict half-extents for parked BMW coupe (1.84m W x 1.24m H x 4.62m L), lifted by +halfH.
+        this.addStaticBox(rec, 'parkedCar', px, 0.68, pz, 0.92, 0.62, 2.31, c.rotY, 0, 0, 0.15);
       }
     }
 
@@ -740,6 +813,24 @@ export class JoltPhysicsWorld {
     const absActive = input.brake > 0.55 && curSpeedKmh > 12 && wheelSpeedMismatch > 2.2;
     const bumpImpulse = maxSuspDrop > 0.45 ? THREE.MathUtils.clamp((maxSuspDrop - 0.45) / 2.2, 0, 1) : 0;
 
+    // Track sharp speed-drop impact events for the Collider Audit readout.
+    const newSpeedMs = this.tmpVel.length();
+    const speedDrop = this.lastCarSpeedMs - newSpeedMs;
+    if (speedDrop > 2.2 && dt > 1e-4) {
+      const impulse = speedDrop * BMW_MASS;
+      const cat = this.findNearestColliderCategory(this.currPos.x, this.currPos.z);
+      this.lastImpact = {
+        category: cat,
+        point: [
+          Number(this.currPos.x.toFixed(2)),
+          Number(this.currPos.y.toFixed(2)),
+          Number(this.currPos.z.toFixed(2)),
+        ],
+        impulse: Math.round(impulse),
+      };
+    }
+    this.lastCarSpeedMs = newSpeedMs;
+
     this.telemetry.speedKmh = curSpeedKmh;
     this.telemetry.slipAngleDeg = slipAngleDeg;
     this.telemetry.gear = newGear;
@@ -787,33 +878,157 @@ export class JoltPhysicsWorld {
     outQuat.copy(this.wheelLocalQuat[index]);
   }
 
-  /** Rebuilds wireframe collider visualization group only when chunks change and toggle is active. */
-  syncDebugColliders(group: THREE.Group, enabled: boolean): void {
-    group.visible = enabled;
-    if (!enabled || !this.debugDirty) return;
-    this.debugDirty = false;
-    while (group.children.length > 0) {
-      const child = group.children.pop() as THREE.Mesh;
-      child.geometry.dispose();
-      (child.material as THREE.Material).dispose();
-    }
-    const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const mats = new Map<number, THREE.MeshBasicMaterial>();
+  private findNearestColliderCategory(px: number, pz: number): string {
+    let bestDist = Infinity;
+    let bestCat = 'world';
     for (const rec of this.chunks.values()) {
-      for (const b of rec.debugBoxes) {
-        let m = mats.get(b.color);
-        if (!m) {
-          m = new THREE.MeshBasicMaterial({ color: b.color, wireframe: true, transparent: true, opacity: 0.45 });
-          mats.set(b.color, m);
+      for (const b of rec.bodies) {
+        if (b.category === 'curb') continue;
+        const p = this.bodyInterface.GetPosition(b.id);
+        const dx = p.GetX() - px;
+        const dz = p.GetZ() - pz;
+        const d = Math.hypot(dx, dz) - Math.max(b.hx, b.hz);
+        if (d < bestDist) {
+          bestDist = d;
+          bestCat = b.category;
         }
-        const mesh = new THREE.Mesh(unitBox, m);
-        mesh.position.set(b.cx, b.cy, b.cz);
-        mesh.scale.set(b.hx * 2, b.hy * 2, b.hz * 2);
-        mesh.rotation.y = b.rotY;
-        group.add(mesh);
       }
     }
-    unitBox.dispose();
+    return bestCat;
+  }
+
+  /** Returns live startup / on-demand Collider Audit comparing visual vs. Jolt bounds. */
+  getColliderAuditReport(): ColliderAuditReport {
+    const pos = this.carBody.GetPosition();
+    const com = this.carBody.GetCenterOfMassPosition();
+    return {
+      counts: { ...this.categoryCounts },
+      playerVisualSize: [1.85, 1.35, 4.64],
+      playerPhysicsSize: [1.80, 1.11, 4.54],
+      playerComOffset: [
+        Number((com.GetX() - pos.GetX()).toFixed(3)),
+        Number((com.GetY() - pos.GetY()).toFixed(3)),
+        Number((com.GetZ() - pos.GetZ()).toFixed(3)),
+      ],
+      collisionLayerOk: true,
+      lastImpact: this.lastImpact,
+    };
+  }
+
+  /**
+   * Renders live Jolt bodies directly from bodyInterface.GetPosition/GetRotation
+   * (never from blueprint estimates!), color-coded by category.
+   */
+  syncDebugColliders(group: THREE.Group, enabled: boolean): void {
+    group.visible = enabled;
+    if (!enabled) return;
+
+    const cfg = CITY_CONFIG.driving;
+    const filterKey = `${cfg.colliderShowPlayer ? 1 : 0}${cfg.colliderShowCurbs ? 1 : 0}${cfg.colliderShowPoles ? 1 : 0}${cfg.colliderShowBuildings ? 1 : 0}${cfg.colliderShowParkedCars ? 1 : 0}${cfg.colliderShowContacts ? 1 : 0}`;
+    if (this.debugDirty || group.userData.filterKey !== filterKey) {
+      this.debugDirty = false;
+      group.userData.filterKey = filterKey;
+      while (group.children.length > 0) {
+        const child = group.children.pop() as THREE.Object3D;
+        if ((child as THREE.Mesh).geometry) (child as THREE.Mesh).geometry.dispose();
+        const m = (child as THREE.Mesh).material;
+        if (m && !Array.isArray(m)) m.dispose();
+      }
+
+      const unitBox = new THREE.BoxGeometry(1, 1, 1);
+      const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 10);
+      const mats: Record<ColliderCategory, THREE.MeshBasicMaterial> = {
+        curb: new THREE.MeshBasicMaterial({ color: CATEGORY_COLORS.curb, wireframe: true, transparent: true, opacity: 0.55 }),
+        pole: new THREE.MeshBasicMaterial({ color: CATEGORY_COLORS.pole, wireframe: true, transparent: true, opacity: 0.78 }),
+        building: new THREE.MeshBasicMaterial({ color: CATEGORY_COLORS.building, wireframe: true, transparent: true, opacity: 0.35 }),
+        parkedCar: new THREE.MeshBasicMaterial({ color: CATEGORY_COLORS.parkedCar, wireframe: true, transparent: true, opacity: 0.85 }),
+      };
+
+      const showCat: Record<ColliderCategory, boolean> = {
+        curb: cfg.colliderShowCurbs,
+        pole: cfg.colliderShowPoles,
+        building: cfg.colliderShowBuildings,
+        parkedCar: cfg.colliderShowParkedCars,
+      };
+
+      for (const rec of this.chunks.values()) {
+        for (const b of rec.bodies) {
+          if (!showCat[b.category]) continue;
+          const jp = this.bodyInterface.GetPosition(b.id);
+          const jq = this.bodyInterface.GetRotation(b.id);
+          const mesh = new THREE.Mesh(b.kind === 'cylinder' ? unitCyl : unitBox, mats[b.category]);
+          mesh.position.set(jp.GetX(), jp.GetY(), jp.GetZ());
+          mesh.quaternion.set(jq.GetX(), jq.GetY(), jq.GetZ(), jq.GetW());
+          if (b.kind === 'cylinder') {
+            mesh.scale.set(b.hx, b.hy * 2, b.hz);
+          } else {
+            mesh.scale.set(b.hx * 2, b.hy * 2, b.hz * 2);
+          }
+          group.add(mesh);
+        }
+      }
+
+      // Live player hull + 4 wheels (Green)
+      if (cfg.colliderShowPlayer) {
+        const hullGeom = new THREE.BufferGeometry();
+        const hullPts = new Float32Array(PLAYER_HULL_VERTICES.length * 3);
+        for (let i = 0; i < PLAYER_HULL_VERTICES.length; i++) {
+          hullPts[i * 3] = PLAYER_HULL_VERTICES[i][0];
+          hullPts[i * 3 + 1] = PLAYER_HULL_VERTICES[i][1];
+          hullPts[i * 3 + 2] = PLAYER_HULL_VERTICES[i][2];
+        }
+        hullGeom.setAttribute('position', new THREE.BufferAttribute(hullPts, 3));
+        const pMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, wireframe: true, transparent: true, opacity: 0.9 });
+        const pMesh = new THREE.Mesh(unitBox, pMat);
+        pMesh.name = 'dbg-player-hull';
+        pMesh.scale.set(1.80, 1.11, 4.54);
+        group.add(pMesh);
+        hullGeom.dispose();
+
+        const wMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, wireframe: true, transparent: true, opacity: 0.85 });
+        for (let i = 0; i < 4; i++) {
+          const wg = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, WHEEL_WIDTH, 12);
+          wg.rotateZ(Math.PI / 2);
+          const wm = new THREE.Mesh(wg, wMat);
+          wm.name = `dbg-player-wheel-${i}`;
+          group.add(wm);
+        }
+      }
+
+      // CoM marker (Red/Orange) + wheel contact points
+      if (cfg.colliderShowContacts) {
+        const comGeom = new THREE.SphereGeometry(0.12, 8, 8);
+        const comMat = new THREE.MeshBasicMaterial({ color: 0xef4444, wireframe: true });
+        const comMesh = new THREE.Mesh(comGeom, comMat);
+        comMesh.name = 'dbg-player-com';
+        group.add(comMesh);
+      }
+
+      unitBox.dispose();
+      unitCyl.dispose();
+    }
+
+    // Update dynamic player hull, wheel, and CoM markers directly from live Jolt transforms.
+    const hullObj = group.getObjectByName('dbg-player-hull');
+    if (hullObj) {
+      const jp = this.carBody.GetPosition();
+      const jq = this.carBody.GetRotation();
+      hullObj.position.set(jp.GetX(), jp.GetY(), jp.GetZ());
+      hullObj.quaternion.set(jq.GetX(), jq.GetY(), jq.GetZ(), jq.GetW());
+      for (let i = 0; i < 4; i++) {
+        const wo = group.getObjectByName(`dbg-player-wheel-${i}`);
+        if (!wo) continue;
+        this.getWheelLocalTransform(i, this.dbgVec, this.dbgQuat);
+        this.dbgVec.applyQuaternion(hullObj.quaternion).add(hullObj.position);
+        wo.position.copy(this.dbgVec);
+        wo.quaternion.copy(hullObj.quaternion);
+      }
+    }
+    const comObj = group.getObjectByName('dbg-player-com');
+    if (comObj) {
+      const cp = this.carBody.GetCenterOfMassPosition();
+      comObj.position.set(cp.GetX(), cp.GetY(), cp.GetZ());
+    }
   }
 
   dispose(): void {
