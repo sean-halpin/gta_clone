@@ -30,6 +30,7 @@ export class CityCellBuilder {
   private readonly buildingGenerator: ManhattanBuildingGenerator;
   private readonly windowAssets = new Map<ArchitecturalStyle, SharedWindowStyleAssets>();
   private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpWorldHashPos = new THREE.Vector3();
 
   constructor(config: CityConfig) {
     this.streetscape = new StreetscapeLibrary(config);
@@ -68,7 +69,8 @@ export class CityCellBuilder {
           styleBatches.set(wp.style, batch);
         }
         this.tmpPos.set(wp.x, wp.y + sidewalkH, wp.z);
-        batch.addWindow(this.tmpPos, wp.rotY, rng);
+        this.tmpWorldHashPos.set(cell.centerX + wp.x, wp.y + sidewalkH, cell.centerZ + wp.z);
+        batch.addWindow(this.tmpPos, wp.rotY, rng, this.tmpWorldHashPos);
       }
 
       for (const batch of styleBatches.values()) {
@@ -116,11 +118,24 @@ export class CityCellBuilder {
       assets.material.uniforms.uNightFactor.value = nightFactor;
       assets.material.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness;
       assets.material.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
+      assets.material.uniforms.uDitherFadeEnabled.value = CITY_CONFIG.streaming.ditherFadeEnabled
+        ? 1.0
+        : 0.0;
       assets.material.uniforms.uSkyColor.value.copy(skyCol);
       assets.material.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.05, ambientVal * 1.2);
     }
     this.streetscape.applyLiveConfig();
     this.buildingGenerator.applyLiveConfig();
+  }
+
+  /** Updates screen-space Bayer dither dissolve fade uniform (0.0 -> 1.0). */
+  setChunkFade(fade: number): void {
+    const clamped = Math.max(0, Math.min(1, fade));
+    const enabled = CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0;
+    for (const assets of this.windowAssets.values()) {
+      assets.material.uniforms.uChunkFade.value = clamped;
+      assets.material.uniforms.uDitherFadeEnabled.value = enabled;
+    }
   }
 
   dispose(): void {

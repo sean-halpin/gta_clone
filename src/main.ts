@@ -286,6 +286,7 @@ function animate(now: number): void {
     }
   }
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
+  cityStreamer.updateFade(dt);
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;

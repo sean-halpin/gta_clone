@@ -223,6 +223,17 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'streaming',
+    title: 'Streaming & Pop-In Protection',
+    toggleKey: 'ditherFadeEnabled',
+    controls: [
+      { kind: 'bool', key: 'lockLoadRadiusToFog', label: 'Lock Load Radius to Fog' },
+      { kind: 'range', key: 'chunkLoadRadius', label: 'Chunk Load Radius (m)', min: 150, max: 900, step: 10 },
+      { kind: 'range', key: 'fadeDurationSeconds', label: 'Dither Fade Duration (s)', min: 0.1, max: 2.0, step: 0.05 },
+      { kind: 'bool', key: 'deterministicWindowHash', label: 'Deterministic Window Hash', requiresRebuild: true },
+    ],
+  },
+  {
     id: 'diagnostics',
     title: 'Overlap & Joinery Diagnostics',
     toggleKey: 'unifiedCorners',

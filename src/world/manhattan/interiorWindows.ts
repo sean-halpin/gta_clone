@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
+import { BAYER_4X4_GLSL, spatialHash } from '../../utils/spatialHash';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
 interface InteriorStyleVisuals {
@@ -125,6 +126,8 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uNightFactor;
   uniform float uLitBrightness;
   uniform float uUnlitBrightness;
+  uniform float uChunkFade;
+  uniform float uDitherFadeEnabled;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -135,8 +138,13 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying float vPaneSeed;
 
   #include <fog_pars_fragment>
+  ${BAYER_4X4_GLSL}
 
   void main() {
+    if (uDitherFadeEnabled > 0.5 && uChunkFade < 0.999 && uChunkFade < bayer4x4(gl_FragCoord.xy)) {
+      discard;
+    }
+
     // Subtle per-pane glass warping ("oil-canning") so adjacent panes reflect differently.
     vec3 N = normalize(vWorldNormal);
     float warpPhase = vPaneSeed * 6.28318;
@@ -406,6 +414,8 @@ export function createInteriorWindowMaterial(
       uNightFactor: { value: 0.0 },
       uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
+      uChunkFade: { value: 1.0 },
+      uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
     },
   ]);
 
@@ -462,28 +472,39 @@ export class StyleWindowBatch {
 
   /**
    * Registers one window quad recessed slightly behind the exterior masonry frame.
-   * Uses seeded rng to vary blind drop height (0.0–1.0) and light state (0.0 or 1.0).
+   * Uses stateless world-coordinate spatial hashing (when enabled) so window states
+   * stay 100% deterministic regardless of chunk load order or camera distance.
    */
-  addWindow(position: THREE.Vector3, rotationY: number, rng: () => number): void {
+  addWindow(
+    position: THREE.Vector3,
+    rotationY: number,
+    rng: () => number,
+    worldHashPos?: THREE.Vector3,
+  ): void {
     this.dummy.position.copy(position);
     this.dummy.rotation.set(0, rotationY, 0);
     this.dummy.scale.set(1, 1, 1);
     this.dummy.updateMatrix();
     this.matrices.push(this.dummy.matrix.clone());
 
+    const useSpatial = CITY_CONFIG.streaming.deterministicWindowHash;
+    const hp = worldHashPos ?? position;
+
     // Realistic distribution driven by CITY_CONFIG.interiors.blindClosedRatio.
     const closedRatio = Math.max(0, Math.min(1, CITY_CONFIG.interiors.blindClosedRatio));
-    const blindRoll = rng();
+    const blindRoll = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 1) : rng();
+    const partialRoll = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 3) : rng();
     const blindHeight =
       blindRoll < closedRatio
         ? 1.0
         : blindRoll < closedRatio + (1 - closedRatio) * 0.45
-          ? 0.2 + rng() * 0.45
+          ? 0.2 + partialRoll * 0.45
           : 0.0;
     this.blindHeights.push(blindHeight);
 
     const litProbability = Math.max(0, Math.min(1, CITY_CONFIG.interiors.litRatioUpper));
-    this.lightStates.push(rng() < litProbability ? 1.0 : 0.0);
+    const lightRoll = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 2) : rng();
+    this.lightStates.push(lightRoll < litProbability ? 1.0 : 0.0);
   }
 
   getCount(): number {
@@ -698,6 +719,8 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uNightFactor: { value: 0.0 },
       uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
+      uChunkFade: { value: 1.0 },
+      uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;

@@ -97,6 +97,13 @@ export interface CityRuntimeConfig {
     recordFps: number;
     videoBitrateMbps: number;
   };
+  streaming: {
+    lockLoadRadiusToFog: boolean;
+    chunkLoadRadius: number;
+    ditherFadeEnabled: boolean;
+    fadeDurationSeconds: number;
+    deterministicWindowHash: boolean;
+  };
 }
 
 export type CityConfigSection = keyof CityRuntimeConfig;
@@ -200,6 +207,13 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       reelsFov: 68,
       recordFps: 60,
       videoBitrateMbps: 16,
+    },
+    streaming: {
+      lockLoadRadiusToFog: true,
+      chunkLoadRadius: 540,
+      ditherFadeEnabled: true,
+      fadeDurationSeconds: 0.6,
+      deterministicWindowHash: true,
     },
   };
 }

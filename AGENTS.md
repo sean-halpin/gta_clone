@@ -118,6 +118,11 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Target Luminance Guardrails:** Any time-of-day preset or lighting change must maintain `p10Luminance >= 0.05` (no crushed black walls) and `clippedRatio <= 0.04` (no blown-out white windows).
 - **Self-Check After Shader Changes:** Whenever modifying lighting, bloom, or window shaders, run `autoBalanceCurrentLighting()` (`src/debug/autoBalancer.ts`) across both `10:00` (Day) and `21:30` (Night) to verify balanced dynamic range before completing the task.
 
+## Streaming & Stateless Determinism Standards
+
+- **Stateless World-Space Determinism:** Never use `Math.random()` or sequential PRNG counters to assign per-window lights, blind heights, or building variations. All procedural traits must derive from a pure `spatialHash(worldX, worldY, worldZ, salt)` (`src/utils/spatialHash.ts`) so chunk reloads and LOD transitions never alter existing buildings.
+- **Fog-Synced Chunk Horizon:** `chunkLoadRadius` must always exceed `fogFar + chunkSize` with hysteresis on unload, paired with opaque screen-space Bayer dithering (`uChunkFade`) so distant geometry dissolves smoothly out of the fog without popping.
+
 ## Documentation Index
 
 | Document | Purpose |
