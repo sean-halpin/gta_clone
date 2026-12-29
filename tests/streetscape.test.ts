@@ -58,6 +58,7 @@ describe('streetscape', () => {
     expect(crossRed.emissiveIntensity).toBe(2.5);
     expect(crossGreen.emissiveIntensity).toBe(0.05);
 
+    expect(street.getObjectByName('prop-lamp-lens')).toBeDefined();
     expect(street.getObjectByName('prop-street-sign')).toBeDefined();
     expect(street.getObjectByName('prop-manhole')).toBeDefined();
     expect(street.getObjectByName('prop-storm-grate')).toBeDefined();

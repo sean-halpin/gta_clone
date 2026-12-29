@@ -54,9 +54,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 - **Elevation Hierarchy:** Roadbed sits at `y = 0.0m`, road markings overlay sits at `y = 0.01m` (with `polygonOffset = true` to prevent Z-fighting), and raised chamfered sidewalks / building bases sit at `y = 0.15m`.
 - **Intersection Clearance:** Double yellow centerlines and dashed white lane lines must terminate cleanly at the white stop bar (`1.5m` before each crosswalk) and never cross crosswalks or intersections.
-- **Streetlamp Orientation & Light Pools:** Lamps sit `0.45m` inward from the curb with mast arms pointing outward over the roadway, paired with instanced additive radial-gradient light-pool decals (`4.5m × 4.5m`, `AdditiveBlending`, `depthWrite: false`) instead of `THREE.PointLight` objects.
+- **Streetlamp Orientation & Light Pools:** Lamps sit `0.45m` inward from the curb (`>= 2.0m` behind crosswalk ramps) with sleek cobra-head hoods and mast arms pointing outward over the roadway, paired with instanced additive radial-gradient light-pool decals (`4.5m × 4.5m`, `AdditiveBlending`, `depthWrite: false`) instead of `THREE.PointLight` objects.
 - **Traffic Signal Exclusivity:** Only one signal lens (Red, Amber, or Green at `emissiveIntensity: 2.5`) may be lit per signal head at any time; inactive lenses stay dark (`emissiveIntensity: 0.05`).
-- **Ground-Floor Realism:** Ground-floor retail bays must use fog-synced interior parallax shaders (never flat solid quads) with varied awning presence (`~55%` coverage) and classic NYC fabric colors.
+- **Ground-Floor Realism:** Ground-floor retail bays must use fog-synced interior parallax shaders (never flat solid quads) with solid 3D pitched wedge awnings (`height >= 0.45m`, `projection = 1.1m`, closed side cheeks/valances), varied awning presence (`~55%` coverage), and classic NYC fabric colors.
+- **Grounded Vehicle Silhouettes:** Instanced vehicles must include sloped glass windshields, grounded rubber tires (`y = 0.0m`), and emissive head/taillights (plus glowing roof signs on yellow cabs)—never bare rectangular boxes.
+- **Prop-to-Facade Clearance (`>= 4.0m`):** Street trees must maintain at least `4.0m` clearance from building entrance canopies and projecting signs to prevent foliage clipping.
+- **Sky-Fog Horizon Match:** Any sky dome shader must match `scene.fog.color` exactly at the horizon (`elevation = 0`) so distant buildings dissolve invisibly into the sky.
 - **Prop Performance Budget:** All street furniture (lamps, pools, hydrants, traffic signals, street signs, manholes, grates, trash bins, parked cars/taxis, tree pits, trunks, and multi-cluster canopies) must use shared `InstancedMesh` batches with `castShadow = false` (and `receiveShadow = true`).
 
 ## Zero Z-Fighting & Corner Joinery Standards

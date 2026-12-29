@@ -389,29 +389,82 @@ function createOrganicCanopyGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-/** Simplified low-poly sedan / yellow cab geometry (4.6m long x 1.85m wide x 1.45m tall). */
+/**
+ * Detailed low-poly sedan / yellow cab body (4.6m long x 1.85m wide x 1.45m tall).
+ * Includes tapered hood, rear trunk deck, front/rear bumpers, and sculpted cabin roof.
+ */
 function createParkedCarGeometry(): THREE.BufferGeometry {
-  return mergeBufferGeometries([
-    // Lower body
-    createBoxPart(1.85, 0.66, 4.6, 0, 0.56, 0),
-    // Cabin greenhouse
-    createBoxPart(1.56, 0.56, 2.25, 0, 1.15, -0.15),
-  ]);
+  const parts: THREE.BufferGeometry[] = [
+    // Main lower chassis between wheels (y: 0.28 -> 0.80)
+    createBoxPart(1.85, 0.52, 4.3, 0, 0.54, 0),
+    // Front & rear bumpers (slight proud relief)
+    createBoxPart(1.88, 0.22, 0.28, 0, 0.38, 2.18),
+    createBoxPart(1.88, 0.22, 0.28, 0, 0.38, -2.18),
+    // Rear trunk deck
+    createBoxPart(1.76, 0.22, 0.95, 0, 0.84, -1.62),
+    // Cabin roof panel (sits at top y = 1.45m)
+    createBoxPart(1.52, 0.14, 1.85, 0, 1.38, -0.18),
+    // Corner roof pillars framing windows
+    createBoxPart(0.1, 0.54, 0.12, -0.71, 1.12, -1.02),
+    createBoxPart(0.1, 0.54, 0.12, 0.71, 1.12, -1.02),
+  ];
+
+  // Gently tapered front hood
+  const hood = new THREE.BoxGeometry(1.74, 0.18, 1.25);
+  hood.rotateX(0.08);
+  hood.translate(0, 0.82, 1.48);
+  parts.push(hood);
+
+  return mergeBufferGeometries(parts);
 }
 
+/** Dark reflective sloped front/rear windshields and recessed side cabin glass. */
+function createParkedCarGlassGeometry(): THREE.BufferGeometry {
+  const frontGlass = new THREE.BoxGeometry(1.48, 0.58, 0.08);
+  frontGlass.rotateX(-0.56);
+  frontGlass.translate(0, 1.12, 0.92);
+
+  const rearGlass = new THREE.BoxGeometry(1.46, 0.54, 0.08);
+  rearGlass.rotateX(0.58);
+  rearGlass.translate(0, 1.12, -1.18);
+
+  const sideGlass = createBoxPart(1.5, 0.46, 1.8, 0, 1.11, -0.16);
+  return mergeBufferGeometries([frontGlass, rearGlass, sideGlass]);
+}
+
+/** Four grounded rubber tires (0.65m diameter -> radius 0.325m, bottom flush at y = 0.0m). */
 function createParkedCarWheelsGeometry(): THREE.BufferGeometry {
+  const r = 0.325;
   const wheel = (x: number, z: number) => {
-    const g = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 8);
+    const g = new THREE.CylinderGeometry(r, r, 0.24, 10);
     g.rotateZ(Math.PI / 2);
-    g.translate(x, 0.32, z);
+    g.translate(x, r, z);
     return g;
   };
   return mergeBufferGeometries([
-    wheel(-0.9, 1.38),
-    wheel(0.9, 1.38),
-    wheel(-0.9, -1.38),
-    wheel(0.9, -1.38),
+    wheel(-0.88, 1.38),
+    wheel(0.88, 1.38),
+    wheel(-0.88, -1.38),
+    wheel(0.88, -1.38),
   ]);
+}
+
+function createCarHeadlightsGeometry(): THREE.BufferGeometry {
+  return mergeBufferGeometries([
+    createBoxPart(0.32, 0.14, 0.08, -0.62, 0.62, 2.18),
+    createBoxPart(0.32, 0.14, 0.08, 0.62, 0.62, 2.18),
+  ]);
+}
+
+function createCarTaillightsGeometry(): THREE.BufferGeometry {
+  return mergeBufferGeometries([
+    createBoxPart(0.36, 0.13, 0.08, -0.62, 0.64, -2.18),
+    createBoxPart(0.36, 0.13, 0.08, 0.62, 0.64, -2.18),
+  ]);
+}
+
+function createTaxiRoofSignGeometry(): THREE.BufferGeometry {
+  return createBoxPart(0.56, 0.16, 0.24, 0, 1.53, -0.05);
 }
 
 /**
@@ -431,7 +484,7 @@ export class StreetscapeLibrary {
 
   // Streetlamp + additive ground light pool
   private readonly lampPostGeometry: THREE.BufferGeometry;
-  private readonly lampGlobeGeometry: THREE.SphereGeometry;
+  private readonly lampLensGeometry: THREE.BufferGeometry;
   private readonly lightPoolGeometry: THREE.PlaneGeometry;
   private readonly lightPoolMaterial: THREE.MeshBasicMaterial;
 
@@ -454,11 +507,15 @@ export class StreetscapeLibrary {
   private readonly stormGrateGeometry: THREE.BoxGeometry;
   private readonly trashBinGeometry: THREE.CylinderGeometry;
   private readonly carBodyGeometry: THREE.BufferGeometry;
+  private readonly carGlassGeometry: THREE.BufferGeometry;
   private readonly carWheelsGeometry: THREE.BufferGeometry;
+  private readonly carHeadlightGeometry: THREE.BufferGeometry;
+  private readonly carTaillightGeometry: THREE.BufferGeometry;
+  private readonly taxiSignGeometry: THREE.BufferGeometry;
 
   // Shared prop materials
   private readonly ironMaterial: THREE.MeshStandardMaterial;
-  private readonly lampGlobeMaterial: THREE.MeshStandardMaterial;
+  private readonly lampLensMaterial: THREE.MeshStandardMaterial;
   private readonly hydrantRedMaterial: THREE.MeshStandardMaterial;
   private readonly silverMaterial: THREE.MeshStandardMaterial;
   private readonly streetSignMaterial: THREE.MeshStandardMaterial;
@@ -471,7 +528,11 @@ export class StreetscapeLibrary {
   private readonly trunkMaterial: THREE.MeshStandardMaterial;
   private readonly foliageMaterial: THREE.MeshStandardMaterial;
   private readonly carBodyMaterial: THREE.MeshStandardMaterial;
+  private readonly carGlassMaterial: THREE.MeshStandardMaterial;
   private readonly tireMaterial: THREE.MeshStandardMaterial;
+  private readonly headlightMaterial: THREE.MeshStandardMaterial;
+  private readonly taillightMaterial: THREE.MeshStandardMaterial;
+  private readonly taxiSignMaterial: THREE.MeshStandardMaterial;
 
   private readonly textures: THREE.Texture[] = [];
   private readonly dummy = new THREE.Object3D();
@@ -529,14 +590,16 @@ export class StreetscapeLibrary {
       metalness: 0.04,
     });
 
-    // Classic NYC cast-iron streetlamp (arm projects strictly along +Z over the roadway)
+    // Classic NYC cobra-head streetlamp (arm projects strictly along +Z over the roadway).
     this.lampPostGeometry = mergeBufferGeometries([
-      createCylinderPart(0.14, 0.2, 0.65, 8, 0, 0.325, 0),
-      createCylinderPart(0.06, 0.09, 4.9, 8, 0, 3.05, 0),
-      createBoxPart(0.08, 0.08, 0.92, 0, 5.45, 0.44),
+      createCylinderPart(0.13, 0.19, 0.65, 8, 0, 0.325, 0),
+      createCylinderPart(0.055, 0.085, 4.95, 8, 0, 3.075, 0),
+      createBoxPart(0.075, 0.075, 1.05, 0, 5.48, 0.5),
+      // Sleek cast-aluminum cobra-head hood (0.25m wide x 0.14m high x 0.55m long)
+      createBoxPart(0.25, 0.14, 0.55, 0, 5.46, 1.08),
     ]);
-    this.lampGlobeGeometry = new THREE.SphereGeometry(0.22, 10, 8);
-    this.lampGlobeGeometry.translate(0, 5.24, 0.84);
+    // Smaller recessed warm-emissive diffuser lens on the underside of the cobra-head hood
+    this.lampLensGeometry = createBoxPart(0.18, 0.03, 0.36, 0, 5.38, 1.12);
 
     // 4.5m x 4.5m additive ground light-pool decal quad
     this.lightPoolGeometry = new THREE.PlaneGeometry(4.5, 4.5);
@@ -591,14 +654,18 @@ export class StreetscapeLibrary {
     this.trashBinGeometry = new THREE.CylinderGeometry(0.26, 0.22, 0.86, 8);
     this.trashBinGeometry.translate(0, 0.43, 0);
     this.carBodyGeometry = createParkedCarGeometry();
+    this.carGlassGeometry = createParkedCarGlassGeometry();
     this.carWheelsGeometry = createParkedCarWheelsGeometry();
+    this.carHeadlightGeometry = createCarHeadlightsGeometry();
+    this.carTaillightGeometry = createCarTaillightsGeometry();
+    this.taxiSignGeometry = createTaxiRoofSignGeometry();
 
     // Shared prop materials
     this.ironMaterial = new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 });
-    this.lampGlobeMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffebc2,
-      emissive: 0xffd28a,
-      emissiveIntensity: 2.0,
+    this.lampLensMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffdfad,
+      emissive: 0xffd591,
+      emissiveIntensity: 2.2,
       roughness: 0.2,
       metalness: 0.0,
     });
@@ -623,10 +690,31 @@ export class StreetscapeLibrary {
     });
     this.carBodyMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.35,
-      metalness: 0.45,
+      roughness: 0.32,
+      metalness: 0.48,
     });
-    this.tireMaterial = new THREE.MeshStandardMaterial({ color: 0x1a1c1f, roughness: 0.9, metalness: 0.05 });
+    this.carGlassMaterial = new THREE.MeshStandardMaterial({
+      color: 0x1a2633,
+      roughness: 0.08,
+      metalness: 0.85,
+      envMapIntensity: 1.0,
+    });
+    this.tireMaterial = new THREE.MeshStandardMaterial({ color: 0x181a1d, roughness: 0.92, metalness: 0.05 });
+    this.headlightMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfff5db,
+      emissive: 0xfff0cc,
+      emissiveIntensity: 1.8,
+    });
+    this.taillightMaterial = new THREE.MeshStandardMaterial({
+      color: 0xff3b30,
+      emissive: 0xff2222,
+      emissiveIntensity: 2.0,
+    });
+    this.taxiSignMaterial = new THREE.MeshStandardMaterial({
+      color: 0xf7b500,
+      emissive: 0xf7b500,
+      emissiveIntensity: 1.6,
+    });
   }
 
   /** Builds roadbed, markings overlay, raised chamfered sidewalk, and instanced street props for one cell. */
@@ -673,6 +761,7 @@ export class StreetscapeLibrary {
     const grateMats: THREE.Matrix4[] = [];
     const trashMats: THREE.Matrix4[] = [];
     const carMats: THREE.Matrix4[] = [];
+    const taxiMats: THREE.Matrix4[] = [];
     const carColors: THREE.Color[] = [];
 
     const makeMat = (x: number, y: number, z: number, rotY: number, scale = 1): THREE.Matrix4 => {
@@ -684,15 +773,15 @@ export class StreetscapeLibrary {
     };
 
     // Streetlamps spaced dynamically by CITY_CONFIG.streetscape.streetlampSpacing,
-    // 0.45m inward from curb with mast arms pointing OUTWARD over the roadway.
+    // 0.45m inward from curb, set back >= 2.0m from crosswalk ramps, arm pointing OVER roadway.
     const spacing = Math.max(10, CITY_CONFIG.streetscape.streetlampSpacing);
-    const usableSpan = Math.max(4, this.sidewalkExtent - 8);
+    const usableSpan = Math.max(4, this.sidewalkExtent - 11.0);
     const lampsPerSide = Math.max(1, Math.min(4, Math.floor(usableSpan / spacing) + 1));
 
     const lampPlacements: Array<[number, number, number]> = [];
     for (let i = 0; i < lampsPerSide; i++) {
       const t = lampsPerSide === 1 ? 0 : (i / (lampsPerSide - 1)) * 2 - 1;
-      const offset = t * (usableSpan * 0.45);
+      const offset = t * (usableSpan * 0.48);
       lampPlacements.push([offset, lampEdge, 0]); // +Z roadward
       lampPlacements.push([offset, -lampEdge, Math.PI]); // -Z roadward
       lampPlacements.push([lampEdge, offset, Math.PI / 2]); // +X roadward
@@ -703,7 +792,7 @@ export class StreetscapeLibrary {
       for (const [lx, lz, rotY] of lampPlacements) {
         lampMats.push(makeMat(lx, sy, lz, rotY));
         if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
-          poolMats.push(makeMat(lx + Math.sin(rotY) * 0.84, 0.015, lz + Math.cos(rotY) * 0.84, 0));
+          poolMats.push(makeMat(lx + Math.sin(rotY) * 1.12, 0.015, lz + Math.cos(rotY) * 1.12, 0));
         }
       }
     }
@@ -735,10 +824,11 @@ export class StreetscapeLibrary {
     grateMats.push(makeMat(curb - 4.0, 0.012, curb + 0.3, 0));
     grateMats.push(makeMat(-curb + 4.0, 0.012, -curb - 0.3, 0));
 
-    // Multi-cluster street trees in 1.2m x 1.2m sidewalk pits
+    // Multi-cluster street trees in 1.2m x 1.2m sidewalk pits.
+    // Enforce >= 4.0m clearance from entrance canopies/signs (centered at x=0 on +Z/-Z faces).
     const treeCandidates: Array<[number, number]> = [
-      [0, curb - 1.05],
-      [0, -curb + 1.05],
+      [7.5, curb - 1.05],
+      [-7.5, -curb + 1.05],
       [curb - 1.05, 6.2],
       [-curb + 1.05, -6.2],
     ];
@@ -764,9 +854,13 @@ export class StreetscapeLibrary {
     if (CITY_CONFIG.streetscape.parkedCarsEnabled) {
       for (const [cx, cz, rotY] of carCandidates) {
         if (rand() < 0.55) {
-          carMats.push(makeMat(cx, 0.0, cz, rotY, 1));
+          const mat = makeMat(cx, 0.0, cz, rotY, 1);
+          carMats.push(mat);
           const hex = PARKED_CAR_COLORS[Math.floor(rand() * PARKED_CAR_COLORS.length)];
           carColors.push(new THREE.Color(hex));
+          if (hex === 0xe8b923) {
+            taxiMats.push(mat);
+          }
         }
       }
     }
@@ -797,7 +891,7 @@ export class StreetscapeLibrary {
     };
 
     addInst('prop-lamp-post', this.lampPostGeometry, this.ironMaterial, lampMats);
-    addInst('prop-lamp-globe', this.lampGlobeGeometry, this.lampGlobeMaterial, lampMats);
+    addInst('prop-lamp-lens', this.lampLensGeometry, this.lampLensMaterial, lampMats);
     addInst('prop-lamp-pool', this.lightPoolGeometry, this.lightPoolMaterial, poolMats);
 
     addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats);
@@ -825,7 +919,11 @@ export class StreetscapeLibrary {
     addInst('prop-trash-bin', this.trashBinGeometry, this.ironMaterial, trashMats);
 
     addInst('prop-parked-car-body', this.carBodyGeometry, this.carBodyMaterial, carMats, carColors);
+    addInst('prop-parked-car-glass', this.carGlassGeometry, this.carGlassMaterial, carMats);
     addInst('prop-parked-car-wheels', this.carWheelsGeometry, this.tireMaterial, carMats);
+    addInst('prop-parked-car-headlights', this.carHeadlightGeometry, this.headlightMaterial, carMats);
+    addInst('prop-parked-car-taillights', this.carTaillightGeometry, this.taillightMaterial, carMats);
+    addInst('prop-parked-taxi-sign', this.taxiSignGeometry, this.taxiSignMaterial, taxiMats);
 
     return group;
   }
@@ -854,7 +952,7 @@ export class StreetscapeLibrary {
     this.sidewalkMaterial.dispose();
 
     this.lampPostGeometry.dispose();
-    this.lampGlobeGeometry.dispose();
+    this.lampLensGeometry.dispose();
     this.lightPoolGeometry.dispose();
     this.lightPoolMaterial.dispose();
     this.hydrantRedGeometry.dispose();
@@ -871,10 +969,14 @@ export class StreetscapeLibrary {
     this.stormGrateGeometry.dispose();
     this.trashBinGeometry.dispose();
     this.carBodyGeometry.dispose();
+    this.carGlassGeometry.dispose();
     this.carWheelsGeometry.dispose();
+    this.carHeadlightGeometry.dispose();
+    this.carTaillightGeometry.dispose();
+    this.taxiSignGeometry.dispose();
 
     this.ironMaterial.dispose();
-    this.lampGlobeMaterial.dispose();
+    this.lampLensMaterial.dispose();
     this.hydrantRedMaterial.dispose();
     this.silverMaterial.dispose();
     this.streetSignMaterial.dispose();
@@ -887,7 +989,11 @@ export class StreetscapeLibrary {
     this.trunkMaterial.dispose();
     this.foliageMaterial.dispose();
     this.carBodyMaterial.dispose();
+    this.carGlassMaterial.dispose();
     this.tireMaterial.dispose();
+    this.headlightMaterial.dispose();
+    this.taillightMaterial.dispose();
+    this.taxiSignMaterial.dispose();
 
     for (const tex of this.textures) {
       tex.dispose();

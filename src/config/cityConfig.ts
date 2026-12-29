@@ -52,6 +52,11 @@ export interface CityRuntimeConfig {
   diagnostics: {
     unifiedCorners: boolean;
   };
+  skyDome: {
+    enabled: boolean;
+    zenithColor: string;
+    horizonColor: string;
+  };
 }
 
 export type CityConfigSection = keyof CityRuntimeConfig;
@@ -110,6 +115,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     diagnostics: {
       unifiedCorners: true,
+    },
+    skyDome: {
+      enabled: true,
+      zenithColor: '#4a7fb5',
+      horizonColor: '#87b8de',
     },
   };
 }

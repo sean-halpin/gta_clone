@@ -74,6 +74,41 @@ export function setupEnvironment(
   const maxViewDistance = config.viewRadius * cellSize;
   scene.fog = new THREE.Fog(skyColor, maxViewDistance * 0.45, maxViewDistance * 0.98);
 
+  // 0. Lightweight vertical gradient sky dome matching scene.fog.color at the horizon.
+  const skyDomeGeom = new THREE.SphereGeometry(420, 24, 16);
+  const skyDomeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uZenithColor: { value: new THREE.Color(CITY_CONFIG.skyDome.zenithColor) },
+      uHorizonColor: { value: new THREE.Color(CITY_CONFIG.fogSync.fogColor) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uZenithColor;
+      uniform vec3 uHorizonColor;
+      varying vec3 vWorldDir;
+      void main() {
+        float h = clamp(vWorldDir.y, 0.0, 1.0);
+        float blend = pow(h, 0.55);
+        vec3 col = mix(uHorizonColor, uZenithColor, blend);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  const skyDomeMesh = new THREE.Mesh(skyDomeGeom, skyDomeMat);
+  skyDomeMesh.name = 'sky-dome';
+  skyDomeMesh.frustumCulled = false;
+  skyDomeMesh.visible = CITY_CONFIG.skyDome.enabled;
+  scene.add(skyDomeMesh);
+
   // 1. Hemisphere sky/ground bounce light (cool blue sky fill, dark warm asphalt bounce).
   const hemiLight = new THREE.HemisphereLight(0x87b8de, 0x2b2927, 0.8);
   hemiLight.position.set(0, 200, 0);
@@ -138,17 +173,24 @@ export function setupEnvironment(
   };
 
   const applyLiveConfig = (targetRenderer?: THREE.WebGLRenderer): void => {
-    // Fog sync
+    // Fog & sky dome horizon synchronization
+    const horizonCol = new THREE.Color(
+      CITY_CONFIG.fogSync.enabled ? CITY_CONFIG.fogSync.fogColor : CITY_CONFIG.skyDome.horizonColor,
+    );
+    scene.background = horizonCol;
+
+    skyDomeMesh.visible = CITY_CONFIG.skyDome.enabled;
+    skyDomeMat.uniforms.uZenithColor.value.set(CITY_CONFIG.skyDome.zenithColor);
+    skyDomeMat.uniforms.uHorizonColor.value.copy(horizonCol);
+
     if (CITY_CONFIG.fogSync.enabled) {
-      const fogCol = new THREE.Color(CITY_CONFIG.fogSync.fogColor);
-      scene.background = fogCol;
       if (scene.fog instanceof THREE.Fog) {
-        scene.fog.color.copy(fogCol);
+        scene.fog.color.copy(horizonCol);
         scene.fog.near = CITY_CONFIG.fogSync.fogNear;
         scene.fog.far = Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar);
       } else {
         scene.fog = new THREE.Fog(
-          fogCol,
+          horizonCol,
           CITY_CONFIG.fogSync.fogNear,
           Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar),
         );
@@ -190,6 +232,7 @@ export function setupEnvironment(
     sunLight.target.position.set(snapX, 0, snapZ);
     sunLight.position.set(snapX + sunOffset.x, sunOffset.y, snapZ + sunOffset.z);
     sunLight.target.updateMatrixWorld();
+    skyDomeMesh.position.set(snapX, 0, snapZ);
     return true;
   };
 
@@ -199,6 +242,9 @@ export function setupEnvironment(
     updateShadowTarget,
     applyLiveConfig,
     dispose: () => {
+      skyDomeGeom.dispose();
+      skyDomeMat.dispose();
+      scene.remove(skyDomeMesh);
       if (envRenderTarget) {
         envRenderTarget.dispose();
         envRenderTarget = null;

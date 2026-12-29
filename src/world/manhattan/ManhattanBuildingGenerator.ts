@@ -266,7 +266,7 @@ export class ManhattanBuildingGenerator {
   private readonly storefrontGeometry = new THREE.PlaneGeometry(3.32, 3.47);
   private readonly storefrontAtlasTexture: THREE.Texture;
   private readonly storefrontMaterial: THREE.ShaderMaterial;
-  private readonly awningGeometry: THREE.BoxGeometry;
+  private readonly awningGeometry: THREE.BufferGeometry;
   private readonly awningMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.9,
@@ -280,9 +280,28 @@ export class ManhattanBuildingGenerator {
     this.storefrontAtlasTexture = createStorefrontInteriorTexture();
     this.storefrontMaterial = createStorefrontWindowMaterial(this.storefrontAtlasTexture);
 
-    this.awningGeometry = new THREE.BoxGeometry(METRIC.bayWidth - 0.36, 0.12, 1.35);
-    this.awningGeometry.rotateX(0.34);
-    this.awningGeometry.translate(0, METRIC.baseFloorHeight - 1.0, 0.76);
+    // Solid 3D pitched wedge awning with closed side cheeks & front valance
+    // (height = 0.56m, projection = 1.1m) so awnings never look paper-thin from street level.
+    const awWidth = METRIC.bayWidth - 0.36;
+    const awProj = 1.1;
+    const awHeight = 0.56;
+    const valanceH = 0.18;
+    const wedgeShape = new THREE.Shape();
+    wedgeShape.moveTo(0, 0);
+    wedgeShape.lineTo(awProj, 0);
+    wedgeShape.lineTo(awProj, valanceH);
+    wedgeShape.lineTo(0, awHeight);
+    wedgeShape.closePath();
+
+    const awningExtrude = new THREE.ExtrudeGeometry(wedgeShape, {
+      depth: awWidth,
+      bevelEnabled: false,
+    });
+    // Extrude runs along +Z; rotate so wedge spans X=width, Y=height, Z=outward projection.
+    awningExtrude.translate(0, 0, -awWidth / 2);
+    awningExtrude.rotateY(-Math.PI / 2);
+    awningExtrude.translate(0, METRIC.baseFloorHeight - 1.25, 0.42);
+    this.awningGeometry = awningExtrude;
 
     for (const style of ARCHITECTURAL_STYLES) {
       this.cache.set(style, {

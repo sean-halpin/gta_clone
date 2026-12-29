@@ -140,6 +140,15 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'skyDome',
+    title: 'Gradient Sky Dome',
+    toggleKey: 'enabled',
+    controls: [
+      { kind: 'color', key: 'zenithColor', label: 'Zenith Color' },
+      { kind: 'color', key: 'horizonColor', label: 'Horizon Color' },
+    ],
+  },
+  {
     id: 'diagnostics',
     title: 'Overlap & Joinery Diagnostics',
     toggleKey: 'unifiedCorners',
