@@ -73,6 +73,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Input Isolation:** The RHS debug drawer must isolate pointer, wheel, and keyboard events (`stopPropagation()`) so interacting with sliders or buttons never rotates the camera or triggers pointer-lock.
 - **Zero Overhead When Closed:** Do not run per-frame DOM updates inside `requestAnimationFrame` when the debug drawer is collapsed.
 
+## Performance Budgets & Repeatable Profiling Standards
+
+- **Draw Call Budget (`<= 250` calls):** City-scale scenes should stay under `250` WebGL draw calls per frame. Any repeated street prop, architectural module, or decal (`> 10` instances) **must** use `THREE.InstancedMesh`.
+- **Shadow Caster Restriction:** Only primary building massing shells may have `castShadow = true`, and `renderer.shadowMap.autoUpdate` must remain `false` unless lighting or chunks change.
+- **Mandatory Post-Feature FPS Audit:** Whenever adding a new visual feature or mesh generator, run the Debug Drawer's **"Run FPS Audit"** and **"Audit Scene Meshes"** tools (`src/debug/perfProfiler.ts`) to verify `Δ Frame Time` stays within budget (`< 8.33ms` total for 120 FPS) before committing changes.
+
 ## Documentation Index
 
 | Document | Purpose |

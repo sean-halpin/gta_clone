@@ -6,11 +6,21 @@ import {
   serializeCityConfig,
 } from '../config/cityConfig';
 import type { OverlapReport } from './overlapDetector';
+import {
+  DRAW_CALL_BUDGET,
+  type FeatureAuditReport,
+  type SceneAuditReport,
+  type TelemetrySnapshot,
+  formatTriangles,
+} from './perfProfiler';
 
 export interface DebugMenuCallbacks {
   onLiveUpdate: (section: CityConfigSection, key: string) => void;
   onRebuildCity: () => void;
   onRunOverlapCheck: () => OverlapReport;
+  getTelemetry: () => TelemetrySnapshot;
+  onRunSceneAudit: () => SceneAuditReport;
+  onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
 }
 
 interface RangeControlDef {
@@ -149,9 +159,7 @@ const STYLES = /* css */ `
     z-index: 9999;
     display: flex;
     flex-direction: column;
-    background: rgba(12, 17, 24, 0.92);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(12, 17, 24, 0.96);
     color: #e6edf5;
     border-left: 1px solid rgba(148, 163, 184, 0.24);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
@@ -388,6 +396,41 @@ const STYLES = /* css */ `
     min-height: 14px;
     font-variant-numeric: tabular-nums;
   }
+  .dd-telemetry {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px 8px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .dd-tel-ok { color: #86efac; font-weight: 600; }
+  .dd-tel-warn { color: #fcd34d; font-weight: 700; }
+  .dd-tel-bad { color: #f87171; font-weight: 700; }
+  .dd-audit-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    margin-top: 4px;
+  }
+  .dd-audit-table th,
+  .dd-audit-table td {
+    padding: 3px 4px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    text-align: right;
+  }
+  .dd-audit-table th:first-child,
+  .dd-audit-table td:first-child {
+    text-align: left;
+  }
+  .dd-audit-table th {
+    color: #94a3b8;
+    font-weight: 600;
+  }
 `;
 
 export class DebugMenu {
@@ -397,6 +440,8 @@ export class DebugMenu {
   private isOpen = false;
   private autoRebuild = true;
   private rebuildTimer: number | null = null;
+  private telemetryTimer: number | null = null;
+  private telemetryEl: HTMLDivElement | null = null;
   private statusEl: HTMLDivElement | null = null;
   private readonly refreshers: Array<() => void> = [];
   private readonly sectionCards: Array<{
@@ -425,15 +470,50 @@ export class DebugMenu {
   toggle(force?: boolean): void {
     this.isOpen = force ?? !this.isOpen;
     this.root.classList.toggle('open', this.isOpen);
+
+    if (this.isOpen) {
+      this.refreshTelemetry();
+      if (this.telemetryTimer === null) {
+        this.telemetryTimer = window.setInterval(() => this.refreshTelemetry(), 250);
+      }
+    } else if (this.telemetryTimer !== null) {
+      window.clearInterval(this.telemetryTimer);
+      this.telemetryTimer = null;
+    }
   }
 
   dispose(): void {
     if (this.rebuildTimer !== null) {
       window.clearTimeout(this.rebuildTimer);
     }
+    if (this.telemetryTimer !== null) {
+      window.clearInterval(this.telemetryTimer);
+      this.telemetryTimer = null;
+    }
     window.removeEventListener('keydown', this.onGlobalKeyDown);
     this.root.remove();
     this.styleEl.remove();
+  }
+
+  private refreshTelemetry(): void {
+    if (!this.telemetryEl) return;
+    const t = this.callbacks.getTelemetry();
+    const callClass =
+      t.drawCalls > DRAW_CALL_BUDGET
+        ? 'dd-tel-bad'
+        : t.drawCalls > 150
+          ? 'dd-tel-warn'
+          : 'dd-tel-ok';
+    const fpsClass = t.fps >= 100 ? 'dd-tel-ok' : t.fps >= 55 ? 'dd-tel-warn' : 'dd-tel-bad';
+    const shadowClass = t.shadowAutoUpdate ? 'dd-tel-bad' : 'dd-tel-ok';
+    const shadowText = t.shadowAutoUpdate ? 'ON (warn)' : 'OFF (cached)';
+
+    this.telemetryEl.innerHTML =
+      `<div>FPS: <span class="${fpsClass}">${t.fps}</span> (${t.avgMs.toFixed(1)}ms)</div>` +
+      `<div>Calls: <span class="${callClass}">${t.drawCalls}</span></div>` +
+      `<div>Tris: <strong>${formatTriangles(t.triangles)}</strong></div>` +
+      `<div>Geo/Tex: ${t.geometries}/${t.textures}</div>` +
+      `<div style="grid-column:span 2">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>`;
   }
 
   private runTimedRebuild(): void {
@@ -569,7 +649,13 @@ export class DebugMenu {
     });
 
     toolbar.append(searchInput, toggleAllBtn);
-    header.append(headerTop, toolbar);
+
+    const telemetry = document.createElement('div');
+    telemetry.className = 'dd-telemetry';
+    telemetry.textContent = 'Telemetry paused (closed).';
+    this.telemetryEl = telemetry;
+
+    header.append(headerTop, telemetry, toolbar);
     this.root.appendChild(header);
 
     // Scrollable section list
@@ -715,17 +801,71 @@ export class DebugMenu {
         resultEl.className = 'dd-status';
         resultEl.textContent = 'No check run yet.';
 
+        const btnRow = document.createElement('div');
+        btnRow.className = 'dd-footer-row';
+
         const runBtn = document.createElement('button');
         runBtn.type = 'button';
         runBtn.className = 'dd-btn';
-        runBtn.textContent = 'Run Overlap Check';
+        runBtn.style.flex = '1';
+        runBtn.textContent = 'Overlap Check';
         runBtn.addEventListener('click', () => {
           const report = this.callbacks.onRunOverlapCheck();
           resultEl.textContent = `Coplanar: ${report.overlapCount} | Volume: ${report.volumeOverlapCount} (${report.totalTriangles} tris)`;
         });
 
-        controls.append(runBtn, resultEl);
-        trackedRows.push({ el: runBtn, label: 'overlap check z-fighting' });
+        const meshAuditBtn = document.createElement('button');
+        meshAuditBtn.type = 'button';
+        meshAuditBtn.className = 'dd-btn';
+        meshAuditBtn.style.flex = '1';
+        meshAuditBtn.textContent = 'Audit Scene Meshes';
+        meshAuditBtn.addEventListener('click', () => {
+          const report = this.callbacks.onRunSceneAudit();
+          console.log('[SCENE AUDIT]', report);
+          const warnSummary =
+            report.warnings.length > 0
+              ? `Warnings (${report.warnings.length}): ${report.warnings[0]}`
+              : 'All budgets OK.';
+          resultEl.textContent =
+            `Meshes: ${report.regularMeshes} reg / ${report.instancedMeshes} inst · Casters: ${report.shadowCasters} · DPR: ${report.pixelRatio.toFixed(1)} · ${warnSummary}`;
+        });
+
+        btnRow.append(runBtn, meshAuditBtn);
+
+        const fpsAuditWrap = document.createElement('div');
+        const fpsAuditBtn = document.createElement('button');
+        fpsAuditBtn.type = 'button';
+        fpsAuditBtn.className = 'dd-btn dd-btn-primary';
+        fpsAuditBtn.style.width = '100%';
+        fpsAuditBtn.textContent = 'Run FPS Audit';
+
+        const auditOutput = document.createElement('div');
+        fpsAuditBtn.addEventListener('click', async () => {
+          fpsAuditBtn.disabled = true;
+          auditOutput.textContent = 'Starting FPS isolation benchmark...';
+          try {
+            const report = await this.callbacks.onRunFpsAudit((label, idx, total) => {
+              fpsAuditBtn.textContent = `${label} (${idx}/${total})`;
+            });
+            const rowsHtml = report.results
+              .map(
+                (r) =>
+                  `<tr><td>${r.feature}</td><td>${r.deltaMs >= 0 ? '+' : ''}${r.deltaMs.toFixed(2)}</td><td>${r.deltaFps >= 0 ? '+' : ''}${r.deltaFps}</td><td>${r.deltaCalls >= 0 ? '+' : ''}${r.deltaCalls}</td></tr>`,
+              )
+              .join('');
+            auditOutput.innerHTML =
+              `<div class="dd-status">Baseline: ${report.baseline.fps} FPS (${report.baseline.avgMs}ms, ${report.baseline.calls} calls)</div>` +
+              `<table class="dd-audit-table"><thead><tr><th>Feature</th><th>Δms</th><th>ΔFPS</th><th>ΔCalls</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+          } finally {
+            fpsAuditBtn.disabled = false;
+            fpsAuditBtn.textContent = 'Run FPS Audit';
+            this.refreshTelemetry();
+          }
+        });
+
+        fpsAuditWrap.append(fpsAuditBtn, auditOutput);
+        controls.append(btnRow, resultEl, fpsAuditWrap);
+        trackedRows.push({ el: btnRow, label: 'overlap audit scene meshes fps benchmark' });
       }
 
       card.appendChild(controls);

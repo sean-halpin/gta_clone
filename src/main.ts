@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { FlyCameraController } from './controls/flyCamera';
 import { DebugMenu } from './debug/debugMenu';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
+import {
+  FrameStatsTracker,
+  auditScenePerformance,
+  runFeatureFpsAudit,
+} from './debug/perfProfiler';
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG } from './world/config';
 import { CityStreamer } from './world/cityStreamer';
@@ -48,12 +53,22 @@ cityStreamer.update(camera.position.x, camera.position.z);
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 
+const frameStats = new FrameStatsTracker(30);
+
 const runOverlapCheck = () => {
   const firstCell = cityStreamer.group.children.find((c) => c.name.startsWith('city-cell-'));
   if (!firstCell) {
     return { totalTriangles: 0, overlapCount: 0, overlaps: [], volumeOverlapCount: 0, volumeOverlaps: [] };
   }
   return detectOverlappingGeometry(firstCell, { logWarnings: true });
+};
+
+const countShadowCasters = (): number => {
+  let count = 0;
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.castShadow) count += 1;
+  });
+  return count;
 };
 
 const debugMenu = new DebugMenu({
@@ -67,6 +82,36 @@ const debugMenu = new DebugMenu({
     renderer.shadowMap.needsUpdate = true;
   },
   onRunOverlapCheck: runOverlapCheck,
+  getTelemetry: () => {
+    const { fps, avgMs } = frameStats.getStats();
+    return {
+      fps,
+      avgMs,
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      shadowAutoUpdate: renderer.shadowMap.autoUpdate,
+      shadowCasterCount: countShadowCasters(),
+    };
+  },
+  onRunSceneAudit: () => auditScenePerformance(scene, renderer),
+  onRunFpsAudit: (onProgress) =>
+    runFeatureFpsAudit({
+      applyLive: () => {
+        environment.applyLiveConfig(renderer);
+        cityStreamer.applyLiveConfig();
+      },
+      rebuildCity: () => {
+        cityStreamer.rebuildAll(camera.position.x, camera.position.z);
+        renderer.shadowMap.needsUpdate = true;
+      },
+      getRenderInfo: () => ({
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+      }),
+      onProgress,
+    }),
 });
 
 // Expose dev-mode overlap detector helper for console diagnostics.
@@ -93,6 +138,7 @@ function animate(now: number): void {
   const rawDt = (now - lastTime) / 1000;
   const dt = Math.min(rawDt, MAX_DT);
   lastTime = now;
+  frameStats.record(rawDt * 1000);
 
   // Update top-left FPS readout roughly 4 times per second.
   fpsFrames += 1;
