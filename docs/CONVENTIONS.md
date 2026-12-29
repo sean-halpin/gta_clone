@@ -119,3 +119,11 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 - **Frustum Culling & Bounding Spheres:** Always call `computeBoundingSphere()` and keep `frustumCulled = true` on chunk window batches to match parent building shells.
 - **Shared Resources & Clean Disposal:** Reuse one base `PlaneGeometry`, one `ShaderMaterial`, and one procedural room `CanvasTexture` per style across all chunks (`SharedWindowStyleAssets`). On chunk unload, dispose only chunk-specific `InstancedMesh` instance buffers.
 - **Per-Window Instanced Attributes:** Pass `aBlindHeight` (`0.0–1.0`) and `aLightState` (`0.0` dim / `1.0` lit + backlit blinds) as `InstancedBufferAttribute`s, blending a subtle Fresnel sky reflection over the room.
+
+## Intersection Stress Benchmark
+
+- `?bench=400kmh` and the Performance drawer's `Run 400 km/h On-Rails Audit` run the same 24-cell deterministic rail path with Jolt stepping, streaming, camera/audio, impostors, shadows, and rendering active. Escape and manual drive input abort; the completed result is exposed as `window.__lastIntersectionBench` and through Copy Audit Report.
+- The 4096-frame typed-array recorder must remain allocation-free while recording. Expand scalar buffers for new per-frame telemetry and allocate report arrays only when stopping. Preserve the worst-five frame dump and `T-1..T+4` boundary buckets.
+- Forward visual/Jolt prefetch is speed-derived and must preserve the near-car safety region. Report missed-ahead crossings and pending queue maxima; do not report the optimization as successful unless the measured missed count is zero.
+- Use `rafDeltaMs - cpuWorkMs` only as GPU/compositor residual. It is not a hardware GPU timer. Include browser renderer and viewport in reports, and do not use SwiftShader measurements to claim native Metal performance.
+- Distances are derived from `getCellSize(config)`: with 38m cells, 24 cell crossings are 912m. Keep `HorizonImpostorManager` opaque and preserve real/impostor parity and cleanup invariants while profiling.

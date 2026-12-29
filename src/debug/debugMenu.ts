@@ -48,6 +48,7 @@ export interface DebugMenuCallbacks {
   onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
   onRunFlybyAudit: () => Promise<FlybySpikeAuditReport>;
   onRun200KmhBench?: () => Promise<IntersectionBenchReport | null>;
+  onRun400KmhBench?: () => Promise<IntersectionBenchReport | null>;
   onGetLastBenchReport?: () => IntersectionBenchReport | null;
   onStartFlyby: () => void;
   onRestartFlyby?: () => void;
@@ -2456,7 +2457,13 @@ export class DebugMenu {
         benchBtn.className = 'dd-btn dd-btn-primary';
         benchBtn.style.width = '100%';
         benchBtn.style.marginTop = '4px';
-        benchBtn.textContent = 'Run 200 km/h Audit';
+        benchBtn.textContent = 'Run 400 km/h On-Rails Audit';
+        const benchLegacyBtn = document.createElement('button');
+        benchLegacyBtn.type = 'button';
+        benchLegacyBtn.className = 'dd-btn';
+        benchLegacyBtn.style.width = '100%';
+        benchLegacyBtn.style.marginTop = '4px';
+        benchLegacyBtn.textContent = 'Run 200 km/h Audit';
         const benchCopyBtn = document.createElement('button');
         benchCopyBtn.type = 'button';
         benchCopyBtn.className = 'dd-btn';
@@ -2466,17 +2473,17 @@ export class DebugMenu {
         const benchOut = document.createElement('div');
         benchOut.className = 'dd-status';
         benchOut.style.fontSize = '10px';
-        benchOut.textContent = '200 km/h bench: idle.';
+        benchOut.textContent = '400 km/h bench: idle.';
         const benchTableOut = document.createElement('div');
         benchBtn.addEventListener('click', async () => {
           benchBtn.disabled = true;
-          benchBtn.textContent = 'Running 12 crossings...';
+          benchBtn.textContent = 'Running 24 crossings...';
           benchTableOut.textContent = '';
           try {
-            const rep = await this.callbacks.onRun200KmhBench?.();
+            const rep = await this.callbacks.onRun400KmhBench?.();
             if (rep) {
               benchOut.textContent =
-                `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | worst ${rep.worstFrameMs.toFixed(1)}ms | >9.5ms: ${rep.framesOver95Ms} | ${rep.avgSpeedKmh.toFixed(0)} km/h | Shd:${rep.shadowRebakeCount}`;
+                `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | worst ${rep.worstFrameMs.toFixed(1)}ms | >95ms: ${rep.framesOver95Ms} | ${rep.avgSpeedKmh.toFixed(0)} km/h | ${rep.averageDistanceM.toFixed(0)}m | missed ahead:${rep.missedAheadChunks}`;
               const rows = rep.offsetBreakdown
                 .map(
                   (b) =>
@@ -2490,7 +2497,20 @@ export class DebugMenu {
             }
           } finally {
             benchBtn.disabled = false;
-            benchBtn.textContent = 'Run 200 km/h Audit';
+            benchBtn.textContent = 'Run 400 km/h On-Rails Audit';
+          }
+        });
+        benchLegacyBtn.addEventListener('click', async () => {
+          benchLegacyBtn.disabled = true;
+          benchLegacyBtn.textContent = 'Running 12 crossings...';
+          try {
+            const rep = await this.callbacks.onRun200KmhBench?.();
+            benchOut.textContent = rep
+              ? `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | ${rep.averageDistanceM.toFixed(0)}m`
+              : 'Benchmark aborted or cancelled.';
+          } finally {
+            benchLegacyBtn.disabled = false;
+            benchLegacyBtn.textContent = 'Run 200 km/h Audit';
           }
         });
         benchCopyBtn.addEventListener('click', async () => {
@@ -2502,16 +2522,16 @@ export class DebugMenu {
           const json = JSON.stringify(rep, null, 2);
           try {
             await navigator.clipboard.writeText(json);
-            benchOut.textContent = 'Copied 200 km/h report JSON!';
+            benchOut.textContent = `Copied ${Math.round(rep.speedTargetKmh)} km/h report JSON!`;
           } catch {
-            console.log('[200KMH BENCH REPORT]', json);
+            console.log('[INTERSECTION BENCH REPORT]', json);
             benchOut.textContent = 'Logged report JSON to console.';
           }
         });
 
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchCopyBtn, benchOut, benchTableOut);
-        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 200 kmh' });
+        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut);
+        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 400 kmh' });
       }
 
       card.appendChild(controls);

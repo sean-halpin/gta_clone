@@ -107,6 +107,14 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 ## Performance Budgets & Repeatable Profiling Standards
 
+### Intersection Stress Benchmark
+
+- `?bench=400kmh` and Performance → `Run 400 km/h On-Rails Audit` must execute the same deterministic 24-cell rail run with Jolt stepping, collider streaming, visual streaming/batching, impostors, camera/audio, shadows, and rendering active. The run must restore ordinary vehicle control on completion or abort and publish `window.__lastIntersectionBench`.
+- Keep frame recording in preallocated typed arrays; only build the report after the run. Preserve `worstFrames` and crossing-relative `T-1..T+4` buckets when changing telemetry.
+- Forward visual and Jolt prefetch should scale with speed while retaining the current-cell safety neighborhood. The target is zero missed-ahead crossings; do not claim this is met unless a report records zero.
+- `rafDeltaMs - cpuWorkMs` is a GPU/compositor residual estimate, not a hardware GPU timer. Record browser renderer and viewport, and never claim native Metal or 120 FPS verification from SwiftShader.
+- Derive the report distance from `getCellSize(config)`. At the current `38m` cell size, 24 cell crossings cover `912m`; do not repeat the request's approximate `2.5–3km` as a measured result.
+
 - **Strict Draw Call Cap (`<= 150` total calls):** Total `renderer.info.render.calls` for the entire visible city must stay at or below `150`. Never create individual `THREE.Mesh` objects inside loops for props, decals, windows, or building bays—always collapse repeated elements into global `THREE.InstancedMesh` batches (`src/world/cityBatcher.ts`) or `mergeBufferGeometries()`.
 - **Triangle Budget (`<= 1.0M` active tris):** Keep total rendered scene triangles (`renderer.info.render.triangles`) at or below `1,000,000` (`1.0M`) to guarantee locked `120 FPS`.
 - **Outer-Chunk Architectural LOD (`outerDetailRadius`):** Only secondary facade breakup meshes (`window-*`, `roof-water-tower-*`, `roof-hvac-*`, `facade-*`) are excluded beyond `outerDetailRadius` (`72m`) while keeping macro silhouettes (`crown-*`, `setback-cap-*`, `belt-*`, `pier-*`, `corner-*`) and parallax `interior-windows-*` visible out to `chunkLoadRadius` (`320m`).

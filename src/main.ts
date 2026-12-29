@@ -16,7 +16,10 @@ import { FAA_BEACON_UNIFORMS } from './world/manhattan/ManhattanBuildingGenerato
 import { detectOverlappingGeometry } from './debug/overlapDetector';
 import { cellKey, worldToCell } from './world/cityLayout';
 import {
+  BENCH_400_TARGET_CROSSINGS,
+  BENCH_400_TARGET_SPEED_KMH,
   IntersectionBenchmarkProfiler,
+  computeVelocityLookAheadDistance,
   type IntersectionBenchReport,
 } from './debug/intersectionBenchmark';
 import {
@@ -30,7 +33,7 @@ import {
   type PassRenderStats,
 } from './debug/perfProfiler';
 import { setupEnvironment } from './scene/environment';
-import { DEFAULT_CITY_CONFIG } from './world/config';
+import { DEFAULT_CITY_CONFIG, getCellSize } from './world/config';
 import { CityStreamer } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
 import { InfiniteGroundPlane } from './world/infiniteGround';
@@ -425,22 +428,33 @@ const applyCameraNear = () => {
 const benchProfiler = new IntersectionBenchmarkProfiler();
 let benchResolve: ((r: IntersectionBenchReport | null) => void) | null = null;
 
-async function run200KmhBenchmark(): Promise<IntersectionBenchReport | null> {
+async function runIntersectionBenchmark(speedKmh: number, crossings: number): Promise<IntersectionBenchReport | null> {
   if (benchProfiler.active) return null;
   if (flyby.isActive()) flyby.stop();
   if (!driveController.isActive()) {
     await driveController.enter();
   }
-  const roadCenterX = driveController.snapToAvenueCenterline();
-  driveController.setRailMode(roadCenterX, 205);
+  const roadCenterX = driveController.snapToAvenueCenterline(0);
+  driveController.setRailMode(roadCenterX, speedKmh);
+  // Let the normal frame-budgeted streamer finish mounting the drive-mode neighborhood before
+  // measurements begin. This keeps initial scene construction out of the crossing sample.
+  let waitFrames = 0;
+  while (waitFrames < 180 && (cityStreamer.getPendingVisualCount() > 0 || driveController.getPendingJoltItems() > 0)) {
+    waitFrames++;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
   const pos = driveController.getCarPosition();
   const c = worldToCell(pos.x, pos.z, config);
-  benchProfiler.start(roadCenterX, cellKey(c.cx, c.cz), 12);
-  console.log('[200KMH BENCH] Starting collision-free rail run at 205 km/h, x =', roadCenterX);
+  benchProfiler.start(roadCenterX, cellKey(c.cx, c.cz), crossings, speedKmh, getCellSize(config));
+  console.log(`[${Math.round(speedKmh)}KMH BENCH] Starting Jolt-active on-rails run across ${crossings} cell crossings, x =`, roadCenterX);
   return new Promise((resolve) => {
     benchResolve = resolve;
   });
 }
+
+const run200KmhBenchmark = (): Promise<IntersectionBenchReport | null> => runIntersectionBenchmark(205, 12);
+const run400KmhBenchmark = (): Promise<IntersectionBenchReport | null> =>
+  runIntersectionBenchmark(BENCH_400_TARGET_SPEED_KMH, BENCH_400_TARGET_CROSSINGS);
 
 const finishBench = (aborted = false): void => {
   if (!benchProfiler.active) return;
@@ -449,7 +463,7 @@ const finishBench = (aborted = false): void => {
   const report = benchProfiler.stop();
   (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
   if (!aborted) {
-    console.log('[200KMH BENCH SUMMARY]', report);
+    console.log(`[${Math.round(report.speedTargetKmh)}KMH BENCH SUMMARY]`, report);
     console.table(report.offsetBreakdown);
   }
   const res = benchResolve;
@@ -457,10 +471,11 @@ const finishBench = (aborted = false): void => {
   res?.(aborted ? null : report);
 };
 
-// Trigger repeatable run via `?bench=200kmh` URL flag
-if (typeof window !== 'undefined' && window.location.search.includes('bench=200kmh')) {
+// Trigger repeatable runs via `?bench=200kmh` or `?bench=400kmh` URL flags.
+if (typeof window !== 'undefined' && ['200kmh', '400kmh'].includes(new URLSearchParams(window.location.search).get('bench') ?? '')) {
   window.setTimeout(() => {
-    void run200KmhBenchmark();
+    if (new URLSearchParams(window.location.search).get('bench') === '400kmh') void run400KmhBenchmark();
+    else void run200KmhBenchmark();
   }, 1500);
 }
 
@@ -627,6 +642,7 @@ const debugMenu = new DebugMenu({
       };
     }),
   onRun200KmhBench: () => run200KmhBenchmark(),
+  onRun400KmhBench: () => run400KmhBenchmark(),
   onGetLastBenchReport: () => benchProfiler.lastReport,
   onStartFlyby: () => {
     if (!flyby.isActive()) flyby.start(false);
@@ -897,7 +913,9 @@ function animate(now: number): void {
   }
 
   const tFrameCpuStart = performance.now();
+  const tDriveUpdateStart = performance.now();
   const drivingActive = driveController.update(dt);
+  const driveUpdateMs = performance.now() - tDriveUpdateStart;
   if (lastHudDriveActive === true && !drivingActive) {
     flyCamera.syncFromCamera();
   }
@@ -926,7 +944,16 @@ function animate(now: number): void {
   const tFadeStart = performance.now();
   const fadeFinished = !seamFrozen && cityStreamer.updateFade(dt);
   lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
-  const chunksChanged = !seamFrozen && cityStreamer.update(focusPos.x, focusPos.z);
+  const benchLead = benchProfiler.active ? computeVelocityLookAheadDistance(benchProfiler.speedTargetKmh, getCellSize(config)) : 0;
+  // Keep the immediate next cell at the front of the generation queue while maintaining a
+  // speed-derived lead target for the Jolt collider corridor.
+  const visualPriorityLead = Math.min(benchLead, getCellSize(config));
+  const chunksChanged = !seamFrozen && cityStreamer.update(
+    focusPos.x,
+    focusPos.z,
+    focusPos.x,
+    focusPos.z + visualPriorityLead,
+  );
   lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;
   lastPassTimings.batchRebuildMs = cityStreamer.lastBatchRebuildMs;
   cityStreamer.updateFrustum(camera);
@@ -1047,29 +1074,29 @@ function animate(now: number): void {
   lastPassTimings.shadowBakeMs = shadowWillBake ? totalRenderMs : 0;
   lastPassTimings.renderMs = totalRenderMs;
 
+  const uploadedBufferBytes = cityStreamer.takeUploadedBufferBytes() + horizonImpostors.takeUploadedBufferBytes();
   if (benchProfiler.active && drivingActive) {
     const cp = driveController.getCarPosition();
-    const cc = worldToCell(cp.x, cp.z, config);
-    const ck = cellKey(cc.cx, cc.cz);
-    const crossed = ck !== benchProfiler.lastCellKey;
-    benchProfiler.lastCellKey = ck;
-    const done = benchProfiler.record({
-      rafDeltaMs: rawDt * 1000,
-      cpuWorkMs: performance.now() - tFrameCpuStart,
-      blueprintGenMs: lastPassTimings.chunkGenMs,
-      cityBatcherMs: lastPassTimings.batchRebuildMs,
-      impostorUpdateMs: lastPassTimings.impostorUpdateMs,
-      joltStreamMs: driveController.getJoltStreamMs(),
-      joltStepMs: driveController.getTelemetry()?.physicsStepMs ?? 0,
-      shadowFlagMs: lastPassTimings.shadowSweepMs,
-      threeRenderMs: totalRenderMs,
-      uploadedBufferBytes: 0,
-      drawCalls: sceneRenderStats.calls,
-      triangles: sceneRenderStats.triangles,
-      speedKmh: driveController.getTelemetry()?.speedKmh ?? 0,
-      shadowRebaked: shadowWillBake,
-      chunkBoundaryCrossed: crossed,
-    });
+    const cellSize = getCellSize(config);
+    const cellX = Math.round(cp.x / cellSize);
+    const cellZ = Math.round(cp.z / cellSize);
+    const crossed = benchProfiler.updateCell(cellX, cellZ);
+    let missedAhead = 0;
+    if (crossed && (!cityStreamer.hasActiveCell(cellX, cellZ + 1) || !driveController.hasJoltChunk(cellX, cellZ + 1))) missedAhead = 1;
+    const driveTelemetry = driveController.getTelemetry();
+    const joltStreamMs = driveController.getJoltStreamMs();
+    const joltStepMs = driveTelemetry?.joltSimulationMs ?? 0;
+    const groundRecenterMs = driveTelemetry?.groundRecenterMs ?? 0;
+    const vehicleCamAudioMs = Math.max(0, driveUpdateMs - joltStreamMs - joltStepMs - groundRecenterMs);
+    const cpuWorkMs = performance.now() - tFrameCpuStart;
+    const done = benchProfiler.recordFrame(
+      rawDt * 1000, cpuWorkMs, lastPassTimings.chunkGenMs, lastPassTimings.batchRebuildMs,
+      lastPassTimings.impostorUpdateMs, joltStreamMs, joltStepMs, groundRecenterMs, vehicleCamAudioMs,
+      totalRenderMs, uploadedBufferBytes, sceneRenderStats.calls, sceneRenderStats.triangles,
+      renderer.info.programs?.length ?? 0, driveTelemetry?.speedKmh ?? 0,
+      cityStreamer.getPendingVisualCount(), driveController.getPendingJoltItems(), missedAhead,
+      shadowWillBake, driveTelemetry?.groundRecentered ?? false, crossed,
+    );
     if (done) finishBench(false);
   }
 

@@ -76,3 +76,9 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 ## Next Milestone
 
 Add street-level details (sidewalks, road markings) or tune lighting/performance based on in-browser FPS measurements.
+
+## Intersection Stress Benchmark (2026-12-29)
+
+- Added deterministic `400 km/h` on-rails benchmark for 24 cell crossings, the `?bench=400kmh` entry point, a debug action, queue warm-up, speed-scaled forward Jolt collider prefetch, and per-frame diagnostic report with worst five frames.
+- Available headless Chrome run (SwiftShader, 1280×720) completed 24 crossings in 912m at 400 km/h. Latest run measured 35.0 average FPS, 4.0 one-percent low, 250ms p99/worst, 2 missed-ahead crossings, 23 max pending visual chunks, 38 max pending Jolt items, and 66 programs. It exceeded 150 draw calls and 1M triangles in sampled frames.
+- These numbers are not a native Metal result and do not satisfy the requested 120 FPS / p99 / queue / shader-program bars. Native GPU verification and further streaming/render work remain open.

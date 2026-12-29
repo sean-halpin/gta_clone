@@ -39,6 +39,7 @@ export class CityStreamer {
   private needsBatchSync = false;
   lastChunkGenMs = 0;
   lastBatchRebuildMs = 0;
+  private pendingUploadBytes = 0;
 
   // Reusable frustum culling scratch objects (zero per-frame allocations).
   private readonly frustum = new THREE.Frustum();
@@ -56,7 +57,7 @@ export class CityStreamer {
    * Streams cells around (worldX, worldZ). Returns true if any cell was added or removed
    * so callers using on-demand shadow maps can trigger `renderer.shadowMap.needsUpdate = true`.
    */
-  update(worldX: number, worldZ: number): boolean {
+  update(worldX: number, worldZ: number, priorityX = worldX, priorityZ = worldZ): boolean {
     this.lastCamX = worldX;
     this.lastCamZ = worldZ;
     const center = worldToCell(worldX, worldZ, this.config);
@@ -90,8 +91,8 @@ export class CityStreamer {
       this.pendingAddQueue.length = 0;
       const cellSize = getCellSize(this.config);
       toAdd.sort((a, b) => {
-        const da = Math.hypot(a.cx * cellSize - worldX, a.cz * cellSize - worldZ);
-        const db = Math.hypot(b.cx * cellSize - worldX, b.cz * cellSize - worldZ);
+        const da = Math.hypot(a.cx * cellSize - priorityX, a.cz * cellSize - priorityZ);
+        const db = Math.hypot(b.cx * cellSize - priorityX, b.cz * cellSize - priorityZ);
         return da - db;
       });
       for (let i = 0; i < toAdd.length; i++) {
@@ -210,6 +211,7 @@ export class CityStreamer {
             } else {
               attribute.addUpdateRange(start, end - start);
             }
+            this.pendingUploadBytes += (end - start) * attribute.array.BYTES_PER_ELEMENT;
             this.dirtyFadeAttributes.add(attribute);
           }
         }
@@ -242,6 +244,20 @@ export class CityStreamer {
 
   getActiveCellCount(): number {
     return this.activeCells.size;
+  }
+
+  getPendingVisualCount(): number {
+    return this.pendingAddQueue.length + this.pendingRemoveQueue.length + (this.needsBatchSync ? 1 : 0);
+  }
+
+  hasActiveCell(cx: number, cz: number): boolean {
+    return this.activeCells.has(cellKey(cx, cz));
+  }
+
+  takeUploadedBufferBytes(): number {
+    const bytes = this.pendingUploadBytes;
+    this.pendingUploadBytes = 0;
+    return bytes;
   }
 
   hasActiveFade(): boolean {
@@ -452,6 +468,19 @@ export class CityStreamer {
       this.displacedProps,
     );
     this.group.add(this.batchGroup);
+    let uploadBytes = 0;
+    this.batchGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.InstancedMesh)) return;
+      uploadBytes += obj.instanceMatrix.array.byteLength;
+      if (obj.instanceColor) uploadBytes += obj.instanceColor.array.byteLength;
+      for (const name in obj.geometry.attributes) {
+        const attribute = obj.geometry.attributes[name];
+        if (attribute && 'array' in attribute) uploadBytes += attribute.array.byteLength;
+      }
+      const index = obj.geometry.index;
+      if (index) uploadBytes += index.array.byteLength;
+    });
+    this.pendingUploadBytes += uploadBytes;
     this.applyLiveConfig();
     this.lastBatchRebuildMs = performance.now() - batchStart;
   }

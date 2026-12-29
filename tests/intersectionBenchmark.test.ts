@@ -1,62 +1,81 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BENCH_400_TARGET_CROSSINGS,
+  BENCH_400_TARGET_SPEED_KMH,
   IntersectionBenchmarkProfiler,
   computeAutopilotInput,
+  computeOnRailsPose,
+  computeVelocityLookAheadDistance,
 } from '../src/debug/intersectionBenchmark';
 
-describe('200 km/h Avenue Benchmark & Ring-Buffer Profiler', () => {
-  it('steers dead-center toward roadCenterX and holds 200 km/h cleanly', () => {
-    const leftOfCenter = computeAutopilotInput(18, 0, 120, 19);
-    expect(leftOfCenter.steer).toBeLessThan(0); // +X is left -> steer left
-    expect(leftOfCenter.throttle).toBeGreaterThan(0.5);
-
-    const rightOfCenter = computeAutopilotInput(20, 0, 120, 19);
-    expect(rightOfCenter.steer).toBeGreaterThan(0);
-
-    const onTarget = computeAutopilotInput(19, 0, 200, 19);
-    expect(Math.abs(onTarget.steer)).toBeLessThan(0.01);
-    expect(onTarget.throttle).toBe(0);
-    expect(onTarget.brake).toBe(0);
+describe('intersection stress benchmark', () => {
+  it('keeps the 400 km/h rail pose centered and advances by the requested speed', () => {
+    expect(BENCH_400_TARGET_CROSSINGS).toBe(24);
+    expect(BENCH_400_TARGET_SPEED_KMH).toBe(400);
+    const pose = computeOnRailsPose(100, 0.1, 400, 18.5);
+    expect(pose.x).toBe(18.5);
+    expect(pose.z).toBeCloseTo(111.111, 2);
+    expect(pose.velocityZ).toBeCloseTo(111.111, 2);
   });
 
-  it('records frames in zero-alloc ring buffer and computes T-1..T+4 offset stats', () => {
-    const p = new IntersectionBenchmarkProfiler();
-    p.start(19, '0,0', 2);
+  it('keeps predictive lookahead above the safety floor and within the active window', () => {
+    expect(computeVelocityLookAheadDistance(400, 38)).toBe(38 * 4);
+    expect(computeVelocityLookAheadDistance(0, 38)).toBe(38 * 0.3);
+    expect(computeVelocityLookAheadDistance(200, 38)).toBeGreaterThan(38 * 0.3);
+  });
 
+  it('retains the legacy steering helper behavior', () => {
+    expect(computeAutopilotInput(18, 0, 120, 19).steer).toBeLessThan(0);
+    expect(computeAutopilotInput(20, 0, 120, 19).steer).toBeGreaterThan(0);
+    expect(computeAutopilotInput(19, 0, 200, 19).throttle).toBe(0);
+  });
+
+  it('reports worst frames and crossing-relative T-1 through T+4 telemetry', () => {
+    const p = new IntersectionBenchmarkProfiler();
+    p.start(19, '0,0', 2, 400, 38);
     let done = false;
     for (let i = 0; i < 16; i++) {
       const crossed = i === 4 || i === 10;
       done = p.record({
-        rafDeltaMs: crossed ? 12.0 : 8.0,
-        cpuWorkMs: crossed ? 4.5 : 2.0,
-        blueprintGenMs: 0.2,
-        cityBatcherMs: crossed ? 1.4 : 0.0,
-        impostorUpdateMs: 0.1,
-        joltStreamMs: crossed ? 0.6 : 0.0,
+        rafDeltaMs: crossed ? 102 : 8,
+        cpuWorkMs: crossed ? 21 : 2,
+        blueprintMs: crossed ? 3 : 0.2,
+        cityBatcherMs: crossed ? 12 : 0,
+        impostorMs: crossed ? 1 : 0.1,
+        joltStreamMs: crossed ? 2 : 0,
         joltStepMs: 0.2,
-        shadowFlagMs: 0.1,
+        groundRecenterMs: 0.1,
+        vehicleCamAudioMs: 1,
         threeRenderMs: 2.1,
-        uploadedBufferBytes: 0,
+        uploadedBufferBytes: crossed ? 4096 : 0,
         drawCalls: 120,
         triangles: 900_000,
-        shadowRebaked: i === 6, // T+2 of first crossing
+        programs: 24,
+        speedKmh: 399,
+        maxPendingVisualChunks: crossed ? 8 : 2,
+        maxPendingJoltItems: crossed ? 5 : 1,
+        missedAheadChunks: i === 4 ? 1 : 0,
+        shadowRebaked: i === 6,
+        groundRecentered: i === 10,
         chunkBoundaryCrossed: crossed,
       });
       if (done) break;
     }
-
     expect(done).toBe(true);
-    const rep = p.stop();
-    expect(rep.crossings).toBe(2);
-    expect(rep.frameCount).toBe(11);
-    expect(rep.shadowRebakeCount).toBe(1);
-    expect(rep.framesOver95Ms).toBe(2);
-
-    const t0 = rep.offsetBreakdown.find((b) => b.offsetLabel === 'T+0')!;
-    expect(t0.count).toBe(2);
-    expect(t0.avgRafMs).toBeCloseTo(12.0, 2);
-
-    const t2 = rep.offsetBreakdown.find((b) => b.offsetLabel === 'T+2')!;
-    expect(t2.shadowRebakes).toBe(1);
+    const report = p.stop();
+    expect(report.crossings).toBe(2);
+    expect(report.frameCount).toBe(11);
+    expect(report.averageDistanceM).toBe(76);
+    expect(report.shadowRebakeCount).toBe(1);
+    expect(report.groundRecenterCount).toBe(1);
+    expect(report.framesOver95Ms).toBe(2);
+    expect(report.missedAheadChunks).toBe(1);
+    expect(report.maxPendingVisualChunks).toBe(8);
+    expect(report.maxPendingJoltItems).toBe(5);
+    expect(report.worstFrames).toHaveLength(5);
+    expect(report.worstFrames[0].gpuOrCompositorStallMs).toBeGreaterThan(0);
+    expect(report.offsetBreakdown.map((bucket) => bucket.offsetLabel)).toEqual(['T-1', 'T+0', 'T+1', 'T+2', 'T+3', 'T+4']);
+    expect(report.offsetBreakdown.find((bucket) => bucket.offsetLabel === 'T+0')?.avgRafMs).toBeCloseTo(102);
+    expect(report.offsetBreakdown.find((bucket) => bucket.offsetLabel === 'T+2')?.shadowRebakes).toBe(1);
   });
 });

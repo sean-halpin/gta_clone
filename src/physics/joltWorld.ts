@@ -99,6 +99,9 @@ export interface DriveTelemetry {
   steerFilteredDeg: number;
   steerMaxLockDeg: number;
   steerDevice: SteeringInputDevice;
+  joltSimulationMs: number;
+  groundRecenterMs: number;
+  groundRecentered: boolean;
 }
 
 export interface DriveInput {
@@ -492,6 +495,9 @@ export class JoltPhysicsWorld {
     steerFilteredDeg: 0,
     steerMaxLockDeg: 36,
     steerDevice: 'keyboard',
+    joltSimulationMs: 0,
+    groundRecenterMs: 0,
+    groundRecentered: false,
   };
 
   // Hooks reserved for future Jolt XPBD soft bodies & contact-impulse car deformation.
@@ -962,9 +968,6 @@ export class JoltPhysicsWorld {
     this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
 
     // Keep live ground slab & time-sliced 3×3 chunk collider streaming 100% active!
-    this.recenterGroundSlab(railCenterX, nextZ);
-    this.updateChunkColliders(railCenterX, nextZ);
-
     const omega = vMs / WHEEL_RADIUS;
     for (let i = 0; i < 4; i++) {
       this.wheelSkid[i].angularVelocity = omega;
@@ -981,6 +984,20 @@ export class JoltPhysicsWorld {
     this.telemetry.throttle = 1.0;
     this.telemetry.load = 0.65;
     this.telemetry.boost = 0.55;
+  }
+
+  /** Clear rail velocity while keeping the final car pose for ordinary player control. */
+  stopRailMotion(): void {
+    this.scratchVec.Set(0, 0, 0);
+    this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
+    this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
+    this.controller.SetDriverInput(0, 0, 0, 0);
+    this.telemetry.speedKmh = 0;
+    this.telemetry.rpm = 850;
+    this.telemetry.gear = 1;
+    this.telemetry.throttle = 0;
+    this.telemetry.load = 0;
+    this.telemetry.boost = 0;
   }
 
   /** Sets forward (+Z) cruise speed along a clean unobstructed avenue rail (`x = roadCenterX`, `yaw = 0`)
@@ -1065,13 +1082,13 @@ export class JoltPhysicsWorld {
   }
 
   /** Horizontally re-centers the 2km×2km ground slab (zero vertical seam, sleeping bodies stay asleep). */
-  private recenterGroundSlab(worldX: number, worldZ: number, force = false): void {
+  private recenterGroundSlab(worldX: number, worldZ: number, force = false): boolean {
     if (
       !force &&
       Math.abs(worldX - this.groundCenterX) <= 250 &&
       Math.abs(worldZ - this.groundCenterZ) <= 250
     ) {
-      return;
+      return false;
     }
     this.groundCenterX = Math.round(worldX / this.cellSize) * this.cellSize;
     this.groundCenterZ = Math.round(worldZ / this.cellSize) * this.cellSize;
@@ -1081,6 +1098,7 @@ export class JoltPhysicsWorld {
       this.scratchRVec,
       this.Jolt.EActivation_DontActivate,
     );
+    return true;
   }
 
   /** Gets or creates a cached immutable cylinder shape (pinned with AddRef for zero UAF). */
@@ -1132,6 +1150,21 @@ export class JoltPhysicsWorld {
         }
       }
 
+      // Keep a speed-scaled forward collider corridor ready at high velocity. The normal
+      // 3x3 safety neighborhood remains centered on the car; this only extends it ahead.
+      const leadCells = spd > 5 ? Math.min(4, Math.max(1, Math.ceil((spd * 2.5) / this.cellSize))) : 0;
+      const dirX = spd > 5 ? Math.round(this.tmpVel.x / spd) : 0;
+      const dirZ = spd > 5 ? Math.round(this.tmpVel.z / spd) : 0;
+      for (let step = 1; step <= leadCells; step++) {
+        const aheadX = center.cx + dirX * step;
+        const aheadZ = center.cz + dirZ * step;
+        if (dirZ !== 0) {
+          for (let lane = -1; lane <= 1; lane++) desired.add(cellKey(aheadX + lane, aheadZ));
+        } else {
+          for (let lane = -1; lane <= 1; lane++) desired.add(cellKey(aheadX, aheadZ + lane));
+        }
+      }
+
       // Queue exiting chunks (drop any stale pending adds outside desired window).
       this.pendingRemoveKeys.length = 0;
       for (const key of this.chunks.keys()) {
@@ -1141,13 +1174,17 @@ export class JoltPhysicsWorld {
       for (const key of desired) {
         if (!this.chunks.has(key)) this.pendingAddKeys.push(key);
       }
-      // Prioritize entering chunks closest to the car so it never outruns forward colliders.
+      // Build the farthest forward queued collider cells first so the corridor is ready early.
       if (this.pendingAddKeys.length > 1) {
+        // The corridor reaches up to four cells ahead, but the next entered cell is always
+        // the first queued so the 1-op/frame budget cannot spend its time on farther cells.
+        const priorityX = worldX + (spd > 5 ? (this.tmpVel.x / spd) * this.cellSize : 0);
+        const priorityZ = worldZ + (spd > 5 ? (this.tmpVel.z / spd) * this.cellSize : 0);
         this.pendingAddKeys.sort((a, b) => {
           const pa = parseCellKey(a);
           const pb = parseCellKey(b);
-          const da = Math.hypot(pa.cx * this.cellSize - worldX, pa.cz * this.cellSize - worldZ);
-          const db = Math.hypot(pb.cx * this.cellSize - worldX, pb.cz * this.cellSize - worldZ);
+          const da = Math.hypot(pa.cx * this.cellSize - priorityX, pa.cz * this.cellSize - priorityZ);
+          const db = Math.hypot(pb.cx * this.cellSize - priorityX, pb.cz * this.cellSize - priorityZ);
           return da - db;
         });
       }
@@ -1445,9 +1482,11 @@ export class JoltPhysicsWorld {
   step(rawDt: number, input: DriveInput): void {
     const dt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
     const t0 = performance.now();
+    const tGroundStart = performance.now();
 
     // Re-center ground slab & update time-sliced 3×3 chunks around the car.
-    this.recenterGroundSlab(this.currPos.x, this.currPos.z);
+    this.telemetry.groundRecentered = this.recenterGroundSlab(this.currPos.x, this.currPos.z);
+    this.telemetry.groundRecenterMs = performance.now() - tGroundStart;
     this.updateChunkColliders(this.currPos.x, this.currPos.z);
 
     // Apply BMW stability mode (DSC ON / MDM / DSC OFF) + speed-sensitive steering.
@@ -1503,6 +1542,7 @@ export class JoltPhysicsWorld {
 
     this.accumulator += dt;
     let steps = 0;
+    let joltSimulationMs = 0;
     while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
       this.prevPos.copy(this.currPos);
       this.prevQuat.copy(this.currQuat);
@@ -1548,7 +1588,9 @@ export class JoltPhysicsWorld {
         THREE.MathUtils.clamp(input.handbrake, 0, 1),
       );
 
+      const tJoltStart = performance.now();
       this.joltInterface.Step(FIXED_DT, 1);
+      joltSimulationMs += performance.now() - tJoltStart;
 
       if (this.breakQueue.length > 0) {
         this.drainBreakQueue();
@@ -1718,11 +1760,20 @@ export class JoltPhysicsWorld {
     this.telemetry.wheelLoad = avgLoad;
     this.telemetry.bumpImpulse = bumpImpulse;
     this.telemetry.canyonFactor = this.lastCanyonFactor;
+    this.telemetry.joltSimulationMs = joltSimulationMs;
     this.telemetry.physicsStepMs = performance.now() - t0;
   }
 
   getCarVelocity(out: THREE.Vector3): THREE.Vector3 {
     return out.copy(this.tmpVel);
+  }
+
+  getPendingColliderItems(): number {
+    return this.pendingAddKeys.length + this.pendingRemoveKeys.length + this.pendingRemoveBodies.length;
+  }
+
+  hasChunkCollider(cx: number, cz: number): boolean {
+    return this.chunks.has(`${cx},${cz}`);
   }
 
   getCarAngVelY(): number {

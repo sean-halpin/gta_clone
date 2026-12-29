@@ -471,6 +471,7 @@ export class HorizonImpostorManager {
 
   private ringX = Number.POSITIVE_INFINITY;
   private ringZ = Number.POSITIVE_INFINITY;
+  private pendingUploadBytes = 0;
   private lastHorizonRadius = -1;
   private lastInwardEpsilon = -1;
   private readonly envTint = new THREE.Color();
@@ -809,6 +810,7 @@ export class HorizonImpostorManager {
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, idx * attr.itemSize);
       attr.needsUpdate = true;
+      this.pendingUploadBytes += idx * attr.itemSize * attr.array.BYTES_PER_ELEMENT;
     }
     return true;
   }
@@ -836,7 +838,14 @@ export class HorizonImpostorManager {
     if (end >= start) {
       this.visibilityAttr.addUpdateRange(start, end - start + 1);
       this.visibilityAttr.needsUpdate = true;
+      this.pendingUploadBytes += (end - start + 1) * this.visibilityAttr.itemSize * this.visibilityAttr.array.BYTES_PER_ELEMENT;
     }
+  }
+
+  takeUploadedBufferBytes(): number {
+    const bytes = this.pendingUploadBytes;
+    this.pendingUploadBytes = 0;
+    return bytes;
   }
 
   /** Syncs scene lighting, fog bounds, renderOrder, and live impostor tuning uniforms with zero rebuilds. */

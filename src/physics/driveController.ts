@@ -193,20 +193,29 @@ export class DriveModeController {
     return this.jolt?.lastStreamMs ?? 0;
   }
 
+  getPendingJoltItems(): number {
+    return this.jolt?.getPendingColliderItems() ?? 0;
+  }
+
+  hasJoltChunk(cx: number, cz: number): boolean {
+    return this.jolt?.hasChunkCollider(cx, cz) ?? false;
+  }
+
   setAutopilotInput(inp: DriveInput | null): void {
     this.autopilotOverride = inp;
   }
 
-  snapToAvenueCenterline(): number {
+  snapToAvenueCenterline(yaw = 0): number {
     const roadCenterX = (Math.floor(this.carPos.x / this.cellSize) + 0.5) * this.cellSize;
     // Pass laneOffsetX = 0 so the car sits EXACTLY on the unobstructed centerline (not +2.6m near curbs/cars!)
-    this.jolt?.resetToNearestLane(roadCenterX, this.carPos.z, 0, 0);
+    this.jolt?.resetToNearestLane(roadCenterX, this.carPos.z, yaw, 0);
     this.skidmarks.clear();
     this.cameraRig.resetBehind(this.carQuat);
     return roadCenterX;
   }
 
   setRailMode(centerX: number | null, speedKmh = 205): void {
+    if (centerX === null && this.railCenterX !== null) this.jolt?.stopRailMotion();
     this.railCenterX = centerX;
     this.railSpeedKmh = speedKmh;
   }
@@ -397,6 +406,8 @@ export class DriveModeController {
 
     const { camOrbitX, camOrbitY, lookBack } = this.pollInput(dt);
     if (this.railCenterX !== null) {
+      // Keep Jolt, collider streaming and contact processing active, then clamp back to the exact rail.
+      this.jolt.step(dt, this.input);
       this.jolt.advanceOnRail(this.railCenterX, this.railSpeedKmh, dt);
     } else {
       const activeInput = this.autopilotOverride ?? this.input;

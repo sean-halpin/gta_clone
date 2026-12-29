@@ -186,3 +186,28 @@ Copy this structure for each new entry:
 - **Approach:** Added `SteeringFilter` with rescaled `0.06–0.98` gamepad deadzone, per-preset gamma, progressive keyboard hold response, monotone `25/60/120/200 km/h` lock curve, `|beta| > 6°` counter-lock and caster center, and analytically integrated critically damped rack response with faster return. Jolt advances it once per `1/120s` physics step, applies one filtered input to the vehicle, and keeps visual front hubs driven by wheel angles. Seven presets sync five `LIVE` sliders, plus a 10 Hz raw/filtered/max-lock readout.
 - **Result:** Four filter tests cover clean deadzone/gamma, lock curve and 25° opposite lock, keyboard progression and asymmetric return, and numerically matching 30/60/120 Hz responses. All 103 tests, typecheck, and production build pass. Chrome/Jolt keyboard smoke drove the car with `-1` raw input to `-31.7°` filtered at `9.4 km/h`; after release the rack returned to `-3.2°` within `250 ms`. The five debug sliders and live readout were present; no page errors occurred.
 - **Decision:** Keep. Subjective 180–200 km/h weaving and high-angle drift feel still need a controller-in-hand play pass; the automated checks establish timestep parity and rack behavior.
+
+### 2026-12-29 — 400 km/h intersection stress audit
+
+- **Goal / Hypothesis:** Measure the complete runtime while the car crosses 24 city cells at a fixed 400 km/h; determine whether speed-scaled queue lookahead avoids entering an unbuilt forward cell.
+- **Baseline:** Headless Chrome/SwiftShader at 1280×720, 24 crossings / 912m: `avgFps 30.6`, `1% low 2.6`, `0.1% low 2.6`, `p99 383.4ms`, `worst 383.4ms`, `>95ms 3`, `maxBatcher 63.6ms`, `maxJoltStream 1.0ms`, pending visual `25`, missed ahead `5`, shadows `8`.
+- **Change and after:** Wait for existing queues to drain before starting telemetry; prioritize visual chunks ahead and extend Jolt collider intent to a speed-derived, capped 4-cell corridor. Latest rerun after prioritizing the immediate next Jolt cell: `avgFps 35.0`, `1% low 4.0`, `0.1% low 4.0`, `p99 250.0ms`, `worst 250.0ms`, `>95ms 3`, `maxBatcher 62.9ms`, `maxJoltStream 0.9ms`, pending visual `23`, pending Jolt `38`, missed ahead `2`, shadows `8`.
+- **Finding:** Worst frames include compositor stalls (up to ~212.5ms in the baseline sample), large render work, and batch rebuilds up to ~63.6ms. The 400km/h stress path still misses the forward-cell readiness target and breaches frame / draw-call / triangle / shader-program budgets. Queue priority reduced misses from 5 to 2 across the iterations, but did not eliminate them. Headless SwiftShader is not representative of the app's macOS Metal renderer; the measurements are useful for regression tracing but cannot establish GPU performance on the target device.
+- **Geometry note:** The world uses 38m cells, so 24 cell crossings equal 912m; the request's 2.5–3km estimate does not match current cell spacing. Keep the report's measured distance explicit.
+- **Decision:** Keep the instrumented benchmark and prefetch experiment; do not mark the performance target complete.
+
+| Metric | Baseline | Latest after | Target |
+| --- | ---: | ---: | ---: |
+| Average FPS | 30.6 | 35.0 | 120 |
+| 1% low FPS | 2.6 | 4.0 | >= 110 |
+| 0.1% low FPS | 2.6 | 4.0 | — |
+| p99 frame | 383.4ms | 250.0ms | <= 8.8ms |
+| Worst frame | 383.4ms | 250.0ms | <= 11ms |
+| Frames >95ms | 3 | 3 | 0 |
+| Max batcher | 63.6ms | 62.9ms | within 8.33ms frame |
+| Max Jolt stream | 1.0ms | 0.9ms | <= 0.5ms |
+| Max pending visual chunks | 25 | 23 | 0 backlog target |
+| Missed-ahead crossings | 5 | 2 | 0 |
+| Shadow rebakes | 8 | 8 | reduce / no hitch |
+
+The 1% lows use the benchmark's small-sample worst-frame calculation (roughly one frame per run), so the severe headless renderer stalls dominate them.

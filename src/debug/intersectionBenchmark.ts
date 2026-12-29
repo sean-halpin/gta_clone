@@ -1,22 +1,30 @@
 export const BENCH_RING_CAPACITY = 4096;
 export const BENCH_TARGET_CROSSINGS = 12;
 export const BENCH_TARGET_SPEED_KMH = 200;
+export const BENCH_400_TARGET_CROSSINGS = 24;
+export const BENCH_400_TARGET_SPEED_KMH = 400;
 
 export interface BenchFrameSample {
   rafDeltaMs: number;
   cpuWorkMs: number;
-  blueprintGenMs: number;
+  blueprintMs: number;
   cityBatcherMs: number;
-  impostorUpdateMs: number;
+  impostorMs: number;
   joltStreamMs: number;
   joltStepMs: number;
-  shadowFlagMs: number;
+  groundRecenterMs: number;
+  vehicleCamAudioMs: number;
   threeRenderMs: number;
   uploadedBufferBytes: number;
   drawCalls: number;
   triangles: number;
-  speedKmh?: number;
+  programs: number;
+  speedKmh: number;
+  maxPendingVisualChunks: number;
+  maxPendingJoltItems: number;
+  missedAheadChunks: number;
   shadowRebaked: boolean;
+  groundRecentered: boolean;
   chunkBoundaryCrossed: boolean;
 }
 
@@ -33,12 +41,42 @@ export interface OffsetBucketStats {
   shadowRebakes: number;
 }
 
+export interface WorstBenchFrame {
+  frameIndex: number;
+  crossingIndex: number;
+  offsetFromCrossing: number;
+  rafDeltaMs: number;
+  cpuWorkMs: number;
+  gpuOrCompositorStallMs: number;
+  blueprintMs: number;
+  cityBatcherMs: number;
+  impostorMs: number;
+  joltStreamMs: number;
+  joltStepMs: number;
+  groundRecenterMs: number;
+  vehicleCamAudioMs: number;
+  threeRenderMs: number;
+  unaccountedJsMs: number;
+  uploadedBufferBytes: number;
+  shadowRebaked: boolean;
+  groundRecentered: boolean;
+  pendingVisualChunks: number;
+  pendingJoltItems: number;
+  missedAheadChunks: number;
+  drawCalls: number;
+  triangles: number;
+  programs: number;
+}
+
 export interface IntersectionBenchReport {
   timestampIso: string;
+  speedTargetKmh: number;
   crossings: number;
   frameCount: number;
+  averageDistanceM: number;
   avgFps: number;
   onePctLowFps: number;
+  zeroPointOnePctLowFps: number;
   p99FrameMs: number;
   worstFrameMs: number;
   framesOver95Ms: number;
@@ -47,14 +85,37 @@ export interface IntersectionBenchReport {
   minSpeedKmh: number;
   maxJoltStreamMs: number;
   maxBatcherMs: number;
+  maxPendingVisualChunks: number;
+  maxPendingJoltItems: number;
+  missedAheadChunks: number;
   shadowRebakeCount: number;
+  groundRecenterCount: number;
+  maxPrograms: number;
+  worstFrames: WorstBenchFrame[];
   offsetBreakdown: OffsetBucketStats[];
 }
 
-/**
- * Pure PD lane-centering autopilot controller steering cleanly down `x = roadCenterX` at `yaw = 0`
- * while holding `200 km/h` (`55.56 m/s`) across 12 consecutive intersections.
- */
+/** Pure fixed-speed rail pose used by the benchmark and unit tests. */
+export function computeOnRailsPose(currentZ: number, dtSeconds: number, speedKmh: number, roadCenterX: number) {
+  const speedMs = speedKmh / 3.6;
+  return {
+    x: roadCenterX,
+    y: 0.74,
+    z: currentZ + speedMs * Math.max(0, dtSeconds),
+    yaw: 0,
+    velocityX: 0,
+    velocityZ: speedMs,
+  };
+}
+
+/** Speed-based build lead, capped so the active visual window still covers the car. */
+export function computeVelocityLookAheadDistance(speedKmh: number, cellSize: number, leadSeconds = 2.5): number {
+  const floor = cellSize * 0.3;
+  const maxLead = cellSize * 4;
+  return Math.min(maxLead, Math.max(floor, Math.max(0, speedKmh) / 3.6 * Math.max(0, leadSeconds)));
+}
+
+/** Legacy PD controller retained for non-rail benchmark experiments. */
 export function computeAutopilotInput(
   carX: number,
   carYaw: number,
@@ -62,58 +123,66 @@ export function computeAutopilotInput(
   roadCenterX: number,
 ): { throttle: number; brake: number; steer: number; handbrake: number; reverse: boolean } {
   const latErr = roadCenterX - carX;
-  // Shortest signed angle error toward yaw = 0 (+Z forward)
   let yawErr = -carYaw;
   while (yawErr > Math.PI) yawErr -= Math.PI * 2;
   while (yawErr < -Math.PI) yawErr += Math.PI * 2;
-
-  // Gentle high-speed PD gains so 200+ km/h runs track dead-center with zero yank or spin-out.
-  // In RH Y-up with +Z forward, +X is LEFT -> positive latErr needs LEFT steer (-1).
   const rawSteer = -(latErr * 0.045 + yawErr * 0.55);
   const steer = Math.max(-0.18, Math.min(0.18, rawSteer));
-
   const speedErr = BENCH_TARGET_SPEED_KMH - speedKmh;
   const throttle = speedErr > 0.5 ? Math.min(1, Math.max(0.25, speedErr / 25)) : 0;
   const brake = speedErr < -8 ? Math.min(0.6, (-speedErr - 8) / 40) : 0;
-
   return { throttle, brake, steer, handbrake: 0, reverse: false };
 }
 
-/**
- * Zero-allocation flat typed-array ring buffer recording every frame of a 200 km/h avenue benchmark
- * and computing `T-1..T+4` intersection-crossing correlation statistics.
- */
+/** Typed-array recorder. Recording uses scalar arguments only; reports allocate after the run. */
 export class IntersectionBenchmarkProfiler {
   private readonly rafDelta = new Float32Array(BENCH_RING_CAPACITY);
   private readonly cpuWork = new Float32Array(BENCH_RING_CAPACITY);
-  private readonly blueprintGen = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly gpuStall = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly unaccountedJs = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly blueprint = new Float32Array(BENCH_RING_CAPACITY);
   private readonly cityBatcher = new Float32Array(BENCH_RING_CAPACITY);
-  private readonly impostorUpdate = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly impostor = new Float32Array(BENCH_RING_CAPACITY);
   private readonly joltStream = new Float32Array(BENCH_RING_CAPACITY);
   private readonly joltStep = new Float32Array(BENCH_RING_CAPACITY);
-  private readonly shadowFlag = new Float32Array(BENCH_RING_CAPACITY);
-  private readonly threeRender = new Float32Array(BENCH_RING_CAPACITY);
-  private readonly uploadedBytes = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly groundRecenter = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly vehicleCamAudio = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly render = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly uploadedBytes = new Uint32Array(BENCH_RING_CAPACITY);
   private readonly drawCalls = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly triangles = new Uint32Array(BENCH_RING_CAPACITY);
+  private readonly programs = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly speeds = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly pendingVisual = new Uint16Array(BENCH_RING_CAPACITY);
+  private readonly pendingJolt = new Uint16Array(BENCH_RING_CAPACITY);
+  private readonly missedAhead = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly shadowRebaked = new Uint8Array(BENCH_RING_CAPACITY);
-  private readonly crossed = new Uint8Array(BENCH_RING_CAPACITY);
-  private readonly crossingIndices: number[] = [];
+  private readonly groundRecentered = new Uint8Array(BENCH_RING_CAPACITY);
+  private readonly crossingIndices = new Uint16Array(BENCH_RING_CAPACITY);
 
   private count = 0;
+  private crossingCount = 0;
   active = false;
   roadCenterX = 0;
   targetCrossings = BENCH_TARGET_CROSSINGS;
+  speedTargetKmh = BENCH_TARGET_SPEED_KMH;
+  cellSizeM = 38;
   lastCellKey = '';
+  private lastCellX = 0;
+  private lastCellZ = 0;
   lastReport: IntersectionBenchReport | null = null;
 
-  start(roadCenterX: number, initialCellKey: string, targetCrossings = BENCH_TARGET_CROSSINGS): void {
+  start(roadCenterX: number, initialCellKey: string, targetCrossings = BENCH_TARGET_CROSSINGS, speedTargetKmh = BENCH_TARGET_SPEED_KMH, cellSizeM = 38): void {
     this.count = 0;
-    this.crossingIndices.length = 0;
+    this.crossingCount = 0;
     this.roadCenterX = roadCenterX;
     this.lastCellKey = initialCellKey;
-    this.targetCrossings = targetCrossings;
+    const comma = initialCellKey.indexOf(',');
+    this.lastCellX = Number(initialCellKey.slice(0, comma));
+    this.lastCellZ = Number(initialCellKey.slice(comma + 1));
+    this.targetCrossings = Math.min(BENCH_RING_CAPACITY, Math.max(1, targetCrossings));
+    this.speedTargetKmh = speedTargetKmh;
+    this.cellSizeM = cellSizeM;
     this.active = true;
   }
 
@@ -124,146 +193,166 @@ export class IntersectionBenchmarkProfiler {
     return report;
   }
 
-  get crossings(): number {
-    return this.crossingIndices.length;
-  }
+  get crossings(): number { return this.crossingCount; }
+  get frameCount(): number { return this.count; }
 
-  get frameCount(): number {
-    return this.count;
+  updateCell(cx: number, cz: number): boolean {
+    if (cx === this.lastCellX && cz === this.lastCellZ) return false;
+    this.lastCellX = cx;
+    this.lastCellZ = cz;
+    return true;
   }
 
   record(sample: BenchFrameSample): boolean {
+    return this.recordFrame(
+      sample.rafDeltaMs, sample.cpuWorkMs, sample.blueprintMs, sample.cityBatcherMs, sample.impostorMs,
+      sample.joltStreamMs, sample.joltStepMs, sample.groundRecenterMs, sample.vehicleCamAudioMs,
+      sample.threeRenderMs, sample.uploadedBufferBytes, sample.drawCalls, sample.triangles, sample.programs,
+      sample.speedKmh, sample.maxPendingVisualChunks, sample.maxPendingJoltItems, sample.missedAheadChunks,
+      sample.shadowRebaked, sample.groundRecentered, sample.chunkBoundaryCrossed,
+    );
+  }
+
+  recordFrame(
+    rafDeltaMs: number, cpuWorkMs: number, blueprintMs: number, cityBatcherMs: number, impostorMs: number,
+    joltStreamMs: number, joltStepMs: number, groundRecenterMs: number, vehicleCamAudioMs: number,
+    threeRenderMs: number, uploadedBufferBytes: number, drawCalls: number, triangles: number, programs: number,
+    speedKmh: number, pendingVisualChunks: number, pendingJoltItems: number, missedAheadChunks: number,
+    shadowRebaked: boolean, groundRecentered: boolean, chunkBoundaryCrossed: boolean,
+  ): boolean {
     if (!this.active) return false;
     const i = this.count;
-    if (i >= BENCH_RING_CAPACITY) {
-      return true; // ring full -> auto finish
-    }
-    this.rafDelta[i] = sample.rafDeltaMs;
-    this.cpuWork[i] = sample.cpuWorkMs;
-    this.blueprintGen[i] = sample.blueprintGenMs;
-    this.cityBatcher[i] = sample.cityBatcherMs;
-    this.impostorUpdate[i] = sample.impostorUpdateMs;
-    this.joltStream[i] = sample.joltStreamMs;
-    this.joltStep[i] = sample.joltStepMs;
-    this.shadowFlag[i] = sample.shadowFlagMs;
-    this.threeRender[i] = sample.threeRenderMs;
-    this.uploadedBytes[i] = sample.uploadedBufferBytes;
-    this.drawCalls[i] = sample.drawCalls;
-    this.triangles[i] = sample.triangles;
-    this.speeds[i] = sample.speedKmh ?? 0;
-    this.shadowRebaked[i] = sample.shadowRebaked ? 1 : 0;
-    this.crossed[i] = sample.chunkBoundaryCrossed ? 1 : 0;
-    if (sample.chunkBoundaryCrossed) {
-      this.crossingIndices.push(i);
-    }
+    if (i >= BENCH_RING_CAPACITY) return true;
+    this.rafDelta[i] = rafDeltaMs;
+    this.cpuWork[i] = cpuWorkMs;
+    this.gpuStall[i] = rafDeltaMs > 9.5 ? Math.max(0, rafDeltaMs - cpuWorkMs) : 0;
+    this.unaccountedJs[i] = Math.max(0, cpuWorkMs - (blueprintMs + cityBatcherMs + impostorMs + joltStreamMs +
+      joltStepMs + groundRecenterMs + vehicleCamAudioMs + threeRenderMs));
+    this.blueprint[i] = blueprintMs;
+    this.cityBatcher[i] = cityBatcherMs;
+    this.impostor[i] = impostorMs;
+    this.joltStream[i] = joltStreamMs;
+    this.joltStep[i] = joltStepMs;
+    this.groundRecenter[i] = groundRecenterMs;
+    this.vehicleCamAudio[i] = vehicleCamAudioMs;
+    this.render[i] = threeRenderMs;
+    this.uploadedBytes[i] = Math.max(0, uploadedBufferBytes);
+    this.drawCalls[i] = Math.max(0, drawCalls);
+    this.triangles[i] = Math.max(0, triangles);
+    this.programs[i] = Math.max(0, programs);
+    this.speeds[i] = speedKmh;
+    this.pendingVisual[i] = Math.max(0, pendingVisualChunks);
+    this.pendingJolt[i] = Math.max(0, pendingJoltItems);
+    this.missedAhead[i] = missedAheadChunks > 0 ? 1 : 0;
+    this.shadowRebaked[i] = shadowRebaked ? 1 : 0;
+    this.groundRecentered[i] = groundRecentered ? 1 : 0;
+    if (chunkBoundaryCrossed) this.crossingIndices[this.crossingCount++] = i;
     this.count = i + 1;
-    return this.crossingIndices.length >= this.targetCrossings;
+    return this.crossingCount >= this.targetCrossings || this.count >= BENCH_RING_CAPACITY;
   }
 
   buildReport(): IntersectionBenchReport {
     const n = this.count;
     if (n === 0) {
       return {
-        timestampIso: new Date().toISOString(),
-        crossings: 0,
-        frameCount: 0,
-        avgFps: 0,
-        onePctLowFps: 0,
-        p99FrameMs: 0,
-        worstFrameMs: 0,
-        framesOver95Ms: 0,
-        avgCpuWorkMs: 0,
-        avgSpeedKmh: 0,
-        minSpeedKmh: 0,
-        maxJoltStreamMs: 0,
-        maxBatcherMs: 0,
-        shadowRebakeCount: 0,
-        offsetBreakdown: [],
+        timestampIso: new Date().toISOString(), speedTargetKmh: this.speedTargetKmh, crossings: 0, frameCount: 0,
+        averageDistanceM: 0, avgFps: 0, onePctLowFps: 0, zeroPointOnePctLowFps: 0, p99FrameMs: 0,
+        worstFrameMs: 0, framesOver95Ms: 0, avgCpuWorkMs: 0, avgSpeedKmh: 0, minSpeedKmh: 0,
+        maxJoltStreamMs: 0, maxBatcherMs: 0, maxPendingVisualChunks: 0, maxPendingJoltItems: 0,
+        missedAheadChunks: 0, shadowRebakeCount: 0, groundRecenterCount: 0, maxPrograms: 0, worstFrames: [], offsetBreakdown: [],
       };
     }
 
     const sorted = Array.from(this.rafDelta.subarray(0, n)).sort((a, b) => a - b);
-    let sumRaf = 0;
-    let sumCpu = 0;
-    let sumSpd = 0;
-    let minSpd = Infinity;
-    let framesOver95Ms = 0;
-    let maxJoltStreamMs = 0;
-    let maxBatcherMs = 0;
-    let shadowRebakeCount = 0;
-
+    let sumRaf = 0, sumCpu = 0, sumSpeed = 0, minSpeed = Infinity;
+    let framesOver95Ms = 0, maxJoltStreamMs = 0, maxBatcherMs = 0;
+    let maxPendingVisualChunks = 0, maxPendingJoltItems = 0, missedAheadChunks = 0;
+    let shadowRebakeCount = 0, groundRecenterCount = 0, maxPrograms = 0;
     for (let i = 0; i < n; i++) {
-      const r = this.rafDelta[i];
-      sumRaf += r;
+      const raf = this.rafDelta[i];
+      sumRaf += raf;
       sumCpu += this.cpuWork[i];
-      const sp = this.speeds[i];
-      sumSpd += sp;
-      if (sp < minSpd) minSpd = sp;
-      if (r > 9.5) framesOver95Ms += 1;
+      sumSpeed += this.speeds[i];
+      if (this.speeds[i] < minSpeed) minSpeed = this.speeds[i];
+      if (raf > 95) framesOver95Ms++;
       if (this.joltStream[i] > maxJoltStreamMs) maxJoltStreamMs = this.joltStream[i];
       if (this.cityBatcher[i] > maxBatcherMs) maxBatcherMs = this.cityBatcher[i];
-      if (this.shadowRebaked[i]) shadowRebakeCount += 1;
+      if (this.pendingVisual[i] > maxPendingVisualChunks) maxPendingVisualChunks = this.pendingVisual[i];
+      if (this.pendingJolt[i] > maxPendingJoltItems) maxPendingJoltItems = this.pendingJolt[i];
+      missedAheadChunks += this.missedAhead[i];
+      shadowRebakeCount += this.shadowRebaked[i];
+      groundRecenterCount += this.groundRecentered[i];
+      if (this.programs[i] > maxPrograms) maxPrograms = this.programs[i];
     }
 
     const avgMs = sumRaf / n;
-    const p99Idx = Math.min(n - 1, Math.floor(n * 0.99));
-    const p99FrameMs = sorted[p99Idx];
+    const p99FrameMs = sorted[Math.min(n - 1, Math.ceil(n * 0.99) - 1)];
     const worstFrameMs = sorted[n - 1];
-    const lowCount = Math.max(1, Math.ceil(n * 0.01));
-    let lowSum = 0;
-    for (let i = n - lowCount; i < n; i++) lowSum += sorted[i];
-    const onePctLowMs = lowSum / lowCount;
+    const low1Count = Math.max(1, Math.ceil(n * 0.01));
+    const low01Count = Math.max(1, Math.ceil(n * 0.001));
+    let low1Sum = 0, low01Sum = 0;
+    for (let i = 0; i < low1Count; i++) low1Sum += sorted[n - 1 - i];
+    for (let i = 0; i < low01Count; i++) low01Sum += sorted[n - 1 - i];
 
     const offsets = [-1, 0, 1, 2, 3, 4];
     const offsetBreakdown: OffsetBucketStats[] = offsets.map((off) => {
-      let c = 0;
-      let sRaf = 0, mRaf = 0, sCpu = 0, mCpu = 0;
-      let sBat = 0, sJs = 0, sRen = 0, reb = 0;
-      for (let k = 0; k < this.crossingIndices.length; k++) {
+      let c = 0, sRaf = 0, mRaf = 0, sCpu = 0, mCpu = 0, sBatch = 0, sJolt = 0, sRender = 0, rebakes = 0;
+      for (let k = 0; k < this.crossingCount; k++) {
         const idx = this.crossingIndices[k] + off;
         if (idx < 0 || idx >= n) continue;
-        c += 1;
-        const r = this.rafDelta[idx];
-        const cp = this.cpuWork[idx];
-        sRaf += r;
-        if (r > mRaf) mRaf = r;
-        sCpu += cp;
-        if (cp > mCpu) mCpu = cp;
-        sBat += this.cityBatcher[idx];
-        sJs += this.joltStream[idx];
-        sRen += this.threeRender[idx];
-        if (this.shadowRebaked[idx]) reb += 1;
+        c++;
+        const raf = this.rafDelta[idx], cpu = this.cpuWork[idx];
+        sRaf += raf; sCpu += cpu; sBatch += this.cityBatcher[idx]; sJolt += this.joltStream[idx]; sRender += this.render[idx];
+        if (raf > mRaf) mRaf = raf;
+        if (cpu > mCpu) mCpu = cpu;
+        rebakes += this.shadowRebaked[idx];
       }
       return {
-        offsetLabel: off >= 0 ? `T+${off}` : `T${off}`,
-        count: c,
-        avgRafMs: c > 0 ? sRaf / c : 0,
-        maxRafMs: mRaf,
-        avgCpuMs: c > 0 ? sCpu / c : 0,
-        maxCpuMs: mCpu,
-        avgBatcherMs: c > 0 ? sBat / c : 0,
-        avgJoltStreamMs: c > 0 ? sJs / c : 0,
-        avgRenderMs: c > 0 ? sRen / c : 0,
-        shadowRebakes: reb,
+        offsetLabel: off >= 0 ? `T+${off}` : `T${off}`, count: c,
+        avgRafMs: c > 0 ? sRaf / c : 0, maxRafMs: mRaf, avgCpuMs: c > 0 ? sCpu / c : 0,
+        maxCpuMs: mCpu, avgBatcherMs: c > 0 ? sBatch / c : 0, avgJoltStreamMs: c > 0 ? sJolt / c : 0,
+        avgRenderMs: c > 0 ? sRender / c : 0, shadowRebakes: rebakes,
       };
     });
 
+    const sortedIndices = Array.from({ length: n }, (_, i) => i).sort((a, b) => this.rafDelta[a] - this.rafDelta[b]);
+    const worstFrames: WorstBenchFrame[] = [];
+    for (let wi = n - 1; wi >= Math.max(0, n - 5); wi--) {
+      const frameIndex = sortedIndices[wi];
+      let closestCrossing = -1, offsetFromCrossing = -1;
+      let closestDistance = Infinity;
+      for (let k = 0; k < this.crossingCount; k++) {
+        const dist = frameIndex - this.crossingIndices[k];
+        if (Math.abs(dist) < closestDistance) {
+          closestDistance = Math.abs(dist);
+          closestCrossing = k + 1;
+          offsetFromCrossing = dist;
+        }
+      }
+      const raf = this.rafDelta[frameIndex];
+      worstFrames.push({
+        frameIndex, crossingIndex: closestCrossing, offsetFromCrossing, rafDeltaMs: raf, cpuWorkMs: this.cpuWork[frameIndex],
+        gpuOrCompositorStallMs: this.gpuStall[frameIndex],
+        blueprintMs: this.blueprint[frameIndex], cityBatcherMs: this.cityBatcher[frameIndex], impostorMs: this.impostor[frameIndex],
+        joltStreamMs: this.joltStream[frameIndex], joltStepMs: this.joltStep[frameIndex],
+        groundRecenterMs: this.groundRecenter[frameIndex], vehicleCamAudioMs: this.vehicleCamAudio[frameIndex],
+        threeRenderMs: this.render[frameIndex], unaccountedJsMs: this.unaccountedJs[frameIndex],
+        uploadedBufferBytes: this.uploadedBytes[frameIndex], shadowRebaked: this.shadowRebaked[frameIndex] !== 0,
+        groundRecentered: this.groundRecentered[frameIndex] !== 0, pendingVisualChunks: this.pendingVisual[frameIndex],
+        pendingJoltItems: this.pendingJolt[frameIndex], missedAheadChunks: this.missedAhead[frameIndex],
+        drawCalls: this.drawCalls[frameIndex], triangles: this.triangles[frameIndex], programs: this.programs[frameIndex],
+      });
+    }
+
     return {
-      timestampIso: new Date().toISOString(),
-      crossings: this.crossingIndices.length,
-      frameCount: n,
-      avgFps: avgMs > 0 ? 1000 / avgMs : 0,
-      onePctLowFps: onePctLowMs > 0 ? 1000 / onePctLowMs : 0,
-      p99FrameMs,
-      worstFrameMs,
-      framesOver95Ms,
-      avgCpuWorkMs: sumCpu / n,
-      avgSpeedKmh: sumSpd / n,
-      minSpeedKmh: Number.isFinite(minSpd) ? minSpd : 0,
-      maxJoltStreamMs,
-      maxBatcherMs,
-      shadowRebakeCount,
-      offsetBreakdown,
+      timestampIso: new Date().toISOString(), speedTargetKmh: this.speedTargetKmh, crossings: this.crossingCount, frameCount: n,
+      averageDistanceM: this.crossingCount * this.cellSizeM, avgFps: avgMs > 0 ? 1000 / avgMs : 0,
+      onePctLowFps: low1Sum > 0 ? 1000 / (low1Sum / low1Count) : 0,
+      zeroPointOnePctLowFps: low01Sum > 0 ? 1000 / (low01Sum / low01Count) : 0,
+      p99FrameMs, worstFrameMs, framesOver95Ms, avgCpuWorkMs: sumCpu / n,
+      avgSpeedKmh: sumSpeed / n, minSpeedKmh: Number.isFinite(minSpeed) ? minSpeed : 0,
+      maxJoltStreamMs, maxBatcherMs, maxPendingVisualChunks, maxPendingJoltItems, missedAheadChunks,
+      shadowRebakeCount, groundRecenterCount, maxPrograms, worstFrames, offsetBreakdown,
     };
   }
 }
