@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Eliminate intersection chunk-crossing stalls (`src/physics/joltWorld.ts`, `src/main.ts`): time-sliced `3×3` Jolt collider streaming (max 1 exiting + 1 entering chunk/frame, forward chunks prioritized closest-first), cached immutable Jolt `BoxShape`/`CylinderShape` instances (zero per-intersection WASM shape allocations), clamped accumulator (`MAX_FRAME_DT = 0.033`, `MAX_SUBSTEPS = 2`), and staggered directional shadow-map re-bakes by 2 frames after `chunksChanged`.
+
 - [x] Rebuild Drive Mode camera as a GTA V / Forza spherical rig (`src/physics/vehicleCamera.ts`): dead-center geometric car pivot, velocity-aligned `chaseYaw` drift framing, immediate world-space right-stick orbit (`-3°..+55°` pitch), critically damped 2nd-order spring auto-recenter (disabled when parked `< 5 km/h`), instant `R3` look-back, longitudinal accel lag, speed FOV dilation (`50°→59°`), asymmetric wall avoidance, horizon-level roll lock, and `LIVE` Debug Menu sliders (`Cam Spring Speed`, `Cam Orbit Sensitivity`, `Velocity Drift Align`, `Dynamic FOV Max`).
 
 - [x] Fix parked-BMW collision crash (`ContactListenerJS` missing `OnContactPersisted`/`OnContactRemoved` virtuals) + add `try/catch` WASM trampoline guard and finite Web Audio sanitization (`src/physics/joltWorld.ts`, `src/audio/vehicleAudio.ts`); decouple car contact shadows into ground-projected, yaw-only soft feathered `ShaderMaterial` quads (`src/effects/contactShadows.ts`, `src/physics/driveController.ts`) with clearance fade/expand (`0→2.5m`) and `abs(up.y)` rollover narrowing.

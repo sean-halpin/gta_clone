@@ -11,8 +11,8 @@ export const LAYER_MOVING = 1;
 const NUM_OBJECT_LAYERS = 2;
 
 const FIXED_DT = 1 / 120;
-const MAX_FRAME_DT = 0.05;
-const MAX_SUBSTEPS = 3;
+const MAX_FRAME_DT = 0.033;
+const MAX_SUBSTEPS = 2;
 
 const BMW_MASS = 1680; // kg (G82 M4 RWD baseline)
 const BMW_BASE_TORQUE = 600; // Nm plateau (3.0L I6 twin-turbo)
@@ -250,9 +250,12 @@ export class JoltPhysicsWorld {
     new THREE.Quaternion(),
   ];
 
-  // Ground + sliding 3x3 chunk collider state
+  // Ground + sliding 3x3 chunk collider state (time-sliced to avoid intersection spikes)
   private readonly groundBodyId: JoltNS.BodyID;
   private readonly chunks = new Map<string, ChunkColliderRecord>();
+  private readonly pendingAddKeys: string[] = [];
+  private readonly pendingRemoveKeys: string[] = [];
+  private readonly shapeCache = new Map<string, JoltNS.Shape>();
   private lastCenterKey = '';
   private lastCanyonFactor = 0.65;
   private lastGear = 1;
@@ -577,7 +580,7 @@ export class JoltPhysicsWorld {
     this.currQuat.copy(spawnQuat);
 
     this.syncLiveTuning();
-    this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z);
+    this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z, true);
   }
 
   /** Applies live Debug Menu tunables directly to the Jolt vehicle (zero rebuilds). */
@@ -639,26 +642,75 @@ export class JoltPhysicsWorld {
     this.currPos.copy(this.spawnPos);
     this.prevQuat.copy(q);
     this.currQuat.copy(q);
-    this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z);
+    this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z, true);
   }
 
-  /** Maintains a sliding 3×3 window of static blueprint colliders around the player car. */
-  updateChunkColliders(worldX: number, worldZ: number): void {
+  /** Gets or creates a cached immutable cylinder shape (zero per-intersection WASM allocations). */
+  private getCachedCylinderShape(radius: number, halfH: number): JoltNS.Shape {
+    const k = `cyl:${radius.toFixed(3)}:${halfH.toFixed(3)}`;
+    let s = this.shapeCache.get(k);
+    if (!s) {
+      s = new this.Jolt.CylinderShape(halfH, radius, Math.min(0.02, radius * 0.25));
+      this.shapeCache.set(k, s);
+    }
+    return s;
+  }
+
+  /** Gets or creates a cached immutable box shape (zero per-intersection WASM allocations). */
+  private getCachedBoxShape(hx: number, hy: number, hz: number): JoltNS.Shape {
+    const k = `box:${hx.toFixed(3)}:${hy.toFixed(3)}:${hz.toFixed(3)}`;
+    let s = this.shapeCache.get(k);
+    if (!s) {
+      s = new this.Jolt.BoxShape(new this.Jolt.Vec3(hx, hy, hz));
+      this.shapeCache.set(k, s);
+    }
+    return s;
+  }
+
+  /** Maintains a time-sliced 3×3 window of static blueprint colliders around the player car. */
+  updateChunkColliders(worldX: number, worldZ: number, forceSync = false): void {
     const center = worldToCell(worldX, worldZ, this.config);
     const cKey = cellKey(center.cx, center.cz);
-    if (cKey === this.lastCenterKey) return;
-    this.lastCenterKey = cKey;
+    if (cKey !== this.lastCenterKey) {
+      this.lastCenterKey = cKey;
 
-    const desired = new Set<string>();
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        desired.add(cellKey(center.cx + dx, center.cz + dz));
+      const desired = new Set<string>();
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          desired.add(cellKey(center.cx + dx, center.cz + dz));
+        }
+      }
+
+      // Queue exiting chunks (drop any stale pending adds outside desired window).
+      this.pendingRemoveKeys.length = 0;
+      for (const key of this.chunks.keys()) {
+        if (!desired.has(key)) this.pendingRemoveKeys.push(key);
+      }
+      this.pendingAddKeys.length = 0;
+      for (const key of desired) {
+        if (!this.chunks.has(key)) this.pendingAddKeys.push(key);
+      }
+      // Prioritize entering chunks closest to the car so it never outruns forward colliders.
+      if (this.pendingAddKeys.length > 1) {
+        this.pendingAddKeys.sort((a, b) => {
+          const pa = parseCellKey(a);
+          const pb = parseCellKey(b);
+          const da = Math.hypot(pa.cx * this.cellSize - worldX, pa.cz * this.cellSize - worldZ);
+          const db = Math.hypot(pb.cx * this.cellSize - worldX, pb.cz * this.cellSize - worldZ);
+          return da - db;
+        });
       }
     }
 
-    // Detach & destroy exiting chunks cleanly (zero WASM heap leak).
-    for (const [key, rec] of this.chunks.entries()) {
-      if (!desired.has(key)) {
+    if (this.pendingRemoveKeys.length === 0 && this.pendingAddKeys.length === 0) return;
+
+    // Time-slice: on normal driving frames process at most 1 exiting + 1 entering chunk per frame!
+    const maxOps = forceSync ? 99 : 1;
+    let ops = 0;
+    while (this.pendingRemoveKeys.length > 0 && ops < maxOps) {
+      const key = this.pendingRemoveKeys.shift()!;
+      const rec = this.chunks.get(key);
+      if (rec) {
         for (const id of rec.bodyIds) {
           const idx = id.GetIndex();
           this.breakableByBodyIdx.delete(idx);
@@ -674,16 +726,20 @@ export class JoltPhysicsWorld {
         this.chunks.delete(key);
         this.debugDirty = true;
       }
+      ops++;
     }
 
-    // Add newly entered chunks deterministically from generateCell().
-    for (const key of desired) {
-      if (this.chunks.has(key)) continue;
-      const { cx, cz } = parseCellKey(key);
-      const cell = generateCell(cx, cz, this.config);
-      const rec = this.buildChunkRecord(cell);
-      this.chunks.set(key, rec);
-      this.debugDirty = true;
+    ops = 0;
+    while (this.pendingAddKeys.length > 0 && ops < maxOps) {
+      const key = this.pendingAddKeys.shift()!;
+      if (!this.chunks.has(key)) {
+        const { cx, cz } = parseCellKey(key);
+        const cell = generateCell(cx, cz, this.config);
+        const rec = this.buildChunkRecord(cell);
+        this.chunks.set(key, rec);
+        this.debugDirty = true;
+      }
+      ops++;
     }
 
     let total = 0;
@@ -735,7 +791,7 @@ export class JoltPhysicsWorld {
     friction = 0.55,
   ): void {
     const { Jolt } = this;
-    const shape = new Jolt.BoxShape(new Jolt.Vec3(hx, hy, hz));
+    const shape = this.getCachedBoxShape(hx, hy, hz);
     const e = new THREE.Euler(rotX, rotY, rotZ, 'YXZ');
     const q = new THREE.Quaternion().setFromEuler(e);
     const settings = new Jolt.BodyCreationSettings(
@@ -765,7 +821,7 @@ export class JoltPhysicsWorld {
     halfH: number,
   ): JoltNS.BodyID {
     const { Jolt } = this;
-    const shape = new Jolt.CylinderShape(halfH, radius, Math.min(0.02, radius * 0.25));
+    const shape = this.getCachedCylinderShape(radius, halfH);
     const settings = new Jolt.BodyCreationSettings(
       shape,
       new Jolt.RVec3(cx, cy, cz),
@@ -1465,10 +1521,13 @@ export class JoltPhysicsWorld {
       }
     }
     this.chunks.clear();
+    this.pendingAddKeys.length = 0;
+    this.pendingRemoveKeys.length = 0;
+    this.shapeCache.clear();
     this.dynamicParkedCars.length = 0;
     this.lastCenterKey = '';
     this.debugDirty = true;
-    this.updateChunkColliders(this.currPos.x, this.currPos.z);
+    this.updateChunkColliders(this.currPos.x, this.currPos.z, true);
   }
 
   getBodyWorldTransform(id: JoltNS.BodyID, outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
@@ -1503,6 +1562,9 @@ export class JoltPhysicsWorld {
       }
     }
     this.chunks.clear();
+    this.pendingAddKeys.length = 0;
+    this.pendingRemoveKeys.length = 0;
+    this.shapeCache.clear();
     this.dynamicParkedCars.length = 0;
     this.breakableByBodyIdx.clear();
     this.parkedCarByBodyIdx.clear();

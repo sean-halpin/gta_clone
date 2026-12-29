@@ -166,6 +166,7 @@ infiniteGround.update(camera.position.x, camera.position.z);
 
 const horizonImpostors = new HorizonImpostorManager(config);
 let rebuiltSinceRender = false;
+let deferredShadowRefreshFrames = 0;
 scene.add(horizonImpostors.mesh);
 horizonImpostors.applyLiveConfig();
 horizonImpostors.update(
@@ -860,8 +861,18 @@ function animate(now: number): void {
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = !seamFrozen && environment.updateShadowTarget(focusPos.x, focusPos.z);
-  if (chunksChanged || sunMoved) {
+  // Stagger shadow-map re-bakes by 2 frames after chunk crossings so they never stack
+  // on the same frame as visual chunk uploads or Jolt collider streaming.
+  if (chunksChanged) {
+    deferredShadowRefreshFrames = 2;
+  } else if (sunMoved) {
     renderer.shadowMap.needsUpdate = true;
+    deferredShadowRefreshFrames = 0;
+  } else if (deferredShadowRefreshFrames > 0) {
+    deferredShadowRefreshFrames -= 1;
+    if (deferredShadowRefreshFrames === 0) {
+      renderer.shadowMap.needsUpdate = true;
+    }
   }
   const shadowHeights = horizonImpostors.shadowHeightMap;
   const shadowWasUpdating = shadowHeights.updating;
