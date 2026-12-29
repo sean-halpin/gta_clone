@@ -899,9 +899,8 @@ function animate(now: number): void {
   if (benchProfiler.active && driveController.isActive()) {
     const bp = driveController.getCarPosition();
     const spd = driveController.getTelemetry()?.speedKmh ?? 0;
-    if (spd < 200) {
-      driveController.setForwardCruiseSpeed(205);
-    }
+    // Keep the benchmark car deterministically centered down the unobstructed avenue at 205 km/h.
+    driveController.setForwardCruiseSpeed(205, benchProfiler.roadCenterX);
     driveController.setAutopilotInput(
       computeAutopilotInput(bp.x, driveController.getCarYaw(), spd, benchProfiler.roadCenterX),
     );

@@ -908,10 +908,25 @@ export class JoltPhysicsWorld {
     }
   }
 
-  /** Sets forward (+Z) cruise speed while locking out lateral drift & yaw wobble (for 200+ km/h bench). */
-  setForwardCruiseSpeed(speedKmh: number): void {
+  /** Sets forward (+Z) cruise speed along a clean unobstructed avenue rail (`x = roadCenterX`, `yaw = 0`)
+   *  while keeping live Jolt stepping, suspension, gravity, and chunk streaming active (200 km/h bench). */
+  setForwardCruiseSpeed(speedKmh: number, railCenterX?: number): void {
     const v = this.carBody.GetLinearVelocity();
     const targetZ = speedKmh / 3.6;
+    if (railCenterX !== undefined) {
+      const p = this.carBody.GetPosition();
+      // Gently snap lateral drift back to exact centerline with upright heading.
+      this.scratchRVec.Set(railCenterX, p.GetY(), p.GetZ());
+      this.scratchQuat.Set(0, 0, 0, 1);
+      this.bodyInterface.SetPositionAndRotation(
+        this.carBodyId,
+        this.scratchRVec,
+        this.scratchQuat,
+        this.Jolt.EActivation_Activate,
+      );
+      this.currPos.set(railCenterX, p.GetY(), p.GetZ());
+      this.currQuat.set(0, 0, 0, 1);
+    }
     this.scratchVec.Set(0, v.GetY(), targetZ);
     this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
     this.scratchVec.Set(0, 0, 0);
