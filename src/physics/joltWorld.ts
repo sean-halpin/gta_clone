@@ -252,6 +252,8 @@ export class JoltPhysicsWorld {
 
   // Ground + sliding 3x3 chunk collider state (time-sliced to avoid intersection spikes)
   private readonly groundBodyId: JoltNS.BodyID;
+  private groundCenterX = 0;
+  private groundCenterZ = 0;
   private readonly chunks = new Map<string, ChunkColliderRecord>();
   private readonly pendingAddKeys: string[] = [];
   private readonly pendingRemoveKeys: string[] = [];
@@ -365,8 +367,10 @@ export class JoltPhysicsWorld {
     this.wheelRight = new Jolt.Vec3(1, 0, 0);
     this.wheelUp = new Jolt.Vec3(0, 1, 0);
 
-    // 2. Infinite roadbed ground slab at y = 0.0m (top surface flush at y = 0.0).
-    const groundShape = new Jolt.BoxShape(new Jolt.Vec3(4000, 1.0, 4000));
+    // 2. Re-centering roadbed ground slab (2km x 2km, 2m thick, top flush at y = 0.0m).
+    // Shifts horizontally with the car every >250m so driving at ANY distance stays grounded
+    // with crisp broad-phase precision (zero finite-world edge drop-offs!).
+    const groundShape = new Jolt.BoxShape(new Jolt.Vec3(1000, 1.0, 1000));
     const groundSettings = new Jolt.BodyCreationSettings(
       groundShape,
       new Jolt.RVec3(0, -1.0, 0),
@@ -642,7 +646,27 @@ export class JoltPhysicsWorld {
     this.currPos.copy(this.spawnPos);
     this.prevQuat.copy(q);
     this.currQuat.copy(q);
+    this.recenterGroundSlab(this.spawnPos.x, this.spawnPos.z, true);
     this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z, true);
+  }
+
+  /** Horizontally re-centers the 2km×2km ground slab (zero vertical seam, sleeping bodies stay asleep). */
+  private recenterGroundSlab(worldX: number, worldZ: number, force = false): void {
+    if (
+      !force &&
+      Math.abs(worldX - this.groundCenterX) <= 250 &&
+      Math.abs(worldZ - this.groundCenterZ) <= 250
+    ) {
+      return;
+    }
+    this.groundCenterX = Math.round(worldX / this.cellSize) * this.cellSize;
+    this.groundCenterZ = Math.round(worldZ / this.cellSize) * this.cellSize;
+    this.scratchRVec.Set(this.groundCenterX, -1.0, this.groundCenterZ);
+    this.bodyInterface.SetPosition(
+      this.groundBodyId,
+      this.scratchRVec,
+      this.Jolt.EActivation_DontActivate,
+    );
   }
 
   /** Gets or creates a cached immutable cylinder shape (pinned with AddRef for zero UAF). */
@@ -988,7 +1012,8 @@ export class JoltPhysicsWorld {
     const dt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
     const t0 = performance.now();
 
-    // Update sliding 3×3 chunks around the car.
+    // Re-center ground slab & update time-sliced 3×3 chunks around the car.
+    this.recenterGroundSlab(this.currPos.x, this.currPos.z);
     this.updateChunkColliders(this.currPos.x, this.currPos.z);
 
     // Apply BMW stability mode (DSC ON / MDM / DSC OFF) + speed-sensitive steering.
