@@ -36,6 +36,8 @@ export class AtmosphericSky {
     new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
   private readonly skyView = target(SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT);
   private readonly buffers = [target(CLOUD_SIZE, CLOUD_SIZE), target(CLOUD_SIZE, CLOUD_SIZE)];
+  private skyProbeTarget: THREE.WebGLRenderTarget | null = null;
+  private skyProbeFrame = 0;
   private readonly weather = createWeatherTexture();
   private readonly noise = createCloudNoise();
   private readonly phaseSun = new THREE.Vector3();
@@ -69,7 +71,7 @@ export class AtmosphericSky {
     const gl = renderer.getContext() as WebGL2RenderingContext;
     // In WebGL2 linear filtering is legal for RGBA16F. Rendering needs EXT_color_buffer_float.
     this.disabled = !gl.getExtension('EXT_color_buffer_float');
-    this.skyTimer = new SkyTimer(gl, 31);
+    this.skyTimer = new SkyTimer(gl, 1);
     this.lutTimer = new SkyTimer(gl);
     this.cloudTimer = new SkyTimer(gl, 23);
     this.flare = new SkyFlare(config);
@@ -133,9 +135,7 @@ export class AtmosphericSky {
     this.dome = this.makeDome(material);
     this.dome.onBeforeRender = (_r, _s, camera) => {
       material.uniforms.uInverseProjection.value.copy(camera.projectionMatrixInverse);
-      this.skyTimer.begin();
     };
-    this.dome.onAfterRender = () => this.skyTimer.end();
     this.scene.add(this.dome, this.flare.mesh);
 
     const reflectionMaterial = new THREE.ShaderMaterial({
@@ -255,7 +255,12 @@ export class AtmosphericSky {
     this.scene.environment = this.reflection.texture;
   }
 
-  private renderTarget(rt: THREE.WebGLRenderTarget, material: THREE.ShaderMaterial, timer: SkyTimer): void {
+  private renderTarget(
+    rt: THREE.WebGLRenderTarget,
+    material: THREE.ShaderMaterial,
+    timer: SkyTimer,
+    camera: THREE.Camera = this.bakeCamera,
+  ): void {
     const renderer = this.renderer;
     const previous = renderer.getRenderTarget();
     const autoClear = renderer.autoClear;
@@ -263,7 +268,7 @@ export class AtmosphericSky {
     renderer.autoClear = false;
     timer.begin();
     renderer.setRenderTarget(rt);
-    renderer.render(this.oven, this.bakeCamera);
+    renderer.render(this.oven, camera);
     renderer.setRenderTarget(previous);
     timer.end();
     renderer.autoClear = autoClear;
@@ -345,6 +350,20 @@ export class AtmosphericSky {
       this.lastPmremMs = performance.now() - pmremStart;
     } else if (quietFrame && !bakeLut && config.cloudCoverage > 0) {
       this.renderCloudSlice();
+    } else if (quietFrame && !bakeLut && !this.disabled && ++this.skyProbeFrame >= 60) {
+      // Measure the isolated sky fragment shader in its own offscreen pass (~1 Hz) so
+      // ANGLE/Metal TBDR never mixes queued opaque city work into the sky GPU timer.
+      this.skyProbeFrame = 0;
+      const pr = this.renderer.getPixelRatio();
+      const w = Math.max(1, Math.round(this.renderer.domElement.width || (1280 * pr)));
+      const h = Math.max(1, Math.round(this.renderer.domElement.height || (720 * pr)));
+      if (!this.skyProbeTarget || this.skyProbeTarget.width !== w || this.skyProbeTarget.height !== h) {
+        this.skyProbeTarget?.dispose();
+        this.skyProbeTarget = target(w, h);
+        this.skyProbeTarget.texture.wrapS = THREE.ClampToEdgeWrapping;
+      }
+      this.dome.material.uniforms.uInverseProjection.value.copy(camera.projectionMatrixInverse);
+      this.renderTarget(this.skyProbeTarget, this.dome.material, this.skyTimer, camera);
     }
 
     this.flare.update(camera, this.sun, 1 - this.night, dt, time, farOccluded);
@@ -365,6 +384,8 @@ export class AtmosphericSky {
     this.lutMaterial.dispose();
     this.cloudMaterial.dispose();
     this.skyView.dispose();
+    this.skyProbeTarget?.dispose();
+    this.skyProbeTarget = null;
     for (const buffer of this.buffers) buffer.dispose();
     this.weather.dispose();
     this.noise.dispose();

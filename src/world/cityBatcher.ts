@@ -54,12 +54,135 @@ const OUTER_DETAIL_PREFIXES = [
   'facade-',
 ];
 
+const LIVE_TOGGLE_NAMES = new Set([
+  'prop-lamp-pool',
+  'prop-lamp-cone',
+  'prop-faa-beacon',
+  'prop-car-contact-shadow',
+]);
+const IDENTITY_MATRIX = new THREE.Matrix4();
+
+// Static merge threshold: buckets under this tri count sharing (material, castShadow, receiveShadow)
+// collapse into ONE indexed world-space Mesh to slash draw calls without inflating rebuild time.
+const MERGE_MAX_BUCKET_TRIS = 45_000;
+// Heavy instanced pools at or above this tri count split into 4 NW/NE/SW/SE quadrants
+// so Three.js frustum culling skips ~50–57% of off-screen triangles while keeping Calls << 150.
+const QUADRANT_MIN_TRIS = 45_000;
+
+function getGeometryTriCount(geom: THREE.BufferGeometry): number {
+  const count = geom.index ? geom.index.count : geom.getAttribute('position')?.count ?? 0;
+  return Math.floor(count / 3);
+}
+
+/**
+ * Bakes multiple instance transforms of indexed/non-indexed geometries sharing one material
+ * into a single indexed world-space BufferGeometry (zero shader changes, preserves vertexColors * instanceColor).
+ */
+function bakeMergedWorldGeometry(buckets: BatchBucket[]): THREE.BufferGeometry {
+  let totalVertices = 0;
+  let totalIndices = 0;
+  for (const b of buckets) {
+    const g = b.baseGeometry;
+    const vCount = g.attributes.position.count;
+    const iCount = g.index ? g.index.count : vCount;
+    totalVertices += vCount * b.matrices.length;
+    totalIndices += iCount * b.matrices.length;
+  }
+
+  const positions = new Float32Array(totalVertices * 3);
+  const normals = new Float32Array(totalVertices * 3);
+  const uvs = new Float32Array(totalVertices * 2);
+  const colors = new Float32Array(totalVertices * 3);
+  colors.fill(1.0);
+  const indices =
+    totalVertices <= 65535 ? new Uint16Array(totalIndices) : new Uint32Array(totalIndices);
+
+  const vTmp = new THREE.Vector3();
+  const nTmp = new THREE.Vector3();
+  const normalMat = new THREE.Matrix3();
+  let vOffset = 0;
+  let iOffset = 0;
+
+  for (const b of buckets) {
+    const g = b.baseGeometry;
+    const posAttr = g.attributes.position;
+    const normAttr = g.attributes.normal;
+    const uvAttr = g.attributes.uv;
+    const colorAttr = g.attributes.color;
+    const idxAttr = g.index;
+    const vCount = posAttr.count;
+    const iCount = idxAttr ? idxAttr.count : vCount;
+
+    for (let m = 0; m < b.matrices.length; m++) {
+      const mat = b.matrices[m];
+      normalMat.getNormalMatrix(mat);
+      const ic = b.hasColors ? b.colors[m] : null;
+      const ir = ic ? ic.r : 1.0;
+      const ig = ic ? ic.g : 1.0;
+      const ib = ic ? ic.b : 1.0;
+
+      for (let i = 0; i < vCount; i++) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(mat);
+        const p3 = (vOffset + i) * 3;
+        positions[p3] = vTmp.x;
+        positions[p3 + 1] = vTmp.y;
+        positions[p3 + 2] = vTmp.z;
+
+        if (normAttr) {
+          nTmp.fromBufferAttribute(normAttr, i).applyMatrix3(normalMat).normalize();
+          normals[p3] = nTmp.x;
+          normals[p3 + 1] = nTmp.y;
+          normals[p3 + 2] = nTmp.z;
+        }
+        if (uvAttr) {
+          const u2 = (vOffset + i) * 2;
+          uvs[u2] = uvAttr.getX(i);
+          uvs[u2 + 1] = uvAttr.getY(i);
+        }
+        if (colorAttr) {
+          colors[p3] = colorAttr.getX(i) * ir;
+          colors[p3 + 1] = colorAttr.getY(i) * ig;
+          colors[p3 + 2] = colorAttr.getZ(i) * ib;
+        } else {
+          colors[p3] = ir;
+          colors[p3 + 1] = ig;
+          colors[p3 + 2] = ib;
+        }
+      }
+
+      if (idxAttr) {
+        for (let i = 0; i < iCount; i++) {
+          indices[iOffset + i] = idxAttr.getX(i) + vOffset;
+        }
+      } else {
+        for (let i = 0; i < iCount; i++) {
+          indices[iOffset + i] = vOffset + i;
+        }
+      }
+      vOffset += vCount;
+      iOffset += iCount;
+    }
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 export function buildGlobalInstancedBatches(
   cells: Iterable<THREE.Group>,
   cellFades?: ReadonlyMap<string, number>,
   includePropsPredicate?: (cell: THREE.Group) => boolean,
   includeOuterDetailPredicate?: (cell: THREE.Group) => boolean,
   chunkFadeBuffers?: Map<string, ChunkFadeBufferRange[]>,
+  quadrantCenterX = 0,
+  quadrantCenterZ = 0,
 ): THREE.Group {
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
@@ -199,41 +322,111 @@ export function buildGlobalInstancedBatches(
     });
   }
 
+  // Split buckets into:
+  // 1) mergeGroups: low-count static buckets sharing (material, castShadow, receiveShadow) -> 1 indexed Mesh each.
+  // 2) instancedBuckets: high-tri pools, window/fade/tree/crown/shrink/toggle meshes -> InstancedMesh (with optional 4-quadrant split).
+  const mergeGroups = new Map<string, BatchBucket[]>();
+  const instancedBuckets: BatchBucket[] = [];
+
   for (const bucket of buckets.values()) {
     const count = bucket.matrices.length;
     if (count === 0) continue;
+    const trisPer = getGeometryTriCount(bucket.baseGeometry);
+    const totalTris = trisPer * count;
+    const opts = (bucket.material.userData?.analyticNightOptions ?? {}) as {
+      distanceShrink?: boolean;
+      illuminatedCrown?: boolean;
+      treeFoliage?: boolean;
+    };
+    const canStaticMerge =
+      !bucket.hasWindowAttrs &&
+      !bucket.hasChunkFadeAttr &&
+      !LIVE_TOGGLE_NAMES.has(bucket.name) &&
+      !opts.distanceShrink &&
+      !opts.illuminatedCrown &&
+      !opts.treeFoliage &&
+      totalTris <= MERGE_MAX_BUCKET_TRIS &&
+      // Guard against blowing up Uint16 index / huge vertex buffers.
+      bucket.baseGeometry.attributes.position.count * count <= 180_000;
+
+    if (canStaticMerge) {
+      const mKey = `${bucket.material.uuid}:${bucket.castShadow ? 1 : 0}:${bucket.receiveShadow ? 1 : 0}`;
+      const list = mergeGroups.get(mKey);
+      if (list) list.push(bucket);
+      else mergeGroups.set(mKey, [bucket]);
+    } else {
+      instancedBuckets.push(bucket);
+    }
+  }
+
+  for (const groupBuckets of mergeGroups.values()) {
+    const first = groupBuckets[0];
+    // If only a single bucket landed in the group, keep it as a lean InstancedMesh (no vertex duplication).
+    if (groupBuckets.length === 1) {
+      instancedBuckets.push(first);
+      continue;
+    }
+    const mergedGeom = bakeMergedWorldGeometry(groupBuckets);
+    // Use a 1-instance InstancedMesh with identity matrix so merged static batches share
+    // the exact USE_INSTANCING shader variants with instanced pools (avoids +7 duplicate programs).
+    const mesh = new THREE.InstancedMesh(mergedGeom, first.material, 1);
+    mesh.setMatrixAt(0, IDENTITY_MATRIX);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.name = first.name;
+    mesh.castShadow = first.castShadow;
+    mesh.receiveShadow = first.receiveShadow;
+    mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    mesh.computeBoundingSphere();
+    mesh.frustumCulled = true;
+    mesh.userData.isMergedBatch = true;
+    outGroup.add(mesh);
+  }
+
+  const emitInstancedBucket = (
+    bucket: BatchBucket,
+    indices: number[] | null,
+    nameSuffix = '',
+  ): void => {
+    const count = indices ? indices.length : bucket.matrices.length;
+    if (count === 0) return;
 
     let geometry = bucket.baseGeometry;
     if (bucket.hasWindowAttrs) {
-      // Share base vertex attributes with zero buffer duplication, attach global instance attributes.
       const winGeom = new THREE.BufferGeometry();
       winGeom.setIndex(bucket.baseGeometry.getIndex());
       winGeom.setAttribute('position', bucket.baseGeometry.getAttribute('position'));
       winGeom.setAttribute('normal', bucket.baseGeometry.getAttribute('normal'));
       winGeom.setAttribute('uv', bucket.baseGeometry.getAttribute('uv'));
 
-      const blindAttr = new THREE.InstancedBufferAttribute(
-        new Float32Array(bucket.blindHeights),
-        1,
-      );
-      const lightAttr = new THREE.InstancedBufferAttribute(
-        new Float32Array(bucket.lightStates),
-        1,
-      );
-      const seedAttr = new THREE.InstancedBufferAttribute(
-        new Float32Array(bucket.windowSeeds),
-        1,
-      );
+      const blinds = indices ? new Float32Array(indices.map((i) => bucket.blindHeights[i])) : new Float32Array(bucket.blindHeights);
+      const lights = indices ? new Float32Array(indices.map((i) => bucket.lightStates[i])) : new Float32Array(bucket.lightStates);
+      const seeds = indices ? new Float32Array(indices.map((i) => bucket.windowSeeds[i])) : new Float32Array(bucket.windowSeeds);
+      const rooms = new Float32Array(count * 4);
+      if (indices) {
+        for (let o = 0; o < count; o++) {
+          const src = indices[o] * 4;
+          rooms[o * 4] = bucket.roomKeys[src];
+          rooms[o * 4 + 1] = bucket.roomKeys[src + 1];
+          rooms[o * 4 + 2] = bucket.roomKeys[src + 2];
+          rooms[o * 4 + 3] = bucket.roomKeys[src + 3];
+        }
+      } else {
+        rooms.set(bucket.roomKeys);
+      }
+      const blindAttr = new THREE.InstancedBufferAttribute(blinds, 1);
+      const lightAttr = new THREE.InstancedBufferAttribute(lights, 1);
+      const seedAttr = new THREE.InstancedBufferAttribute(seeds, 1);
       blindAttr.needsUpdate = true;
       lightAttr.needsUpdate = true;
       seedAttr.needsUpdate = true;
       winGeom.setAttribute('aBlindHeight', blindAttr);
       winGeom.setAttribute('aLightState', lightAttr);
       winGeom.setAttribute('aWindowSeed', seedAttr);
-      winGeom.setAttribute('aRoomKey', new THREE.InstancedBufferAttribute(new Float32Array(bucket.roomKeys), 4));
+      winGeom.setAttribute('aRoomKey', new THREE.InstancedBufferAttribute(rooms, 4));
       geometry = winGeom;
     } else if (bucket.hasChunkFadeAttr) {
-      // Lightweight wrapper sharing all base attributes + per-instance aChunkFade for transitioning chunks.
       const fadeGeom = new THREE.BufferGeometry();
       fadeGeom.setIndex(bucket.baseGeometry.getIndex());
       for (const [attrName, attr] of Object.entries(bucket.baseGeometry.attributes)) {
@@ -245,24 +438,25 @@ export function buildGlobalInstancedBatches(
     if (bucket.hasWindowAttrs || bucket.hasChunkFadeAttr) {
       const values = new Float32Array(count);
       const attribute = new THREE.InstancedBufferAttribute(values, 1).setUsage(THREE.DynamicDrawUsage);
-      for (const { key, start, end } of bucket.fadeRanges) {
-        const fade = cellFades?.get(key) ?? 1;
-        values.fill(fade, start, end);
-        if (chunkFadeBuffers && fade < 0.999) {
-          const range = { attribute, start, end };
-          const buffers = chunkFadeBuffers.get(key);
-          if (buffers) {
-            buffers.push(range);
-          } else {
-            chunkFadeBuffers.set(key, [range]);
+      if (!indices) {
+        for (const { key, start, end } of bucket.fadeRanges) {
+          const fade = cellFades?.get(key) ?? 1;
+          values.fill(fade, start, end);
+          if (chunkFadeBuffers && fade < 0.999) {
+            const range = { attribute, start, end };
+            const buffers = chunkFadeBuffers.get(key);
+            if (buffers) buffers.push(range);
+            else chunkFadeBuffers.set(key, [range]);
           }
         }
+      } else {
+        values.fill(1.0);
       }
       geometry.setAttribute('aChunkFade', attribute);
     }
 
     const mesh = new THREE.InstancedMesh(geometry, bucket.material, count);
-    mesh.name = bucket.name;
+    mesh.name = nameSuffix ? `${bucket.name}${nameSuffix}` : bucket.name;
     mesh.castShadow = bucket.castShadow;
     mesh.receiveShadow = bucket.receiveShadow;
     mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
@@ -273,9 +467,10 @@ export function buildGlobalInstancedBatches(
     }
 
     for (let i = 0; i < count; i++) {
-      mesh.setMatrixAt(i, bucket.matrices[i]);
+      const src = indices ? indices[i] : i;
+      mesh.setMatrixAt(i, bucket.matrices[src]);
       if (bucket.hasColors) {
-        mesh.setColorAt(i, bucket.colors[i] ?? tmpColor.setHex(0xffffff));
+        mesh.setColorAt(i, bucket.colors[src] ?? tmpColor.setHex(0xffffff));
       }
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -283,22 +478,53 @@ export function buildGlobalInstancedBatches(
     mesh.computeBoundingSphere();
     mesh.frustumCulled = true;
     outGroup.add(mesh);
+  };
+
+  const useQuadrants = CITY_CONFIG.streaming.quadrantCullingEnabled;
+  const quadSuffixes = ['-nw', '-ne', '-sw', '-se'];
+
+  for (const bucket of instancedBuckets) {
+    const count = bucket.matrices.length;
+    if (count === 0) continue;
+    const totalTris = getGeometryTriCount(bucket.baseGeometry) * count;
+    const hasTransitioningFade =
+      (bucket.hasWindowAttrs || bucket.hasChunkFadeAttr) &&
+      bucket.fadeRanges.some((r) => (cellFades?.get(r.key) ?? 1) < 0.999);
+
+    if (useQuadrants && totalTris >= QUADRANT_MIN_TRIS && !hasTransitioningFade && count >= 16) {
+      const quads: number[][] = [[], [], [], []];
+      for (let i = 0; i < count; i++) {
+        const el = bucket.matrices[i].elements;
+        const qx = el[12] >= quadrantCenterX ? 1 : 0;
+        const qz = el[14] >= quadrantCenterZ ? 2 : 0;
+        quads[qx + qz].push(i);
+      }
+      for (let q = 0; q < 4; q++) {
+        if (quads[q].length > 0) {
+          emitInstancedBucket(bucket, quads[q], quadSuffixes[q]);
+        }
+      }
+    } else {
+      emitInstancedBucket(bucket, null);
+    }
   }
 
   return outGroup;
 }
 
 /**
- * Releases only the global InstancedMesh instance buffers & temporary window attribute shells.
+ * Releases only the global InstancedMesh instance buffers & temporary window/merged attribute shells.
  * Shared geometries, materials, and textures owned by builders stay alive.
  */
 export function disposeGlobalInstancedBatches(group: THREE.Group): void {
   group.traverse((obj) => {
     if (obj instanceof THREE.InstancedMesh) {
-      if (obj.name.startsWith('interior-windows-') || obj.userData.hasChunkFade) {
+      if (obj.name.startsWith('interior-windows-') || obj.userData.hasChunkFade || obj.userData.isMergedBatch) {
         obj.geometry.dispose();
       }
       obj.dispose();
+    } else if (obj instanceof THREE.Mesh && obj.userData.isMergedBatch) {
+      obj.geometry.dispose();
     }
   });
 }
