@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Add BMW M-Sport digital driving HUD (`src/physics/drivingHud.ts`): bottom-left non-interactive cluster visible only in Drive Mode (hidden in Free Cam, Flyby, and Recording) with live `km/h`, `R`/`N`/`1–8` gear, GPU-composited `scaleX` RPM bar w/ redline & shift highlight, `DSC ON`/`MDM`/`DSC OFF` pill, and `Show Driving HUD` toggle in `CITY_CONFIG.driving` / Debug Menu.
+
 - [x] Fix Drive Mode (`V`) Jolt WASM crash and stuck wheels (`src/physics/joltWorld.ts`, `src/physics/driveController.ts`): deferred `Jolt.destroy(comShapeSettings)` until after `CreateBody()` (fixes `RuntimeError: memory access out of bounds`) and lowered `WHEEL_POSITIONS` attach `y` from `+0.42` to `-0.18` with `0.46m` hull half-height and `0.795m` ride-height offset so tires grip the asphalt (`46 km/h · G2 · 3806 rpm · Phys 0.10ms · 9ch/116col`, `0` errors in Chrome Metal).
 
 - [x] Update on-screen HUD hints (`index.html`, dynamic mode switch in `src/main.ts`), fix stale `flyCamera.ts` comment (`Q` down, `C` flyby), wire clickable `Enter / Exit Drive Mode [V]` + `Reset Car [R]` buttons and live driving telemetry in `src/debug/debugMenu.ts`, and add standing rule to keep HUD hints & debug UI up to date and functional (`AGENTS.md`, `docs/CONVENTIONS.md`).

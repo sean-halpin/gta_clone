@@ -207,6 +207,7 @@ export interface CityRuntimeConfig {
     engineTorqueScale: number;
     speedSteerCurve: number;
     showColliders: boolean;
+    showHud: boolean;
   };
   streaming: {
     lockLoadRadiusToFog: boolean;
@@ -471,6 +472,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       engineTorqueScale: 1.0,
       speedSteerCurve: 1.0,
       showColliders: false,
+      showHud: true,
     },
     streaming: {
       lockLoadRadiusToFog: true,

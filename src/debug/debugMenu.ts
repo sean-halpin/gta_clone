@@ -457,6 +457,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'engineTorqueScale', label: 'Engine Torque Scale', min: 0.5, max: 1.8, step: 0.05 },
       { kind: 'range', key: 'speedSteerCurve', label: 'Speed-Steer Curve', min: 0.2, max: 1.5, step: 0.05 },
       { kind: 'bool', key: 'showColliders', label: 'Show Physics Colliders' },
+      { kind: 'bool', key: 'showHud', label: 'Show Driving HUD' },
     ],
   },
   {

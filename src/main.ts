@@ -30,6 +30,7 @@ import { HorizonImpostorManager } from './world/horizonImpostors';
 import { InfiniteGroundPlane } from './world/infiniteGround';
 import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from './world/textureQuality';
 import { DriveModeController } from './physics/driveController';
+import { DrivingHud } from './physics/drivingHud';
 
 const container = document.getElementById('app');
 if (!container) {
@@ -188,6 +189,7 @@ if (useBloom()) {
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 const driveController = new DriveModeController(scene, camera, config);
+const drivingHud = new DrivingHud();
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
 const hudHintsElement = document.getElementById('hud-hints');
@@ -799,6 +801,12 @@ function animate(now: number): void {
 
   const drivingActive = driveController.update(dt);
   updateHudHints(drivingActive);
+  const showDrivingHud =
+    drivingActive &&
+    CITY_CONFIG.driving.showHud &&
+    !flyby.isRecording() &&
+    hudElement?.style.display !== 'none';
+  drivingHud.update(showDrivingHud, driveController.getTelemetry(), CITY_CONFIG.driving.stabilityMode);
   if (!drivingActive && !flyby.update(dt)) {
     flyCamera.update(dt);
   }
@@ -977,6 +985,7 @@ window.addEventListener('beforeunload', () => {
   flyby.dispose();
   debugMenu.dispose();
   driveController.dispose();
+  drivingHud.dispose();
   flyCamera.dispose();
   infiniteGround.dispose();
   horizonImpostors.dispose();
