@@ -150,6 +150,8 @@ export class VehicleAudioEngine {
     pm.get('speedKmh')?.setValueAtTime(telemetry.speedKmh, t);
     pm.get('slipLat')?.setValueAtTime(telemetry.slipLat, t);
     pm.get('slipLong')?.setValueAtTime(telemetry.slipLong, t);
+    pm.get('skidIntensity')?.setValueAtTime(telemetry.skidIntensityPeak, t);
+    pm.get('contactSlipSpeed')?.setValueAtTime(telemetry.contactSlipSpeedPeak, t);
     pm.get('wheelLoad')?.setValueAtTime(telemetry.wheelLoad, t);
     pm.get('bumpImpulse')?.setValueAtTime(telemetry.bumpImpulse, t);
     pm.get('hornActive')?.setValueAtTime(telemetry.hornActive ? 1 : 0, t);

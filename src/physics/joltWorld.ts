@@ -28,6 +28,17 @@ const WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> = [
   [ 0.86, -0.18, -1.38, false], // RL (driven)
 ];
 
+export interface WheelSkidTelemetry {
+  hasContact: boolean;
+  isRear: boolean;
+  skidIntensity: number;     // 0..1 unified (includes stationary burnouts)
+  contactSlipSpeed: number;  // m/s
+  wheelLoad: number;         // 0..2 normalized normal load
+  contactX: number;
+  contactY: number;
+  contactZ: number;
+}
+
 export interface DriveTelemetry {
   speedKmh: number;
   gear: number;
@@ -48,6 +59,8 @@ export interface DriveTelemetry {
   absActive: boolean;
   slipLat: number;
   slipLong: number;
+  skidIntensityPeak: number;
+  contactSlipSpeedPeak: number;
   wheelLoad: number;
   bumpImpulse: number;
   hornActive: boolean;
@@ -140,7 +153,9 @@ export class JoltPhysicsWorld {
   private readonly vehicleConstraint: JoltNS.VehicleConstraint;
   private readonly vehicleStepListener: JoltNS.VehicleConstraintStepListener;
   private readonly controller: JoltNS.WheeledVehicleController;
+  private readonly tireCallbacks: JoltNS.WheeledVehicleControllerCallbacksJS;
   private readonly collisionTester: JoltNS.VehicleCollisionTesterCastCylinder;
+  private currentHandbrake = 0;
   private readonly wheelRight: JoltNS.Vec3;
   private readonly wheelUp: JoltNS.Vec3;
 
@@ -197,6 +212,13 @@ export class JoltPhysicsWorld {
   lastImpact: ColliderAuditReport['lastImpact'] = null;
   private lastCarSpeedMs = 0;
 
+  readonly wheelSkid: [WheelSkidTelemetry, WheelSkidTelemetry, WheelSkidTelemetry, WheelSkidTelemetry] = [
+    { hasContact: false, isRear: false, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
+    { hasContact: false, isRear: false, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
+    { hasContact: false, isRear: true, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
+    { hasContact: false, isRear: true, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
+  ];
+
   readonly telemetry: DriveTelemetry = {
     speedKmh: 0,
     gear: 1,
@@ -217,6 +239,8 @@ export class JoltPhysicsWorld {
     absActive: false,
     slipLat: 0,
     slipLong: 0,
+    skidIntensityPeak: 0,
+    contactSlipSpeedPeak: 0,
     wheelLoad: 0.7,
     bumpImpulse: 0,
     hornActive: false,
@@ -391,7 +415,7 @@ export class JoltPhysicsWorld {
       w.mSuspensionSpring.mDamping = CITY_CONFIG.driving.suspensionDamping;
       w.mMaxSteerAngle = steered ? THREE.MathUtils.degToRad(34) : 0;
       w.mMaxBrakeTorque = steered ? 3600 : 1700; // ~68/32 front-biased brakes
-      w.mMaxHandBrakeTorque = steered ? 0 : 4200;
+      w.mMaxHandBrakeTorque = steered ? 0 : 5200; // Rear-only strong handbrake lockup
       wheelsArr.push_back(w);
     }
 
@@ -420,6 +444,31 @@ export class JoltPhysicsWorld {
       this.vehicleConstraint.GetController(),
       Jolt.WheeledVehicleController,
     );
+
+    // Combined-slip friction circle + handbrake rear lateral grip cap (M-Sport breakaway).
+    this.tireCallbacks = new Jolt.WheeledVehicleControllerCallbacksJS();
+    this.tireCallbacks.OnTireMaxImpulseCallback = (
+      inWheelIndex,
+      outResultPtr,
+      inSuspensionImpulse,
+      inLongitudinalFriction,
+      inLateralFriction,
+      inLongitudinalSlip,
+    ) => {
+      const cfg = CITY_CONFIG.driving;
+      const outRes = Jolt.wrapPointer(outResultPtr, Jolt.TireMaxImpulseCallbackResult);
+      const longSlipNorm = Math.min(1.0, Math.abs(inLongitudinalSlip));
+      const k = cfg.combinedSlipCoupling;
+      let latScale = Math.sqrt(Math.max(0.08, 1.0 - k * longSlipNorm * longSlipNorm));
+      const isRear = inWheelIndex === 2 || inWheelIndex === 3;
+      if (isRear && this.currentHandbrake > 0.2) {
+        latScale *= cfg.handbrakeRearGripMult;
+      }
+      outRes.mLongitudinalImpulse = inLongitudinalFriction * inSuspensionImpulse;
+      outRes.mLateralImpulse = inLateralFriction * inSuspensionImpulse * latScale;
+    };
+    this.tireCallbacks.SetWheeledVehicleController(this.controller);
+
     Jolt.destroy(vehicleSettings);
 
     this.prevPos.copy(this.spawnPos);
@@ -436,22 +485,28 @@ export class JoltPhysicsWorld {
     const cfg = CITY_CONFIG.driving;
     this.controller.GetEngine().mMaxTorque = BMW_BASE_TORQUE * cfg.engineTorqueScale;
 
-    const grip = 1.42 * cfg.tireGripScale;
+    const baseGrip = 1.18 * cfg.tireGripScale;
     for (let i = 0; i < 4; i++) {
+      const isRear = i === 2 || i === 3;
+      const grip = isRear ? baseGrip * cfg.rearGripScale : baseGrip;
       const ws = this.Jolt.castObject(this.vehicleConstraint.GetWheel(i).GetSettings(), this.Jolt.WheelSettingsWV);
       ws.mSuspensionSpring.mFrequency = cfg.suspensionFrequency;
       ws.mSuspensionSpring.mDamping = cfg.suspensionDamping;
+      ws.mMaxHandBrakeTorque = isRear ? 5200 : 0;
+      // Longitudinal curve: progressive launch & burnout transition
       const lf = ws.mLongitudinalFriction;
       lf.Clear();
       lf.AddPoint(0.0, 0.0);
-      lf.AddPoint(0.06, grip);
-      lf.AddPoint(0.25, grip * 0.94);
-      lf.AddPoint(1.0, grip * 0.84);
+      lf.AddPoint(0.07, isRear ? grip * 0.96 : grip * 1.04);
+      lf.AddPoint(0.28, isRear ? grip * 0.86 : grip * 0.95);
+      lf.AddPoint(1.0, isRear ? grip * 0.72 : grip * 0.84);
+      // Lateral curve: peak ~1.05 at 6-8 deg slip, progressive taper to ~0.75 by 24-30 deg
       const lat = ws.mLateralFriction;
       lat.Clear();
       lat.AddPoint(0.0, 0.0);
-      lat.AddPoint(3.0, grip * 0.96);
-      lat.AddPoint(20.0, grip * 0.82);
+      lat.AddPoint(7.0, grip * 1.05);
+      lat.AddPoint(18.0, grip * 0.82);
+      lat.AddPoint(30.0, grip * 0.74);
     }
 
     const arbs = this.vehicleConstraint.GetAntiRollBars();
@@ -698,25 +753,25 @@ export class JoltPhysicsWorld {
 
     let forward = input.reverse ? -input.throttle : input.throttle;
     let steer = input.steer * steerScale;
+    this.currentHandbrake = input.handbrake;
     const slipAbs = Math.abs(this.telemetry.slipAngleDeg);
 
-    if (mode === 'dsc-on' && speedKmh > 18 && !input.reverse) {
-      if (slipAbs > 8) {
-        forward *= Math.max(0.25, 1 - (slipAbs - 8) / 20);
-        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.35, (slipAbs - 8) * 0.025);
+    if (mode === 'dsc-on' && speedKmh > 14 && !input.reverse) {
+      if (slipAbs > 6) {
+        forward *= Math.max(0.25, 1 - (slipAbs - 6) / 16);
+        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.42, (slipAbs - 6) * 0.03);
       }
-      if (this.telemetry.slipLong > 0.35) {
-        forward *= Math.max(0.45, 1 - (this.telemetry.slipLong - 0.35) * 0.75);
+      if (this.telemetry.slipLong > 0.30) {
+        forward *= Math.max(0.42, 1 - (this.telemetry.slipLong - 0.30) * 0.85);
       }
-    } else if (mode === 'mdm' && speedKmh > 25 && !input.reverse) {
-      if (slipAbs > 18) {
-        forward *= Math.max(0.45, 1 - (slipAbs - 18) / 28);
-        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.22, (slipAbs - 18) * 0.018);
-      }
-      if (this.telemetry.slipLong > 0.55) {
-        forward *= Math.max(0.65, 1 - (this.telemetry.slipLong - 0.55) * 0.55);
+    } else if (mode === 'mdm' && speedKmh > 22 && !input.reverse && input.handbrake < 0.2) {
+      // Allow lively 15–25° power oversteer before gently moderating torque.
+      if (slipAbs > 22) {
+        forward *= Math.max(0.55, 1 - (slipAbs - 22) / 30);
+        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.18, (slipAbs - 22) * 0.015);
       }
     }
+    // DSC OFF: zero throttle cut, zero yaw intervention (full burnouts, donuts, slides).
 
     this.controller.SetDriverInput(
       THREE.MathUtils.clamp(forward, -1, 1),
@@ -780,36 +835,62 @@ export class JoltPhysicsWorld {
     const boostRate = boostTarget > this.boostState ? 3.8 : 7.5;
     this.boostState += (boostTarget - this.boostState) * (1 - Math.exp(-dt * boostRate));
 
-    // Per-wheel slip, vertical load, and curb/bump compression impulse (zero allocations).
+    // Per-wheel unified skidIntensity (includes stationary burnouts!), slip, load & contact point.
     let peakLat = 0;
     let peakLong = 0;
+    let peakSkid = 0;
+    let peakSlipSpeed = 0;
     let loadSum = 0;
     let contacts = 0;
     let maxSuspDrop = 0;
     let wheelSpeedMismatch = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.vehicleConstraint.GetWheel(i);
+      const wsOut = this.wheelSkid[i];
+      const isRear = i === 2 || i === 3;
       const len = w.GetSuspensionLength();
       const prevLen = this.prevSuspLen[i];
       const dropVel = dt > 1e-4 ? (prevLen - len) / dt : 0;
       this.prevSuspLen[i] = len;
-      if (w.HasContact()) {
+
+      const grounded = w.HasContact();
+      wsOut.hasContact = grounded;
+      if (grounded) {
         contacts += 1;
-        loadSum += Math.min(2.0, Math.abs(w.GetSuspensionLambda()) / 4200);
+        const wLoad = Math.min(2.0, Math.abs(w.GetSuspensionLambda()) / 4200);
+        wsOut.wheelLoad = wLoad;
+        loadSum += wLoad;
         if (dropVel > maxSuspDrop) maxSuspDrop = dropVel;
+
         const wSpeed = Math.abs(w.GetAngularVelocity()) * WHEEL_RADIUS;
-        const diff = Math.abs(wSpeed - Math.abs(vFwd));
-        if (diff > wheelSpeedMismatch) wheelSpeedMismatch = diff;
-        const lat = THREE.MathUtils.clamp((Math.abs(vRight) - 0.65) / 5.5, 0, 1);
-        const lng = THREE.MathUtils.clamp((diff - 1.2) / 6.0, 0, 1);
+        const longDiff = Math.abs(wSpeed - Math.abs(vFwd));
+        if (longDiff > wheelSpeedMismatch) wheelSpeedMismatch = longDiff;
+
+        const latSlipSpd = curSpeedKmh > 2 ? Math.abs(vRight) : 0;
+        const handbrakeLock = isRear && input.handbrake > 0.2 ? Math.abs(vFwd) * 0.95 : 0;
+        const totalSlipSpd = Math.max(Math.hypot(longDiff, latSlipSpd), handbrakeLock);
+        const lat = THREE.MathUtils.clamp((latSlipSpd - 0.55) / 5.2, 0, 1);
+        const lng = THREE.MathUtils.clamp((Math.max(longDiff, handbrakeLock) - 0.85) / 5.8, 0, 1);
+        const rawSkid = THREE.MathUtils.clamp(Math.hypot(lng, lat) * Math.min(1.25, Math.max(0.5, wLoad)), 0, 1);
+
+        wsOut.contactSlipSpeed = totalSlipSpd;
+        wsOut.skidIntensity = rawSkid;
+        const cp = w.GetContactPosition();
+        wsOut.contactX = cp.GetX();
+        wsOut.contactY = cp.GetY();
+        wsOut.contactZ = cp.GetZ();
+
         if (lat > peakLat) peakLat = lat;
         if (lng > peakLong) peakLong = lng;
+        if (rawSkid > peakSkid) peakSkid = rawSkid;
+        if (totalSlipSpd > peakSlipSpeed) peakSlipSpeed = totalSlipSpd;
+      } else {
+        wsOut.skidIntensity = 0;
+        wsOut.contactSlipSpeed = 0;
+        wsOut.wheelLoad = 0;
       }
     }
     const avgLoad = contacts > 0 ? THREE.MathUtils.clamp(loadSum / 4, 0, 1.5) : 0;
-    if (input.handbrake > 0.2 && curSpeedKmh > 6) {
-      peakLong = Math.max(peakLong, THREE.MathUtils.clamp(curSpeedKmh / 50, 0.25, 1));
-    }
     const absActive = input.brake > 0.55 && curSpeedKmh > 12 && wheelSpeedMismatch > 2.2;
     const bumpImpulse = maxSuspDrop > 0.45 ? THREE.MathUtils.clamp((maxSuspDrop - 0.45) / 2.2, 0, 1) : 0;
 
@@ -847,6 +928,8 @@ export class JoltPhysicsWorld {
     this.telemetry.absActive = absActive;
     this.telemetry.slipLat = peakLat;
     this.telemetry.slipLong = peakLong;
+    this.telemetry.skidIntensityPeak = peakSkid;
+    this.telemetry.contactSlipSpeedPeak = peakSlipSpeed;
     this.telemetry.wheelLoad = avgLoad;
     this.telemetry.bumpImpulse = bumpImpulse;
     this.telemetry.canyonFactor = this.lastCanyonFactor;
@@ -1045,6 +1128,7 @@ export class JoltPhysicsWorld {
     this.physicsSystem.RemoveStepListener(this.vehicleStepListener);
     this.physicsSystem.RemoveConstraint(this.vehicleConstraint);
     Jolt.destroy(this.vehicleStepListener);
+    Jolt.destroy(this.tireCallbacks);
     Jolt.destroy(this.collisionTester);
     Jolt.destroy(this.vehicleConstraint);
     this.bodyInterface.RemoveBody(this.carBodyId);

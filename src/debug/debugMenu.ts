@@ -37,6 +37,7 @@ export interface DebugMenuCallbacks {
   onRecordFlyby: () => void;
   onToggleDriveMode?: () => Promise<void>;
   onResetCar?: () => void;
+  onClearSkidmarks?: () => void;
   getDriveTelemetry?: () => {
     active: boolean;
     loading: boolean;
@@ -71,6 +72,7 @@ export interface DebugMenuCallbacks {
       collisionLayerOk: boolean;
       lastImpact: { category: string; point: [number, number, number]; impulse: number } | null;
     } | null;
+    wheelSkid?: ReadonlyArray<{ skidIntensity: number }>;
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -475,6 +477,11 @@ const SECTIONS: SectionDef[] = [
         ],
       },
       { kind: 'range', key: 'tireGripScale', label: 'Tire Grip Scale', min: 0.5, max: 1.6, step: 0.05 },
+      { kind: 'range', key: 'rearGripScale', label: 'Rear Grip Scale', min: 0.65, max: 1.25, step: 0.02 },
+      { kind: 'range', key: 'handbrakeRearGripMult', label: 'Handbrake Rear Grip', min: 0.15, max: 0.60, step: 0.02 },
+      { kind: 'range', key: 'combinedSlipCoupling', label: 'Combined Slip (k)', min: 0.0, max: 1.2, step: 0.05 },
+      { kind: 'bool', key: 'skidmarksEnabled', label: 'Skidmarks On/Off' },
+      { kind: 'range', key: 'skidmarksOpacity', label: 'Skidmarks Opacity', min: 0.1, max: 1.0, step: 0.05 },
       { kind: 'range', key: 'suspensionFrequency', label: 'Suspension Stiffness (Hz)', min: 1.2, max: 3.8, step: 0.1 },
       { kind: 'range', key: 'suspensionDamping', label: 'Suspension Damping', min: 0.3, max: 1.2, step: 0.05 },
       { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1 },
@@ -1632,6 +1639,23 @@ export class DebugMenu {
             `Bld:${rep.counts.buildings} Curb:${rep.counts.curbs} Pole:${rep.counts.poles} Car:${rep.counts.parkedCars} | CoM:(${rep.playerComOffset.join(',')}) | Hit:${imp}`;
         });
 
+        const clearSkidBtn = document.createElement('button');
+        clearSkidBtn.type = 'button';
+        clearSkidBtn.className = 'dd-btn';
+        clearSkidBtn.style.width = '100%';
+        clearSkidBtn.style.marginBottom = '4px';
+        clearSkidBtn.textContent = 'Clear Skidmarks';
+        clearSkidBtn.addEventListener('click', () => {
+          this.callbacks.onClearSkidmarks?.();
+        });
+
+        const skidBarEl = document.createElement('div');
+        skidBarEl.className = 'dd-status';
+        skidBarEl.style.fontSize = '10px';
+        skidBarEl.style.color = '#94a3b8';
+        skidBarEl.style.marginBottom = '4px';
+        skidBarEl.textContent = 'Skid: FR 0% · FL 0% · RR 0% · RL 0%';
+
         const syncDriveUI = () => {
           const dt = this.callbacks.getDriveTelemetry?.();
           if (!dt) return;
@@ -1666,11 +1690,16 @@ export class DebugMenu {
             auditReadoutEl.textContent =
               `3×3: Bld ${rep.counts.buildings} · Curb ${rep.counts.curbs} · Pole ${rep.counts.poles} · Cars ${rep.counts.parkedCars} | Hit: ${imp}`;
           }
+          if (dt.wheelSkid && dt.wheelSkid.length === 4) {
+            const p = (v: number) => `${Math.round(v * 100)}%`;
+            skidBarEl.textContent =
+              `Skid: FR ${p(dt.wheelSkid[0].skidIntensity)} · FL ${p(dt.wheelSkid[1].skidIntensity)} · RR ${p(dt.wheelSkid[2].skidIntensity)} · RL ${p(dt.wheelSkid[3].skidIntensity)}`;
+          }
         };
 
         this.refreshers.push(syncDriveUI);
         syncDriveUI();
-        controls.prepend(driveRow, driveTelemetryEl, padAudioEl, auditBtn, auditReadoutEl);
+        controls.prepend(driveRow, driveTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, auditBtn, auditReadoutEl);
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 

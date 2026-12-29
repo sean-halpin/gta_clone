@@ -21,6 +21,8 @@ class BmwI6Processor extends AudioWorkletProcessor {
       { name: 'speedKmh', defaultValue: 0, minValue: 0, maxValue: 350, automationRate: 'k-rate' },
       { name: 'slipLat', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'slipLong', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'skidIntensity', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'contactSlipSpeed', defaultValue: 0, minValue: 0, maxValue: 40, automationRate: 'k-rate' },
       { name: 'wheelLoad', defaultValue: 0.7, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
       { name: 'bumpImpulse', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'hornActive', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
@@ -50,6 +52,8 @@ class BmwI6Processor extends AudioWorkletProcessor {
     this.sSpeed = 0;
     this.sSlipLat = 0;
     this.sSlipLong = 0;
+    this.sSkid = 0;
+    this.sSlipSpd = 0;
     this.sWLoad = 0.7;
     this.sCanyon = 0.65;
     this.prevThr = 0;
@@ -150,6 +154,8 @@ class BmwI6Processor extends AudioWorkletProcessor {
     const pSpeed = parameters.speedKmh[0];
     const pSlipLat = parameters.slipLat[0];
     const pSlipLong = parameters.slipLong[0];
+    const pSkid = parameters.skidIntensity[0];
+    const pSlipSpd = parameters.contactSlipSpeed[0];
     const pWLoad = parameters.wheelLoad[0];
     const pBump = parameters.bumpImpulse[0];
     const pHorn = parameters.hornActive[0];
@@ -178,6 +184,8 @@ class BmwI6Processor extends AudioWorkletProcessor {
     const smFast = 1 - Math.exp(-this.invSr * 90);
     const smMed = 1 - Math.exp(-this.invSr * 24);
     const smSlow = 1 - Math.exp(-this.invSr * 12);
+    const smSqUp = 1 - Math.exp(-this.invSr * 25);   // ~40ms attack
+    const smSqDown = 1 - Math.exp(-this.invSr * 5.5); // ~180ms release
 
     const cylFiringAngles = [0, 120, 240, 360, 480, 600]; // 1-5-3-6-2-4
     const cylDecay = Math.exp(-this.invSr * 52);
@@ -194,6 +202,8 @@ class BmwI6Processor extends AudioWorkletProcessor {
       this.sSpeed += (pSpeed - this.sSpeed) * smSlow;
       this.sSlipLat += (pSlipLat - this.sSlipLat) * smMed;
       this.sSlipLong += (pSlipLong - this.sSlipLong) * smMed;
+      this.sSkid += (pSkid - this.sSkid) * (pSkid > this.sSkid ? smSqUp : smSqDown);
+      this.sSlipSpd += (pSlipSpd - this.sSlipSpd) * smMed;
       this.sWLoad += (pWLoad - this.sWLoad) * smSlow;
       this.sCanyon += (pCanyon - this.sCanyon) * smSlow;
 
@@ -304,20 +314,23 @@ class BmwI6Processor extends AudioWorkletProcessor {
       if (this.bumpPhase >= 1) this.bumpPhase -= 1;
       const thump = Math.sin(this.bumpPhase * Math.PI * 2) * this.bumpEnv * 0.48;
 
-      // Layer 2: Rubber scrub (4-8 deg warm mid-band)
-      const slipPeak = Math.max(this.sSlipLat, this.sSlipLong);
-      const scrubAmt = Math.min(1, slipPeak * 1.45) * spdNorm * Math.min(1.3, this.sWLoad);
-      const scrub = this.svfBP(0, wn, 660 + slipPeak * 180, 0.55) * scrubAmt * 0.24;
+      // Layer 2: Rubber scrub (0.15..0.40 unified skidIntensity, warm 450-850 Hz filtered noise)
+      const loadMul = Math.min(1.3, Math.max(0.45, this.sWLoad));
+      const slipVelMul = Math.min(1.0, this.sSlipSpd / 5.0);
+      const scrubNorm = Math.max(0, Math.min(1, (this.sSkid - 0.14) / 0.45));
+      const scrub = this.svfBP(0, wn, 460 + scrubNorm * 360, 0.52) * scrubNorm * slipVelMul * loadMul * 0.24;
 
-      // Layer 3: Stick-slip squeal (3 detuned resonant bandpass noise bands, NO raw sines!)
-      const squealAmt = Math.max(0, (slipPeak - 0.18) / 0.82) * Math.min(1, this.sSpeed / 22) * Math.min(1.35, this.sWLoad);
+      // Layer 3: Restrained stick-slip squeal (0.40..1.00, 950-1650 Hz, pow(norm, 1.6), HF cut >2.2kHz)
+      const sqNorm = Math.max(0, Math.min(1, (this.sSkid - 0.38) / 0.62));
+      const squealAmt = Math.pow(sqNorm, 1.6) * slipVelMul * loadMul;
       let squeal = 0;
-      if (squealAmt > 0.005) {
-        const b1 = this.svfBP(1, wn, 980 + slipPeak * 140, 0.16);
-        const b2 = this.svfBP(2, wn, 1290 + slipPeak * 180, 0.14);
-        const b3 = this.svfBP(3, wn, 1610 + slipPeak * 190, 0.18);
-        const rawSq = Math.tanh((b1 * 0.4 + b2 * 0.42 + b3 * 0.28) * squealAmt * 2.2) * 0.2;
-        this.squealLp += (rawSq - this.squealLp) * 0.24; // gentle HF roll-off
+      if (squealAmt > 0.004) {
+        const b1 = this.svfBP(1, wn, 960 + sqNorm * 140, 0.18);
+        const b2 = this.svfBP(2, wn, 1280 + sqNorm * 190, 0.16);
+        const b3 = this.svfBP(3, wn, 1590 + sqNorm * 120, 0.20);
+        const rawSq = Math.tanh((b1 * 0.42 + b2 * 0.4 + b3 * 0.24) * squealAmt * 2.1) * 0.17;
+        // Gentle high-shelf/low-pass cut above ~2.2 kHz so drifts never sound harsh
+        this.squealLp += (rawSq - this.squealLp) * 0.22;
         squeal = this.squealLp;
       } else {
         this.squealLp *= 0.96;
@@ -382,7 +395,7 @@ class BmwI6Processor extends AudioWorkletProcessor {
     this.reportCounter += n;
     if (this.reportCounter >= Math.round(this.sr / 12)) {
       this.reportCounter = 0;
-      const sq = Math.max(0, (Math.max(this.sSlipLat, this.sSlipLong) - 0.18) / 0.82);
+      const sq = Math.max(0, Math.min(1, (this.sSkid - 0.38) / 0.62));
       this.port.postMessage({ squeal: sq, boost: this.sBoost });
     }
     return true;

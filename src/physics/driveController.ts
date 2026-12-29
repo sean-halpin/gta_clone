@@ -3,6 +3,7 @@ import { CITY_CONFIG, type DriveCameraView, type StabilityMode } from '../config
 import { type CityConfig, getCellSize } from '../world/config';
 import { createSportCoupeGeometry, createSportCoupeMaterial, SPORT_COUPE_PALETTE } from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
+import { SkidmarkSystem } from '../effects/skidmarks';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, JoltPhysicsWorld } from './joltWorld';
 
@@ -22,6 +23,7 @@ export class DriveModeController {
   private readonly cellSize: number;
   private readonly gamepad = new GamepadDriveInput();
   readonly audio = new VehicleAudioEngine();
+  readonly skidmarks: SkidmarkSystem;
 
   private jolt: JoltPhysicsWorld | null = null;
   private initializing = false;
@@ -90,6 +92,7 @@ export class DriveModeController {
     this.debugCollidersGroup.name = 'jolt-debug-colliders';
     this.debugCollidersGroup.visible = false;
     this.scene.add(this.carGroup, this.debugCollidersGroup);
+    this.skidmarks = new SkidmarkSystem(this.scene);
 
     this.onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -158,6 +161,14 @@ export class DriveModeController {
     return this.jolt?.getColliderAuditReport() ?? null;
   }
 
+  getWheelSkid() {
+    return this.jolt?.wheelSkid ?? null;
+  }
+
+  clearSkidmarks(): void {
+    this.skidmarks.clear();
+  }
+
   async enter(): Promise<void> {
     if (this.active || this.initializing) return;
     if (!this.jolt) {
@@ -208,6 +219,7 @@ export class DriveModeController {
 
   resetCar(): void {
     this.jolt?.resetToNearestLane(this.carPos.x, this.carPos.z);
+    this.skidmarks.clear();
     this.orbitYaw = 0;
     this.orbitPitch = 0.14;
   }
@@ -288,6 +300,11 @@ export class DriveModeController {
     this.carGroup.quaternion.copy(this.carQuat);
     this.jolt.syncDebugColliders(this.debugCollidersGroup, CITY_CONFIG.driving.showColliders);
     this.audio.update(this.jolt.telemetry, true);
+    this.skidmarks.update(
+      this.jolt.wheelSkid,
+      CITY_CONFIG.driving.skidmarksEnabled,
+      CITY_CONFIG.driving.skidmarksOpacity,
+    );
 
     this.fwd.set(0, 0, 1).applyQuaternion(this.carQuat);
     this.right.set(-1, 0, 0).applyQuaternion(this.carQuat);
@@ -379,6 +396,7 @@ export class DriveModeController {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     this.audio.dispose();
+    this.skidmarks.dispose();
     this.jolt?.dispose();
     this.jolt = null;
     this.scene.remove(this.carGroup, this.debugCollidersGroup);

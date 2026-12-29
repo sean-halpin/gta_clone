@@ -213,6 +213,11 @@ export interface CityRuntimeConfig {
     colliderShowBuildings: boolean;
     colliderShowParkedCars: boolean;
     colliderShowContacts: boolean;
+    handbrakeRearGripMult: number;
+    combinedSlipCoupling: number;
+    rearGripScale: number;
+    skidmarksEnabled: boolean;
+    skidmarksOpacity: number;
     showHud: boolean;
     headlightsOn: boolean;
     digitalTriggerRampMs: number;
@@ -499,6 +504,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       colliderShowBuildings: true,
       colliderShowParkedCars: true,
       colliderShowContacts: false,
+      handbrakeRearGripMult: 0.26,
+      combinedSlipCoupling: 0.78,
+      rearGripScale: 0.94,
+      skidmarksEnabled: true,
+      skidmarksOpacity: 0.72,
       showHud: true,
       headlightsOn: false,
       digitalTriggerRampMs: 220,
