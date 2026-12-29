@@ -2435,14 +2435,24 @@ export class DebugMenu {
         benchOut.className = 'dd-status';
         benchOut.style.fontSize = '10px';
         benchOut.textContent = '200 km/h bench: idle.';
+        const benchTableOut = document.createElement('div');
         benchBtn.addEventListener('click', async () => {
           benchBtn.disabled = true;
           benchBtn.textContent = 'Running 12 crossings...';
+          benchTableOut.textContent = '';
           try {
             const rep = await this.callbacks.onRun200KmhBench?.();
             if (rep) {
               benchOut.textContent =
-                `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | worst ${rep.worstFrameMs.toFixed(1)}ms | >9.5ms: ${rep.framesOver95Ms}`;
+                `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | worst ${rep.worstFrameMs.toFixed(1)}ms | >9.5ms: ${rep.framesOver95Ms} | Shd:${rep.shadowRebakeCount}`;
+              const rows = rep.offsetBreakdown
+                .map(
+                  (b) =>
+                    `<tr><td>${b.offsetLabel}</td><td>${b.avgRafMs.toFixed(2)}</td><td>${b.maxRafMs.toFixed(1)}</td><td>${b.avgJoltStreamMs.toFixed(2)}</td><td>${b.avgBatcherMs.toFixed(2)}</td><td>${b.shadowRebakes}</td></tr>`,
+                )
+                .join('');
+              benchTableOut.innerHTML =
+                `<table class="dd-audit-table"><thead><tr><th>Off</th><th>Avg</th><th>Max</th><th>Jolt</th><th>Bat</th><th>Shd</th></tr></thead><tbody>${rows}</tbody></table>`;
             } else {
               benchOut.textContent = 'Benchmark aborted or cancelled.';
             }
@@ -2468,7 +2478,7 @@ export class DebugMenu {
         });
 
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchCopyBtn, benchOut);
+        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchCopyBtn, benchOut, benchTableOut);
         trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 200 kmh' });
       }
 
