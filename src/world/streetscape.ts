@@ -993,9 +993,10 @@ export class StreetscapeLibrary {
       toneMapped: false,
     });
 
-    // Shared prop materials
+    // Shared prop materials (all street micro-props smoothly Bayer-dither fade across detailFadeNear -> detailFadeFar)
     this.ironMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 }),
+      { distanceFade: true },
     );
     this.lampLensMaterial = new THREE.MeshStandardMaterial({
       color: 0xfff1d6,
@@ -1011,6 +1012,7 @@ export class StreetscapeLibrary {
         roughness: 0.42,
         metalness: 0.45,
       }),
+      { distanceFade: true },
     );
     this.silverMaterial = new THREE.MeshStandardMaterial({ color: 0xc2c8cf, roughness: 0.35, metalness: 0.8 });
     this.streetSignAveMaterial = new THREE.MeshStandardMaterial({
@@ -1037,6 +1039,7 @@ export class StreetscapeLibrary {
         roughness: 0.88,
         metalness: 0.28,
       }),
+      { distanceFade: true },
     );
     this.trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x5c4332, roughness: 0.92, metalness: 0.0 });
     this.foliageMaterial = injectAnalyticNightLighting(
@@ -1046,7 +1049,7 @@ export class StreetscapeLibrary {
         roughness: 0.88,
         metalness: 0.0,
       }),
-      { streetScale: 0.85, storefrontScale: 0.9 },
+      { streetScale: 0.85, storefrontScale: 0.9, distanceFade: true },
     );
     this.carBodyMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
@@ -1054,7 +1057,7 @@ export class StreetscapeLibrary {
         roughness: 0.32,
         metalness: 0.48,
       }),
-      { streetScale: 1.1, storefrontScale: 1.0 },
+      { streetScale: 1.1, storefrontScale: 1.0, distanceFade: true },
     );
     this.carGlassMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
@@ -1063,10 +1066,11 @@ export class StreetscapeLibrary {
         metalness: 0.85,
         envMapIntensity: 0.9,
       }),
-      { streetScale: 1.0, storefrontScale: 0.8 },
+      { streetScale: 1.0, storefrontScale: 0.8, distanceFade: true },
     );
     this.tireMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.92, metalness: 0.05 }),
+      { distanceFade: true },
     );
     this.headlightMaterial = new THREE.MeshStandardMaterial({
       color: 0xfff0c2,

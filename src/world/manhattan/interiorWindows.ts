@@ -134,6 +134,9 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uUnlitBrightness;
   uniform float uDitherFadeEnabled;
   uniform float uColorTempVariation;
+  uniform float uShaderWindowTrim;
+  uniform float uStyleId;
+  uniform vec3 uTrimColor;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -271,6 +274,51 @@ const FRAGMENT_SHADER = /* glsl */ `
 
       // 4. Exterior Fresnel urban canyon / sky reflection blended over the interior room.
       surfaceColor = mix(roomColor, envReflection, reflectMix);
+    }
+
+    // 5. Shader-baked anti-aliased window frame, style-specific mullions & directional recess shadow.
+    if (uShaderWindowTrim > 0.5 && uStyleId < 2.5) {
+      vec2 fw = max(fwidth(vUv), vec2(0.001));
+
+      // Directional 0.2m recess cast-shadow along top lintel & sun-facing inner jamb.
+      float topRecess = smoothstep(0.0, 0.14, 1.0 - vUv.y);
+      float sideRecess = smoothstep(0.0, 0.085, vUv.x);
+      float recessAO = mix(0.46, 1.0, topRecess * (0.65 + 0.35 * sideRecess));
+      surfaceColor *= recessAO;
+
+      // Outer window frame border
+      float edgeL = 1.0 - smoothstep(0.032 - fw.x, 0.032 + fw.x, vUv.x);
+      float edgeR = 1.0 - smoothstep(0.032 - fw.x, 0.032 + fw.x, 1.0 - vUv.x);
+      float edgeB = 1.0 - smoothstep(0.045 - fw.y, 0.045 + fw.y, vUv.y);
+      float edgeT = 1.0 - smoothstep(0.035 - fw.y, 0.035 + fw.y, 1.0 - vUv.y);
+      float trimMask = max(max(edgeL, edgeR), max(edgeB, edgeT));
+
+      if (uStyleId > 1.5) {
+        // International Style: thin vertical aluminum curtain-wall mullions + lower transom
+        float m1 = 1.0 - smoothstep(0.013 - fw.x, 0.013 + fw.x, abs(vUv.x - 0.3333));
+        float m2 = 1.0 - smoothstep(0.013 - fw.x, 0.013 + fw.x, abs(vUv.x - 0.6667));
+        float trans = 1.0 - smoothstep(0.016 - fw.y, 0.016 + fw.y, abs(vUv.y - 0.20));
+        trimMask = max(trimMask, max(max(m1, m2), trans));
+      } else if (uStyleId > 0.5) {
+        // Beaux-Arts: classic double-hung horizontal sash bar + central vertical muntin
+        float sashH = 1.0 - smoothstep(0.022 - fw.y, 0.022 + fw.y, abs(vUv.y - 0.50));
+        float sashV = 1.0 - smoothstep(0.016 - fw.x, 0.016 + fw.x, abs(vUv.x - 0.50));
+        trimMask = max(trimMask, max(sashH, sashV));
+      } else {
+        // Art Deco: central vertical casement mullion + upper transom bar
+        float decoV = 1.0 - smoothstep(0.017 - fw.x, 0.017 + fw.x, abs(vUv.x - 0.50));
+        float decoH = 1.0 - smoothstep(0.017 - fw.y, 0.017 + fw.y, abs(vUv.y - 0.68));
+        trimMask = max(trimMask, max(decoV, decoH));
+      }
+
+      // Shade procedural frame/mullions with directional light, bottom sill catch-light, and night twilight.
+      vec3 sunDir = normalize(vec3(0.45, 0.68, 0.55));
+      float ndl = 0.52 + 0.48 * max(dot(normalize(vWorldNormal), sunDir), 0.0);
+      float sillHighlight = edgeB * 0.28;
+      vec3 dayTrim = uTrimColor * (ndl + sillHighlight);
+      vec3 nightTrim = uTrimColor * (0.28 + sillHighlight * 0.5) + envReflection * 0.35;
+      vec3 trimCol = mix(dayTrim, nightTrim, uNightFactor);
+      surfaceColor = mix(surfaceColor, trimCol, clamp(trimMask, 0.0, 1.0));
     }
 
     gl_FragColor = vec4(surfaceColor, 1.0);
@@ -456,6 +504,13 @@ export function createInteriorWindowMaterial(
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
       uColorTempVariation: { value: CITY_CONFIG.interiors.colorTempVariation ? 1.0 : 0.0 },
+      uShaderWindowTrim: { value: CITY_CONFIG.streaming.shaderWindowTrim ? 1.0 : 0.0 },
+      uStyleId: { value: style === 'international' ? 2.0 : style === 'beaux-arts' ? 1.0 : 0.0 },
+      uTrimColor: {
+        value: new THREE.Color(
+          style === 'international' ? 0xbac6d2 : style === 'beaux-arts' ? 0x55524d : 0x8f7447,
+        ),
+      },
     },
   ]);
 
@@ -813,6 +868,9 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
       uColorTempVariation: { value: 0.0 },
+      uShaderWindowTrim: { value: 0.0 },
+      uStyleId: { value: 3.0 },
+      uTrimColor: { value: new THREE.Color(0x4a433a) },
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;

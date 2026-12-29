@@ -105,22 +105,11 @@ export function createWindowBay(
 
   if (style === 'international') {
     // International Style curtain wall: continuous floor-to-ceiling openings backed by
-    // parallax interior-mapped glass quads, thin flush metallic mullions, and vertical I-beam ribs.
+    // shader-rendered fwidth()-antialiased mullions & recess shadows, recessed spandrel band,
+    // and structural vertical I-beam ribs (redundant 3D thin mullion boxes retired).
     const spandrelH = 0.72;
     // Recessed dark glass spandrel band (Z: 0.02 -> 0.09)
     buckets.spandrel!.push(createBoxPart(w - 0.02, spandrelH, 0.07, 0, spandrelH / 2, 0.055));
-
-    // Thin horizontal transom bars (proud of interior window plane at Z=0.085)
-    buckets.mullion!.push(createBoxPart(w, 0.065, 0.1, 0, spandrelH, 0.11));
-    buckets.mullion!.push(createBoxPart(w, 0.065, 0.1, 0, h - 0.0325, 0.11));
-
-    // Thin vertical aluminum mullions
-    buckets.mullion!.push(createBoxPart(0.065, h, 0.12, -w / 2 + 0.0325, h / 2, 0.12));
-    buckets.mullion!.push(createBoxPart(0.065, h, 0.12, w / 2 - 0.0325, h / 2, 0.12));
-    if (variant !== 'narrow') {
-      buckets.mullion!.push(createBoxPart(0.055, h, 0.11, -w / 6, h / 2, 0.115));
-      buckets.mullion!.push(createBoxPart(0.055, h, 0.11, w / 6, h / 2, 0.115));
-    }
     // Subtle vertical I-beam rib at bay edges (proud by 0.16m)
     buckets.trim!.push(createBoxPart(0.08, h, 0.18, -w / 2 + 0.04, h / 2, 0.17));
     buckets.trim!.push(createBoxPart(0.08, h, 0.18, w / 2 - 0.04, h / 2, 0.17));
@@ -134,7 +123,6 @@ export function createWindowBay(
   const openW = w - sidePierW * 2;
   const spandrelH = 0.85;
   const lintelH = isArtDeco ? 0.36 : 0.45;
-  const openH = h - spandrelH - lintelH;
 
   // Continuous left & right masonry piers (projecting uninterrupted base-to-crown)
   buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, -w / 2 + sidePierW / 2, h / 2, wallDepth / 2));
@@ -151,28 +139,16 @@ export function createWindowBay(
     buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.22, 0, spandrelH / 2, 0.14));
   }
 
-  // Mullions / window sash sit strictly in front of the parallax interior-mapped glass quad
-  // (placed at Z = 0.125m by StyleWindowBatch with zero physical room box behind it).
-  const glassZ = isArtDeco ? 0.125 : 0.125;
-  buckets.mullion!.push(createBoxPart(openW, 0.08, 0.09, 0, spandrelH + openH * 0.5, glassZ + 0.055));
-  buckets.mullion!.push(createBoxPart(0.08, openH, 0.09, 0, spandrelH + openH / 2, glassZ + 0.055));
-  if (variant === 'double') {
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.09, -openW * 0.25, spandrelH + openH / 2, glassZ + 0.055));
-    buckets.mullion!.push(createBoxPart(0.07, openH, 0.09, openW * 0.25, spandrelH + openH / 2, glassZ + 0.055));
-  }
-
-  // Sill & lintel trim (strictly proud of recessed panels to prevent Z-fighting)
+  // Per-window sash bars & muntins are now rendered procedurally with fwidth() anti-aliasing
+  // inside createInteriorWindowMaterial (zero 3D mullion sub-mesh pop-in or triangle bloat).
+  // Retain silhouette-defining sill/lintel/pilaster trim only.
   if (style === 'beaux-arts') {
     buckets.trim!.push(createBoxPart(openW + 0.28, 0.16, 0.4, 0, spandrelH + 0.02, 0.28));
     buckets.trim!.push(createBoxPart(openW + 0.34, 0.24, 0.34, 0, h - lintelH + 0.14, 0.35));
     // Classical keystone (proud of lintel)
     buckets.trim!.push(createBoxPart(0.28, 0.36, 0.18, 0, h - lintelH + 0.16, 0.49));
   } else {
-    // Art Deco: subtle dark-bronze recessed sill and vertical racing-stripe spandrel flutes
-    buckets.accent!.push(createBoxPart(openW, 0.07, 0.08, 0, spandrelH + 0.02, 0.16));
-    buckets.accent!.push(createBoxPart(0.09, spandrelH - 0.16, 0.08, -openW * 0.24, spandrelH / 2, 0.18));
-    buckets.accent!.push(createBoxPart(0.09, spandrelH - 0.16, 0.08, openW * 0.24, spandrelH / 2, 0.18));
-    // Continuous fluted pilaster ribs projecting cleanly in front of the stone piers (Z: 0.36 -> 0.50)
+    // Art Deco: continuous fluted pilaster ribs projecting cleanly in front of the stone piers (Z: 0.36 -> 0.50)
     buckets.trim!.push(createBoxPart(0.18, h, 0.14, -w / 2 + 0.18, h / 2, 0.43));
     buckets.trim!.push(createBoxPart(0.18, h, 0.14, w / 2 - 0.18, h / 2, 0.43));
   }

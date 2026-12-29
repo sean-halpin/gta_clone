@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
-import { computeNightFactor } from '../../lighting/analyticNightLighting';
+import {
+  computeNightFactor,
+  injectAnalyticNightLighting,
+} from '../../lighting/analyticNightLighting';
 import { SlotOccupancyTracker } from '../../debug/overlapDetector';
 import {
   type FacadePropGeometries,
@@ -265,22 +268,46 @@ export const FAA_BEACON_UNIFORMS = {
   uNightFactor: { value: 0.0 },
 };
 
+function createShadedCoreBoxGeometry(): THREE.BufferGeometry {
+  // Subdivided 1x4x1 unit box with baked top cornice overhang & bottom belt-course contact AO (0.72)
+  // so distant low-poly building shells keep identical vertical architectural rhythm from 350m to 10m.
+  const geom = ensureVertexColors(new THREE.BoxGeometry(1, 1, 1, 1, 4, 1));
+  const pos = geom.getAttribute('position');
+  const norm = geom.getAttribute('normal');
+  const col = geom.getAttribute('color');
+  for (let i = 0; i < pos.count; i++) {
+    const ny = Math.abs(norm.getY(i));
+    if (ny > 0.5) continue; // Keep roof/bottom faces un-darkened
+    const y = pos.getY(i) + 0.5; // 0..1
+    let ao = 1.0;
+    if (y > 0.88) ao = 0.72; // Under-cornice shadow band
+    else if (y < 0.12) ao = 0.76; // Base/belt-course contact shadow band
+    else if (Math.abs(y - 0.5) < 0.05) ao = 0.88; // Mid-shaft setback rhythm
+    col.setXYZ(i, ao, ao, ao);
+  }
+  col.needsUpdate = true;
+  return geom;
+}
+
 export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
-  private readonly unitBoxGeometry = ensureVertexColors(new THREE.BoxGeometry(1, 1, 1));
+  private readonly unitBoxGeometry = createShadedCoreBoxGeometry();
   private readonly storefrontGeometry = new THREE.PlaneGeometry(3.32, 3.47);
   private readonly storefrontAtlasTexture: THREE.Texture;
   private readonly storefrontMaterial: THREE.ShaderMaterial;
   private readonly faaBeaconGeometry = new THREE.SphereGeometry(0.32, 6, 4);
   private readonly faaBeaconMaterial: THREE.ShaderMaterial;
   private readonly awningGeometry: THREE.BufferGeometry;
-  private readonly awningMaterial = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.9,
-    metalness: 0.0,
-    envMapIntensity: 0.5,
-  });
+  private readonly awningMaterial = injectAnalyticNightLighting(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.9,
+      metalness: 0.0,
+      envMapIntensity: 0.5,
+    }),
+    { streetScale: 1.0, storefrontScale: 1.25, distanceFade: true },
+  );
   private readonly dummy = new THREE.Object3D();
 
   constructor(materials?: ManhattanMaterialLibrary) {

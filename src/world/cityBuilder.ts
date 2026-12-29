@@ -126,6 +126,9 @@ export class CityCellBuilder {
       assets.material.uniforms.uDitherFadeEnabled.value = CITY_CONFIG.streaming.ditherFadeEnabled
         ? 1.0
         : 0.0;
+      assets.material.uniforms.uShaderWindowTrim.value = CITY_CONFIG.streaming.shaderWindowTrim
+        ? 1.0
+        : 0.0;
       assets.material.uniforms.uSkyColor.value.copy(skyCol);
       assets.material.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.05, ambientVal * 1.2);
     }

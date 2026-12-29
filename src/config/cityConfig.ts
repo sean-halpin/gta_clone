@@ -117,6 +117,10 @@ export interface CityRuntimeConfig {
     ditherFadeEnabled: boolean;
     fadeDurationSeconds: number;
     deterministicWindowHash: boolean;
+    shaderWindowTrim: boolean;
+    detailFadeNear: number;
+    detailFadeFar: number;
+    smoothDetailDither: boolean;
   };
 }
 
@@ -242,6 +246,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       ditherFadeEnabled: true,
       fadeDurationSeconds: 0.6,
       deterministicWindowHash: true,
+      shaderWindowTrim: true,
+      detailFadeNear: 150,
+      detailFadeFar: 195,
+      smoothDetailDither: true,
     },
   };
 }

@@ -142,7 +142,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: 0.6,
             vertexColors: true,
           }),
-          { streetScale: 1.0, storefrontScale: 1.25 },
+          { streetScale: 1.0, storefrontScale: 1.25, distanceFade: true },
         ),
         accent: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -163,7 +163,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: 0.9,
             vertexColors: true,
           }),
-          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true, crownBoost: 1.85 },
+          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true, crownBoost: 1.85, distanceFade: true },
         ),
         roof: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -175,13 +175,16 @@ export class ManhattanMaterialLibrary {
           }),
           { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true },
         ),
-        wood: new THREE.MeshStandardMaterial({
-          color: p.wood,
-          roughness: 0.9,
-          metalness: 0.0,
-          envMapIntensity: 0.6,
-          vertexColors: true,
-        }),
+        wood: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.wood,
+            roughness: 0.9,
+            metalness: 0.0,
+            envMapIntensity: 0.6,
+            vertexColors: true,
+          }),
+          { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true, distanceFade: true },
+        ),
       };
       this.sets.set(style, matSet);
     }

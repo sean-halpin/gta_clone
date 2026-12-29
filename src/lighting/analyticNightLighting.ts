@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
+import { BAYER_4X4_GLSL } from '../utils/spatialHash';
 
 /**
- * Shared live uniform block for zero-cost C1-continuous analytic Manhattan Blue-Hour lighting.
- * All injected PBR materials reference these exact uniform objects so lighting updates
- * propagate city-wide in O(1) with zero dynamic SpotLights/PointLights.
+ * Shared live uniform block for zero-cost C1-continuous analytic Manhattan Blue-Hour lighting
+ * and smooth 4x4 Bayer distance dither dissolve for 3D facade/street attachments.
  */
 export const ANALYTIC_NIGHT_UNIFORMS = {
   uNightFactor: { value: 0.0 },
@@ -13,6 +13,9 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uStorefrontSpillIntensity: { value: CITY_CONFIG.streetscape.storefrontSpillIntensity },
   uUpperFacadeBrightness: { value: CITY_CONFIG.lighting.upperFacadeBrightness },
   uCrownUplighting: { value: CITY_CONFIG.crowns.crownUplighting },
+  uDetailFadeNear: { value: CITY_CONFIG.streaming.detailFadeNear },
+  uDetailFadeFar: { value: CITY_CONFIG.streaming.detailFadeFar },
+  uSmoothDetailDither: { value: CITY_CONFIG.streaming.smoothDetailDither ? 1.0 : 0.0 },
   uBlockPitch: { value: 38.0 },
   uBuildingHalf: { value: 12.0 },
   uStreetLightColor: { value: new THREE.Color('#ffd996') }, // Golden-white NYC avenue river glow
@@ -35,10 +38,12 @@ export interface AnalyticNightInjectOptions {
   isBuildingFacade?: boolean;
   /** Boosts architectural floodlighting on crown/trim/accent/spire materials. */
   crownBoost?: number;
+  /** Enables smooth 4x4 Bayer distance dither dissolve (detailFadeNear -> detailFadeFar). */
+  distanceFade?: boolean;
 }
 
 /**
- * Updates shared analytic night lighting uniforms from CITY_CONFIG with zero rebuilds.
+ * Updates shared analytic night lighting & LOD dither uniforms from CITY_CONFIG with zero rebuilds.
  */
 export function updateAnalyticNightUniforms(): void {
   const enabled =
@@ -57,6 +62,14 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness.value =
     CITY_CONFIG.lighting.upperFacadeBrightness;
   ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting.value = CITY_CONFIG.crowns.crownUplighting;
+  ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear.value = CITY_CONFIG.streaming.detailFadeNear;
+  ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar.value = Math.max(
+    CITY_CONFIG.streaming.detailFadeNear + 5,
+    CITY_CONFIG.streaming.detailFadeFar,
+  );
+  ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither.value = CITY_CONFIG.streaming.smoothDetailDither
+    ? 1.0
+    : 0.0;
 }
 
 const VERTEX_PARS = /* glsl */ `
@@ -89,6 +102,9 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uStorefrontSpillIntensity;
   uniform float uUpperFacadeBrightness;
   uniform float uCrownUplighting;
+  uniform float uDetailFadeNear;
+  uniform float uDetailFadeFar;
+  uniform float uSmoothDetailDither;
   uniform float uBlockPitch;
   uniform float uBuildingHalf;
   uniform vec3 uStreetLightColor;
@@ -97,12 +113,21 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uAnalyticStorefrontScale;
   uniform float uAnalyticIsBuilding;
   uniform float uAnalyticCrownBoost;
+  uniform float uAnalyticDistanceFade;
 
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
+  ${BAYER_4X4_GLSL}
 `;
 
 const FRAGMENT_BODY = /* glsl */ `
+  if ( uAnalyticDistanceFade > 0.5 && uSmoothDetailDither > 0.5 ) {
+    float anCamDist = length( vAnalyticWorldPos - cameraPosition );
+    float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
+    if ( anLodAlpha <= 0.001 || ( anLodAlpha < 0.999 && anLodAlpha < bayer4x4( gl_FragCoord.xy ) ) ) {
+      discard;
+    }
+  }
   if ( uNightFactor > 0.01 ) {
     vec3 anN = normalize( vAnalyticWorldNormal );
     vec3 anV = normalize( cameraPosition - vAnalyticWorldPos );
@@ -215,6 +240,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const storefrontScale = options.storefrontScale ?? 1.0;
   const isBuildingFacade = options.isBuildingFacade ? 1.0 : 0.0;
   const crownBoost = options.crownBoost ?? 1.0;
+  const distanceFade = options.distanceFade ? 1.0 : 0.0;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
@@ -223,6 +249,9 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uStorefrontSpillIntensity = ANALYTIC_NIGHT_UNIFORMS.uStorefrontSpillIntensity;
     shader.uniforms.uUpperFacadeBrightness = ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness;
     shader.uniforms.uCrownUplighting = ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting;
+    shader.uniforms.uDetailFadeNear = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear;
+    shader.uniforms.uDetailFadeFar = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar;
+    shader.uniforms.uSmoothDetailDither = ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither;
     shader.uniforms.uBlockPitch = ANALYTIC_NIGHT_UNIFORMS.uBlockPitch;
     shader.uniforms.uBuildingHalf = ANALYTIC_NIGHT_UNIFORMS.uBuildingHalf;
     shader.uniforms.uStreetLightColor = ANALYTIC_NIGHT_UNIFORMS.uStreetLightColor;
@@ -231,6 +260,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uAnalyticStorefrontScale = { value: storefrontScale };
     shader.uniforms.uAnalyticIsBuilding = { value: isBuildingFacade };
     shader.uniforms.uAnalyticCrownBoost = { value: crownBoost };
+    shader.uniforms.uAnalyticDistanceFade = { value: distanceFade };
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
@@ -242,6 +272,6 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v3-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}`;
+    `analytic-night-v4-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}`;
   return material;
 }
