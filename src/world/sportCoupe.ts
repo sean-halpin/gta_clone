@@ -289,14 +289,87 @@ function mergeRaw(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return out;
 }
 
-/** Dark recessed inner wheel-well arch liner arched OVER the top of each tire. */
-function makeWheelWell(x: number, z: number): TaggedPart {
+/**
+ * Closed recessed dark matte inner wheel-well tub (arched top liner + inner vertical backing
+ * wall + front/rear vertical arch bulkheads) so zero daylight or road is ever visible through
+ * the wheel arches from any angle—including drooping suspension or soft-body damage.
+ */
+function makeWheelWell(x: number, z: number, detailed = true): TaggedPart[] {
+  const out: TaggedPart[] = [];
   const outerSign = x < 0 ? -1 : 1;
-  const g = new THREE.CylinderGeometry(0.395, 0.395, 0.34, 14, 1, true, 0, Math.PI);
-  // rotateZ(PI/2) maps (r*sin(t), y, r*cos(t)) -> (-y, r*sin(t), r*cos(t)); t in [0, PI] arches over +Y.
-  g.rotateZ(Math.PI / 2);
-  g.translate(x - outerSign * 0.04, 0.335, z);
-  return { geom: g, partId: SPORT_COUPE_PART.TRIM_TIRE, ao: 0.45 };
+  const innerX = x - outerSign * 0.21;
+  const archR = 0.40;
+  const centerY = 0.335;
+  const width = 0.36;
+
+  const liner = new THREE.CylinderGeometry(archR, archR, width, detailed ? 14 : 10, 1, true, 0, Math.PI);
+  liner.rotateZ(Math.PI / 2);
+  liner.translate(x - outerSign * 0.04, centerY, z);
+  out.push({ geom: liner, partId: SPORT_COUPE_PART.TRIM_TIRE, ao: 0.42 });
+
+  // Inner vertical tub backing wall closing the arch completely from the opposite side
+  out.push(makeBox(0.04, 0.48, 0.80, innerX, centerY + 0.16, z, SPORT_COUPE_PART.TRIM_TIRE, false, 0.35));
+
+  if (detailed) {
+    // Front & rear recessed arch bulkheads closing longitudinal sightlines into the bay
+    out.push(makeBox(0.32, 0.36, 0.04, x - outerSign * 0.05, centerY + 0.12, z + 0.39, SPORT_COUPE_PART.TRIM_TIRE, false, 0.38));
+    out.push(makeBox(0.32, 0.36, 0.04, x - outerSign * 0.05, centerY + 0.12, z - 0.39, SPORT_COUPE_PART.TRIM_TIRE, false, 0.38));
+    // Upper wheel-well ceiling slab
+    out.push(makeBox(0.34, 0.04, 0.78, x - outerSign * 0.05, centerY + 0.39, z, SPORT_COUPE_PART.TRIM_TIRE, false, 0.36));
+  }
+
+  return out;
+}
+
+/**
+ * Full closed mechanical underbody (-Y faces) for the player BMW coupe:
+ * - Matte-dark chassis floorpan / aero undertray sealing front splitter -> rear diffuser
+ * - Central driveshaft tunnel + metallic dual exhaust pipes & twin rear mufflers
+ * - Front metallic engine skid plate / oil sump
+ * - Rear differential housing + lower control arms / subframe bars bridging to all 4 hubs
+ */
+function buildPlayerUnderbodyParts(): TaggedPart[] {
+  const out: TaggedPart[] = [];
+  out.push(makeBox(1.52, 0.045, 2.02, 0, 0.23, 0.0, SPORT_COUPE_PART.TRIM_TIRE, false, 0.42));
+  out.push(makeBox(1.16, 0.045, 1.32, 0, 0.24, 1.64, SPORT_COUPE_PART.TRIM_TIRE, false, 0.40));
+  out.push(makeBox(1.18, 0.045, 1.32, 0, 0.24, -1.64, SPORT_COUPE_PART.TRIM_TIRE, false, 0.40));
+  // Central driveshaft tunnel
+  out.push(makeBox(0.30, 0.09, 2.45, 0, 0.215, -0.05, SPORT_COUPE_PART.TRIM_TIRE, false, 0.48));
+  // Front metallic engine skid plate / oil sump
+  out.push(makeBox(0.76, 0.045, 0.78, 0, 0.21, 1.48, SPORT_COUPE_PART.ALLOY, false, 0.65));
+  // Dual metallic exhaust pipes running from front sump to twin rear mufflers -> tips
+  for (const sx of [-0.14, 0.14]) {
+    const pipe = new THREE.CylinderGeometry(0.032, 0.032, 2.85, 8);
+    pipe.rotateX(Math.PI / 2);
+    pipe.translate(sx, 0.195, -0.15);
+    out.push({ geom: pipe, partId: SPORT_COUPE_PART.ALLOY, ao: 0.78 });
+  }
+  // Twin rear mufflers bridging cleanly into quad rear exhaust tips
+  for (const sx of [-0.44, 0.44]) {
+    out.push(makeBox(0.28, 0.11, 0.46, sx, 0.23, -1.96, SPORT_COUPE_PART.ALLOY, false, 0.72));
+    out.push(makeBox(0.32, 0.045, 0.06, sx * 0.6, 0.20, -1.62, SPORT_COUPE_PART.ALLOY, false, 0.72));
+  }
+  // Rear differential housing (chunky dark alloy pumpkin at rear axle)
+  out.push(makeBox(0.30, 0.17, 0.28, 0, 0.24, -1.38, SPORT_COUPE_PART.ALLOY, false, 0.58));
+  // Front & rear lower control-arm / subframe bars bridging toward the 4 wheel hubs
+  for (const axleZ of [1.38, -1.38]) {
+    out.push(makeBox(1.48, 0.055, 0.12, 0, 0.24, axleZ, SPORT_COUPE_PART.TRIM_TIRE, false, 0.45));
+    for (const sx of [-1, 1]) {
+      out.push(makeBox(0.46, 0.04, 0.08, sx * 0.58, 0.235, axleZ + (axleZ > 0 ? -0.12 : 0.12), SPORT_COUPE_PART.TRIM_TIRE, false, 0.50));
+    }
+  }
+  return out;
+}
+
+/** Lightweight closed underbody (~60 tris) for parked BMWs so flipped cars never look hollow. */
+function buildParkedUnderbodyParts(): TaggedPart[] {
+  const out: TaggedPart[] = [];
+  out.push(makeBox(1.52, 0.045, 2.02, 0, 0.23, 0.0, SPORT_COUPE_PART.TRIM_TIRE, false, 0.42));
+  out.push(makeBox(1.16, 0.045, 1.32, 0, 0.24, 1.64, SPORT_COUPE_PART.TRIM_TIRE, false, 0.40));
+  out.push(makeBox(1.18, 0.045, 1.32, 0, 0.24, -1.64, SPORT_COUPE_PART.TRIM_TIRE, false, 0.40));
+  out.push(makeBox(0.34, 0.04, 2.80, 0, 0.20, -0.25, SPORT_COUPE_PART.ALLOY, false, 0.62));
+  out.push(makeBox(0.30, 0.12, 0.26, 0, 0.23, -1.38, SPORT_COUPE_PART.ALLOY, false, 0.55));
+  return out;
 }
 
 /** Sloped pillar strut between two 3D points (A, B, and Hofmeister-kink C pillars). */
@@ -499,11 +572,12 @@ export function createSportCoupeGeometry(): THREE.BufferGeometry {
     ),
   );
 
-  // 2. Dark recessed inner wheel wells inside all 4 arch cutouts.
-  parts.push(makeWheelWell(-0.88,  1.38));
-  parts.push(makeWheelWell( 0.88,  1.38));
-  parts.push(makeWheelWell(-0.88, -1.38));
-  parts.push(makeWheelWell( 0.88, -1.38));
+  // 2. Closed dark recessed inner wheel wells inside all 4 arch cutouts + lightweight sealed underbody.
+  parts.push(...makeWheelWell(-0.88,  1.38, false));
+  parts.push(...makeWheelWell( 0.88,  1.38, false));
+  parts.push(...makeWheelWell(-0.88, -1.38, false));
+  parts.push(...makeWheelWell( 0.88, -1.38, false));
+  parts.push(...buildParkedUnderbodyParts());
 
   // 3. Dark cabin interior tub + 2 sculpted bucket seat silhouettes with headrests.
   parts.push(makeBox(1.42, 0.22, 1.85, 0, 0.90, -0.32, SPORT_COUPE_PART.INTERIOR, true, 0.75));
@@ -519,15 +593,11 @@ export function createSportCoupeGeometry(): THREE.BufferGeometry {
   parts.push(makeBox(1.30, 0.032, 0.18, 0, 1.345,  0.30, SPORT_COUPE_PART.PAINT, false, 1.0, 0.18));
   parts.push(makeBox(1.30, 0.032, 0.20, 0, 1.335, -0.82, SPORT_COUPE_PART.PAINT, false, 1.0, -0.22));
 
-  // 5. Distinct painted A-pillars, thin matte-black B-pillars, and sculpted Hofmeister-kink C-pillars.
+  // 5. Distinct painted A-pillars, thin matte-black B-pillars, and flush sculpted C-pillars (zero protruding fin).
   for (const sx of [-1, 1]) {
-    // A-pillar (painted)
-    parts.push(makePillarStrut([sx * 0.79, 0.89, 0.86], [sx * 0.65, 1.34, 0.28], 0.068, 0.082, SPORT_COUPE_PART.PAINT));
-    // B-pillar (thin matte black trim)
-    parts.push(makePillarStrut([sx * 0.79, 0.90, -0.26], [sx * 0.65, 1.34, -0.24], 0.042, 0.065, SPORT_COUPE_PART.TRIM_TIRE));
-    // C-pillar (painted wide sweep into BMW Hofmeister kink!)
-    parts.push(makePillarStrut([sx * 0.78, 0.93, -1.42], [sx * 0.65, 1.33, -0.80], 0.095, 0.16, SPORT_COUPE_PART.PAINT));
-    parts.push(makePillarStrut([sx * 0.80, 0.91, -1.04], [sx * 0.78, 0.98, -1.24], 0.065, 0.11, SPORT_COUPE_PART.PAINT));
+    parts.push(makePillarStrut([sx * 0.78, 0.885, 0.68], [sx * 0.63, 1.335, 0.28], 0.062, 0.075, SPORT_COUPE_PART.PAINT));
+    parts.push(makePillarStrut([sx * 0.78, 0.895, -0.26], [sx * 0.63, 1.335, -0.24], 0.042, 0.065, SPORT_COUPE_PART.TRIM_TIRE));
+    parts.push(makePillarStrut([sx * 0.78, 0.92, -1.40], [sx * 0.63, 1.33, -0.78], 0.068, 0.11, SPORT_COUPE_PART.PAINT));
     // Thin black window beltline trim strip.
     parts.push(makeBox(0.032, 0.028, 1.98, sx * 0.80, 0.91, -0.18, SPORT_COUPE_PART.TRIM_TIRE, false, 0.85));
   }
@@ -539,9 +609,9 @@ export function createSportCoupeGeometry(): THREE.BufferGeometry {
     parts.push(makeBox(0.025, 0.42, 1.44, sx * 0.71, 1.12, -0.24, SPORT_COUPE_PART.GLASS, false, 1.0, 0, 0, sx * 0.28));
   }
 
-  // 7. Lower side skirts & front splitter + side brake ducts.
-  parts.push(makeBox(0.11, 0.09, 1.96, -0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
-  parts.push(makeBox(0.11, 0.09, 1.96,  0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
+  // 7. Continuous lower side skirts (bottom faces preserved) & front splitter + side brake ducts.
+  parts.push(makeBox(0.12, 0.09, 1.98, -0.88, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, false, 0.72));
+  parts.push(makeBox(0.12, 0.09, 1.98,  0.88, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, false, 0.72));
   parts.push(makeBox(1.52, 0.048, 0.12, 0, 0.25, 2.31, SPORT_COUPE_PART.TRIM_TIRE, true, 0.7));
   for (const sx of [-0.56, 0.56]) {
     parts.push(makeBox(0.32, 0.14, 0.06, sx, 0.33, 2.29, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));
@@ -670,10 +740,11 @@ function buildChassisPartsOnly(): TaggedPart[] {
     ),
   );
 
-  parts.push(makeWheelWell(-0.88,  1.38));
-  parts.push(makeWheelWell( 0.88,  1.38));
-  parts.push(makeWheelWell(-0.88, -1.38));
-  parts.push(makeWheelWell( 0.88, -1.38));
+  parts.push(...makeWheelWell(-0.88,  1.38, true));
+  parts.push(...makeWheelWell( 0.88,  1.38, true));
+  parts.push(...makeWheelWell(-0.88, -1.38, true));
+  parts.push(...makeWheelWell( 0.88, -1.38, true));
+  parts.push(...buildPlayerUnderbodyParts());
 
   parts.push(makeBox(1.42, 0.22, 1.85, 0, 0.90, -0.32, SPORT_COUPE_PART.INTERIOR, true, 0.75));
   for (const sx of [-0.36, 0.36]) {
@@ -687,10 +758,9 @@ function buildChassisPartsOnly(): TaggedPart[] {
   parts.push(makeBox(1.30, 0.032, 0.20, 0, 1.335, -0.82, SPORT_COUPE_PART.PAINT, false, 1.0, -0.22));
 
   for (const sx of [-1, 1]) {
-    parts.push(makePillarStrut([sx * 0.79, 0.89, 0.86], [sx * 0.65, 1.34, 0.28], 0.068, 0.082, SPORT_COUPE_PART.PAINT));
-    parts.push(makePillarStrut([sx * 0.79, 0.90, -0.26], [sx * 0.65, 1.34, -0.24], 0.042, 0.065, SPORT_COUPE_PART.TRIM_TIRE));
-    parts.push(makePillarStrut([sx * 0.78, 0.93, -1.42], [sx * 0.65, 1.33, -0.80], 0.095, 0.16, SPORT_COUPE_PART.PAINT));
-    parts.push(makePillarStrut([sx * 0.80, 0.91, -1.04], [sx * 0.78, 0.98, -1.24], 0.065, 0.11, SPORT_COUPE_PART.PAINT));
+    parts.push(makePillarStrut([sx * 0.78, 0.885, 0.68], [sx * 0.63, 1.335, 0.28], 0.062, 0.075, SPORT_COUPE_PART.PAINT));
+    parts.push(makePillarStrut([sx * 0.78, 0.895, -0.26], [sx * 0.63, 1.335, -0.24], 0.042, 0.065, SPORT_COUPE_PART.TRIM_TIRE));
+    parts.push(makePillarStrut([sx * 0.78, 0.92, -1.40], [sx * 0.63, 1.33, -0.78], 0.068, 0.11, SPORT_COUPE_PART.PAINT));
     parts.push(makeBox(0.032, 0.028, 1.98, sx * 0.80, 0.91, -0.18, SPORT_COUPE_PART.TRIM_TIRE, false, 0.85));
   }
 
@@ -700,8 +770,8 @@ function buildChassisPartsOnly(): TaggedPart[] {
     parts.push(makeBox(0.025, 0.42, 1.44, sx * 0.71, 1.12, -0.24, SPORT_COUPE_PART.GLASS, false, 1.0, 0, 0, sx * 0.28));
   }
 
-  parts.push(makeBox(0.11, 0.09, 1.96, -0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
-  parts.push(makeBox(0.11, 0.09, 1.96,  0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
+  parts.push(makeBox(0.12, 0.09, 1.98, -0.88, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, false, 0.72));
+  parts.push(makeBox(0.12, 0.09, 1.98,  0.88, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, false, 0.72));
   parts.push(makeBox(1.52, 0.048, 0.12, 0, 0.25, 2.31, SPORT_COUPE_PART.TRIM_TIRE, true, 0.7));
   for (const sx of [-0.56, 0.56]) {
     parts.push(makeBox(0.32, 0.14, 0.06, sx, 0.33, 2.29, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));

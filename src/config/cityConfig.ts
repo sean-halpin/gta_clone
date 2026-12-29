@@ -1,3 +1,9 @@
+import {
+  type HandlingPresetId,
+  getHandlingPreset,
+  saveHandlingPresetId,
+} from '../physics/handlingPresets';
+
 export const SHADOW_HALF_EXTENT = 95;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
 
@@ -200,6 +206,7 @@ export interface CityRuntimeConfig {
   };
   driving: {
     enabled: boolean;
+    handlingPreset: HandlingPresetId;
     stabilityMode: StabilityMode;
     cameraView: DriveCameraView;
     tireGripScale: number;
@@ -530,6 +537,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     driving: {
       enabled: false,
+      handlingPreset: 'm_sport_sim',
       stabilityMode: 'mdm',
       cameraView: 'close-chase',
       tireGripScale: 1.05,
@@ -1178,4 +1186,22 @@ export function applySoftnessPreset(id: Exclude<SoftnessPresetId, 'custom'>): vo
     // Ignore storage quota/privacy restrictions.
   }
   notifyCityConfigChange('softBody', 'softnessPreset', false);
+}
+
+/** Applies a Multi-Game Handling Preset live to CITY_CONFIG.driving and persists safely. */
+export function applyHandlingPreset(id: Exclude<HandlingPresetId, 'custom'>): void {
+  const preset = getHandlingPreset(id);
+  if (!preset) return;
+  const d = CITY_CONFIG.driving;
+  d.handlingPreset = preset.id;
+  d.stabilityMode = preset.stabilityMode;
+  d.tireGripScale = preset.frontGrip / 1.08;
+  d.rearGripScale = preset.rearGrip / Math.max(0.01, preset.frontGrip / 1.08);
+  d.suspensionFrequency = preset.suspensionFreqFront;
+  d.suspensionDamping = preset.suspensionDamping;
+  d.antiRollStiffness = preset.antiRollScale;
+  d.engineTorqueScale = preset.engineTorqueScale;
+  d.speedSteerCurve = preset.speedSteerCurve;
+  saveHandlingPresetId(preset.id);
+  notifyCityConfigChange('driving', 'handlingPreset', false);
 }

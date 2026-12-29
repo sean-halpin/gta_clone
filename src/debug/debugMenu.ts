@@ -8,6 +8,7 @@ import {
   SOFTNESS_PRESETS,
   type SoftnessPresetId,
   applyMoodPreset,
+  applyHandlingPreset,
   applySoftnessPreset,
   loadCityConfigFromJson,
   notifyCityConfigChange,
@@ -17,6 +18,11 @@ import {
 import { clearPersistedConfig } from '../config/persistence';
 import { loadCollapsibleStates, saveCollapsibleStates } from './collapsibleState';
 import type { TestImpactFace } from '../vehicle/carSoftBody';
+import {
+  HANDLING_PRESETS,
+  type HandlingPresetId,
+  getHandlingPreset,
+} from '../physics/handlingPresets';
 import type { OverlapReport } from './overlapDetector';
 import type { AutoBalanceResult } from './autoBalancer';
 import {
@@ -491,6 +497,15 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     hasDrivingControls: true,
     controls: [
+      {
+        kind: 'select',
+        key: 'handlingPreset',
+        label: 'Handling Preset',
+        options: [
+          ...HANDLING_PRESETS.map((p) => ({ value: p.id, label: p.label })),
+          { value: 'custom', label: 'Custom' },
+        ],
+      },
       {
         kind: 'select',
         key: 'stabilityMode',
@@ -1246,6 +1261,14 @@ export class DebugMenu {
       CITY_CONFIG.softBody.softnessPreset = 'custom';
       for (const refresh of this.refreshers) refresh();
     }
+    if (
+      section === 'driving' &&
+      ['tireGripScale', 'rearGripScale', 'suspensionFrequency', 'suspensionDamping', 'antiRollStiffness', 'engineTorqueScale', 'speedSteerCurve'].includes(key) &&
+      CITY_CONFIG.driving.handlingPreset !== 'custom'
+    ) {
+      CITY_CONFIG.driving.handlingPreset = 'custom';
+      for (const refresh of this.refreshers) refresh();
+    }
     notifyCityConfigChange(section, key, requiresRebuild);
     if (
       key === 'enabled' ||
@@ -1649,6 +1672,12 @@ export class DebugMenu {
                 applySoftnessPreset(id);
                 for (const refresh of this.refreshers) refresh();
               }
+            } else if (section.id === 'driving' && ctrl.key === 'handlingPreset') {
+              const id = select.value as HandlingPresetId;
+              if (id !== 'custom') {
+                applyHandlingPreset(id);
+                for (const refresh of this.refreshers) refresh();
+              }
             }
             this.applyChange(section.id, ctrl.key, ctrl.requiresRebuild);
           });
@@ -1822,6 +1851,23 @@ export class DebugMenu {
         driveTelemetryEl.style.marginBottom = '4px';
         driveTelemetryEl.textContent = 'Mode: Free-Cam / No-Clip (press V or click Enter)';
 
+        const handlingBadgeEl = document.createElement('div');
+        handlingBadgeEl.className = 'dd-status';
+        handlingBadgeEl.style.fontSize = '10px';
+        handlingBadgeEl.style.color = '#7dd3fc';
+        handlingBadgeEl.style.marginBottom = '4px';
+        let lastHandlingTag = '';
+        const syncHandlingBadge = () => {
+          const hp = getHandlingPreset(CITY_CONFIG.driving.handlingPreset);
+          const next = hp ? `Handling: ${hp.tagline}` : 'Handling: Custom manual tuning';
+          if (next !== lastHandlingTag) {
+            handlingBadgeEl.textContent = next;
+            lastHandlingTag = next;
+          }
+        };
+        syncHandlingBadge();
+        this.refreshers.push(syncHandlingBadge);
+
         const padAudioEl = document.createElement('div');
         padAudioEl.className = 'dd-status';
         padAudioEl.style.marginBottom = '6px';
@@ -1962,7 +2008,7 @@ export class DebugMenu {
         this.refreshers.push(syncDriveUI);
         this.sectionRefreshers.push({ card, fn: syncDriveUI });
         syncDriveUI();
-        controls.prepend(driveRow, driveTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, resetPropsBtn, auditBtn, auditReadoutEl);
+        controls.prepend(driveRow, handlingBadgeEl, driveTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, resetPropsBtn, auditBtn, auditReadoutEl);
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 

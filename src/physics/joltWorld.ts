@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import initJolt from 'jolt-physics/wasm-compat';
 import type JoltNS from 'jolt-physics';
 import { CITY_CONFIG } from '../config/cityConfig';
+import { getHandlingPreset } from './handlingPresets';
 import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
 import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
@@ -355,6 +356,12 @@ export class JoltPhysicsWorld {
   private readonly contactListener: JoltNS.ContactListenerJS;
   private readonly collisionTester: JoltNS.VehicleCollisionTesterCastCylinder;
   private currentHandbrake = 0;
+  private b2dTimer = 0;
+  private activeYawDamping = 0;
+  private activeCounterSteer = 0;
+  private activeAeroDownforce = 0;
+  private activeB2dEnabled = false;
+  private activeHandbrakeTorque = 5400;
 
   // Dynamic parked cars, breakaway props & post-step contact queue (NEVER mutate inside OnContactAdded!)
   private readonly breakableByBodyIdx = new Map<number, BreakableStaticMeta>();
@@ -678,6 +685,9 @@ export class JoltPhysicsWorld {
       const isRear = inWheelIndex === 2 || inWheelIndex === 3;
       if (isRear && this.currentHandbrake > 0.2) {
         latScale *= cfg.handbrakeRearGripMult;
+      } else if (isRear && this.b2dTimer > 0) {
+        // NFS Brake-to-Drift sweeping power-slide state
+        latScale *= 0.52;
       }
       outRes.mLongitudinalImpulse = inLongitudinalFriction * inSuspensionImpulse;
       outRes.mLateralImpulse = inLateralFriction * inSuspensionImpulse * latScale;
@@ -826,19 +836,41 @@ export class JoltPhysicsWorld {
     this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z, true);
   }
 
-  /** Applies live Debug Menu tunables directly to the Jolt vehicle (zero rebuilds). */
+  /** Applies live Debug Menu tunables & Multi-Game Handling Presets directly to the Jolt vehicle (zero rebuilds). */
   syncLiveTuning(): void {
     const cfg = CITY_CONFIG.driving;
+    const preset = getHandlingPreset(cfg.handlingPreset);
     this.controller.GetEngine().mMaxTorque = BMW_BASE_TORQUE * cfg.engineTorqueScale;
 
+    this.activeYawDamping = preset?.yawDamping ?? 0;
+    this.activeCounterSteer = preset?.counterSteerAssist ?? 0;
+    this.activeAeroDownforce = preset?.aeroDownforceScale ?? 0;
+    this.activeB2dEnabled = preset?.brakeToDriftAssist ?? false;
+    this.activeHandbrakeTorque = preset?.handbrakeTorque ?? 5400;
+
+    const diffs = this.controller.GetDifferentials();
+    if (diffs.size() > 0) {
+      diffs.at(0).mLimitedSlipRatio = preset?.limitedSlipRatio ?? 1.65;
+    }
+
     const baseGrip = 1.15 * cfg.tireGripScale;
+    const maxSteerRad = THREE.MathUtils.degToRad(preset?.maxSteerDeg ?? 36);
+    const brakeScale = preset?.brakeScale ?? 1.0;
+
     for (let i = 0; i < 4; i++) {
       const isRear = i === 2 || i === 3;
-      const grip = isRear ? baseGrip * cfg.rearGripScale : baseGrip * 1.10;
+      const grip = preset
+        ? (isRear ? preset.rearGrip : preset.frontGrip) * 1.12
+        : isRear ? baseGrip * cfg.rearGripScale : baseGrip * 1.10;
+      const freq = preset
+        ? (isRear ? preset.suspensionFreqRear : preset.suspensionFreqFront)
+        : cfg.suspensionFrequency;
       const ws = this.Jolt.castObject(this.vehicleConstraint.GetWheel(i).GetSettings(), this.Jolt.WheelSettingsWV);
-      ws.mSuspensionSpring.mFrequency = cfg.suspensionFrequency;
+      ws.mSuspensionSpring.mFrequency = freq;
       ws.mSuspensionSpring.mDamping = cfg.suspensionDamping;
-      ws.mMaxHandBrakeTorque = isRear ? 5400 : 0;
+      ws.mMaxSteerAngle = isRear ? 0 : maxSteerRad;
+      ws.mMaxBrakeTorque = (isRear ? 1800 : 3800) * brakeScale;
+      ws.mMaxHandBrakeTorque = isRear ? this.activeHandbrakeTorque : 0;
       // Longitudinal curve: progressive launch & burnout transition
       const lf = ws.mLongitudinalFriction;
       lf.Clear();
@@ -1285,6 +1317,27 @@ export class JoltPhysicsWorld {
       }
     }
     // DSC OFF: zero throttle cut, zero yaw intervention (full burnouts, donuts, slides).
+
+    // NFS Brake-to-Drift assist: tap brake/handbrake above 45 km/h while steering
+    if (this.activeB2dEnabled && speedKmh > 45 && !input.reverse && Math.abs(input.steer) > 0.25 && (input.brake > 0.2 || input.handbrake > 0.2)) {
+      this.b2dTimer = 0.85;
+    } else if (this.b2dTimer > 0) {
+      this.b2dTimer = Math.max(0, this.b2dTimer - dt);
+    }
+    if (this.activeCounterSteer > 0 && speedKmh > 18 && !input.reverse && slipAbs > 8) {
+      steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.45, (slipAbs - 8) * 0.025) * this.activeCounterSteer;
+    }
+    if (this.activeAeroDownforce > 0 && speedMs > 8) {
+      const df = Math.min(14000, speedMs * speedMs * 4.5 * this.activeAeroDownforce);
+      this.scratchVec.Set(0, -df, 0);
+      this.bodyInterface.AddForce(this.carBodyId, this.scratchVec, this.Jolt.EActivation_Activate);
+    }
+    if (this.activeYawDamping > 0 && Math.abs(input.steer) < 0.08 && speedKmh > 15) {
+      const w = this.carBody.GetAngularVelocity();
+      const damp = Math.exp(-dt * 4.5 * this.activeYawDamping);
+      this.scratchVec.Set(w.GetX(), w.GetY() * damp, w.GetZ());
+      this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
+    }
 
     this.controller.SetDriverInput(
       THREE.MathUtils.clamp(forward, -1, 1),
