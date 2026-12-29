@@ -32,8 +32,9 @@ export class AtmosphericSky {
   lastLutMs = 0;
   lastPmremMs = 0;
 
-  private readonly triangle = new THREE.BufferGeometry().setAttribute('position',
-    new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  private readonly triangle = new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3))
+    .setIndex([0, 1, 2]);
   private readonly skyView = target(SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT);
   private readonly buffers = [target(CLOUD_SIZE, CLOUD_SIZE), target(CLOUD_SIZE, CLOUD_SIZE)];
   private skyProbeTarget: THREE.WebGLRenderTarget | null = null;
@@ -355,8 +356,12 @@ export class AtmosphericSky {
       // ANGLE/Metal TBDR never mixes queued opaque city work into the sky GPU timer.
       this.skyProbeFrame = 0;
       const pr = this.renderer.getPixelRatio();
-      const w = Math.max(1, Math.round(this.renderer.domElement.width || (1280 * pr)));
-      const h = Math.max(1, Math.round(this.renderer.domElement.height || (720 * pr)));
+      const rawW = Math.max(1, Math.round(this.renderer.domElement.width || (1280 * pr)));
+      const rawH = Math.max(1, Math.round(this.renderer.domElement.height || (720 * pr)));
+      // Cap isolated probe target to 640x360 so the ~1 Hz timing probe itself never causes a frame hitch.
+      const scale = Math.min(1, 640 / rawW, 360 / rawH);
+      const w = Math.max(1, Math.round(rawW * scale));
+      const h = Math.max(1, Math.round(rawH * scale));
       if (!this.skyProbeTarget || this.skyProbeTarget.width !== w || this.skyProbeTarget.height !== h) {
         this.skyProbeTarget?.dispose();
         this.skyProbeTarget = target(w, h);

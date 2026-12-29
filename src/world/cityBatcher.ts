@@ -233,6 +233,8 @@ export function buildGlobalInstancedBatches(
       const cellFadeVal = cellFades?.get(ownerCellKey) ?? 1.0;
       const isTransitioningShell =
         !isWindow &&
+        !isOuterDetail &&
+        !isCulledProp &&
         CITY_CONFIG.streaming.ditherFadeEnabled &&
         CITY_CONFIG.streaming.chunkShellDitherEnabled &&
         cellFadeVal < 0.999 &&

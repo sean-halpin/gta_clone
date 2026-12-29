@@ -112,6 +112,18 @@ export function applyBuildingVertexAO(
   return geometry;
 }
 
+/** Attaches a sequential Uint16/Uint32 index buffer if a geometry is unindexed (preserves winding, normals, bounds). */
+export function ensureSequentialIndex<T extends THREE.BufferGeometry>(geometry: T): T {
+  if (geometry.index) return geometry;
+  const pos = geometry.getAttribute('position');
+  if (!pos || pos.count === 0) return geometry;
+  const indices =
+    pos.count <= 65535 ? new Uint16Array(pos.count) : new Uint32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) indices[i] = i;
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  return geometry;
+}
+
 /**
  * Ensures a geometry has a white vertex `color` attribute so materials with
  * `vertexColors: true` render correctly even on simple core boxes.

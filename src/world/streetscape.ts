@@ -9,6 +9,7 @@ import { type CityConfig, getCellSize } from './config';
 import {
   createBoxPart,
   createCylinderPart,
+  ensureSequentialIndex,
   mergeBufferGeometries,
 } from './manhattan/geometryUtils';
 import { heightCanvasToNormalTexture } from './manhattan/surfaceMaps';
@@ -737,10 +738,12 @@ export class StreetscapeLibrary {
     this.markingsGeometry = new THREE.PlaneGeometry(cellSize, cellSize);
     this.markingsGeometry.rotateX(-Math.PI / 2);
 
-    this.sidewalkGeometry = createChamferedSidewalkGeometry(
-      this.sidewalkExtent,
-      CITY_CONFIG.streetscape.sidewalkHeight,
-      STREET_ELEVATION.cornerChamfer,
+    this.sidewalkGeometry = ensureSequentialIndex(
+      createChamferedSidewalkGeometry(
+        this.sidewalkExtent,
+        CITY_CONFIG.streetscape.sidewalkHeight,
+        STREET_ELEVATION.cornerChamfer,
+      ),
     );
 
     this.roadMaterial = injectAnalyticNightLighting(
@@ -943,17 +946,19 @@ export class StreetscapeLibrary {
     // Alpha-card street trees + crossed-plane distant impostor in one shared geometry/batch.
     this.treePitGeometry = new THREE.BoxGeometry(1.2, 0.03, 1.2);
     this.treePitGeometry.translate(0, 0.015, 0);
-    this.treeCanopyGeometry = createStreetTreeGeometry({
-      leafCardCount: CITY_CONFIG.trees.leafCardCount,
-      leafCardSize: CITY_CONFIG.trees.leafCardSize,
-    });
+    this.treeCanopyGeometry = ensureSequentialIndex(
+      createStreetTreeGeometry({
+        leafCardCount: CITY_CONFIG.trees.leafCardCount,
+        leafCardSize: CITY_CONFIG.trees.leafCardSize,
+      }),
+    );
 
     // Manhole cover (0.75m diameter), storm grate, trash bin, parked sedan/taxi
     this.manholeGeometry = new THREE.CylinderGeometry(0.375, 0.375, 0.012, 12);
     this.stormGrateGeometry = new THREE.BoxGeometry(0.9, 0.014, 0.45);
     this.trashBinGeometry = new THREE.CylinderGeometry(0.26, 0.22, 0.86, 8);
     this.trashBinGeometry.translate(0, 0.43, 0);
-    this.carBodyGeometry = createParkedCarGeometry();
+    this.carBodyGeometry = ensureSequentialIndex(createParkedCarGeometry());
     this.carGlassGeometry = createParkedCarGlassGeometry();
     this.carWheelsGeometry = createParkedCarWheelsGeometry();
     this.carLightsGeometry = createCarLightsGeometry();
@@ -1300,10 +1305,12 @@ export class StreetscapeLibrary {
 
   rebuildSidewalkGeometry(): void {
     this.sidewalkGeometry.dispose();
-    this.sidewalkGeometry = createChamferedSidewalkGeometry(
-      this.sidewalkExtent,
-      CITY_CONFIG.streetscape.sidewalkHeight,
-      STREET_ELEVATION.cornerChamfer,
+    this.sidewalkGeometry = ensureSequentialIndex(
+      createChamferedSidewalkGeometry(
+        this.sidewalkExtent,
+        CITY_CONFIG.streetscape.sidewalkHeight,
+        STREET_ELEVATION.cornerChamfer,
+      ),
     );
   }
 

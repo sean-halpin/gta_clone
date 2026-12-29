@@ -28,7 +28,7 @@ import {
   createWindowBay,
   disposeModuleSet,
 } from './facadeFactories';
-import { ensureVertexColors, stripHiddenBottomFaces } from './geometryUtils';
+import { ensureSequentialIndex, ensureVertexColors, stripHiddenBottomFaces } from './geometryUtils';
 import {
   StyleWindowBatch,
   createStorefrontInteriorTexture,
@@ -473,7 +473,7 @@ export class ManhattanBuildingGenerator {
     awningExtrude.translate(0, 0, -awWidth / 2);
     awningExtrude.rotateY(-Math.PI / 2);
     awningExtrude.translate(0, METRIC.baseFloorHeight - 1.25, 0.42);
-    this.awningGeometry = awningExtrude;
+    this.awningGeometry = ensureSequentialIndex(awningExtrude);
 
     for (const style of ARCHITECTURAL_STYLES) {
       this.cache.set(style, {

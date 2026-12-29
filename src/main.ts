@@ -353,7 +353,7 @@ const measurePassStats = (): PassRenderStats => {
       shadowTris += tris;
     }
     const name = obj.name || '';
-    if (name === 'horizon-impostor-ring' || name === 'infinite-ground') {
+    if (name === 'horizon-impostor-ring' || name === 'infinite-procedural-ground') {
       stats.impostorsAndGround.calls += 1;
       stats.impostorsAndGround.triangles += tris;
     } else if (name === 'sky-dome' || name === 'sky-flare') {
