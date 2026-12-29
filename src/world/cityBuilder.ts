@@ -129,6 +129,13 @@ export class CityCellBuilder {
       assets.material.uniforms.uShaderWindowTrim.value = CITY_CONFIG.streaming.shaderWindowTrim
         ? 1.0
         : 0.0;
+      assets.material.uniforms.uWindowRecessDepth.value = CITY_CONFIG.interiors.windowRecessDepth;
+      assets.material.uniforms.uMullionBevelStrength.value =
+        CITY_CONFIG.interiors.mullionBevelStrength;
+      assets.material.uniforms.uBlindParallaxOffset.value =
+        CITY_CONFIG.interiors.blindParallaxOffset;
+      assets.material.uniforms.uMullionShadowStrength.value =
+        CITY_CONFIG.interiors.mullionShadowStrength;
       assets.material.uniforms.uSkyColor.value.copy(skyCol);
       assets.material.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.05, ambientVal * 1.2);
     }

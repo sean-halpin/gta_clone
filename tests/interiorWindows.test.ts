@@ -35,6 +35,10 @@ describe('interiorWindows', () => {
       expect(material.fragmentShader).toContain('unlitBlindBase');
       expect(material.fragmentShader).toContain('uShaderWindowTrim');
       expect(material.fragmentShader).toContain('fwidth(vUv)');
+      expect(material.fragmentShader).toContain('evalMullionLayer');
+      expect(material.fragmentShader).toContain('uWindowRecessDepth');
+      expect(material.fragmentShader).toContain('uBlindParallaxOffset');
+      expect(material.fragmentShader).toContain('pillowGrad');
       expect(material.fragmentShader).toContain('#include <fog_pars_fragment>');
       expect(material.fragmentShader).toContain('#include <fog_fragment>');
 

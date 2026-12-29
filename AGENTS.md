@@ -113,7 +113,8 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 - **Pre-Computed Tangent-Space Normal Maps:** Prefer tangent-space `normalMap` textures (`heightCanvasToNormalTexture` / `heightBufferToNormalBuffer` in `src/world/manhattan/surfaceMaps.ts`) over runtime `bumpMap` derivatives for crisp masonry, sidewalk, and asphalt relief at zero extra fragment cost.
 - **Grounded Vehicle Contact Shadows:** All grounded vehicles and large street props must include a zero-cost dark radial contact-shadow plane (`y = 0.008m`, `transparent: true`, `depthWrite: false`) instead of enabling dynamic `castShadow`.
-- **Architectural Glass Variation:** Window shaders must include subtle per-pane normal perturbation ("oil-canning") and an urban canyon reflection gradient below the horizon to avoid uniform plastic mirror reflections.
+- **Architectural Glass Variation & Single-Sheet Glass Bowing:** Window shaders must use half-wave pillow/tilt curvature (`sin(uv * PI)`, amplitude `<= 0.015`) rather than multi-cycle sine waves that create visible swirl bands, paired with an urban canyon reflection gradient below the horizon.
+- **3-Layer Parallax Window Stack:** Procedural shader windows (`createInteriorWindowMaterial`) must maintain distinct depth layers along `-vViewDirTangent` (raycast exterior jamb reveal -> beveled normal-shaded PBR mullions & glass -> parallax-offset 3D slatted blinds behind glass -> interior room box). Never render mullions as flat unlit 2D colors or return from the blind branch before compositing exterior glass Fresnel reflections.
 
 ## Cinematic Camera & Video Capture Standards
 

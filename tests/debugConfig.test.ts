@@ -86,7 +86,11 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.bloom.strength).toBe(0.48);
     expect(CITY_CONFIG.bloom.threshold).toBe(0.88);
     expect(CITY_CONFIG.bloom.radius).toBe(0.62);
-    expect(CITY_CONFIG.ultraRealism.glassWarping).toBe(0.038);
+    expect(CITY_CONFIG.ultraRealism.glassWarping).toBe(0.012);
+    expect(CITY_CONFIG.interiors.windowRecessDepth).toBe(0.18);
+    expect(CITY_CONFIG.interiors.mullionBevelStrength).toBe(1.0);
+    expect(CITY_CONFIG.interiors.blindParallaxOffset).toBe(0.14);
+    expect(CITY_CONFIG.interiors.mullionShadowStrength).toBe(0.45);
 
     const parsed = JSON.parse(serializeCityConfig());
     expect(parsed.lighting.sunColor).toBe('#9ec6e8');

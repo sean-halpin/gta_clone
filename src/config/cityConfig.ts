@@ -21,6 +21,10 @@ export interface CityRuntimeConfig {
     glassReflection: number;
     colorTempVariation: boolean;
     officeFloorBanding: boolean;
+    windowRecessDepth: number;
+    mullionBevelStrength: number;
+    blindParallaxOffset: number;
+    mullionShadowStrength: number;
   };
   fogSync: {
     enabled: boolean;
@@ -150,6 +154,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       glassReflection: 0.45,
       colorTempVariation: true,
       officeFloorBanding: true,
+      windowRecessDepth: 0.18,
+      mullionBevelStrength: 1.0,
+      blindParallaxOffset: 0.14,
+      mullionShadowStrength: 0.45,
     },
     fogSync: {
       enabled: true,
@@ -219,7 +227,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     ultraRealism: {
       normalMaps: true,
       asphaltWetness: 0.45,
-      glassWarping: 0.025,
+      glassWarping: 0.012,
       carContactShadows: true,
     },
     diagnostics: {
@@ -325,7 +333,7 @@ export const NIGHT_PRESET = {
   ultraRealism: {
     normalMaps: true,
     asphaltWetness: 0.65,
-    glassWarping: 0.038,
+    glassWarping: 0.012,
     carContactShadows: true,
   },
 } as const;
