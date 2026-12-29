@@ -77,10 +77,11 @@ export interface DebugMenuCallbacks {
     wheelSkid?: ReadonlyArray<{
       skidIntensity: number;
       angularVelocity: number;
+      suspensionLength: number;
       isLocked: boolean;
       isSpinning: boolean;
     }>;
-    dynamicCounts?: { awakeCars: number; brokenProps: number };
+    dynamicCounts?: { awakeCars: number; brokenProps: number; pitchDeg?: number; rollDeg?: number };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -1716,11 +1717,15 @@ export class DebugMenu {
           }
           if (dt.wheelSkid && dt.wheelSkid.length === 4) {
             const p = (v: number) => `${Math.round(v * 100)}%`;
+            const comp = (len: number) => `${Math.round(Math.max(0, Math.min(1, (0.50 - len) / 0.28)) * 100)}%`;
             const wTag = (w: { angularVelocity: number; isLocked: boolean; isSpinning: boolean }) =>
               `${w.angularVelocity.toFixed(0)}${w.isLocked ? 'L' : w.isSpinning ? 'S' : ''}`;
             const ws = dt.wheelSkid;
+            const pr = dt.dynamicCounts?.pitchDeg !== undefined
+              ? ` | P:${dt.dynamicCounts.pitchDeg.toFixed(1)}° R:${(dt.dynamicCounts.rollDeg ?? 0).toFixed(1)}°`
+              : '';
             skidBarEl.textContent =
-              `Skid: ${p(ws[0].skidIntensity)}/${p(ws[1].skidIntensity)}/${p(ws[2].skidIntensity)}/${p(ws[3].skidIntensity)} · ω: ${wTag(ws[1])}/${wTag(ws[0])}/${wTag(ws[3])}/${wTag(ws[2])} rad/s`;
+              `Skid: ${p(ws[0].skidIntensity)}/${p(ws[1].skidIntensity)}/${p(ws[2].skidIntensity)}/${p(ws[3].skidIntensity)} · ω:${wTag(ws[1])}/${wTag(ws[0])}/${wTag(ws[3])}/${wTag(ws[2])} · Susp:${comp(ws[1].suspensionLength)}/${comp(ws[0].suspensionLength)}/${comp(ws[3].suspensionLength)}/${comp(ws[2].suspensionLength)}${pr}`;
           }
         };
 

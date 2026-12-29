@@ -40,6 +40,7 @@ export class DriveModeController {
   private readonly tmpDynMat = new THREE.Matrix4();
   private readonly tmpDynScale = new THREE.Vector3(1, 1, 1);
   private readonly tmpColor = new THREE.Color();
+  private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly pendingImpacts: ImpactEvent[] = [];
   private camShakeAmp = 0;
   private camShakePhase = 0;
@@ -95,8 +96,8 @@ export class DriveModeController {
     this.carMesh.name = 'player-bmw-coupe';
     this.carMesh.castShadow = true;
     this.carMesh.receiveShadow = true;
-    // Offset vertically down by ride height so tires rest flush at y = 0.0.
-    this.carMesh.position.y = -0.795;
+    // Offset vertically down by ride height (~0.735m) so tires rest flush at y = 0.0.
+    this.carMesh.position.y = -0.735;
 
     this.carGroup.name = 'player-vehicle-root';
     this.carGroup.add(this.carMesh);
@@ -239,10 +240,13 @@ export class DriveModeController {
   }
 
   getDynamicCounts() {
-    if (!this.jolt) return { awakeCars: 0, brokenProps: 0 };
+    if (!this.jolt) return { awakeCars: 0, brokenProps: 0, pitchDeg: 0, rollDeg: 0 };
+    this.tmpEuler.setFromQuaternion(this.carQuat, 'YXZ');
     return {
       awakeCars: this.jolt.awakeParkedCarCount,
       brokenProps: this.jolt.brokenLamps.length + this.jolt.brokenHydrants.length,
+      pitchDeg: THREE.MathUtils.radToDeg(this.tmpEuler.x),
+      rollDeg: THREE.MathUtils.radToDeg(this.tmpEuler.z),
     };
   }
 
@@ -384,8 +388,8 @@ export class DriveModeController {
       const wd = this.carSplit.wheels[i];
       const hub = this.wheelHubs[i];
       const spin = this.wheelSpins[i];
-      // Hardpoint y = -0.18 in body-local space; subtract live suspension length.
-      hub.position.set(wd.x, -0.18 - w.suspensionLength, wd.z);
+      // Hardpoint y = -0.02 in body-local space; subtract live suspension length (0.22..0.50m).
+      hub.position.set(wd.x, -0.02 - w.suspensionLength, wd.z);
       hub.rotation.y = w.steerAngle;
       // Positive X rotation rolls top of wheel forward (+Z) in RH Y-up.
       this.wheelSpinAngle[i] += w.angularVelocity * Math.min(dt, 0.05);
@@ -441,22 +445,32 @@ export class DriveModeController {
     const baseShadowOp = CITY_CONFIG.ultraRealism.carContactShadows ? 0.58 : 0.0;
     this.contactShadows.updatePlayer(baseShadowOp > 0, this.carPos, this.carQuat, playerGroundY, baseShadowOp);
 
-    // Sync only awake/displaced parked BMWs from Jolt + their ground-projected shadows.
+    // Sync moved/displaced parked BMWs from Jolt + their ground-projected shadows.
+    // Once a parked car wakes & moves, KEEP its dynamic pool slot visible even after it sleeps again!
     this.contactShadows.beginParkedFrame(baseShadowOp);
     let nCars = 0;
     for (let i = 0; i < this.jolt.dynamicParkedCars.length && nCars < 16; i++) {
       const pc = this.jolt.dynamicParkedCars[i];
-      if (!this.jolt.isBodyActive(pc.id)) continue;
-      this.jolt.getBodyWorldTransform(pc.id, this.tmpDynPos, this.tmpDynQuat);
-      if (!Number.isFinite(this.tmpDynPos.x) || !Number.isFinite(this.tmpDynPos.y) || !Number.isFinite(this.tmpDynPos.z)) {
-        continue;
+      const isAwake = this.jolt.isBodyActive(pc.id);
+      if (isAwake || pc.moved) {
+        this.jolt.getBodyWorldTransform(pc.id, this.tmpDynPos, this.tmpDynQuat);
+        if (!Number.isFinite(this.tmpDynPos.x) || !Number.isFinite(this.tmpDynPos.y) || !Number.isFinite(this.tmpDynPos.z)) {
+          continue;
+        }
+        if (!pc.moved) {
+          const movedSq =
+            (this.tmpDynPos.x - pc.lastX) * (this.tmpDynPos.x - pc.lastX) +
+            (this.tmpDynPos.z - pc.lastZ) * (this.tmpDynPos.z - pc.lastZ);
+          if (movedSq > 0.002 || isAwake) pc.moved = true;
+        }
+        if (!pc.moved) continue;
+        this.contactShadows.pushParked(this.tmpDynPos, this.tmpDynQuat, 0);
+        this.tmpDynPos.y -= 0.68; // Coupe geometry bottom rests at local y=0
+        this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
+        this.movedCarMesh.setMatrixAt(nCars, this.tmpDynMat);
+        this.movedCarMesh.setColorAt(nCars, this.tmpColor.setHex(pc.colorHex));
+        nCars++;
       }
-      this.contactShadows.pushParked(this.tmpDynPos, this.tmpDynQuat, 0);
-      this.tmpDynPos.y -= 0.68; // Coupe geometry bottom rests at local y=0
-      this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
-      this.movedCarMesh.setMatrixAt(nCars, this.tmpDynMat);
-      this.movedCarMesh.setColorAt(nCars, this.tmpColor.setHex(pc.colorHex));
-      nCars++;
     }
     this.contactShadows.endParkedFrame();
     if (nCars > 0 || this.movedCarMesh.count !== 0) {

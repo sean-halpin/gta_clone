@@ -14,18 +14,19 @@ const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.05;
 const MAX_SUBSTEPS = 3;
 
-const BMW_MASS = 1680; // kg (G82 M4 Competition xDrive baseline)
-const BMW_BASE_TORQUE = 580; // Nm plateau (3.0L I6 twin-turbo)
-const BMW_GEAR_RATIOS = [4.20, 2.75, 1.98, 1.55, 1.24, 1.0, 0.82, 0.64];
-const BMW_REVERSE_RATIO = -2.1; // Crisp ~39 km/h reverse (was -3.3 -> sluggish ~18 km/h)
-const BMW_DIFF_RATIO = 3.10;
+const BMW_MASS = 1680; // kg (G82 M4 RWD baseline)
+const BMW_BASE_TORQUE = 600; // Nm plateau (3.0L I6 twin-turbo)
+const BMW_GEAR_RATIOS = [4.25, 2.75, 1.98, 1.55, 1.24, 1.0, 0.82, 0.64];
+const BMW_REVERSE_RATIO = -2.1; // Crisp ~39 km/h reverse
+const BMW_DIFF_RATIO = 3.15;
 const WHEEL_RADIUS = 0.335;
 const WHEEL_WIDTH = 0.25;
+// Hardpoint at y = -0.02 with 0.22..0.50m travel (~0.38m rest length -> ~0.735m ride height)
 const WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> = [
-  [-0.86, -0.18,  1.38, true],  // FR (steered; in RH Y-up +Z fwd, -X is right)
-  [ 0.86, -0.18,  1.38, true],  // FL (steered; +X is left)
-  [-0.86, -0.18, -1.38, false], // RR (driven)
-  [ 0.86, -0.18, -1.38, false], // RL (driven)
+  [-0.86, -0.02,  1.38, true],  // FR (steered; in RH Y-up +Z fwd, -X is right)
+  [ 0.86, -0.02,  1.38, true],  // FL (steered; +X is left)
+  [-0.86, -0.02, -1.38, false], // RR (driven)
+  [ 0.86, -0.02, -1.38, false], // RL (driven)
 ];
 
 export interface WheelSkidTelemetry {
@@ -122,6 +123,10 @@ export interface DynamicParkedCarRecord {
   id: JoltNS.BodyID;
   chunkKey: string;
   colorHex: number;
+  moved: boolean;
+  lastX: number;
+  lastY: number;
+  lastZ: number;
 }
 
 interface BreakableStaticMeta {
@@ -433,23 +438,16 @@ export class JoltPhysicsWorld {
     revGears.clear();
     revGears.push_back(BMW_REVERSE_RATIO);
 
-    // Rear-biased M xDrive AWD (25% F / 75% R) with Active M LSD:
-    // eliminates excessive launch wheelspin while staying lively in MDM / DSC OFF.
+    // Authentic Rear-Wheel-Drive (RWD) with Active M LSD (limited-slip ratio 1.65):
+    // Front wheels (0=FR, 1=FL) receive ZERO engine torque; rear wheels (2=RR, 3=RL) drive 100%.
     const diffs = controllerSettings.mDifferentials;
     diffs.clear();
-    const frontDiff = new Jolt.VehicleDifferentialSettings();
-    frontDiff.mLeftWheel = 1;  // FL (+X)
-    frontDiff.mRightWheel = 0; // FR (-X)
-    frontDiff.mDifferentialRatio = BMW_DIFF_RATIO;
-    frontDiff.mLimitedSlipRatio = 1.4;
-    frontDiff.mEngineTorqueRatio = 0.25;
-    diffs.push_back(frontDiff);
     const rearDiff = new Jolt.VehicleDifferentialSettings();
     rearDiff.mLeftWheel = 3;   // RL (+X)
     rearDiff.mRightWheel = 2;  // RR (-X)
     rearDiff.mDifferentialRatio = BMW_DIFF_RATIO;
-    rearDiff.mLimitedSlipRatio = 1.8;
-    rearDiff.mEngineTorqueRatio = 0.75;
+    rearDiff.mLimitedSlipRatio = 1.65;
+    rearDiff.mEngineTorqueRatio = 1.0;
     diffs.push_back(rearDiff);
 
     // Wheels (cylinder-cast collision tester climbs beveled curbs smoothly without snagging).
@@ -465,31 +463,31 @@ export class JoltPhysicsWorld {
       w.mWheelForward = new Jolt.Vec3(0, 0, 1);
       w.mRadius = WHEEL_RADIUS;
       w.mWidth = WHEEL_WIDTH;
-      w.mSuspensionMinLength = 0.08;
-      w.mSuspensionMaxLength = 0.28;
-      w.mSuspensionPreloadLength = 0.06;
+      w.mSuspensionMinLength = 0.22;
+      w.mSuspensionMaxLength = 0.50;
+      w.mSuspensionPreloadLength = 0.05;
       w.mSuspensionSpring.mFrequency = CITY_CONFIG.driving.suspensionFrequency;
       w.mSuspensionSpring.mDamping = CITY_CONFIG.driving.suspensionDamping;
       w.mMaxSteerAngle = steered ? THREE.MathUtils.degToRad(34) : 0;
       w.mMaxBrakeTorque = steered ? 3600 : 1700; // ~68/32 front-biased brakes
-      w.mMaxHandBrakeTorque = steered ? 0 : 5200; // Rear-only strong handbrake lockup
+      w.mMaxHandBrakeTorque = steered ? 0 : 5400; // Rear-only strong handbrake lockup
       w.mInertia = 1.05;
       w.mAngularDamping = 0.14;
       wheelsArr.push_back(w);
     }
 
-    // Front & rear anti-roll bars (~2–3° max roll).
+    // Softer anti-roll bars (~3–5° visible body roll during hard cornering).
     const arbArr = vehicleSettings.mAntiRollBars;
     arbArr.clear();
     const frontArb = new Jolt.VehicleAntiRollBar();
     frontArb.mLeftWheel = 0;
     frontArb.mRightWheel = 1;
-    frontArb.mStiffness = 6500 * CITY_CONFIG.driving.antiRollStiffness;
+    frontArb.mStiffness = 2400 * CITY_CONFIG.driving.antiRollStiffness;
     arbArr.push_back(frontArb);
     const rearArb = new Jolt.VehicleAntiRollBar();
     rearArb.mLeftWheel = 2;
     rearArb.mRightWheel = 3;
-    rearArb.mStiffness = 5800 * CITY_CONFIG.driving.antiRollStiffness;
+    rearArb.mStiffness = 2100 * CITY_CONFIG.driving.antiRollStiffness;
     arbArr.push_back(rearArb);
 
     vehicleSettings.mController = controllerSettings;
@@ -585,14 +583,14 @@ export class JoltPhysicsWorld {
     const cfg = CITY_CONFIG.driving;
     this.controller.GetEngine().mMaxTorque = BMW_BASE_TORQUE * cfg.engineTorqueScale;
 
-    const baseGrip = 1.18 * cfg.tireGripScale;
+    const baseGrip = 1.15 * cfg.tireGripScale;
     for (let i = 0; i < 4; i++) {
       const isRear = i === 2 || i === 3;
-      const grip = isRear ? baseGrip * cfg.rearGripScale : baseGrip;
+      const grip = isRear ? baseGrip * cfg.rearGripScale : baseGrip * 1.10;
       const ws = this.Jolt.castObject(this.vehicleConstraint.GetWheel(i).GetSettings(), this.Jolt.WheelSettingsWV);
       ws.mSuspensionSpring.mFrequency = cfg.suspensionFrequency;
       ws.mSuspensionSpring.mDamping = cfg.suspensionDamping;
-      ws.mMaxHandBrakeTorque = isRear ? 5200 : 0;
+      ws.mMaxHandBrakeTorque = isRear ? 5400 : 0;
       // Longitudinal curve: progressive launch & burnout transition
       const lf = ws.mLongitudinalFriction;
       lf.Clear();
@@ -600,19 +598,19 @@ export class JoltPhysicsWorld {
       lf.AddPoint(0.07, isRear ? grip * 0.96 : grip * 1.04);
       lf.AddPoint(0.28, isRear ? grip * 0.86 : grip * 0.95);
       lf.AddPoint(1.0, isRear ? grip * 0.72 : grip * 0.84);
-      // Lateral curve: peak ~1.05 at 6-8 deg slip, progressive taper to ~0.75 by 24-30 deg
+      // Lateral curve: front bites sharper than rear for authentic RWD turn-in & catchable oversteer
       const lat = ws.mLateralFriction;
       lat.Clear();
       lat.AddPoint(0.0, 0.0);
-      lat.AddPoint(7.0, grip * 1.05);
-      lat.AddPoint(18.0, grip * 0.82);
-      lat.AddPoint(30.0, grip * 0.74);
+      lat.AddPoint(7.0, isRear ? grip * 0.98 : grip * 1.06);
+      lat.AddPoint(18.0, isRear ? grip * 0.78 : grip * 0.88);
+      lat.AddPoint(30.0, isRear ? grip * 0.70 : grip * 0.78);
     }
 
     const arbs = this.vehicleConstraint.GetAntiRollBars();
     if (arbs.size() >= 2) {
-      arbs.at(0).mStiffness = 6500 * cfg.antiRollStiffness;
-      arbs.at(1).mStiffness = 5800 * cfg.antiRollStiffness;
+      arbs.at(0).mStiffness = 2400 * cfg.antiRollStiffness;
+      arbs.at(1).mStiffness = 2100 * cfg.antiRollStiffness;
     }
   }
 
@@ -824,7 +822,7 @@ export class JoltPhysicsWorld {
 
     rec.bodyIds.push(id);
     rec.bodies.push({ id, category: 'parkedCar', kind: 'box', hx: 0.92, hy: 0.62, hz: 2.31 });
-    const pRec: DynamicParkedCarRecord = { id, chunkKey: rec.key, colorHex };
+    const pRec: DynamicParkedCarRecord = { id, chunkKey: rec.key, colorHex, moved: false, lastX: cx, lastY: cy, lastZ: cz };
     this.dynamicParkedCars.push(pRec);
     this.parkedCarByBodyIdx.set(id.GetIndex(), pRec);
   }
