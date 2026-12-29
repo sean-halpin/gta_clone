@@ -14,6 +14,9 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Reversed GLSL `smoothstep` edges.** GLSL leaves the result undefined when the lower edge is greater than or equal to the upper edge. Use ascending edges and invert the result for a falloff.
 - **4×4 Bayer thresholds for slow chunk handoffs.** Sixteen coverage levels create visible steps. Use the shared stable IGN threshold for the shell and glass.
 
+- **Shadow texture uploads during a city batch rebuild.** Dispatch the height sweep to its worker and publish the finished texture and transform together on a quiet frame.
+- **Full-strength HDR across every impostor tier.** Concentrate crown glow on the upper tiers of tall silhouettes, use varied window output, and attenuate both before distant bloom.
+
 ## Dead Ends / Rejected Approaches
 
 - **Coplanar `Z = 0` back faces in modular facade parts.** Relief elements (Art Deco crown fins, gold trim bands, dentils, spandrel bars) that share `Z = 0` with a parapet/wall back face Z-fight badly when viewed from rooftops. Either place trim strictly in front of the wall plane (`z >= wallDepth`) or make vertical fins slightly thicker than the wall on both sides (`z < 0` to `z > wallDepth`).

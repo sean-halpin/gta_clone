@@ -279,6 +279,20 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'impostorGlassFresnel', label: 'Impostor Glass Fresnel', min: 0, max: 2.0, step: 0.05 },
       { kind: 'range', key: 'impostorGlassSpecular', label: 'Impostor Glass Specular', min: 0, max: 1.5, step: 0.05 },
       { kind: 'range', key: 'impostorNightWindowEmissive', label: 'Impostor Night Windows', min: 0, max: 2.0, step: 0.05 },
+      { kind: 'bool', key: 'shadowHeightMapEnabled', label: 'Horizon Shadow Height Map' },
+      { kind: 'select', key: 'shadowHeightResolution', label: 'Shadow Map Resolution', options: [{ value: '256', label: '256 × 256' }, { value: '512', label: '512 × 512' }] },
+      { kind: 'range', key: 'shadowHeightSoftness', label: 'Macro Shadow Softness (m)', min: 0.5, max: 20, step: 0.5 },
+      { kind: 'range', key: 'shadowHeightStrength', label: 'Macro Shadow Strength', min: 0, max: 1, step: 0.02 },
+      { kind: 'bool', key: 'shadowHeightHandoff', label: 'Real to Horizon Shadow Handoff' },
+      { kind: 'bool', key: 'shaderRooftopsEnabled', label: 'Procedural Rooftops' },
+      { kind: 'range', key: 'parapetShadowStrength', label: 'Rooftop Shadow Strength', min: 0, max: 1, step: 0.05 },
+      { kind: 'bool', key: 'roofEquipmentEnabled', label: 'Roof HVAC and Bulkheads' },
+      { kind: 'range', key: 'crownUplightIntensity', label: 'Horizon Crown Uplights', min: 0, max: 2, step: 0.05 },
+      { kind: 'range', key: 'floorBandWeight', label: 'Office Floor Band Weight', min: 0, max: 1, step: 0.05 },
+      { kind: 'range', key: 'nightPodiumBounce', label: 'Night Podium Bounce', min: 0, max: 1, step: 0.02 },
+      { kind: 'range', key: 'hdrEmissiveScale', label: 'Horizon HDR Emissive Scale', min: 0, max: 5, step: 0.1 },
+      { kind: 'range', key: 'farBloomAttenuation', label: 'Far Bloom Retained', min: 0, max: 1, step: 0.05 },
+      { kind: 'range', key: 'shaderLodDistance', label: 'Shader LOD Distance (m)', min: 400, max: 1600, step: 25 },
       { kind: 'range', key: 'fogDensity', label: 'Fog Density', min: 0.0005, max: 0.005, step: 0.0001 },
       { kind: 'range', key: 'heightFogFalloff', label: 'Height Fog Falloff', min: 0, max: 1, step: 0.02 },
       { kind: 'range', key: 'maxMidFogOpacity', label: 'Max Mid-Fog Opacity', min: 0.5, max: 1.0, step: 0.02 },
@@ -702,12 +716,16 @@ export class DebugMenu {
         ? `<div>Visible Chunks: <strong>${t.visibleChunks ?? t.totalChunks} / ${t.totalChunks}</strong></div>`
         : '';
 
+    const sweepLine = t.horizonShadowSweepMs === undefined
+      ? ''
+      : `<div>Shadow Sweep: <strong>${t.horizonShadowSweepMs.toFixed(2)} ms</strong></div>`;
+
     this.telemetryEl.innerHTML =
       `<div>FPS: <span class="${fpsClass}">${t.fps}</span> (${t.avgMs.toFixed(1)}ms)</div>` +
       `<div>Calls: <span class="${callClass}">${t.drawCalls}</span></div>` +
       `<div>Tris: <strong>${formatTriangles(t.triangles)}</strong></div>` +
       `<div>Geo/Tex: ${t.geometries}/${t.textures}</div>` +
-      chunksLine +
+      chunksLine + sweepLine +
       `<div style="grid-column:span ${t.totalChunks !== undefined ? 1 : 2}">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>`;
   }
 
@@ -1156,8 +1174,10 @@ export class DebugMenu {
                   `<tr><td>${r.feature}</td><td>${r.deltaMs >= 0 ? '+' : ''}${r.deltaMs.toFixed(2)}</td><td>${r.deltaFps >= 0 ? '+' : ''}${r.deltaFps}</td><td>${r.deltaCalls >= 0 ? '+' : ''}${r.deltaCalls}</td><td>${r.stallMs.toFixed(0)}</td></tr>`,
               )
               .join('');
+            const sweepMs = this.callbacks.getTelemetry().horizonShadowSweepMs;
+            const sweepLabel = sweepMs === undefined ? '' : ` · Last horizon sweep ${sweepMs.toFixed(2)}ms`;
             auditOutput.innerHTML =
-              `<div class="dd-status">Baseline: ${report.baseline.fps} FPS (${report.baseline.avgMs}ms, ${report.baseline.calls} calls, stall ${report.baseline.stallMs}ms)</div>` +
+              `<div class="dd-status">Baseline: ${report.baseline.fps} FPS (${report.baseline.avgMs}ms, ${report.baseline.calls} calls, stall ${report.baseline.stallMs}ms)${sweepLabel}</div>` +
               `<table class="dd-audit-table"><thead><tr><th>Feature</th><th>Δms</th><th>ΔFPS</th><th>ΔCalls</th><th>Stall</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
           } finally {
             fpsAuditBtn.disabled = false;

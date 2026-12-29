@@ -19,6 +19,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Add one-tap horizon shadow heights and real PCF handoff, shader rooftops, HDR office and crown lighting, and a configurable distance shader LOD.
+
 - [x] Fade directional shadows to fully lit before the shadow border and ease the impostor handoff over two seconds with IGN. Expose live controls in the debug drawer.
 
 - [x] Initialize `.gitignore`, `AGENTS.md`, and agent documentation under `docs/`.

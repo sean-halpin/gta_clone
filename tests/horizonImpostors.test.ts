@@ -47,11 +47,17 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.mesh.geometry.getAttribute('aLayoutMetrics').itemSize).toBe(4);
     expect(manager.mesh.geometry.getAttribute('aVisibility').array).toBeInstanceOf(Uint8Array);
 
-    // Fast-path vertex hiding: newly settled chunk gets aVisibility = 0 without rebuilding matrices.
-    const nextActive = new Set<string>([...activeKeys, '2,0']);
-    manager.syncActiveChunks(nextActive);
-    const visArr = manager.mesh.geometry.getAttribute('aVisibility').array as Uint8Array;
-    expect(visArr.some((v) => v === 0)).toBe(true);
+    // A same-size swap must hide the replacement and restore the unloaded impostor without repacking.
+    const vis = manager.mesh.geometry.getAttribute('aVisibility') as THREE.InstancedBufferAttribute;
+    const before = (vis.array as Uint8Array).slice();
+    const matrixVersion = manager.mesh.instanceMatrix.version;
+    expect(manager.update(38, 0, new Set(['2,0', '1,0', '-1,0', '0,1', '0,-1']))).toBe(false);
+    expect(manager.mesh.instanceMatrix.version).toBe(matrixVersion);
+    expect(before.some((v, i) => v === 0 && vis.array[i] === 255)).toBe(true);
+    expect(before.some((v, i) => v === 255 && vis.array[i] === 0)).toBe(true);
+    expect(manager.material.fragmentShader).toContain('shadeRoof');
+    expect(manager.material.fragmentShader).toContain('sampleMacroShadow');
+    expect(manager.material.uniforms.uShaderLodDistance.value).toBe(800);
 
     manager.dispose();
   });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
+import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
 import { BAYER_4X4_GLSL, CHUNK_FADE_GLSL } from '../utils/spatialHash';
 
 /**
@@ -200,6 +201,8 @@ const FRAGMENT_PARS = /* glsl */ `
     uniform vec3 uShadowCenter;
     uniform float uShadowFadeStart;
     uniform float uShadowFadeEnd;
+    uniform float uMacroShadowHandoff;
+    ${HORIZON_SHADOW_GLSL}
   #endif
 
   varying vec3 vAnalyticWorldPos;
@@ -370,17 +373,23 @@ const DIR_SHADOW_FEATHERED = /* glsl */ `
   if ( directLight.visible && receiveShadow ) {
     float shadowEdgeDist = length( vAnalyticWorldPos.xz - uShadowCenter.xz );
     float shadowFade = smoothstep( uShadowFadeStart, uShadowFadeEnd, shadowEdgeDist );
+    float anShFeather = 0.0;
+    float shadow = 1.0;
     if ( shadowFade < 1.0 ) {
       vec3 anShCoord = vDirectionalShadowCoord[ i ].xyz / max( vDirectionalShadowCoord[ i ].w, 1e-4 );
       vec2 anShOffset = abs( anShCoord.xy - 0.5 ) * 2.0;
       float anShEdge = max( anShOffset.x, anShOffset.y );
       // High facades and oblique sunlight can reach the projected edge inside the radial fade.
-      float anShFeather = 1.0 - smoothstep( 0.78, 1.0, anShEdge );
+      anShFeather = ( 1.0 - smoothstep( 0.78, 1.0, anShEdge ) ) * ( 1.0 - shadowFade );
       if ( anShFeather > 0.0 ) {
-        float shadow = getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] );
-        directLight.color *= mix( 1.0, mix( shadow, 1.0, shadowFade ), anShFeather );
+        shadow = getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] );
       }
     }
+    float macroShadow = 1.0;
+    if ( anShFeather < 1.0 && uMacroShadowHandoff > 0.5 ) {
+      macroShadow = sampleMacroShadow( vAnalyticWorldPos, normalize( vAnalyticWorldNormal ) );
+    }
+    directLight.color *= mix( macroShadow, shadow, anShFeather );
   }
 `;
 
@@ -420,7 +429,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${FRAGMENT_BODY_CORE}`;
 
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS);
+    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS);
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
     shader.uniforms.uStreetLightIntensity = ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity;
     shader.uniforms.uAvenueGlowIntensity = ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity;
@@ -461,7 +470,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v9-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}-${chunkFade}`;
+    `analytic-night-v10-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}-${chunkFade}`;
   return material;
 }
 

@@ -23,6 +23,9 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 - Anchor radial shadow fading to the cached light target in world XZ. Retain projected edge feathering where the light-space frustum crosses roofs and upper facades.
 - Share the screen-space IGN threshold across shell and glass shaders for chunk handoffs so both reveal the same pixels.
 
+- Publish horizon texture pixels with their world-space sampling transform in the same frame. Keep the texture linear and reuse the per-resolution arrays.
+- Keep distant and nearby impostor branches on the same scene-linear lighting and height-fog path. The far branch removes fine features while retaining the broad silhouette and window/crown glow.
+
 ## Testing
 
 - Write unit tests for simulation, math, collision, and state transitions.

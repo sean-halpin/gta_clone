@@ -149,6 +149,20 @@ export interface CityRuntimeConfig {
     impostorBevelStrength: number;
     impostorVertexAoIntensity: number;
     impostorNightWindowEmissive: number;
+    shadowHeightMapEnabled: boolean;
+    shadowHeightResolution: '256' | '512';
+    shadowHeightSoftness: number;
+    shadowHeightStrength: number;
+    shadowHeightHandoff: boolean;
+    shaderRooftopsEnabled: boolean;
+    parapetShadowStrength: number;
+    roofEquipmentEnabled: boolean;
+    crownUplightIntensity: number;
+    floorBandWeight: number;
+    nightPodiumBounce: number;
+    hdrEmissiveScale: number;
+    farBloomAttenuation: number;
+    shaderLodDistance: number;
     fogDensity: number;
     heightFogFalloff: number;
     maxMidFogOpacity: number;
@@ -306,6 +320,20 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorBevelStrength: 0.45,
       impostorVertexAoIntensity: 1.0,
       impostorNightWindowEmissive: 1.0,
+      shadowHeightMapEnabled: true,
+      shadowHeightResolution: '256',
+      shadowHeightSoftness: 5,
+      shadowHeightStrength: 0.72,
+      shadowHeightHandoff: true,
+      shaderRooftopsEnabled: true,
+      parapetShadowStrength: 0.65,
+      roofEquipmentEnabled: true,
+      crownUplightIntensity: 1,
+      floorBandWeight: 1,
+      nightPodiumBounce: 0.36,
+      hdrEmissiveScale: 2.8,
+      farBloomAttenuation: 0.35,
+      shaderLodDistance: 800,
       fogDensity: 0.0018,
       heightFogFalloff: 0.65,
       maxMidFogOpacity: 0.82,

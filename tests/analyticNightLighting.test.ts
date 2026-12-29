@@ -38,7 +38,7 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('crownGlow');
     expect(fakeShader.uniforms.uShadowCenter).toBe(SHADOW_FADE_UNIFORMS.uShadowCenter);
     expect(fakeShader.fragmentShader).toContain('vAnalyticWorldPos.xz - uShadowCenter.xz');
-    expect(fakeShader.fragmentShader).toContain('mix( shadow, 1.0, shadowFade )');
+    expect(fakeShader.fragmentShader).toContain('mix( macroShadow, shadow, anShFeather )');
     expect(fakeShader.fragmentShader).toContain('anShFeather');
     expect(fakeShader.fragmentShader).not.toContain('discardChunkFragment');
     expect(fakeShader.fragmentShader).toContain('anReliefAO');

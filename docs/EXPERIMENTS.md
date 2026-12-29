@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Horizon shadow sweep and HDR skyline
+
+- Reused one red-channel sample across the skyline and real shadow handoff. Chrome verified the `256²` and `512²` modes, stable sampling within a stride, refresh on sun movement, and live handoff toggling. The last measured sweeps took `0.20ms` at `256²` and `1.20ms` at `512²`. The main-thread dispatch and publication path peaked at `0.10ms` during the flight.
+- Separated impostor repacks from detailed chunk uploads, cached linear palette conversions, and wrote axis-aligned transforms directly to the existing instance buffer. On the final uncapped Metal/Chrome flight at `1280×720`, `640m` of movement averaged `3.96ms` per frame with `7.50ms` p95 and `43.40ms` maximum. CPU profiling measured up to `5.40ms` in impostor repacks and `40.30ms` in detailed chunk streaming. A locked `120 FPS` remains unverified.
+- During the moving handoff, the scene audit measured `288` draws and `1.65M` triangles. The original build reached the same draw count and `1.57M` triangles on the flight. The padded skyline contributes additional instances while keeping the horizon to one draw.
+- Warm and dusk captures exposed overly broad crown bloom. Restricting peak emission to taller silhouettes, attenuating setbacks, and varying window fixture brightness brought the distant lighting closer to the foreground. All six calibration keyframes measured `p10` luminance of `0.052–0.180` and `0.00%` clipping.
+
 ### 2026-12-29 — Radial shadow fade and chunk handoff
 
 - Fade directional shadow samples from `60m` to `90m` in world XZ and keep the projected `22%` feather for oblique light and tall facades. The default caster unload boundary starts at least `266m` from the stream center. A caster between the shadow target and the near plane fits within `237m` of the snapped target even at a frustum corner, leaving more than `17m` of unload margin after allowing for snap slack. The detail cutoffs do not remove primary building casters.

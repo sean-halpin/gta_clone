@@ -110,6 +110,7 @@ infiniteGround.applyLiveConfig();
 infiniteGround.update(camera.position.x, camera.position.z);
 
 const horizonImpostors = new HorizonImpostorManager(config);
+let rebuiltSinceRender = false;
 scene.add(horizonImpostors.mesh);
 horizonImpostors.applyLiveConfig();
 horizonImpostors.update(
@@ -173,25 +174,30 @@ const countShadowCasters = (): number => {
 };
 
 const debugMenu = new DebugMenu({
-  onLiveUpdate: (_section, key) => {
+  onLiveUpdate: (section, key) => {
     if (key === 'timeOfDay') {
       applyTimeOfDay(CITY_CONFIG.lighting.timeOfDay);
     }
-    environment.applyLiveConfig(renderer);
-    cityStreamer.applyLiveConfig();
+    if (section === 'horizon') {
+      updateAnalyticNightUniforms();
+    } else {
+      environment.applyLiveConfig(renderer);
+      cityStreamer.applyLiveConfig();
+    }
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
     if (
       key === 'horizonRadius' ||
       key === 'horizonImpostorsEnabled' ||
-      key === 'impostorInwardEpsilon'
+      key === 'impostorInwardEpsilon' ||
+      key === 'load-json'
     ) {
-      horizonImpostors.update(
+      rebuiltSinceRender = horizonImpostors.update(
         camera.position.x,
         camera.position.z,
         cityStreamer.getActiveCellKeys(),
         true,
-      );
+      ) || rebuiltSinceRender;
     }
     syncBloomConfig();
     if (
@@ -206,6 +212,7 @@ const debugMenu = new DebugMenu({
     }
   },
   onRebuildCity: () => {
+    rebuiltSinceRender = true;
     cityStreamer.rebuildAll(camera.position.x, camera.position.z);
     environment.applyLiveConfig(renderer);
     infiniteGround.applyLiveConfig();
@@ -234,6 +241,7 @@ const debugMenu = new DebugMenu({
       shadowCasterCount: countShadowCasters(),
       visibleChunks: chunkStats.visible,
       totalChunks: chunkStats.total,
+      horizonShadowSweepMs: horizonImpostors.shadowHeightMap.lastSweepMs,
     };
   },
   onRunSceneAudit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
@@ -242,10 +250,14 @@ const debugMenu = new DebugMenu({
       applyLive: () => {
         environment.applyLiveConfig(renderer);
         cityStreamer.applyLiveConfig();
+        infiniteGround.applyLiveConfig();
+        horizonImpostors.applyLiveConfig();
         syncBloomConfig();
       },
       rebuildCity: () => {
+        rebuiltSinceRender = true;
         cityStreamer.rebuildAll(camera.position.x, camera.position.z);
+        horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true);
         renderer.shadowMap.needsUpdate = true;
       },
       getRenderInfo: () => ({
@@ -262,6 +274,8 @@ const debugMenu = new DebugMenu({
       applyLive: () => {
         environment.applyLiveConfig(renderer);
         cityStreamer.applyLiveConfig();
+        infiniteGround.applyLiveConfig();
+        horizonImpostors.applyLiveConfig();
         syncBloomConfig();
       },
       renderFrame: () => {
@@ -291,6 +305,8 @@ if (import.meta.env.DEV) {
       applyTimeOfDay(hour);
       environment.applyLiveConfig(renderer);
       cityStreamer.applyLiveConfig();
+      infiniteGround.applyLiveConfig();
+      horizonImpostors.applyLiveConfig();
       syncBloomConfig();
       renderer.shadowMap.needsUpdate = true;
     },
@@ -298,6 +314,8 @@ if (import.meta.env.DEV) {
       applyMoodPreset(id);
       environment.applyLiveConfig(renderer);
       cityStreamer.applyLiveConfig();
+      infiniteGround.applyLiveConfig();
+      horizonImpostors.applyLiveConfig();
       syncBloomConfig();
       renderer.shadowMap.needsUpdate = true;
     },
@@ -307,6 +325,8 @@ if (import.meta.env.DEV) {
         applyLive: () => {
           environment.applyLiveConfig(renderer);
           cityStreamer.applyLiveConfig();
+          infiniteGround.applyLiveConfig();
+          horizonImpostors.applyLiveConfig();
           syncBloomConfig();
         },
         renderFrame: () => {
@@ -380,11 +400,13 @@ function animate(now: number): void {
   cityStreamer.updateFrustum(camera);
   infiniteGround.update(camera.position.x, camera.position.z);
   if (chunksChanged || fadeFinished) {
-    horizonImpostors.update(
+    horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
+  } else if (!rebuiltSinceRender && horizonImpostors.needsRecenter(camera.position.x, camera.position.z)) {
+    // Repack the padded impostor ring separately from the detailed chunk upload.
+    rebuiltSinceRender = horizonImpostors.update(
       camera.position.x,
       camera.position.z,
       cityStreamer.getActiveCellKeys(),
-      false,
     );
   }
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
@@ -392,6 +414,9 @@ function animate(now: number): void {
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;
   }
+  horizonImpostors.shadowHeightMap.update(camera.position.x, camera.position.z,
+    !chunksChanged && !fadeFinished && !rebuiltSinceRender);
+  rebuiltSinceRender = false;
 
   renderer.info.reset();
   if (CITY_CONFIG.bloom.enabled) {

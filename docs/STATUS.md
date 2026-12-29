@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-29
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 47 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 49 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
@@ -14,6 +14,8 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - `cityLayout.ts` — Deterministic style/floor/setback/seed assignment per cell, with all three hero styles (`art-deco`, `beaux-arts`, `international`) placed near origin.
   - `cityBuilder.ts` & `cityStreamer.ts` — Reuses shared streetscape geometry/material and `ManhattanBuildingGenerator`; collapses all 81 active cells into global `InstancedMesh` batches via `cityBatcher.ts` (`<= 150` draw calls total), using transitioning-only `getChunkFadeMaterial` variants for a two-second, smoothstep-eased IGN dissolve of shells and glass. Opaque impostors remain active until `aChunkFade >= 0.999`. Settled shell batches retain hardware Early-Z. `ensureDistanceFadeMaterial` and `outerDetailPadding` (`60m`) handle detail LOD.
   - `horizonImpostors.ts` & `infiniteGround.ts` — 1-draw-call 100% opaque Early-Z far-horizon skyscraper impostor ring (`renderOrder = 10`, zero `discard`, vertex-shader `aVisibility` hiding, normalized `Uint8Array` linear blueprint colors, `vec4` `aLayoutMetrics`, vertex-shader `vAo`, axis-aligned analytic bevels, Schlick Fresnel + Blinn-Phong glass glint, `fwidth()`-filtered hashed blinds/night lights, `<tonemapping_fragment>` + `<colorspace_fragment>` + exact shared `computeSharedHeightFogFactor()` + sky-dome-matched `220m` outer horizon feather) paired with a 2-triangle infinite procedural avenue ground plane.
+  - A worker rasterizes the same deterministic tiers and crowns into a single-channel shadow-height texture and sweeps along the sun direction. The default `256²` map covers about `4.5km` square and recenters every `~250m`. Real PCF receivers, impostors, and infinite ground share one lookup; the `60–90m` PCF feather blends into that lookup. Publication and the coarse impostor matrix repack are scheduled separately from detailed batch rebuilds.
+  - Metric parapets and seeded rooftop equipment cast procedural roof shadows. Office floor bands, warm podium bounce, and HDR crown/window accents share the existing fog and selective bloom pipeline. The final `100m` before the `800m` shader LOD threshold blends into a cheaper facade and roof shader. The Horizon debug section exposes map resolution, softness, strength, handoff, roof effects, lighting, and the LOD threshold. The FPS audit displays the last height sweep time.
 - **Procedural Manhattan Modular Facade Generator (`src/world/manhattan/`):**
   - `types.ts` — Metric constants (`4.0m` bay, `5.0m` base, `3.5m` shaft), style palettes, `createSeededRandom`.
   - `geometryUtils.ts` — Geometry part builders and `mergeBufferGeometries`.
@@ -26,7 +28,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 - **Lighting & Shadows (`src/scene/environment.ts`, `src/main.ts`):**
   - On-demand `PCFShadowMap` (`autoUpdate = false`, updates only on load/chunk change/snapped light move) + `ACESFilmicToneMapping` (`exposure: 1.05`) + DPR cap `1.5`.
   - Low-angle warm `DirectionalLight` (`0xfff2dc`, intensity `2.5`, 2048×2048 shadow map, tight `±95m` frustum snapped to `16m`, `bias: -0.0005`, `normalBias: 0.02`) + cool/warm `HemisphereLight` (`0x87b8de` / `0x2b2927`, intensity `0.8`).
-  - Real buildings and detailed ground fade directional shadows over `60–90m` in world XZ from the snapped light target, with projected frustum feathering for tall facades. Lighting controls tune the fade range and Streaming controls tune the chunk dissolve duration.
+  - Real buildings and detailed ground blend directional shadows into the horizon shadow-height map over `60–90m` in world XZ from the snapped light target, with projected frustum feathering for tall facades. Lighting controls tune the fade range and Streaming controls tune the chunk dissolve duration.
   - Procedural sky-dome gradient baked via `PMREMGenerator` into `scene.environment` with `envMapIntensity` (`0.6–1.0`) across building materials.
   - `castShadow = true` restricted to primary building massing (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire).
 - **HUD & Controls:**
@@ -42,6 +44,8 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 - Tests, typecheck, and build all pass.
 
 ## Known Issues
+
+- Detailed chunk streaming still spikes during fast movement. The horizon flight measured up to `40.30ms` in the detailed streamer and exceeded the scene draw and triangle budgets during chunk transitions.
 
 - Browsers may require a single user click inside the viewport before granting true pointer lock; hover mouse-look works immediately before clicking, and `Esc` releases focus.
 

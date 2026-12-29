@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
 import { ANALYTIC_NIGHT_UNIFORMS } from '../lighting/analyticNightLighting';
 import { type CityConfig, getCellSize } from './config';
+import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 
 const GROUND_SIZE = 5000;
 
@@ -35,6 +36,8 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
 
   varying vec3 vWorldPos;
   varying float vFogDepth;
+
+  ${HORIZON_SHADOW_GLSL}
 
   void main() {
     float halfPitch = uBlockPitch * 0.5;
@@ -80,7 +83,8 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     albedo = mix(albedo, vec3(0.45, 0.48, 0.52), whiteMask * 0.72);
 
     // Day/twilight lighting + continuous golden Manhattan avenue river glow at night.
-    vec3 dayLight = uHemiSkyColor * 0.65 + uSunColor * 0.75;
+    float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
+    vec3 dayLight = uHemiSkyColor * 0.65 + uSunColor * (0.75 * macroShadow);
     vec3 nightBase = uHemiSkyColor * 0.28 + vec3(0.05, 0.07, 0.10);
     vec3 lit = albedo * mix(dayLight, nightBase, uNightFactor);
 
@@ -97,7 +101,7 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
 
     // Synchronized height-aware atmospheric haze + 220m outer horizon fade.
     float camDist = length(vWorldPos - cameraPosition);
-    float outerFade = smoothstep(uHorizonRadius, max(200.0, uHorizonRadius - 220.0), camDist);
+    float outerFade = 1.0 - smoothstep(max(200.0, uHorizonRadius - 220.0), uHorizonRadius, camDist);
     if (uHeightFogEnabled > 0.5) {
       float rawFog = 1.0 - exp(-vFogDepth * uFogDensity);
       float horizonBlend = smoothstep(uHorizonRadius * 0.78, uHorizonRadius * 0.98, vFogDepth);
@@ -135,6 +139,7 @@ export class InfiniteGroundPlane {
       polygonOffsetFactor: 2,
       polygonOffsetUnits: 2,
       uniforms: {
+        ...HORIZON_SHADOW_UNIFORMS,
         uBlockPitch: { value: this.cellSize },
         uSidewalkHalf: { value: sidewalkHalf },
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
