@@ -21,6 +21,10 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Update on-screen HUD hints (`index.html`, dynamic mode switch in `src/main.ts`), fix stale `flyCamera.ts` comment (`Q` down, `C` flyby), wire clickable `Enter / Exit Drive Mode [V]` + `Reset Car [R]` buttons and live driving telemetry in `src/debug/debugMenu.ts`, and add standing rule to keep HUD hints & debug UI up to date and functional (`AGENTS.md`, `docs/CONVENTIONS.md`).
+
+- [x] Calibrate real-building and horizon-impostor lighting with shared room hashes, window palettes and pane metrics; add ornamental-crown flags, Dusk/Night ambient and glass-area tuning, frozen raw Seam Calibration Mode, and the mandatory four-preset parity contract. See `docs/EXPERIMENTS.md`.
+
 - [x] Integrate `JoltPhysics.js` (`jolt-physics/wasm-compat`) drivable BMW M-Sport coupe (`src/physics/joltWorld.ts`, `src/physics/driveController.ts`): fixed `1/120 s` accumulator w/ interpolation, `EMotionQuality_LinearCast` CCD, `VehicleCollisionTesterCastCylinder`, `1,680 kg` / `620 Nm` / 8-speed ZF / Active M LSD / `2.4 Hz` suspension / anti-roll bars, `DSC ON`/`MDM`/`DSC OFF`, Keyboard+Gamepad, Chase/Hood spring-damped camera, sliding `3×3` blueprint colliders w/ 45° beveled curb ramps, `Driving & Physics` Debug Menu section, hotkeys `V`/`R`/`B`, strict `Jolt.destroy()` cleanup.
 
 - [x] Upgrade sporty BMW-inspired coupe to PS3-era (GT5 / GTA IV) detail (`src/world/sportCoupe.ts`): `1,592` tris indexed lofted body (curved hood/power dome, flared fenders, beltline crease, Hofmeister-kink greenhouse w/ interior tint, twin kidney grilles w/ alloy frames, swept LED headlights, L-taillights, rear lip spoiler, diffuser + dual exhausts, mirrors, 20-seg wheels w/ twin-5-spoke alloy rims + brake rotors/calipers), `sport-coupe-v2` single-draw-call shader (`<= 2` car calls total), strict max 1/street, `Calls: 123`, `Programs: 46`, `Unidx: 0`, `warnings: []`.

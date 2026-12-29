@@ -100,6 +100,7 @@ interface SectionDef {
   controls: ControlDef[];
   hasOverlapButton?: boolean;
   hasPerfAuditButtons?: boolean;
+  hasDrivingControls?: boolean;
 }
 
 const SECTIONS: SectionDef[] = [
@@ -428,6 +429,7 @@ const SECTIONS: SectionDef[] = [
     id: 'driving',
     title: 'Driving & Physics (Jolt BMW)',
     toggleKey: 'enabled',
+    hasDrivingControls: true,
     controls: [
       {
         kind: 'select',
@@ -1509,6 +1511,68 @@ export class DebugMenu {
 
         controls.prepend(flybyRow, scrubberRow, actBtnRow);
         trackedRows.push({ el: flybyRow, label: 'play pause restart record flyby video camera timeline act' });
+      }
+
+      if (section.hasDrivingControls) {
+        const driveRow = document.createElement('div');
+        driveRow.className = 'dd-footer-row';
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'dd-btn dd-btn-primary';
+        toggleBtn.style.flex = '1';
+        toggleBtn.textContent = 'Enter Drive Mode [V]';
+        toggleBtn.addEventListener('click', async () => {
+          toggleBtn.disabled = true;
+          toggleBtn.textContent = 'Loading Jolt...';
+          try {
+            await this.callbacks.onToggleDriveMode?.();
+          } finally {
+            toggleBtn.disabled = false;
+            for (const refresh of this.refreshers) refresh();
+          }
+        });
+
+        const resetCarBtn = document.createElement('button');
+        resetCarBtn.type = 'button';
+        resetCarBtn.className = 'dd-btn';
+        resetCarBtn.textContent = 'Reset Car [R]';
+        resetCarBtn.addEventListener('click', () => {
+          this.callbacks.onResetCar?.();
+        });
+
+        driveRow.append(toggleBtn, resetCarBtn);
+
+        const driveTelemetryEl = document.createElement('div');
+        driveTelemetryEl.className = 'dd-status';
+        driveTelemetryEl.style.marginBottom = '4px';
+        driveTelemetryEl.textContent = 'Mode: Free-Cam / No-Clip (press V or click Enter)';
+
+        const syncDriveUI = () => {
+          const dt = this.callbacks.getDriveTelemetry?.();
+          if (!dt) return;
+          if (dt.loading) {
+            toggleBtn.textContent = 'Loading Jolt...';
+            driveTelemetryEl.textContent = 'Initializing JoltPhysics WASM...';
+            return;
+          }
+          toggleBtn.textContent = dt.active ? 'Exit Drive Mode [V]' : 'Enter Drive Mode [V]';
+          toggleBtn.className = dt.active ? 'dd-btn dd-btn-success' : 'dd-btn dd-btn-primary';
+          resetCarBtn.disabled = !dt.active;
+          if (!dt.active || !dt.stats) {
+            driveTelemetryEl.textContent = 'Mode: Free-Cam / No-Clip (press V or click Enter)';
+            return;
+          }
+          const s = dt.stats;
+          const gearLabel = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
+          driveTelemetryEl.textContent =
+            `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`;
+        };
+
+        this.refreshers.push(syncDriveUI);
+        syncDriveUI();
+        controls.prepend(driveRow, driveTelemetryEl);
+        trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 
       if (section.hasOverlapButton) {

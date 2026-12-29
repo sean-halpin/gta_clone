@@ -20,7 +20,7 @@ const PITCH_LIMIT = Math.PI / 2 - 0.02;
 /**
  * Simple collision-free free-fly camera:
  * - WASD / Arrow keys: horizontal flight
- * - Space / E: fly up, C / Q: fly down
+ * - Space / E: fly up, Q: fly down
  * - Shift: faster movement
  * - Mouse look gains focus automatically (turns without clicking).
  * - Esc releases mouse focus; clicking the main view regains focus.

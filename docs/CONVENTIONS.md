@@ -49,6 +49,7 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 - Drive building height envelopes, standout hero towers, and park/plaza block cutouts exclusively from `src/world/skylineZoning.ts` so `cityLayout.ts`, `cityBuilder.ts`, `horizonImpostors.ts`, `horizonShadowSweep.ts`, and `infiniteGround.ts` stay aligned.
 - Keep rooftop weathering/clutter density (`rooftopWeathering`, `rooftopClutterDensity`), lighting contrast multipliers (`sunContrastScale`, `ambientFillScale`, `shadowDarkness`), per-pane optical warp (`paneWarpStrength`), and close-up masonry weathering (`masonryWeathering`) backed by `CITY_CONFIG` and exposed in `src/debug/debugMenu.ts`.
 - Whenever a feature, uniform, or rendering pass is added, changed, or removed, update or prune its debug UI control, badge (`LIVE` / `REPACK` / `REBUILD`), preset sync, and doc entry in the same pass.
+- **Keep HUD Hints & Debug UI Up to Date & Functional:** Whenever a hotkey, camera/drive mode, or interactive control is added, changed, or removed, update both the on-screen HUD hints (`index.html` / dynamic mode hints in `src/main.ts`) and the corresponding `src/debug/debugMenu.ts` buttons/readouts in the same pass. Never leave declared callbacks unwired or keybinding hints stale.
 
 ## Testing
 
