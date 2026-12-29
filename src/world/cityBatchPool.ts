@@ -145,8 +145,11 @@ export const TIER_PROPS = 1;
 export const TIER_OUTER_DETAIL = 2;
 export const TIER_PARKED_CARS = 4;
 
+type SliceCategory = 0 | 1 | 2 | 4; // 0 = permanent shell/windows, 1 = props, 2 = outer detail, 4 = parked cars
+
 interface InstancedSlice {
   kind: 'instanced';
+  category: SliceCategory;
   pool: InstancedPool;
   start: number;
   count: number;
@@ -156,6 +159,7 @@ interface InstancedSlice {
 
 interface MergedSlice {
   kind: 'merged';
+  category: SliceCategory;
   pool: MergedPool;
   vStart: number;
   vCount: number;
@@ -347,6 +351,7 @@ class InstancedPool implements PoolEntryBase {
 
   writeSlice(
     chunkKey: string,
+    category: SliceCategory,
     src: InstancedSource,
     fadeVal: number,
     displacedProps: ReadonlyMap<string, THREE.Matrix4>,
@@ -430,7 +435,7 @@ class InstancedPool implements PoolEntryBase {
 
     this.mesh.count = this.slotPool.highWaterMark;
     return {
-      slice: { kind: 'instanced', pool: this, start, count, propUids: recordedUids, fadeRange },
+      slice: { kind: 'instanced', category, pool: this, start, count, propUids: recordedUids, fadeRange },
       uploadBytes,
     };
   }
@@ -581,6 +586,7 @@ class MergedPool implements PoolEntryBase {
 
   writeSlice(
     chunkKey: string,
+    category: SliceCategory,
     items: MergedItem[],
     uploads: DirtyUploadQueue,
   ): { slice: MergedSlice; uploadBytes: number } {
@@ -680,6 +686,7 @@ class MergedPool implements PoolEntryBase {
     return {
       slice: {
         kind: 'merged',
+        category,
         pool: this,
         vStart: vRange.start,
         vCount: totalV,
@@ -736,7 +743,8 @@ export class CityBatchPool {
   }
 
   /**
-   * Inserts or re-bakes a single chunk into persistent pools when missing or when its tier mask changed.
+   * Inserts a chunk into persistent pools, or on a tier change updates ONLY the slice categories
+   * that toggled (never erasing/re-uploading unchanged permanent walls, trims, crowns, or windows).
    * Returns estimated GPU bytes queued for upload (0 if unchanged).
    */
   setChunk(
@@ -748,20 +756,43 @@ export class CityBatchPool {
     propSlotMap: Map<string, PropSlotRef[]>,
     chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
   ): number {
-    if (this.chunkTiers.get(chunkKey) === tierMask) return 0;
+    const oldTier = this.chunkTiers.get(chunkKey);
+    if (oldTier === tierMask) return 0;
 
     let uploadBytes = 0;
-    if (this.chunkSlices.has(chunkKey)) {
-      uploadBytes += this.removeChunk(chunkKey, propSlotMap, chunkFadeBuffers);
+    const isFresh = oldTier === undefined;
+    const removedMask = isFresh ? 0 : oldTier & ~tierMask;
+    const addedMask = isFresh ? tierMask : tierMask & ~oldTier;
+
+    let slices = this.chunkSlices.get(chunkKey);
+    if (!slices) {
+      slices = [];
+      this.chunkSlices.set(chunkKey, slices);
     }
 
-    const includeProps = (tierMask & TIER_PROPS) !== 0;
-    const includeOuterDetail = (tierMask & TIER_OUTER_DETAIL) !== 0;
-    const includeParkedCars = (tierMask & TIER_PARKED_CARS) !== 0;
+    // Release ONLY categories that turned off. Permanent shell/windows (category === 0) stay untouched.
+    if (removedMask !== 0) {
+      for (let i = slices.length - 1; i >= 0; i--) {
+        const s = slices[i];
+        if (s.category !== 0 && (removedMask & s.category) !== 0) {
+          if (s.kind === 'instanced') {
+            uploadBytes += s.pool.releaseSlice(chunkKey, s, propSlotMap, this.uploads);
+          } else {
+            uploadBytes += s.pool.releaseSlice(chunkKey, s, this.uploads);
+          }
+          slices.splice(i, 1);
+        }
+      }
+    }
+
+    if (!isFresh && addedMask === 0) {
+      this.chunkTiers.set(chunkKey, tierMask);
+      return uploadBytes;
+    }
 
     cell.updateMatrixWorld(true);
-    const mergedByKey = new Map<string, { name: string; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; items: MergedItem[] }>();
-    const instByKey = new Map<string, { name: string; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; isWindow: boolean; isDynamic: boolean; src: InstancedSource }>();
+    const mergedByKey = new Map<string, { name: string; category: SliceCategory; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; items: MergedItem[] }>();
+    const instByKey = new Map<string, { name: string; category: SliceCategory; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; isWindow: boolean; isDynamic: boolean; src: InstancedSource }>();
 
     cell.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -779,9 +810,21 @@ export class CityBatchPool {
       const isOuterDetail = OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p));
       const isParkedCar = name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow';
 
-      if (!includeProps && isCulledProp) return;
-      if (!includeParkedCars && isParkedCar) return;
-      if (!includeOuterDetail && isOuterDetail) return;
+      const category: SliceCategory = isParkedCar
+        ? TIER_PARKED_CARS
+        : isOuterDetail
+          ? TIER_OUTER_DETAIL
+          : isCulledProp
+            ? TIER_PROPS
+            : 0;
+
+      // On fresh mount, emit category 0 + all active tier categories.
+      // On tier change, emit ONLY categories in `addedMask` (zero blinking of existing geometry!).
+      if (category === 0) {
+        if (!isFresh) return;
+      } else if ((addedMask & category) === 0) {
+        return;
+      }
 
       if (isOuterDetail || isCulledProp) {
         mat = ensureDistanceFadeMaterial(mat);
@@ -805,10 +848,10 @@ export class CityBatchPool {
         !opts.vertexMorph;
 
       if (canStaticMerge) {
-        const mKey = `${mat.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
+        const mKey = `${mat.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}:${category}`;
         let group = mergedByKey.get(mKey);
         if (!group) {
-          group = { name, mat, castShadow: obj.castShadow, receiveShadow: obj.receiveShadow, items: [] };
+          group = { name, category, mat, castShadow: obj.castShadow, receiveShadow: obj.receiveShadow, items: [] };
           mergedByKey.set(mKey, group);
         }
         if (obj instanceof THREE.InstancedMesh) {
@@ -835,6 +878,7 @@ export class CityBatchPool {
       if (!entry) {
         entry = {
           name,
+          category,
           mat,
           castShadow: obj.castShadow,
           receiveShadow: obj.receiveShadow,
@@ -893,8 +937,6 @@ export class CityBatchPool {
       }
     });
 
-    const slices: ChunkSlice[] = [];
-
     for (const [mKey, group] of mergedByKey) {
       if (group.items.length === 0) continue;
       let pool = this.mergedPools.get(mKey);
@@ -926,7 +968,7 @@ export class CityBatchPool {
         this.mergedPools.set(mKey, pool);
         this.group.add(pool.mesh);
       }
-      const res = pool.writeSlice(chunkKey, group.items, this.uploads);
+      const res = pool.writeSlice(chunkKey, group.category, group.items, this.uploads);
       slices.push(res.slice);
       uploadBytes += res.uploadBytes;
     }
@@ -958,6 +1000,7 @@ export class CityBatchPool {
       }
       const res = pool.writeSlice(
         chunkKey,
+        entry.category,
         entry.src,
         fadeVal,
         displacedProps,
@@ -970,7 +1013,6 @@ export class CityBatchPool {
       uploadBytes += res.uploadBytes;
     }
 
-    this.chunkSlices.set(chunkKey, slices);
     this.chunkTiers.set(chunkKey, tierMask);
     return uploadBytes;
   }
