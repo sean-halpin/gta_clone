@@ -71,6 +71,7 @@ describe('cinematicFlyby', () => {
     }
 
     expect(minClearance).toBeGreaterThan(2);
+    expect(CITY_CONFIG.lighting.cameraNear).toBeLessThan(minClearance);
     expect(sawWindowFov).toBe(true);
     expect(sawRoofLook).toBe(true);
     expect(sawSkylineFov).toBe(true);

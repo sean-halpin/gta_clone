@@ -4,6 +4,7 @@ import {
   ensureDistanceFadeMaterial,
   getChunkFadeMaterial,
 } from '../lighting/analyticNightLighting';
+import { RENDER_ORDER } from '../rendering/renderOrder';
 
 interface ChunkFadeRange {
   key: string;
@@ -62,6 +63,8 @@ export function buildGlobalInstancedBatches(
 ): THREE.Group {
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
+  outGroup.matrixAutoUpdate = false;
+  outGroup.updateMatrix();
 
   const buckets = new Map<string, BatchBucket>();
   const instMat = new THREE.Matrix4();
@@ -262,6 +265,9 @@ export function buildGlobalInstancedBatches(
     mesh.name = bucket.name;
     mesh.castShadow = bucket.castShadow;
     mesh.receiveShadow = bucket.receiveShadow;
+    mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     if (bucket.hasWindowAttrs || bucket.hasChunkFadeAttr) {
       mesh.userData.hasChunkFade = true;
     }

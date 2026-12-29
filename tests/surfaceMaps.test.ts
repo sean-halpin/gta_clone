@@ -5,6 +5,7 @@ import {
   applyMetricBoxUVs,
   createBoxPart,
   mergeBufferGeometries,
+  stripHiddenBottomFaces,
 } from '../src/world/manhattan/geometryUtils';
 import { ManhattanMaterialLibrary } from '../src/world/manhattan/materials';
 import {
@@ -12,6 +13,8 @@ import {
   disposeStyleSurfaceMaps,
 } from '../src/world/manhattan/surfaceMaps';
 import { ARCHITECTURAL_STYLES } from '../src/world/manhattan/types';
+import { CITY_CONFIG, resetCityConfig } from '../src/config/cityConfig';
+import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from '../src/world/textureQuality';
 
 describe('surfaceMaps', () => {
   it('generates mipmapped tileable albedo, bump, and roughness maps per style', () => {
@@ -28,6 +31,23 @@ describe('surfaceMaps', () => {
 
       disposeStyleSurfaceMaps(maps);
     }
+  });
+
+  it('caps texture anisotropy and updates live when the selector changes', () => {
+    setAnisotropyHardwareMax(16);
+    const maps = createStyleSurfaceMaps('art-deco');
+    expect(maps.map.anisotropy).toBe(4);
+    CITY_CONFIG.materials.anisotropyCap = '2';
+    refreshTextureAnisotropy();
+    expect(maps.map.anisotropy).toBe(2);
+    expect(maps.normalMap.anisotropy).toBe(2);
+    CITY_CONFIG.materials.anisotropyCap = 'max';
+    refreshTextureAnisotropy();
+    expect(maps.map.anisotropy).toBe(16);
+    resetCityConfig();
+    refreshTextureAnisotropy();
+    expect(maps.map.anisotropy).toBe(4);
+    disposeStyleSurfaceMaps(maps);
   });
 
   it('reuses one shared map set per style and enables normalMap + vertexColors on masonry materials', () => {
@@ -66,6 +86,20 @@ describe('metric UVs and baked vertex AO', () => {
     expect(maxUFront).toBeCloseTo(2.0); // 4m / 2m
     expect(maxVFront).toBeCloseTo(3.0); // 6m / 2m
     geom.dispose();
+  });
+
+  it('strips hidden bottom faces from box geometry while preserving bounds and winding', () => {
+    const box = stripHiddenBottomFaces(new THREE.BoxGeometry(1, 1, 1));
+    expect(box.index?.count).toBe(30);
+    box.computeBoundingBox();
+    expect(box.boundingBox?.min.y).toBeCloseTo(-0.5, 5);
+    expect(box.boundingBox?.max.y).toBeCloseTo(0.5, 5);
+    const normals = box.getAttribute('normal');
+    const index = box.getIndex()!;
+    for (let i = 0; i < index.count; i++) {
+      expect(normals.getY(index.getX(i))).toBeGreaterThanOrEqual(-0.5);
+    }
+    box.dispose();
   });
 
   it('bakes street-level grime, overhang darkening, and window recess AO into vertex colors', () => {

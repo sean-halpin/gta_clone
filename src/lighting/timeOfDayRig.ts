@@ -222,7 +222,7 @@ function lerpAzimuth(a: number, b: number, t: number): number {
  * Evaluates smoothly interpolated solar, atmosphere, window, and bloom settings
  * for any hour in `[0, 24)`. Wraps cleanly across midnight.
  */
-export function evaluateTimeOfDay(hourInput: number): SolarKeyframe {
+export function evaluateTimeOfDay(hourInput: number, out?: SolarKeyframe): SolarKeyframe {
   const hour = wrapHour(hourInput);
   const frames = SOLAR_KEYFRAMES;
 
@@ -244,41 +244,41 @@ export function evaluateTimeOfDay(hourInput: number): SolarKeyframe {
   }
 
   const t = Math.max(0, Math.min(1, dist / span));
-
-  return {
-    hour,
-    sunElevation: Math.round(lerp(prev.sunElevation, next.sunElevation, t)),
-    sunAzimuth: Math.round(lerpAzimuth(prev.sunAzimuth, next.sunAzimuth, t)),
-    sunColor: lerpHex(prev.sunColor, next.sunColor, t),
-    sunIntensity: Number(lerp(prev.sunIntensity, next.sunIntensity, t).toFixed(2)),
-    hemiSkyColor: lerpHex(prev.hemiSkyColor, next.hemiSkyColor, t),
-    hemiGroundColor: lerpHex(prev.hemiGroundColor, next.hemiGroundColor, t),
-    hemiIntensity: Number(lerp(prev.hemiIntensity, next.hemiIntensity, t).toFixed(2)),
-    ambientColor: lerpHex(prev.ambientColor, next.ambientColor, t),
-    ambientIntensity: Number(lerp(prev.ambientIntensity, next.ambientIntensity, t).toFixed(2)),
-    envMapIntensity: Number(lerp(prev.envMapIntensity, next.envMapIntensity, t).toFixed(2)),
-    exposure: Number(lerp(prev.exposure, next.exposure, t).toFixed(2)),
-    zenithColor: lerpHex(prev.zenithColor, next.zenithColor, t),
-    horizonColor: lerpHex(prev.horizonColor, next.horizonColor, t),
-    fogColor: lerpHex(prev.fogColor, next.fogColor, t),
-    fogNear: Math.round(lerp(prev.fogNear, next.fogNear, t)),
-    fogFar: Math.round(lerp(prev.fogFar, next.fogFar, t)),
-    litRatioUpper: Number(lerp(prev.litRatioUpper, next.litRatioUpper, t).toFixed(2)),
-    litRatioStorefront: Number(lerp(prev.litRatioStorefront, next.litRatioStorefront, t).toFixed(2)),
-    fresnelReflection: Number(lerp(prev.fresnelReflection, next.fresnelReflection, t).toFixed(2)),
-    lightPoolIntensity: Number(lerp(prev.lightPoolIntensity, next.lightPoolIntensity, t).toFixed(2)),
-    bloomStrength: Number(lerp(prev.bloomStrength, next.bloomStrength, t).toFixed(2)),
-    bloomThreshold: Number(lerp(prev.bloomThreshold, next.bloomThreshold, t).toFixed(2)),
-    bloomRadius: Number(lerp(prev.bloomRadius, next.bloomRadius, t).toFixed(2)),
-  };
+  const result = out ?? ({} as SolarKeyframe);
+  result.hour = hour;
+  result.sunElevation = Math.round(lerp(prev.sunElevation, next.sunElevation, t));
+  result.sunAzimuth = Math.round(lerpAzimuth(prev.sunAzimuth, next.sunAzimuth, t));
+  result.sunColor = lerpHex(prev.sunColor, next.sunColor, t);
+  result.sunIntensity = Number(lerp(prev.sunIntensity, next.sunIntensity, t).toFixed(2));
+  result.hemiSkyColor = lerpHex(prev.hemiSkyColor, next.hemiSkyColor, t);
+  result.hemiGroundColor = lerpHex(prev.hemiGroundColor, next.hemiGroundColor, t);
+  result.hemiIntensity = Number(lerp(prev.hemiIntensity, next.hemiIntensity, t).toFixed(2));
+  result.ambientColor = lerpHex(prev.ambientColor, next.ambientColor, t);
+  result.ambientIntensity = Number(lerp(prev.ambientIntensity, next.ambientIntensity, t).toFixed(2));
+  result.envMapIntensity = Number(lerp(prev.envMapIntensity, next.envMapIntensity, t).toFixed(2));
+  result.exposure = Number(lerp(prev.exposure, next.exposure, t).toFixed(2));
+  result.zenithColor = lerpHex(prev.zenithColor, next.zenithColor, t);
+  result.horizonColor = lerpHex(prev.horizonColor, next.horizonColor, t);
+  result.fogColor = lerpHex(prev.fogColor, next.fogColor, t);
+  result.fogNear = Math.round(lerp(prev.fogNear, next.fogNear, t));
+  result.fogFar = Math.round(lerp(prev.fogFar, next.fogFar, t));
+  result.litRatioUpper = Number(lerp(prev.litRatioUpper, next.litRatioUpper, t).toFixed(2));
+  result.litRatioStorefront = Number(lerp(prev.litRatioStorefront, next.litRatioStorefront, t).toFixed(2));
+  result.fresnelReflection = Number(lerp(prev.fresnelReflection, next.fresnelReflection, t).toFixed(2));
+  result.lightPoolIntensity = Number(lerp(prev.lightPoolIntensity, next.lightPoolIntensity, t).toFixed(2));
+  result.bloomStrength = Number(lerp(prev.bloomStrength, next.bloomStrength, t).toFixed(2));
+  result.bloomThreshold = Number(lerp(prev.bloomThreshold, next.bloomThreshold, t).toFixed(2));
+  result.bloomRadius = Number(lerp(prev.bloomRadius, next.bloomRadius, t).toFixed(2));
+  return result;
 }
 
 /** Applies the interpolated 24-hour lighting state directly to `CITY_CONFIG`. */
 export function applyTimeOfDay(
   hourInput: number,
   config: CityRuntimeConfig = CITY_CONFIG,
+  out?: SolarKeyframe,
 ): SolarKeyframe {
-  const kf = evaluateTimeOfDay(hourInput);
+  const kf = evaluateTimeOfDay(hourInput, out);
   config.lighting.timeOfDay = Number(kf.hour.toFixed(2));
   config.lighting.sunElevation = kf.sunElevation;
   config.lighting.sunAzimuth = kf.sunAzimuth;
@@ -313,23 +313,28 @@ export function applyTimeOfDay(
 export class TimeOfDayController {
   private lastSunElevation = CITY_CONFIG.lighting.sunElevation;
   private lastSunAzimuth = CITY_CONFIG.lighting.sunAzimuth;
+  private readonly result = { updated: false, sunMoved: false };
+  private readonly keyframeScratch = {} as SolarKeyframe;
 
   /**
    * Steps the time-of-day clock if `autoCycleSpeed > 0`.
-   * Returns `{ updated, sunMoved }` so callers only refresh shadows when the sun moves.
+   * Returns a reused `{ updated, sunMoved }` snapshot so the render loop allocates nothing.
    */
   update(dt: number): { updated: boolean; sunMoved: boolean } {
     const speed = CITY_CONFIG.lighting.autoCycleSpeed;
     if (speed <= 0 || dt <= 0) {
-      return { updated: false, sunMoved: false };
+      this.result.updated = false;
+      this.result.sunMoved = false;
+      return this.result;
     }
 
     const nextHour = wrapHour(CITY_CONFIG.lighting.timeOfDay + speed * dt);
-    const kf = applyTimeOfDay(nextHour);
-    const sunMoved =
+    const kf = applyTimeOfDay(nextHour, CITY_CONFIG, this.keyframeScratch);
+    this.result.updated = true;
+    this.result.sunMoved =
       kf.sunElevation !== this.lastSunElevation || kf.sunAzimuth !== this.lastSunAzimuth;
     this.lastSunElevation = kf.sunElevation;
     this.lastSunAzimuth = kf.sunAzimuth;
-    return { updated: true, sunMoved };
+    return this.result;
   }
 }

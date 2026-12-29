@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Targeted GPU/CPU optimization quick wins: opaque-first `renderOrder` ladder (infinite ground after impostors), `stripHiddenBottomFaces` on core/roof/HVAC/impostor boxes, `uv` removal on analytic geometries, `DoubleSide` audit (only leaf cards + open cones), hydrant vertex-shrink LOD, half-res bloom toggle, explicit HalfFloat/no-MSAA render-target hygiene, live texture anisotropy caps, adaptive DPR with hysteresis + manual cap, `cameraNear` config (default `0.5m`), frozen static matrices, hoisted shader invariants (`uSunPerMeter`, precomputed ground light, `uAnalyticEffectiveStreet`), 4.5 Hz throttled debug HUD, `Flyby Spike Audit` + programs/DoubleSide/active-vs-capacity diagnostics, and updated tests/docs.
+
 - [x] Replace low-poly blob street trees with procedural alpha-card trees + crossed-plane distance impostors: shared `1024²` atlas (`src/world/trees.ts`), merged instanced geometry/material, per-instance shader LOD cross-dissolve (`aTreeImpostor`, `TREE_FOLIAGE_UNIFORMS`), shared park/plaza tree assets, `CITY_CONFIG.trees` live/rebuild controls, Debug Menu "Street Trees & Impostors" section, and tests.
 
 - [x] Retarget the flyby's default hero tower (`heroSeedOffset: 1`) to a different building and extend Act IV into a cinematic `>= 100°` skyline pan (`~178°` yaw reveal) using act-aligned look spline keyframes, with roof-view and yaw-sweep regression tests.

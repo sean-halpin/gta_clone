@@ -6,6 +6,7 @@ import { createCloudNoise, createWeatherTexture } from './atmosphereTextures';
 import { CLOUD_SLICE_FRAGMENT, FULLSCREEN_VERTEX, SKY_FRAGMENT, SKY_VERTEX, SKY_VIEW_FRAGMENT } from './atmosphereShaders';
 import { type FarSunOcclusion, SkyFlare } from './skyFlare';
 import { SkyTimer } from './skyTiming';
+import { RENDER_ORDER } from '../rendering/renderOrder';
 
 const CLOUD_SIZE = 512;
 
@@ -15,6 +16,8 @@ function target(width: number, height: number): THREE.WebGLRenderTarget {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     depthBuffer: false,
+    stencilBuffer: false,
+    samples: 0,
   });
   rt.texture.wrapS = THREE.RepeatWrapping;
   return rt;
@@ -44,7 +47,7 @@ export class AtmosphericSky {
   private readonly flare: SkyFlare;
   private readonly reflectionScene = new THREE.Scene();
   private readonly reflectionDome: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private readonly cube = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType, depthBuffer: false });
+  private readonly cube = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, samples: 0 });
   private readonly cubeCamera = new THREE.CubeCamera(0.1, 50, this.cube);
   private readonly pmrem: THREE.PMREMGenerator;
   private reflection: THREE.WebGLRenderTarget | null = null;
@@ -162,8 +165,12 @@ export class AtmosphericSky {
   private makeDome(material: THREE.ShaderMaterial): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
     const mesh = new THREE.Mesh(this.triangle, material);
     mesh.name = 'sky-dome';
-    mesh.renderOrder = 1000;
+    mesh.renderOrder = RENDER_ORDER.SKY_DOME;
     mesh.frustumCulled = false;
+    mesh.receiveShadow = false;
+    mesh.castShadow = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     return mesh;
   }
 

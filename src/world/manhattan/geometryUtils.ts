@@ -169,6 +169,34 @@ export function createCylinderPart(
 }
 
 /**
+ * Removes bottom-facing (-Y) triangles from a solid box-like geometry while preserving
+ * winding order, normals, remaining attributes, and the original bounding box extents.
+ * Unused vertices stay in place so bounding boxes remain exact; they are simply unreferenced.
+ */
+export function stripHiddenBottomFaces<T extends THREE.BufferGeometry>(geometry: T): T {
+  const normal = geometry.getAttribute('normal');
+  if (!normal) return geometry;
+  const index = geometry.getIndex();
+  if (index) {
+    const kept: number[] = [];
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i);
+      const b = index.getX(i + 1);
+      const c = index.getX(i + 2);
+      const avgY = (normal.getY(a) + normal.getY(b) + normal.getY(c)) / 3;
+      if (avgY < -0.5) continue;
+      kept.push(a, b, c);
+    }
+    const IndexArray = index.array instanceof Uint16Array ? Uint16Array : Uint32Array;
+    geometry.setIndex(new THREE.BufferAttribute(new IndexArray(kept), 1));
+  }
+  geometry.clearGroups();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
  * Merges multiple indexed or non-indexed BufferGeometries with matching
  * position/normal/uv/color attributes into a single non-indexed BufferGeometry
  * so they can be rendered via one THREE.InstancedMesh draw call.

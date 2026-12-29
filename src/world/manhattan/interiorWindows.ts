@@ -4,6 +4,7 @@ import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS } from '../../lighting/atmosph
 import { ANALYTIC_NIGHT_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../../lighting/analyticNightLighting';
 import { FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL, ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT } from '../../lighting/facadeLighting';
 import { CHUNK_FADE_GLSL, spatialHash } from '../../utils/spatialHash';
+import { registerAnisotropyTexture } from '../textureQuality';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
 interface InteriorStyleVisuals {
@@ -447,7 +448,7 @@ function createFallbackAtlasTexture(visuals: InteriorStyleVisuals): THREE.DataTe
 
   const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   texture.needsUpdate = true;
-  return texture;
+  return registerAnisotropyTexture(texture, 'hero');
 }
 
 /**
@@ -559,7 +560,7 @@ export function createStyleInteriorTexture(style: ArchitecturalStyle): THREE.Tex
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
-  return texture;
+  return registerAnisotropyTexture(texture, 'hero');
 }
 
 /**
@@ -958,7 +959,7 @@ export function createStorefrontInteriorTexture(): THREE.Texture {
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
-  return texture;
+  return registerAnisotropyTexture(texture, 'hero');
 }
 
 /**

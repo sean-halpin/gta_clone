@@ -62,6 +62,10 @@ export interface CityRuntimeConfig {
     shadowFadeStart: number;
     shadowFadeEnd: number;
     pixelRatioCap: number;
+    cameraNear: number;
+    adaptiveDpr: boolean;
+    adaptiveDprMin: number;
+    adaptiveDprMax: number;
   };
   materials: {
     proceduralTextures: boolean;
@@ -69,6 +73,7 @@ export interface CityRuntimeConfig {
     groundGrimeHeight: number;
     groundGrimeDarkness: number;
     masonryWeathering: number;
+    anisotropyCap: '1' | '2' | '4' | 'max';
   };
   zoning: {
     enabled: boolean;
@@ -145,6 +150,7 @@ export interface CityRuntimeConfig {
     strength: number;
     threshold: number;
     radius: number;
+    halfResolution: boolean;
   };
   ultraRealism: {
     normalMaps: boolean;
@@ -296,6 +302,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       shadowFadeStart: 60,
       shadowFadeEnd: 90,
       pixelRatioCap: 1.5,
+      cameraNear: 0.5,
+      adaptiveDpr: true,
+      adaptiveDprMin: 1.0,
+      adaptiveDprMax: 1.5,
     },
     materials: {
       proceduralTextures: true,
@@ -303,6 +313,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       groundGrimeHeight: 3.5,
       groundGrimeDarkness: 0.55,
       masonryWeathering: 0.55,
+      anisotropyCap: '4',
     },
     zoning: {
       enabled: true,
@@ -379,6 +390,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       strength: 0.35,
       threshold: 0.88,
       radius: 0.55,
+      halfResolution: true,
     },
     ultraRealism: {
       normalMaps: true,

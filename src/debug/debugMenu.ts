@@ -16,6 +16,7 @@ import type { AutoBalanceResult } from './autoBalancer';
 import {
   DRAW_CALL_BUDGET,
   type FeatureAuditReport,
+  type FlybySpikeAuditReport,
   type SceneAuditReport,
   type TelemetrySnapshot,
   formatTriangles,
@@ -28,6 +29,7 @@ export interface DebugMenuCallbacks {
   getTelemetry: () => TelemetrySnapshot;
   onRunSceneAudit: () => SceneAuditReport;
   onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
+  onRunFlybyAudit: () => Promise<FlybySpikeAuditReport>;
   onStartFlyby: () => void;
   onRestartFlyby?: () => void;
   onSeekFlyby?: (progress: number) => void;
@@ -113,7 +115,11 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'shadowFadeStart', label: 'Shadow Fade Start (m)', min: 0, max: MAX_SHADOW_FADE_END - 1, step: 1 },
       { kind: 'range', key: 'shadowFadeEnd', label: 'Shadow Fade End (m)', min: 1, max: MAX_SHADOW_FADE_END, step: 1 },
       { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update' },
-      { kind: 'range', key: 'pixelRatioCap', label: 'Pixel Ratio Cap', min: 1, max: 3, step: 0.1 },
+      { kind: 'range', key: 'pixelRatioCap', label: 'Manual DPR Cap (Override)', min: 1, max: 2, step: 0.05 },
+      { kind: 'bool', key: 'adaptiveDpr', label: 'Adaptive DPR (1.0–1.5)' },
+      { kind: 'range', key: 'adaptiveDprMin', label: 'Adaptive DPR Min', min: 1.0, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'adaptiveDprMax', label: 'Adaptive DPR Max', min: 1.0, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'cameraNear', label: 'Camera Near (m)', min: 0.2, max: 1.0, step: 0.05 },
     ],
   },
   {
@@ -174,6 +180,12 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'groundGrimeHeight', label: 'Grime Height (m)', min: 0, max: 10, step: 0.25, requiresRebuild: true },
       { kind: 'range', key: 'groundGrimeDarkness', label: 'Grime Brightness', min: 0.2, max: 1.0, step: 0.02, requiresRebuild: true },
       { kind: 'range', key: 'masonryWeathering', label: 'Masonry Weathering', min: 0, max: 1.2, step: 0.05 },
+      { kind: 'select', key: 'anisotropyCap', label: 'Texture Anisotropy Cap', options: [
+        { value: '1', label: '1×' },
+        { value: '2', label: '2×' },
+        { value: '4', label: '4×' },
+        { value: 'max', label: 'Max Hardware' },
+      ] },
     ],
   },
   {
@@ -281,6 +293,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'strength', label: 'Bloom Strength', min: 0, max: 1.2, step: 0.02 },
       { kind: 'range', key: 'threshold', label: 'Luminance Threshold', min: 0.5, max: 1.5, step: 0.02 },
       { kind: 'range', key: 'radius', label: 'Bloom Radius', min: 0, max: 1.0, step: 0.02 },
+      { kind: 'bool', key: 'halfResolution', label: 'Half-Res Selective Bloom' },
     ],
   },
   {
@@ -770,6 +783,7 @@ export class DebugMenu {
   private telemetryTimer: number | null = null;
   private telemetryEl: HTMLDivElement | null = null;
   private statusEl: HTMLDivElement | null = null;
+  private lastTelemetryHtml = '';
   private readonly refreshers: Array<() => void> = [];
   private readonly sectionCards: Array<{
     card: HTMLDivElement;
@@ -801,7 +815,8 @@ export class DebugMenu {
     if (this.isOpen) {
       this.refreshTelemetry();
       if (this.telemetryTimer === null) {
-        this.telemetryTimer = window.setInterval(() => this.refreshTelemetry(), 250);
+        // 220 ms ~= 4.5 Hz DOM refresh; skipped entirely while collapsed or hidden.
+        this.telemetryTimer = window.setInterval(() => this.refreshTelemetry(), 220);
       }
     } else if (this.telemetryTimer !== null) {
       window.clearInterval(this.telemetryTimer);
@@ -831,7 +846,7 @@ export class DebugMenu {
   }
 
   private refreshTelemetry(): void {
-    if (!this.telemetryEl) return;
+    if (!this.telemetryEl || !this.isOpen || document.hidden) return;
     const t = this.callbacks.getTelemetry();
     const callClass =
       t.drawCalls > DRAW_CALL_BUDGET
@@ -853,7 +868,7 @@ export class DebugMenu {
 
     const chunks = t.totalChunks === undefined ? '—' : `${t.visibleChunks ?? t.totalChunks} / ${t.totalChunks}`;
     const sweep = t.horizonShadowSweepMs === undefined ? '—' : `${t.horizonShadowSweepMs.toFixed(2)} ms`;
-    this.telemetryEl.innerHTML =
+    const html =
       `<div>FPS: <span class="${fpsClass}">${t.fps}</span> (${t.avgMs.toFixed(1)}ms)</div>` +
       `<div>Calls: <span class="${callClass}">${t.drawCalls}</span></div>` +
       `<div>Tris: <strong>${formatTriangles(t.triangles)}</strong></div>` +
@@ -862,6 +877,10 @@ export class DebugMenu {
       `<div>Shadow Sweep: <strong>${sweep}</strong></div>` +
       `<div class="dd-telemetry-wide">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>` +
       this.formatSkyTimings(t, true);
+    if (html !== this.lastTelemetryHtml) {
+      this.telemetryEl.innerHTML = html;
+      this.lastTelemetryHtml = html;
+    }
     // Keep visible sliders/toggles synced when auto-cycling time of day or external presets run.
     for (const refresh of this.refreshers) refresh();
     this.root.querySelector('.dd-seam-banner')?.classList.toggle('active', CITY_CONFIG.diagnostics.seamCalibrationMode);
@@ -911,7 +930,8 @@ export class DebugMenu {
       key === 'shaderRooftopsEnabled' ||
       key === 'seamCalibrationMode' ||
       key === 'treesEnabled' ||
-      key === 'impostorEnabled'
+      key === 'impostorEnabled' ||
+      key === 'adaptiveDpr'
     ) {
       for (const refresh of this.refreshers) refresh();
       this.root.querySelector('.dd-seam-banner')?.classList.toggle('active', CITY_CONFIG.diagnostics.seamCalibrationMode);
@@ -1127,6 +1147,13 @@ export class DebugMenu {
         }
         if (section.id === 'interiors' && !CITY_CONFIG.interiors.enabled) return true;
         if (section.id === 'bloom' && !CITY_CONFIG.bloom.enabled) return true;
+        if (
+          section.id === 'lighting' &&
+          ['adaptiveDprMin', 'adaptiveDprMax'].includes(ctrlKey) &&
+          !CITY_CONFIG.lighting.adaptiveDpr
+        ) {
+          return true;
+        }
         if (section.id === 'trees') {
           if (!CITY_CONFIG.streetscape.enabled || !CITY_CONFIG.streetscape.treesEnabled) return true;
           if (['impostorDistance', 'impostorTransition'].includes(ctrlKey) && !CITY_CONFIG.trees.impostorEnabled) {
@@ -1456,14 +1483,17 @@ export class DebugMenu {
               ? `Warnings (${report.warnings.length}): ${report.warnings[0]}`
               : 'All budgets OK.';
           resultEl.textContent =
-            `Meshes: ${report.regularMeshes} reg / ${report.instancedMeshes} inst · Casters: ${report.shadowCasters} · DPR: ${report.pixelRatio.toFixed(1)} · ${warnSummary}`;
+            `Meshes: ${report.regularMeshes} reg / ${report.instancedMeshes} inst · Casters: ${report.shadowCasters} · DPR: ${report.pixelRatio.toFixed(2)} · ${warnSummary}`;
           const rowsHtml = report.topConsumers
             .map(
               (c) =>
                 `<tr><td>${c.name}</td><td>${c.trisPerInstance}</td><td>${c.instanceCount}</td><td>${formatTriangles(c.totalTriangles)}</td></tr>`,
             )
             .join('');
+          const diagHtml =
+            `<div class="dd-status">Programs: ${report.programs} · DoubleSide materials: ${report.doubleSideMaterials} · Instances: ${report.activeInstances} active / ${report.capacityInstances} capacity</div>`;
           auditOutput.innerHTML =
+            diagHtml +
             `<table class="dd-audit-table"><thead><tr><th>Top Mesh</th><th>Tris/i</th><th>Count</th><th>Total</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
         });
 
@@ -1499,9 +1529,36 @@ export class DebugMenu {
           }
         });
 
+        const flybyAuditBtn = document.createElement('button');
+        flybyAuditBtn.type = 'button';
+        flybyAuditBtn.className = 'dd-btn';
+        flybyAuditBtn.style.width = '100%';
+        flybyAuditBtn.textContent = 'Flyby Spike Audit';
+        const flybyAuditOutput = document.createElement('div');
+        flybyAuditBtn.addEventListener('click', async () => {
+          flybyAuditBtn.disabled = true;
+          flybyAuditBtn.textContent = 'Recording flyby...';
+          flybyAuditOutput.textContent = 'Measuring Act I–IV frame spikes...';
+          try {
+            const report = await this.callbacks.onRunFlybyAudit();
+            const actRows = Object.entries(report.acts)
+              .map(
+                ([act, a]) =>
+                  `<tr><td>${act}</td><td>${a.avgMs.toFixed(2)}</td><td>${a.p99Ms.toFixed(2)}</td><td>${a.maxMs.toFixed(1)}</td></tr>`,
+              )
+              .join('');
+            flybyAuditOutput.innerHTML =
+              `<div class="dd-status">Flyby: ${report.fps} FPS (${report.avgMs.toFixed(2)}ms) · p99 ${report.p99Ms.toFixed(2)}ms · max ${report.maxMs.toFixed(1)}ms · stall ${report.stallMs.toFixed(0)}ms</div>` +
+              `<table class="dd-audit-table"><thead><tr><th>Act</th><th>Avg ms</th><th>p99</th><th>Max</th></tr></thead><tbody>${actRows}</tbody></table>`;
+          } finally {
+            flybyAuditBtn.disabled = false;
+            flybyAuditBtn.textContent = 'Flyby Spike Audit';
+          }
+        });
+
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, fpsAuditWrap);
-        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling' });
+        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput);
+        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike' });
       }
 
       card.appendChild(controls);

@@ -14,6 +14,7 @@ import {
 import { heightCanvasToNormalTexture } from './manhattan/surfaceMaps';
 import { createSeededRandom } from './manhattan/types';
 import { createStreetTreeGeometry, createTreeAtlasTexture } from './trees';
+import { type AnisotropyTier, registerAnisotropyTexture } from './textureQuality';
 
 export const STREET_ELEVATION = {
   roadY: 0.0,
@@ -34,7 +35,12 @@ const PARKED_CAR_COLORS = [
   0x2d3f35, // Dark green sedan
 ];
 
-function configureTexture(tex: THREE.Texture, repeat: boolean, isColor: boolean): THREE.Texture {
+function configureTexture(
+  tex: THREE.Texture,
+  repeat: boolean,
+  isColor: boolean,
+  tier: AnisotropyTier = 'hero',
+): THREE.Texture {
   tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.generateMipmaps = true;
@@ -44,13 +50,14 @@ function configureTexture(tex: THREE.Texture, repeat: boolean, isColor: boolean)
     tex.colorSpace = THREE.SRGBColorSpace;
   }
   tex.needsUpdate = true;
-  return tex;
+  return registerAnisotropyTexture(tex, tier);
 }
 
 function makeFallbackTexture(
   size: number,
   fill: [number, number, number, number],
   isColor: boolean,
+  tier: AnisotropyTier = 'hero',
 ): THREE.DataTexture {
   const data = new Uint8Array(size * size * 4);
   for (let i = 0; i < size * size; i++) {
@@ -61,7 +68,7 @@ function makeFallbackTexture(
     data[idx + 3] = fill[3];
   }
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  return configureTexture(tex, true, isColor) as THREE.DataTexture;
+  return configureTexture(tex, true, isColor, tier) as THREE.DataTexture;
 }
 
 /**
@@ -170,7 +177,7 @@ function createAsphaltMaps(): {
 /** Soft-edged dark radial contact shadow texture for grounded vehicles (y = 0.008m). */
 function createContactShadowTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
-    return makeFallbackTexture(32, [0, 0, 0, 150], true);
+    return makeFallbackTexture(32, [0, 0, 0, 150], true, 'minor');
   }
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -185,13 +192,13 @@ function createContactShadowTexture(): THREE.Texture {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
 }
 
 /** Shared quadratic radial-gradient soft warm light pool texture (fades smoothly before curb edges). */
 function createLightPoolTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
-    return makeFallbackTexture(32, [255, 213, 145, 90], true);
+    return makeFallbackTexture(32, [255, 213, 145, 90], true, 'minor');
   }
 
   const size = 128;
@@ -221,7 +228,7 @@ function createLightPoolTexture(): THREE.Texture {
     ctx.putImageData(img, 0, 0);
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
 }
 
 /** Procedural weathered urban grey concrete sidewalk texture (#7d8187) with 2.0m x 2.0m expansion joints. */
@@ -263,7 +270,7 @@ function createSidewalkTexture(): THREE.Texture {
 /** Procedural NYC green street name blade CanvasTexture (256x64, crisp white border & text). */
 function createStreetSignTexture(label: string): THREE.Texture {
   if (typeof document === 'undefined') {
-    return makeFallbackTexture(32, [20, 82, 48, 255], true);
+    return makeFallbackTexture(32, [20, 82, 48, 255], true, 'minor');
   }
 
   const w = 256;
@@ -287,13 +294,13 @@ function createStreetSignTexture(label: string): THREE.Texture {
     ctx.fillText(label, w / 2, h / 2 + 2);
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
 }
 
 /** Procedural cast-iron tree-pit grate with dark soil and concentric radial rings/spokes. */
 function createTreeGrateTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
-    return makeFallbackTexture(32, [44, 36, 29, 255], true);
+    return makeFallbackTexture(32, [44, 36, 29, 255], true, 'minor');
   }
 
   const size = 128;
@@ -332,7 +339,7 @@ function createTreeGrateTexture(): THREE.Texture {
     }
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
 }
 
 /**
@@ -451,7 +458,7 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
     ctx.restore();
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
 }
 
 /** Creates a chamfered square sidewalk slab centered at (0,0,0), extruded from y=0 to y=0.15m. */
@@ -949,7 +956,7 @@ export class StreetscapeLibrary {
         roughness: 0.42,
         metalness: 0.45,
       }),
-      { distanceFade: true },
+      { distanceShrink: true },
     );
     this.silverMaterial = new THREE.MeshStandardMaterial({ color: 0xc2c8cf, roughness: 0.35, metalness: 0.8 });
     this.streetSignAveMaterial = new THREE.MeshStandardMaterial({

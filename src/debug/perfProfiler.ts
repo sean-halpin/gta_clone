@@ -89,8 +89,62 @@ export interface SceneAuditReport {
   triangles: number;
   geometries: number;
   textures: number;
+  programs: number;
+  doubleSideMaterials: number;
+  activeInstances: number;
+  capacityInstances: number;
   topConsumers: TriangleConsumer[];
   warnings: string[];
+}
+
+export interface FlybySpikeStats {
+  frames: number;
+  avgMs: number;
+  fps: number;
+  p50Ms: number;
+  p99Ms: number;
+  maxMs: number;
+  stallMs: number;
+}
+
+export interface FlybySpikeAuditReport extends FlybySpikeStats {
+  acts: Record<string, FlybySpikeStats>;
+}
+
+/** Summarizes raw frame deltas; spikes > 50ms are accumulated in `stallMs` (not discarded from max/p99). */
+export function summarizeFlybyFrameSamples(
+  samples: ReadonlyArray<{ ms: number; act?: string }>,
+): FlybySpikeAuditReport {
+  const summarize = (values: number[]): FlybySpikeStats => {
+    const clean = values.filter((v) => Number.isFinite(v) && v > 0 && v < 2000);
+    if (clean.length === 0) {
+      return { frames: 0, avgMs: 0, fps: 0, p50Ms: 0, p99Ms: 0, maxMs: 0, stallMs: 0 };
+    }
+    const sorted = [...clean].sort((a, b) => a - b);
+    const avg = clean.reduce((sum, v) => sum + v, 0) / clean.length;
+    return {
+      frames: clean.length,
+      avgMs: Number(avg.toFixed(3)),
+      fps: Math.round(1000 / avg),
+      p50Ms: Number(sorted[Math.floor((sorted.length - 1) * 0.5)].toFixed(3)),
+      p99Ms: Number(sorted[Math.floor((sorted.length - 1) * 0.99)].toFixed(3)),
+      maxMs: Number(sorted[sorted.length - 1].toFixed(3)),
+      stallMs: Number(clean.filter((v) => v > OUTLIER_FRAME_MS).reduce((sum, v) => sum + v, 0).toFixed(1)),
+    };
+  };
+  const acts: Record<string, FlybySpikeStats> = {};
+  const grouped = new Map<string, number[]>();
+  const all: number[] = [];
+  for (const sample of samples) {
+    all.push(sample.ms);
+    if (sample.act) {
+      const list = grouped.get(sample.act);
+      if (list) list.push(sample.ms);
+      else grouped.set(sample.act, [sample.ms]);
+    }
+  }
+  for (const [act, values] of grouped) acts[act] = summarize(values);
+  return { ...summarize(all), acts };
 }
 
 const DISALLOWED_SHADOW_PREFIXES = [
@@ -118,8 +172,11 @@ export function auditScenePerformance(
   let regularMeshes = 0;
   let instancedMeshes = 0;
   let shadowCasters = 0;
+  let activeInstances = 0;
+  let capacityInstances = 0;
   const invalidShadowCasters: string[] = [];
   const consumers: TriangleConsumer[] = [];
+  const materials = new Set<THREE.Material>();
   let shadowMapSize = 'n/a';
   const warnings: string[] = [];
 
@@ -133,6 +190,9 @@ export function auditScenePerformance(
 
     if (!(obj instanceof THREE.Mesh)) return;
 
+    const meshMaterials = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const material of meshMaterials) materials.add(material);
+
     const indexCount = obj.geometry.index
       ? obj.geometry.index.count
       : obj.geometry.getAttribute('position')?.count ?? 0;
@@ -140,6 +200,10 @@ export function auditScenePerformance(
     const isInst = obj instanceof THREE.InstancedMesh;
     const instanceCount = isInst ? obj.count : 1;
     const totalTriangles = trisPerInstance * instanceCount;
+    if (isInst) {
+      activeInstances += obj.count;
+      capacityInstances += obj.instanceMatrix.count;
+    }
 
     consumers.push({
       name: obj.name || 'unnamed-mesh',
@@ -174,6 +238,11 @@ export function auditScenePerformance(
   const textures = renderer.info.memory.textures;
   const pixelRatio = renderer.getPixelRatio();
   const shadowAutoUpdate = renderer.shadowMap.autoUpdate;
+  let doubleSideMaterials = 0;
+  for (const material of materials) {
+    if (material.side === THREE.DoubleSide) doubleSideMaterials += 1;
+  }
+  const programs = renderer.info.programs?.length ?? 0;
 
   if (drawCalls > DRAW_CALL_BUDGET) {
     warnings.push(`Draw calls (${drawCalls}) exceed budget (<= ${DRAW_CALL_BUDGET}).`);
@@ -208,6 +277,10 @@ export function auditScenePerformance(
     triangles,
     geometries,
     textures,
+    programs,
+    doubleSideMaterials,
+    activeInstances,
+    capacityInstances,
     topConsumers,
     warnings,
   };
@@ -352,8 +425,9 @@ export async function runFeatureFpsAudit(
   const totalSteps = AUDIT_FEATURES.length + 1;
 
   try {
-    // Disable all optional features for clean baseline.
+    // Disable all optional features for clean baseline; keep a fixed DPR during isolation timing.
     restoreConfig(CITY_CONFIG, createDefaultCityConfig());
+    CITY_CONFIG.lighting.adaptiveDpr = false;
     for (const f of AUDIT_FEATURES) {
       f.set(CITY_CONFIG, false);
     }
@@ -375,6 +449,7 @@ export async function runFeatureFpsAudit(
     for (let i = 0; i < AUDIT_FEATURES.length; i++) {
       const feature = AUDIT_FEATURES[i];
       // Reset to baseline (all off), then enable ONLY this feature.
+      CITY_CONFIG.lighting.adaptiveDpr = false;
       for (const f of AUDIT_FEATURES) {
         f.set(CITY_CONFIG, false);
       }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerAnisotropyTexture } from './textureQuality';
 import { createSeededRandom } from './manhattan/types';
 
 export interface TreeAtlasRegion {
@@ -327,7 +328,7 @@ function createFallbackTreeAtlas(): THREE.DataTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  return tex;
+  return registerAnisotropyTexture(tex, 'hero');
 }
 
 /**
@@ -359,9 +360,8 @@ export function createTreeAtlasTexture(): THREE.Texture {
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   tex.needsUpdate = true;
-  return tex;
+  return registerAnisotropyTexture(tex, 'hero');
 }
 
 interface TreePart {

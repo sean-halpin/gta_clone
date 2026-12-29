@@ -61,6 +61,24 @@ describe('analyticNightLighting', () => {
     mat.dispose();
   });
 
+  it('collapses tiny props with vertex shrink instead of fragment discard', () => {
+    const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      distanceShrink: true,
+    });
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    };
+    mat.onBeforeCompile(
+      fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      {} as THREE.WebGLRenderer,
+    );
+    expect(fakeShader.vertexShader).toContain('transformed *= anShrink');
+    expect(fakeShader.fragmentShader).not.toContain('discard;');
+    mat.dispose();
+  });
+
   it('injects street-tree impostor LOD and leaf tint hooks with live uniform updates', () => {
     const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
       distanceFade: true,

@@ -39,6 +39,8 @@ export class CityStreamer {
     this.config = config;
     this.builder = new CityCellBuilder(config);
     this.group.name = 'city-streamer';
+    this.group.matrixAutoUpdate = false;
+    this.group.updateMatrix();
   }
 
   /**
@@ -182,6 +184,10 @@ export class CityStreamer {
 
   getActiveCellCount(): number {
     return this.activeCells.size;
+  }
+
+  hasActiveFade(): boolean {
+    return this.chunkFadeProgress.size > 0;
   }
 
   getCellFades(): ReadonlyMap<string, number> {

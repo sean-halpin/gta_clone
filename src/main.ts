@@ -17,12 +17,15 @@ import {
   FrameStatsTracker,
   auditScenePerformance,
   runFeatureFpsAudit,
+  summarizeFlybyFrameSamples,
+  type FlybySpikeAuditReport,
 } from './debug/perfProfiler';
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG } from './world/config';
 import { CityStreamer } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
 import { InfiniteGroundPlane } from './world/infiniteGround';
+import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from './world/textureQuality';
 
 const container = document.getElementById('app');
 if (!container) {
@@ -35,10 +38,15 @@ const config = DEFAULT_CITY_CONFIG;
 
 const scene = new THREE.Scene();
 
+const CAMERA_NEAR_MIN = 0.1;
+const CAMERA_NEAR_MAX = 1.0;
+const getSafeCameraNear = () =>
+  Math.max(CAMERA_NEAR_MIN, Math.min(CAMERA_NEAR_MAX, CITY_CONFIG.lighting.cameraNear));
+
 const camera = new THREE.PerspectiveCamera(
   70,
   window.innerWidth / window.innerHeight,
-  0.5,
+  getSafeCameraNear(),
   3000,
 );
 // Start floating down an avenue looking straight at the Art Deco, Beaux-Arts & International hero blocks.
@@ -46,7 +54,12 @@ camera.position.set(19, 26, 48);
 
 const MAX_PIXEL_RATIO = 1.5;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  stencil: false,
+  preserveDrawingBuffer: false,
+});
+setAnisotropyHardwareMax(renderer.capabilities.getMaxAnisotropy());
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -80,6 +93,11 @@ class StatsCapturePass extends Pass {
 
 // Lightweight half-resolution selective bloom (high luminance threshold preserves sunlit masonry).
 const composer = new EffectComposer(renderer);
+for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+  rt.depthBuffer = true;
+  rt.stencilBuffer = false;
+  rt.samples = 0;
+}
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new StatsCapturePass());
 const bloomPass = new UnrealBloomPass(
@@ -88,8 +106,30 @@ const bloomPass = new UnrealBloomPass(
   CITY_CONFIG.bloom.radius,
   CITY_CONFIG.bloom.threshold,
 );
+for (const rt of [
+  bloomPass.renderTargetBright,
+  ...bloomPass.renderTargetsHorizontal,
+  ...bloomPass.renderTargetsVertical,
+]) {
+  rt.depthBuffer = false;
+  rt.stencilBuffer = false;
+  rt.samples = 0;
+}
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
+
+// UnrealBloomPass halves its input size internally; passing full physical size keeps its
+// bright/blur targets at half resolution. Disabling the half-res toggle passes 2× physical size.
+const rendererSizeScratch = new THREE.Vector2();
+const applyBloomSize = () => {
+  renderer.getSize(rendererSizeScratch);
+  const pr = renderer.getPixelRatio();
+  const width = Math.max(1, Math.round(rendererSizeScratch.x * pr));
+  const height = Math.max(1, Math.round(rendererSizeScratch.y * pr));
+  const scale = CITY_CONFIG.bloom.halfResolution ? 1 : 2;
+  bloomPass.setSize(width * scale, height * scale);
+};
+applyBloomSize();
 
 const seamAnchor = new THREE.Vector2();
 let seamFrozen = false;
@@ -133,11 +173,13 @@ const hudElement = document.getElementById('hud');
 
 let debugMenuRef: DebugMenu | null = null;
 const flyby = new CinematicFlybyController(camera, renderer, config, {
-  onStateChange: ({ recording }) => {
+  onStateChange: ({ active, recording }) => {
     if (hudElement) {
       hudElement.style.display = recording ? 'none' : '';
     }
     debugMenuRef?.setHiddenForRecording(recording);
+    // Keep cinematic flyby views at crisp full DPR and avoid mid-shot render-target resize hitches.
+    if (active || !recording) syncDprFromConfig(true);
   },
   onPrewarmPosition: (worldX, worldZ) => {
     const changed = cityStreamer.update(worldX, worldZ);
@@ -150,13 +192,74 @@ const flyby = new CinematicFlybyController(camera, renderer, config, {
   onResizeForRecording: (width, height, pixelRatio) => {
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
+    composer.setPixelRatio(pixelRatio);
     composer.setSize(width, height);
-    bloomPass.resolution.set(width, height);
+    applyBloomSize();
   },
   onRestoreViewport: () => {
     handleResize();
   },
 });
+
+// ---------------------------------------------------------------------------
+// Adaptive DPR (1.0–1.5) with smoothed hysteresis + manual pixelRatioCap override
+// ---------------------------------------------------------------------------
+const getDprBounds = () => {
+  const device = Math.max(1, window.devicePixelRatio || 1);
+  const manualCap = Math.max(0.5, Math.min(3, CITY_CONFIG.lighting.pixelRatioCap || MAX_PIXEL_RATIO));
+  const hardMax = Math.min(device, manualCap);
+  const configuredMin = Number.isFinite(CITY_CONFIG.lighting.adaptiveDprMin)
+    ? CITY_CONFIG.lighting.adaptiveDprMin
+    : 1.0;
+  const configuredMax = Number.isFinite(CITY_CONFIG.lighting.adaptiveDprMax)
+    ? CITY_CONFIG.lighting.adaptiveDprMax
+    : MAX_PIXEL_RATIO;
+  const min = Math.max(0.75, Math.min(hardMax, configuredMin));
+  const max = Math.max(min, Math.min(hardMax, configuredMax));
+  return { min, max, hardMax };
+};
+
+let adaptiveDprCurrent = 0;
+let adaptiveSmoothedMs = 0;
+let adaptiveWindowSec = 0;
+let adaptiveFastestFrameMs = Infinity;
+let adaptiveHighWindows = 0;
+let adaptiveLowWindows = 0;
+let lastDprChangeMs = -Infinity;
+let adaptiveWarmupUntilMs = performance.now() + 4000;
+
+const applyRendererDpr = (dpr: number): void => {
+  if (flyby.isViewportOverridden()) return;
+  const bounded = Math.max(0.75, Math.min(3, Math.round(dpr * 20) / 20));
+  if (Math.abs(renderer.getPixelRatio() - bounded) < 0.001) return;
+  renderer.setPixelRatio(bounded);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setPixelRatio(bounded);
+  applyBloomSize();
+};
+
+const syncDprFromConfig = (reset = false): void => {
+  const bounds = getDprBounds();
+  if (!CITY_CONFIG.lighting.adaptiveDpr) {
+    adaptiveDprCurrent = bounds.hardMax;
+    applyRendererDpr(adaptiveDprCurrent);
+    return;
+  }
+  if (reset || adaptiveDprCurrent <= 0) {
+    adaptiveDprCurrent = bounds.max;
+  } else {
+    adaptiveDprCurrent = Math.max(bounds.min, Math.min(bounds.max, adaptiveDprCurrent));
+  }
+  adaptiveSmoothedMs = 0;
+  adaptiveWindowSec = 0;
+  adaptiveFastestFrameMs = Infinity;
+  adaptiveHighWindows = 0;
+  adaptiveLowWindows = 0;
+  adaptiveWarmupUntilMs = performance.now() + 4000;
+  applyRendererDpr(adaptiveDprCurrent);
+};
+
+syncDprFromConfig(true);
 
 const onFlybyKey = (event: KeyboardEvent) => {
   const tag = (event.target as HTMLElement | null)?.tagName;
@@ -191,6 +294,14 @@ const countShadowCasters = (): number => {
   return count;
 };
 
+const applyCameraNear = () => {
+  const near = getSafeCameraNear();
+  if (Math.abs(camera.near - near) > 1e-5) {
+    camera.near = near;
+    camera.updateProjectionMatrix();
+  }
+};
+
 const debugMenu = new DebugMenu({
   onLiveUpdate: (section, key) => {
     if (key === 'timeOfDay') {
@@ -207,6 +318,20 @@ const debugMenu = new DebugMenu({
     }
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
+    if (section === 'lighting' && key === 'cameraNear') applyCameraNear();
+    if (
+      key === 'load-json' ||
+      key === '*' ||
+      (section === 'lighting' && ['adaptiveDpr', 'adaptiveDprMin', 'adaptiveDprMax', 'pixelRatioCap'].includes(key))
+    ) {
+      syncDprFromConfig(true);
+    }
+    if (section === 'materials' && (key === 'anisotropyCap' || key === 'load-json' || key === '*')) {
+      refreshTextureAnisotropy();
+    }
+    if (key === 'load-json' || key === '*') {
+      applyCameraNear();
+    }
     if (
       key === 'horizonRadius' ||
       key === 'horizonImpostorsEnabled' ||
@@ -224,6 +349,9 @@ const debugMenu = new DebugMenu({
       flyby.rebuildRoute();
     }
     syncBloomConfig();
+    if (key === 'halfResolution' || key === 'load-json' || key === '*') {
+      applyBloomSize();
+    }
     if (key.startsWith('preset:') || key === 'cloudMode' || key === 'timeOfDay' || key === 'load-json' || key === '*') {
       environment.sky?.requestReflections();
     }
@@ -283,6 +411,7 @@ const debugMenu = new DebugMenu({
         infiniteGround.applyLiveConfig();
         horizonImpostors.applyLiveConfig();
         syncBloomConfig();
+        syncDprFromConfig(true);
       },
       rebuildCity: () => {
         rebuiltSinceRender = true;
@@ -295,6 +424,41 @@ const debugMenu = new DebugMenu({
         triangles: sceneRenderStats.triangles,
       }),
       onProgress,
+    }),
+  onRunFlybyAudit: () =>
+    new Promise<FlybySpikeAuditReport>((resolve) => {
+      flyby.stop();
+      flyby.start(false);
+      const samples: Array<{ ms: number; act: string }> = [];
+      let warmupFrames = 20;
+      let last = 0;
+      const tick = (now: number) => {
+        if (warmupFrames > 0) {
+          warmupFrames -= 1;
+          if (warmupFrames <= 0 && flyby.isActive()) {
+            // Follow the benchmark warm-up rule: flush compile/stream frames, rewind to Act I, then sample.
+            flyby.seek(0);
+            last = now;
+          }
+          requestAnimationFrame(tick);
+          return;
+        }
+        const ms = now - last;
+        last = now;
+        samples.push({ ms, act: flyby.getCurrentAct().name });
+        if (flyby.isActive()) {
+          requestAnimationFrame(tick);
+        } else {
+          flyby.stop();
+          const x = camera.position.x;
+          const z = camera.position.z;
+          cityStreamer.rebuildAll(x, z);
+          horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true);
+          renderer.shadowMap.needsUpdate = true;
+          resolve(summarizeFlybyFrameSamples(samples));
+        }
+      };
+      requestAnimationFrame(tick);
     }),
   onStartFlyby: () => {
     if (!flyby.isActive()) flyby.start(false);
@@ -338,7 +502,57 @@ debugMenuRef = debugMenu;
 if (import.meta.env.DEV) {
   const devWin = window as unknown as Record<string, unknown>;
   devWin.checkBuildingOverlaps = runOverlapCheck;
+  const collectOptDiagnostics = () => {
+    let activeInstances = 0;
+    let capacityInstances = 0;
+    let instancedMeshes = 0;
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        instancedMeshes += 1;
+        activeInstances += obj.count;
+        capacityInstances += obj.instanceMatrix.count;
+      }
+    });
+    const materials = new Set<THREE.Material>();
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of list) materials.add(m);
+      }
+    });
+    let doubleSideMaterials = 0;
+    for (const m of materials) {
+      if (m.side === THREE.DoubleSide) doubleSideMaterials += 1;
+    }
+    return {
+      dpr: renderer.getPixelRatio(),
+      calls: sceneRenderStats.calls,
+      triangles: sceneRenderStats.triangles,
+      programs: renderer.info.programs?.length ?? 0,
+      instancedMeshes,
+      activeInstances,
+      capacityInstances,
+      doubleSideMaterials,
+      near: camera.near,
+      adaptiveDprTarget: adaptiveDprCurrent,
+      adaptiveSmoothedMs: Number(adaptiveSmoothedMs.toFixed(2)),
+    };
+  };
   devWin.__calibration = {
+    optDiagnostics: collectOptDiagnostics,
+    flybyControl: {
+      start: () => flyby.start(false),
+      stop: () => flyby.stop(),
+      seek: (u: number) => flyby.seek(u),
+      resume: () => flyby.resume(),
+      pause: () => flyby.pause(),
+      getState: () => ({
+        active: flyby.isActive(),
+        paused: flyby.isPaused(),
+        progress: flyby.getProgress(),
+        act: flyby.getCurrentAct().name,
+      }),
+    },
     setCamera: (x: number, y: number, z: number, lx: number, ly: number, lz: number) => {
       camera.position.set(x, y, z);
       camera.lookAt(lx, ly, lz);
@@ -404,13 +618,15 @@ function handleResize(): void {
   if (flyby.isViewportOverridden()) return;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  const bounds = getDprBounds();
+  const dpr = CITY_CONFIG.lighting.adaptiveDpr
+    ? Math.max(bounds.min, Math.min(bounds.max, adaptiveDprCurrent || bounds.max))
+    : bounds.hardMax;
+  renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, CITY_CONFIG.lighting.pixelRatioCap || MAX_PIXEL_RATIO));
+  composer.setPixelRatio(dpr);
   composer.setSize(window.innerWidth, window.innerHeight);
-  bloomPass.resolution.set(
-    Math.max(1, Math.floor(window.innerWidth / 2)),
-    Math.max(1, Math.floor(window.innerHeight / 2)),
-  );
+  applyBloomSize();
 }
 window.addEventListener('resize', handleResize);
 
@@ -479,7 +695,65 @@ function animate(now: number): void {
     quietFrame && !shadowWasUpdating && !shadowHeights.updating &&
       (!renderer.shadowMap.enabled || !CITY_CONFIG.lighting.enabled || !renderer.shadowMap.needsUpdate),
     shadowHeights.blocksFarSun);
+  const sceneBusy =
+    chunksChanged || fadeFinished || rebuiltSinceRender || cityStreamer.hasActiveFade();
   rebuiltSinceRender = false;
+
+  // Adaptive DPR: exponential frame-time smoothing + consecutive-window hysteresis prevents resolution pumping.
+  // Streaming/rebuild frames and >60 ms compile hitches are ignored so only sustained load adjusts resolution.
+  if (
+    CITY_CONFIG.lighting.adaptiveDpr &&
+    !flyby.isActive() &&
+    !flyby.isViewportOverridden() &&
+    !document.hidden &&
+    !sceneBusy
+  ) {
+    const frameMs = rawDt * 1000;
+    if (frameMs > 0 && frameMs <= 60 && now > adaptiveWarmupUntilMs) {
+      if (adaptiveSmoothedMs <= 0) {
+        adaptiveSmoothedMs = frameMs;
+      } else {
+        const alpha = 1 - Math.exp(-rawDt * 2.2);
+        adaptiveSmoothedMs += (frameMs - adaptiveSmoothedMs) * alpha;
+      }
+      adaptiveWindowSec += rawDt;
+      if (frameMs < adaptiveFastestFrameMs) adaptiveFastestFrameMs = frameMs;
+      if (adaptiveWindowSec >= 0.75) {
+        const bounds = getDprBounds();
+        // Detect vsync-locked displays (e.g. 60 Hz ~16.7 ms) so light views are not downscaled.
+        const effectiveTarget = adaptiveFastestFrameMs >= 12 ? adaptiveFastestFrameMs * 1.18 : 8.33;
+        if (adaptiveSmoothedMs > effectiveTarget * 1.08) {
+          adaptiveHighWindows += 1;
+          adaptiveLowWindows = 0;
+        } else if (adaptiveSmoothedMs < effectiveTarget * 0.74) {
+          adaptiveLowWindows += 1;
+          adaptiveHighWindows = 0;
+        } else {
+          adaptiveHighWindows = 0;
+          adaptiveLowWindows = 0;
+        }
+        if (now - lastDprChangeMs > 1500 && bounds.max > bounds.min + 0.001) {
+          if (adaptiveHighWindows >= 3 && adaptiveDprCurrent > bounds.min + 0.001) {
+            adaptiveDprCurrent = Math.max(bounds.min, Math.round((adaptiveDprCurrent - 0.1) * 20) / 20);
+            applyRendererDpr(adaptiveDprCurrent);
+            lastDprChangeMs = now;
+            adaptiveHighWindows = 0;
+            adaptiveWarmupUntilMs = now + 1000;
+            adaptiveSmoothedMs = 0;
+          } else if (adaptiveLowWindows >= 4 && adaptiveDprCurrent < bounds.max - 0.001) {
+            adaptiveDprCurrent = Math.min(bounds.max, Math.round((adaptiveDprCurrent + 0.05) * 20) / 20);
+            applyRendererDpr(adaptiveDprCurrent);
+            lastDprChangeMs = now;
+            adaptiveLowWindows = 0;
+            adaptiveWarmupUntilMs = now + 1000;
+            adaptiveSmoothedMs = 0;
+          }
+        }
+        adaptiveWindowSec = 0;
+        adaptiveFastestFrameMs = Infinity;
+      }
+    }
+  }
 
   renderer.info.reset();
   if (useBloom()) {

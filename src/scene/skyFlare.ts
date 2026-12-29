@@ -5,6 +5,7 @@ import { generateCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
 import { computeRooftopSilhouetteBoxes, computeTierLayout } from '../world/manhattan/ManhattanBuildingGenerator';
 import { METRIC } from '../world/manhattan/types';
+import { RENDER_ORDER } from '../rendering/renderOrder';
 
 const FLARE_VERTEX = /* glsl */ `
 attribute vec4 aFlare; // axis position, radius, aspect, shape
@@ -86,8 +87,12 @@ export class SkyFlare {
     });
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'sky-lens-flare';
-    this.mesh.renderOrder = 1001;
+    this.mesh.renderOrder = RENDER_ORDER.TRANSPARENT_OVERLAY;
     this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = false;
+    this.mesh.castShadow = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.updateMatrix();
     this.mesh.visible = false;
   }
 

@@ -47,6 +47,11 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.mesh.geometry.getAttribute('aTrimColor').array).toBeInstanceOf(Uint8Array);
     expect(manager.mesh.geometry.getAttribute('aLayoutMetrics').itemSize).toBe(4);
     expect(manager.mesh.geometry.getAttribute('aVisibility').array).toBeInstanceOf(Uint8Array);
+    expect(manager.mesh.geometry.getAttribute('uv')).toBeUndefined();
+    expect(manager.mesh.geometry.index?.count).toBe(30);
+    expect(manager.mesh.matrixAutoUpdate).toBe(false);
+    expect(manager.mesh.receiveShadow).toBe(false);
+    expect(manager.material.uniforms.uSunPerMeter).toBeDefined();
 
     // A same-size swap must hide the replacement and restore the unloaded impostor without repacking.
     const vis = manager.mesh.geometry.getAttribute('aVisibility') as THREE.InstancedBufferAttribute;
@@ -98,6 +103,10 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(ground.material.fragmentShader).toContain('fwidth');
     expect(ground.material.fragmentShader).toContain('yellowMask');
     expect(ground.material.fragmentShader).toContain('uFogDensity');
+    expect(ground.mesh.renderOrder).toBe(20);
+    expect(ground.mesh.matrixAutoUpdate).toBe(false);
+    expect(ground.mesh.geometry.getAttribute('uv')).toBeUndefined();
+    expect(ground.mesh.geometry.getAttribute('normal')).toBeUndefined();
 
     ground.update(100, -150);
     expect(ground.mesh.position.y).toBeCloseTo(-0.04, 3);

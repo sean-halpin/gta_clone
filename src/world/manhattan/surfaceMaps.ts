@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { type AnisotropyTier, registerAnisotropyTexture } from '../textureQuality';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
 export interface StyleSurfaceMaps {
@@ -14,7 +15,11 @@ export interface StyleSurfaceMaps {
 
 const TEX_SIZE = 256;
 
-function configureTileableTexture(texture: THREE.Texture, isColor: boolean): THREE.Texture {
+function configureTileableTexture(
+  texture: THREE.Texture,
+  isColor: boolean,
+  tier: AnisotropyTier = 'hero',
+): THREE.Texture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.generateMipmaps = true;
@@ -24,16 +29,17 @@ function configureTileableTexture(texture: THREE.Texture, isColor: boolean): THR
     texture.colorSpace = THREE.SRGBColorSpace;
   }
   texture.needsUpdate = true;
-  return texture;
+  return registerAnisotropyTexture(texture, tier);
 }
 
 function makeDataTexture(
   data: Uint8Array<ArrayBuffer>,
   size: number,
   isColor: boolean,
+  tier: AnisotropyTier = 'hero',
 ): THREE.DataTexture {
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  return configureTileableTexture(tex, isColor) as THREE.DataTexture;
+  return configureTileableTexture(tex, isColor, tier) as THREE.DataTexture;
 }
 
 /**
@@ -84,6 +90,7 @@ export function heightBufferToNormalBuffer(
 export function heightCanvasToNormalTexture(
   heightCanvas: HTMLCanvasElement,
   strength = 2.2,
+  tier: AnisotropyTier = 'hero',
 ): THREE.CanvasTexture {
   const size = heightCanvas.width;
   const ctx = heightCanvas.getContext('2d');
@@ -101,7 +108,7 @@ export function heightCanvasToNormalTexture(
   }
 
   const tex = new THREE.CanvasTexture(outCanvas);
-  return configureTileableTexture(tex, false) as THREE.CanvasTexture;
+  return configureTileableTexture(tex, false, tier) as THREE.CanvasTexture;
 }
 
 /**
@@ -301,7 +308,7 @@ export function createDentilStripMaps(): { map: THREE.Texture; normalMap: THREE.
 
   const normalData = heightBufferToNormalBuffer(heightData, size, 3.2);
   return {
-    map: makeDataTexture(albedoData, size, true),
-    normalMap: makeDataTexture(normalData, size, false),
+    map: makeDataTexture(albedoData, size, true, 'minor'),
+    normalMap: makeDataTexture(normalData, size, false, 'minor'),
   };
 }

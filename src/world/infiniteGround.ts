@@ -4,8 +4,10 @@ import { ANALYTIC_NIGHT_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../lighting/ana
 import { type CityConfig, getCellSize } from './config';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
+import { RENDER_ORDER } from '../rendering/renderOrder';
 
 const GROUND_SIZE = 5000;
+const groundLightScratch = new THREE.Color();
 
 const GROUND_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
@@ -26,10 +28,9 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
   uniform float uNightFactor;
   uniform float uStreetLightIntensity;
   uniform float uAvenueGlowIntensity;
-  uniform vec3 uSunColor;
-  uniform float uSunIntensity;
-  uniform vec3 uHemiSkyColor;
-  uniform float uHemiIntensity;
+  uniform vec3 uDayHemiLight;
+  uniform vec3 uDaySunLight;
+  uniform vec3 uNightBaseLight;
   uniform vec3 uFogColor;
   uniform float uFogStart;
   uniform float uFogDensity;
@@ -110,9 +111,8 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
 
     // Day/twilight lighting + continuous golden Manhattan avenue river glow at night.
     float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
-    vec3 dayLight = uHemiSkyColor * (0.72 * uHemiIntensity) + uSunColor * (0.34 * uSunIntensity * macroShadow * cityCloudLight(vWorldPos));
-    vec3 nightBase = uHemiSkyColor * (0.28 * uHemiIntensity) + vec3(0.05, 0.07, 0.10);
-    vec3 lit = albedo * mix(dayLight, nightBase, uNightFactor);
+    vec3 dayLight = uDayHemiLight + uDaySunLight * (macroShadow * cityCloudLight(vWorldPos));
+    vec3 lit = albedo * mix(dayLight, uNightBaseLight, uNightFactor);
 
     if (uNightFactor > 0.01) {
       float dAve = absL.x - halfPitch;
@@ -151,15 +151,24 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
 export class InfiniteGroundPlane {
   readonly mesh: THREE.Mesh;
   readonly material: THREE.ShaderMaterial;
-  private readonly geometry: THREE.PlaneGeometry;
+  private readonly geometry: THREE.BufferGeometry;
   private readonly cellSize: number;
 
   constructor(config: CityConfig) {
     this.cellSize = getCellSize(config);
     const sidewalkHalf = config.buildingSize * 0.5 + 2.5;
 
-    this.geometry = new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE);
-    this.geometry.rotateX(-Math.PI / 2);
+    const half = GROUND_SIZE * 0.5;
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [-half, 0, -half, -half, 0, half, half, 0, half, half, 0, -half],
+        3,
+      ),
+    );
+    this.geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    this.geometry.computeBoundingSphere();
 
     this.material = new THREE.ShaderMaterial({
       polygonOffset: true,
@@ -173,10 +182,9 @@ export class InfiniteGroundPlane {
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
         uStreetLightIntensity: ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity,
         uAvenueGlowIntensity: ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity,
-        uSunColor: { value: new THREE.Color(CITY_CONFIG.lighting.sunColor) },
-        uSunIntensity: { value: CITY_CONFIG.lighting.sunIntensity * CITY_CONFIG.lighting.sunContrastScale },
-        uHemiSkyColor: { value: new THREE.Color(CITY_CONFIG.lighting.hemiSkyColor) },
-        uHemiIntensity: { value: CITY_CONFIG.lighting.hemiIntensity * CITY_CONFIG.lighting.ambientFillScale },
+        uDayHemiLight: { value: new THREE.Vector3() },
+        uDaySunLight: { value: new THREE.Vector3() },
+        uNightBaseLight: { value: new THREE.Vector3() },
         uFogColor: ANALYTIC_NIGHT_UNIFORMS.uFogColor,
         uFogStart: ANALYTIC_NIGHT_UNIFORMS.uFogStart,
         uFogDensity: ANALYTIC_NIGHT_UNIFORMS.uFogDensity,
@@ -200,6 +208,10 @@ export class InfiniteGroundPlane {
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.updateMatrix();
+    this.mesh.renderOrder = RENDER_ORDER.INFINITE_GROUND;
+    this.applyLiveConfig();
   }
 
   /** Keeps the 5km plane centered on the camera's snapped chunk cell (zero precision drift). */
@@ -208,14 +220,31 @@ export class InfiniteGroundPlane {
     const snapX = Math.round(worldX / this.cellSize) * this.cellSize;
     const snapZ = Math.round(worldZ / this.cellSize) * this.cellSize;
     this.mesh.position.set(snapX, -0.04, snapZ);
+    this.mesh.updateMatrix();
   }
 
   applyLiveConfig(): void {
     this.mesh.visible = CITY_CONFIG.horizon.infiniteGroundEnabled;
-    this.material.uniforms.uSunColor.value.set(CITY_CONFIG.lighting.sunColor);
-    this.material.uniforms.uSunIntensity.value = CITY_CONFIG.lighting.sunIntensity * CITY_CONFIG.lighting.sunContrastScale;
-    this.material.uniforms.uHemiSkyColor.value.set(CITY_CONFIG.lighting.hemiSkyColor);
-    this.material.uniforms.uHemiIntensity.value = CITY_CONFIG.lighting.hemiIntensity * CITY_CONFIG.lighting.ambientFillScale;
+    const l = CITY_CONFIG.lighting;
+    const hemiIntensity = l.hemiIntensity * l.ambientFillScale;
+    const sunIntensity = l.sunIntensity * l.sunContrastScale;
+    groundLightScratch.set(l.hemiSkyColor);
+    this.material.uniforms.uDayHemiLight.value.set(
+      groundLightScratch.r * 0.72 * hemiIntensity,
+      groundLightScratch.g * 0.72 * hemiIntensity,
+      groundLightScratch.b * 0.72 * hemiIntensity,
+    );
+    this.material.uniforms.uNightBaseLight.value.set(
+      groundLightScratch.r * 0.28 * hemiIntensity + 0.05,
+      groundLightScratch.g * 0.28 * hemiIntensity + 0.07,
+      groundLightScratch.b * 0.28 * hemiIntensity + 0.10,
+    );
+    groundLightScratch.set(l.sunColor);
+    this.material.uniforms.uDaySunLight.value.set(
+      groundLightScratch.r * 0.34 * sunIntensity,
+      groundLightScratch.g * 0.34 * sunIntensity,
+      groundLightScratch.b * 0.34 * sunIntensity,
+    );
     this.material.uniforms.uParkDensity.value = CITY_CONFIG.zoning.enabled ? CITY_CONFIG.zoning.parkDensity : 0;
   }
 

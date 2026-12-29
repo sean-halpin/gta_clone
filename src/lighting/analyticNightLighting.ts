@@ -13,6 +13,11 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uNightFactor: { value: 0.0 },
   uStreetLightIntensity: { value: CITY_CONFIG.streetscape.streetLightIntensity },
   uAvenueGlowIntensity: { value: CITY_CONFIG.streetscape.avenueGlowIntensity },
+  uAnalyticEffectiveStreet: {
+    value:
+      CITY_CONFIG.streetscape.streetLightIntensity *
+      (0.45 + 0.55 * CITY_CONFIG.streetscape.avenueGlowIntensity),
+  },
   uStorefrontSpillIntensity: { value: CITY_CONFIG.streetscape.storefrontSpillIntensity },
   uUpperFacadeBrightness: { value: CITY_CONFIG.lighting.upperFacadeBrightness },
   uDetailFadeNear: { value: CITY_CONFIG.streaming.detailFadeNear },
@@ -74,6 +79,8 @@ export interface AnalyticNightInjectOptions {
   illuminatedCrown?: boolean;
   /** Enables smooth 4x4 Bayer distance dither dissolve (detailFadeNear -> detailFadeFar). */
   distanceFade?: boolean;
+  /** Tiny props collapse cleanly in the vertex shader instead of paying fragment discard. */
+  distanceShrink?: boolean;
   /** Enables continuous vertex-shader extrusion morph (detailFadeFar -> detailFadeNear) for 3D trim. */
   vertexMorph?: boolean;
   /** Enables per-instance aChunkFade IGN dither-in (only on transitioning chunks to preserve Early-Z). */
@@ -98,6 +105,9 @@ export function updateAnalyticNightUniforms(): void {
     CITY_CONFIG.streetscape.streetLightIntensity;
   ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity.value =
     CITY_CONFIG.streetscape.avenueGlowIntensity;
+  ANALYTIC_NIGHT_UNIFORMS.uAnalyticEffectiveStreet.value =
+    CITY_CONFIG.streetscape.streetLightIntensity *
+    (0.45 + 0.55 * CITY_CONFIG.streetscape.avenueGlowIntensity);
   ANALYTIC_NIGHT_UNIFORMS.uStorefrontSpillIntensity.value =
     CITY_CONFIG.streetscape.storefrontSpillIntensity;
   ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness.value =
@@ -149,6 +159,19 @@ const VERTEX_PARS = /* glsl */ `
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
   varying float vAnalyticFogDepth;
+`;
+
+const DISTANCE_SHRINK_VERTEX = /* glsl */ `
+  {
+    vec3 anShrinkOrigin;
+    #ifdef USE_INSTANCING
+      anShrinkOrigin = ( modelMatrix * vec4( instanceMatrix[3].xyz, 1.0 ) ).xyz;
+    #else
+      anShrinkOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+    #endif
+    float anShrink = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, length( anShrinkOrigin - cameraPosition ) );
+    transformed *= anShrink;
+  }
 `;
 
 const VERTEX_BODY = /* glsl */ `
@@ -236,6 +259,7 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform vec3 uStorefrontColor;
   uniform float uAnalyticStreetScale;
   uniform float uAnalyticStorefrontScale;
+  uniform float uAnalyticEffectiveStreet;
   uniform float uAnalyticIsBuilding;
   uniform float uAnalyticDistanceFade;
 
@@ -455,7 +479,7 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
       float dStZ = vAnalyticWorldPos.z - stZ;
       float ribbonGlow = ( exp( -dAveX * dAveX * 0.022 ) + exp( -dStZ * dStZ * 0.022 ) ) * 0.42 * uAvenueGlowIntensity;
 
-      float effectiveStreet = uStreetLightIntensity * ( 0.45 + 0.55 * uAvenueGlowIntensity );
+      float effectiveStreet = uAnalyticEffectiveStreet;
       float clampedDiff = ( ( streetDiff + ribbonGlow ) / ( 1.0 + ( streetDiff + ribbonGlow ) * 0.26 ) ) * effectiveStreet * uAnalyticStreetScale;
       float clampedSpec = streetSpec * anSpecScale * effectiveStreet * uAnalyticStreetScale;
 
@@ -541,6 +565,8 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const crownLit = Boolean(options.illuminatedCrown);
   const hasDistanceFade = Boolean(options.distanceFade);
   const distanceFade = hasDistanceFade ? 1.0 : 0.0;
+  const hasDistanceShrink = Boolean(options.distanceShrink);
+  const distanceShrink = hasDistanceShrink ? 1.0 : 0.0;
   const vertexMorph = options.vertexMorph ? 1.0 : 0.0;
   const hasChunkFade = Boolean(options.chunkFade);
   const chunkFade = hasChunkFade ? 1.0 : 0.0;
@@ -565,6 +591,7 @@ ${crownVarying}
 ${hasChunkFade ? CHUNK_FADE_VERTEX_PARS : ''}
 ${treeFoliage ? TREE_VERTEX_PARS : ''}`;
   const vertexBody = `${hasChunkFade ? CHUNK_FADE_VERTEX_BODY : ''}
+${hasDistanceShrink ? DISTANCE_SHRINK_VERTEX : ''}
 ${VERTEX_BODY}
 ${crownVertex}
 ${treeFoliage ? TREE_VERTEX_BODY : ''}`;
@@ -608,6 +635,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
     shader.uniforms.uStorefrontColor = ANALYTIC_NIGHT_UNIFORMS.uStorefrontColor;
     shader.uniforms.uAnalyticStreetScale = { value: streetScale };
     shader.uniforms.uAnalyticStorefrontScale = { value: storefrontScale };
+    shader.uniforms.uAnalyticEffectiveStreet = ANALYTIC_NIGHT_UNIFORMS.uAnalyticEffectiveStreet;
     shader.uniforms.uAnalyticIsBuilding = { value: isBuildingFacade };
     shader.uniforms.uAnalyticDistanceFade = { value: distanceFade };
     shader.uniforms.uAnalyticVertexMorph = { value: vertexMorph };
@@ -633,7 +661,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v14-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${vertexMorph}-${chunkFade}-${treeFoliageFlag}`;
+    `analytic-night-v15-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${vertexMorph}-${chunkFade}-${treeFoliageFlag}`;
   return material;
 }
 
@@ -667,7 +695,7 @@ const chunkFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
  */
 export function ensureDistanceFadeMaterial(material: THREE.Material): THREE.Material {
   const opts = material.userData.analyticNightOptions as AnalyticNightInjectOptions | undefined;
-  if (opts?.distanceFade) return material;
+  if (opts?.distanceFade || opts?.distanceShrink) return material;
 
   const cached = distanceFadeVariantCache.get(material);
   if (cached) return cached;

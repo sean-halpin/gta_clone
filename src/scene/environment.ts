@@ -22,6 +22,8 @@ export interface EnvironmentController {
   dispose: () => void;
 }
 
+const horizonColScratch = new THREE.Color();
+
 const SUN_AZIMUTH_RAD = THREE.MathUtils.degToRad(35);
 const SUN_ELEVATION_RAD = THREE.MathUtils.degToRad(32);
 const SUN_DISTANCE = 220;
@@ -77,6 +79,8 @@ export function setupEnvironment(
 
   scene.add(sunLight);
   scene.add(sunLight.target);
+  sunLight.target.matrixAutoUpdate = false;
+  sunLight.target.updateMatrix();
 
   let lastSnapX = 0;
   let lastSnapZ = 0;
@@ -94,11 +98,15 @@ export function setupEnvironment(
   };
 
   const applyLiveConfig = (targetRenderer?: THREE.WebGLRenderer): void => {
-    // Fog & sky dome horizon synchronization
-    const horizonCol = new THREE.Color(
+    // Fog & sky dome horizon synchronization (module-level scratch color avoids per-frame allocations).
+    const horizonCol = horizonColScratch.set(
       CITY_CONFIG.fogSync.enabled ? CITY_CONFIG.fogSync.fogColor : CITY_CONFIG.skyDome.horizonColor,
     );
-    scene.background = horizonCol;
+    if (scene.background instanceof THREE.Color) {
+      scene.background.copy(horizonCol);
+    } else {
+      scene.background = horizonCol.clone();
+    }
 
     if (!sky && targetRenderer) sky = new AtmosphericSky(targetRenderer, scene, config);
     sky?.applyConfig();
@@ -110,7 +118,7 @@ export function setupEnvironment(
         scene.fog.far = Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar);
       } else {
         scene.fog = new THREE.Fog(
-          horizonCol,
+          horizonCol.clone(),
           CITY_CONFIG.fogSync.fogNear,
           Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar),
         );
@@ -152,6 +160,7 @@ export function setupEnvironment(
       sunLight.position.y !== sunOffset.y || sunLight.position.z !== lastSnapZ + sunOffset.z;
     sunLight.position.set(lastSnapX + sunOffset.x, sunOffset.y, lastSnapZ + sunOffset.z);
     sunLight.target.position.set(lastSnapX, 0, lastSnapZ);
+    sunLight.target.updateMatrix();
     sunLight.target.updateMatrixWorld();
 
     if (targetRenderer) {
@@ -159,7 +168,6 @@ export function setupEnvironment(
       targetRenderer.shadowMap.enabled = l.shadowsEnabled;
       targetRenderer.shadowMap.autoUpdate = l.shadowAutoUpdate;
       if (shadowToggleChanged || sunDirectionChanged) targetRenderer.shadowMap.needsUpdate = true;
-      targetRenderer.setPixelRatio(Math.min(window.devicePixelRatio, l.pixelRatioCap));
     }
   };
 
@@ -174,6 +182,7 @@ export function setupEnvironment(
 
     sunLight.target.position.set(snapX, 0, snapZ);
     sunLight.position.set(snapX + sunOffset.x, sunOffset.y, snapZ + sunOffset.z);
+    sunLight.target.updateMatrix();
     sunLight.target.updateMatrixWorld();
     // The shadow camera's optical axis crosses the ground at this snapped target.
     SHADOW_FADE_UNIFORMS.uShadowCenter.value.copy(sunLight.target.position);

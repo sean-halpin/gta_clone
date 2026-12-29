@@ -28,7 +28,7 @@ import {
   createWindowBay,
   disposeModuleSet,
 } from './facadeFactories';
-import { ensureVertexColors } from './geometryUtils';
+import { ensureVertexColors, stripHiddenBottomFaces } from './geometryUtils';
 import {
   StyleWindowBatch,
   createStorefrontInteriorTexture,
@@ -383,7 +383,7 @@ export const FAA_BEACON_UNIFORMS = {
 function createShadedCoreBoxGeometry(): THREE.BufferGeometry {
   // Subdivided 1x4x1 unit box with baked top cornice overhang & bottom belt-course contact AO (0.72)
   // so distant low-poly building shells keep identical vertical architectural rhythm from 350m to 10m.
-  const geom = ensureVertexColors(new THREE.BoxGeometry(1, 1, 1, 1, 4, 1));
+  const geom = ensureVertexColors(stripHiddenBottomFaces(new THREE.BoxGeometry(1, 1, 1, 1, 4, 1)));
   const pos = geom.getAttribute('position');
   const norm = geom.getAttribute('normal');
   const col = geom.getAttribute('color');

@@ -17,6 +17,26 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Targeted GPU/CPU optimization quick wins
+
+- **Goal / Hypothesis:** Capture baseline, then apply low-risk renderer/shader/batch/HUD optimizations without structural refactors (no quadrant batch split, no facade atlas, no streaming rework) while preserving real/impostor sync, opaque Early-Z impostors, shared fog, linear-to-ACES pipeline, and zero per-frame allocations.
+- **Approach:** Added `RENDER_ORDER` ladder + infinite-ground reorder; vertex-shrink LOD for hydrants (`distanceShrink`); `stripHiddenBottomFaces()` for building cores, bulkhead/HVAC boxes, and horizon impostor boxes (+ remove impostor/ground `uv`/`normal`); verified only two `DoubleSide` materials (leaf cards, open lamp cones); explicit `HalfFloatType` / no-MSAA / stencil-free targets and renderer; `bloom.halfResolution` toggle; `materials.anisotropyCap` + `textureQuality.ts` live refresh; adaptive DPR with 0.75 s smoothed windows, >60 ms hitch ignore, streaming/flyby suspension, 3-window hysteresis + cooldown; `cameraNear` config (already `0.5m`, clamped 0.1–1.0); frozen matrices; hoisted `uSunPerMeter`, precomputed ground light, and `uAnalyticEffectiveStreet`; 220 ms throttled debug HUD with collapsed/hidden skip; extended scene audit diagnostics and added a `Flyby Spike Audit` button.
+- **Result (uncapped headless Chrome/Metal, `1280×720`, DPR 1.5 target; 180-frame steady views / full 32 s flyby):**
+  | Scenario | Metric | Before | After |
+  | --- | --- | --- | --- |
+  | Default view | avg ms / p99 / max | 7.43 / 29.3 / 30.5 | 6.21 / 13.6 / 14.1 |
+  | Default view | calls / tris / programs | 154 / 1.426M / 95 | 154 / 1.397M / 95 |
+  | Default view | active/capacity instances / DoubleSide / DPR | 116,488 / 131,320 · 2 · 1.5 | same · 2 · 1.5 |
+  | Act I street | avg ms / p99 / max | 5.86 / 12.9 / 12.9 | 6.17 / 13.1 / 13.1 (variance; anisotropy 4× active) |
+  | Act I street | calls / tris / programs | 154 / 1.585M / 131 | 154 / 1.556M / 131 |
+  | Act IV skyline | avg ms / p99 / max | 3.40 / 4.6 / 5.1 | 3.57 / 8.2 / 8.7 (variance) |
+  | Act IV skyline | calls / tris / programs | 154 / 1.664M / 131 | 154 / 1.634M / 131 |
+  | Flyby Act I–IV | avg ms / p99 / max / stall | 5.04 / 14.6 / 46.6 / 0 | 5.05 / 14.2 / 42.1 / 0 |
+  | Flyby | calls / tris / programs / DPR | 175 / 1.584M / 131 / 1.5 | 175 / 1.554M / 131 / 1.5 |
+  | Run FPS Audit | baseline calls / stall | 101 / 0ms | 101 / 0ms |
+  Visual checks passed across Crisp Morning, Golden Hour, Dusk/Night, Overcast Rainy, Seam Calibration Mode, and Act I/IV comparison screenshots (pixel-identical framing; hidden-face/ground changes indistinguishable). Flyby audit button with 20-frame warm-up reports ~202 FPS / 4.95 ms avg, p99 14.5 ms after warm-up. Skipped: near/mid chunk `renderOrder` split (global batches stay collapsed by instruction), settled-vs-transitioning `aChunkFade` discard separation (requires batch refactor; reported only), and PCF→soft shadow change (already lighter `PCFShadowMap`).
+- **Decision:** Keep.
+
 ### 2026-12-29 — Alpha-card street/park trees with distant impostors
 
 - **Goal / Hypothesis:** Replace the five faceted icosahedron blobs with high-quality, low-cost street and park trees that keep one instanced draw call per prop family, <500 tris/instance, and no transparent sorting cost.

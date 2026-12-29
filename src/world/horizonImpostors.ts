@@ -18,6 +18,8 @@ import {
   computeTierLayout,
 } from './manhattan/ManhattanBuildingGenerator';
 import { type ArchitecturalStyle, METRIC, STYLE_PALETTES } from './manhattan/types';
+import { stripHiddenBottomFaces } from './manhattan/geometryUtils';
+import { RENDER_ORDER } from '../rendering/renderOrder';
 
 const MAX_IMPOSTOR_INSTANCES = 28000;
 const IMPOSTOR_REBUILD_STRIDE_CELLS = 5;
@@ -113,6 +115,7 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSidewalkY;
   uniform float uUpperFacadeBrightness;
   uniform vec3 uSunDir;
+  uniform vec2 uSunPerMeter;
   uniform vec3 uSunColor;
   uniform float uSunIntensity;
   uniform vec3 uHemiSkyColor;
@@ -176,15 +179,14 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     return step(max(0.0, max(enter.x, enter.y)), min(1.0, min(leave.x, leave.y)));
   }
 
-  vec3 shadeRoof(vec3 membrane, vec3 hemiLight, vec3 sunLight, vec3 lightDir, float detail, float seed) {
+  vec3 shadeRoof(vec3 membrane, vec3 hemiLight, vec3 sunLight, float detail, float seed) {
     vec2 roofSize = vRoofMetrics.zw;
     vec2 p = (vRoofMetrics.xy - 0.5) * roofSize;
     float aa = max(0.04, min(0.45, length(fwidth(p))));
     float parapetWidth = mix(0.8, 1.2, seed);
     vec2 inner = max(vec2(0.25), 0.5 * roofSize - parapetWidth);
     float interior = rectMask(p, inner, aa);
-    vec2 sunPerMeter = lightDir.xz / max(lightDir.y, 0.25);
-    float roofShadow = 1.0 - rectMask(p + sunPerMeter * 0.95, inner, aa);
+    float roofShadow = 1.0 - rectMask(p + uSunPerMeter * 0.95, inner, aa);
 
     // Procedural tar-seam gravel breakup & parapet grime/drainage ring (synced with real roofs).
     float tarPatch = sin(vWorldPos.x * 0.31) * cos(vWorldPos.z * 0.29);
@@ -209,7 +211,7 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
           : min(inner * 0.24, mix(vec2(0.75, 0.5), vec2(2.0, 1.2), variant));
         float unitHeight = i == 0 ? mix(2.2, 3.6, seed) : mix(0.8, 2.3, variant);
         float unit = rectMask(p - center, halfSize, aa);
-        roofShadow = max(roofShadow, roofUnitShadow(p - center, sunPerMeter * unitHeight,
+        roofShadow = max(roofShadow, roofUnitShadow(p - center, uSunPerMeter * unitHeight,
           halfSize) * (1.0 - unit));
         // Subtle skylight glass tint on one secondary slot for storytelling variety.
         vec3 equipmentColor = i == 2
@@ -278,7 +280,7 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
       vec3 roofFill = vec3(0.45) + 0.55 * (indirectDiff * lightScale + canyonBounce);
       vec3 roofSun = 0.55 * directDiff * lightScale;
       col = uShaderRooftops > 0.5 && lodDetail > 0.0
-        ? shadeRoof(membrane, roofFill, roofSun, L, lodDetail, bSeed)
+        ? shadeRoof(membrane, roofFill, roofSun, lodDetail, bSeed)
         : membrane * (roofFill + roofSun);
     } else if (isCrownPart || uImpostorShaderDetail < 0.5) {
       col = vMasonryColor * light;
@@ -441,7 +443,7 @@ export class HorizonImpostorManager {
   readonly mesh: THREE.InstancedMesh;
   readonly material: THREE.ShaderMaterial;
   readonly shadowHeightMap: HorizonShadowMap;
-  private readonly geometry: THREE.BoxGeometry;
+  private readonly geometry: THREE.BufferGeometry;
   private readonly config: CityConfig;
 
   // Compact packed instanced attributes
@@ -476,7 +478,8 @@ export class HorizonImpostorManager {
   constructor(config: CityConfig) {
     this.config = config;
     this.shadowHeightMap = new HorizonShadowMap(config);
-    this.geometry = new THREE.BoxGeometry(1, 1, 1);
+    this.geometry = stripHiddenBottomFaces(new THREE.BoxGeometry(1, 1, 1));
+    this.geometry.deleteAttribute('uv');
 
     this.masonryAttr = new THREE.InstancedBufferAttribute(this.masonryColors, 3, true);
     this.spandrelAttr = new THREE.InstancedBufferAttribute(this.spandrelColors, 3, true);
@@ -525,6 +528,7 @@ export class HorizonImpostorManager {
         uImpostorBevelStrength: { value: CITY_CONFIG.horizon.impostorBevelStrength },
         uVertexAoIntensity: { value: CITY_CONFIG.horizon.impostorVertexAoIntensity },
         uSunDir: { value: new THREE.Vector3(0.49, 0.53, 0.69) },
+        uSunPerMeter: { value: new THREE.Vector2(0.49 / 0.53, 0.69 / 0.53) },
         uSunColor: { value: new THREE.Color(CITY_CONFIG.lighting.sunColor) },
         uSunIntensity: { value: CITY_CONFIG.lighting.sunIntensity },
         uHemiSkyColor: { value: new THREE.Color(CITY_CONFIG.lighting.hemiSkyColor) },
@@ -557,7 +561,9 @@ export class HorizonImpostorManager {
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? 10 : 0;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.updateMatrix();
+    this.mesh.renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? RENDER_ORDER.HORIZON_IMPOSTORS : RENDER_ORDER.CITY_OPAQUE;
   }
 
   /**
@@ -836,7 +842,7 @@ export class HorizonImpostorManager {
   /** Syncs scene lighting, fog bounds, renderOrder, and live impostor tuning uniforms with zero rebuilds. */
   applyLiveConfig(): void {
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
-    this.mesh.renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? 10 : 0;
+    this.mesh.renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? RENDER_ORDER.HORIZON_IMPOSTORS : RENDER_ORDER.CITY_OPAQUE;
 
     const u = this.material.uniforms;
     u.uShaderLodDistance.value = CITY_CONFIG.horizon.shaderLodDistance;
@@ -869,6 +875,8 @@ export class HorizonImpostorManager {
       Math.sin(el),
       Math.cos(el) * Math.cos(az),
     );
+    const invSunY = 1 / Math.max(u.uSunDir.value.y, 0.25);
+    u.uSunPerMeter.value.set(u.uSunDir.value.x * invSunY, u.uSunDir.value.z * invSunY);
     u.uSunColor.value.set(CITY_CONFIG.lighting.sunColor);
     u.uSunIntensity.value = CITY_CONFIG.lighting.sunIntensity * CITY_CONFIG.lighting.sunContrastScale;
     u.uHemiSkyColor.value.set(CITY_CONFIG.lighting.hemiSkyColor);

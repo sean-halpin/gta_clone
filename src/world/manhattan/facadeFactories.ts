@@ -4,6 +4,7 @@ import {
   createBoxPart,
   createCylinderPart,
   mergeBufferGeometries,
+  stripHiddenBottomFaces,
 } from './geometryUtils';
 import type { StyleMaterialSet } from './materials';
 import { type ArchitecturalStyle, METRIC } from './types';
@@ -652,15 +653,18 @@ export function createRoofProps(style: ArchitecturalStyle): RoofPropGeometries {
 
   // Elevator bulkhead / mechanical penthouse
   const bulkhead = finalizeSlots({
-    wall: [createBoxPart(5.6, 3.4, 5.2, 0, 1.7, 0)],
-    trim: [createBoxPart(5.9, 0.26, 5.5, 0, 3.5, 0)],
-    metal: [createBoxPart(1.2, 2.1, 0.16, 0, 1.05, 2.66)],
+    wall: [stripHiddenBottomFaces(createBoxPart(5.6, 3.4, 5.2, 0, 1.7, 0))],
+    trim: [stripHiddenBottomFaces(createBoxPart(5.9, 0.26, 5.5, 0, 3.5, 0))],
+    metal: [stripHiddenBottomFaces(createBoxPart(1.2, 2.1, 0.16, 0, 1.05, 2.66))],
   });
 
   // HVAC rooftop unit
   const hvac = finalizeSlots({
-    metal: [createBoxPart(2.8, 1.35, 2.0, 0, 0.675, 0)],
-    trim: [createBoxPart(1.0, 0.12, 1.0, -0.65, 1.4, 0), createBoxPart(1.0, 0.12, 1.0, 0.65, 1.4, 0)],
+    metal: [stripHiddenBottomFaces(createBoxPart(2.8, 1.35, 2.0, 0, 0.675, 0))],
+    trim: [
+      stripHiddenBottomFaces(createBoxPart(1.0, 0.12, 1.0, -0.65, 1.4, 0)),
+      stripHiddenBottomFaces(createBoxPart(1.0, 0.12, 1.0, 0.65, 1.4, 0)),
+    ],
   });
 
   // Reusable unit-scaled crown components shared across all buildings of this style.
