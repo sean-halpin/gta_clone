@@ -64,6 +64,8 @@ export class CarSoftBody {
 
   private isActive = false;
   private activeFrames = 0;
+  private activeCapBoost = 1.0;
+  private activeYieldScale = 1.0;
   private debugGroup: THREE.Group | null = null;
   private debugNodesMesh: THREE.InstancedMesh | null = null;
   private debugLinksMesh: THREE.LineSegments | null = null;
@@ -201,9 +203,8 @@ export class CarSoftBody {
 
   /**
    * Injects an impact in car-local space (called strictly from post-step Jolt queue).
-   * @param localX/Y/Z Impact point in chassis local coordinates (car mesh frame).
-   * @param dirX/Y/Z Inward impact direction unit vector in local coordinates.
-   * @param speedKmh Relative impact speed in km/h.
+   * Uses a non-linear kinetic-energy curve (`normSpeed^speedExponent`) so gentle bumps
+   * stay restrained while high-speed crashes crumple deeply across adjacent tiers.
    */
   injectImpact(
     localX: number,
@@ -217,10 +218,22 @@ export class CarSoftBody {
     const cfg = CITY_CONFIG.softBody;
     if (!cfg.enabled || speedKmh < cfg.minImpactSpeedKmh) return;
 
-    const speedNorm = Math.min(1.8, (speedKmh - cfg.minImpactSpeedKmh) / 65 + 0.18);
-    const radius = (0.55 + Math.min(1, speedNorm) * 0.7) * cfg.impactRadiusScale;
-    const impulseMag = speedNorm * 4.2 * cfg.deformationScale;
+    const normSpeed = Math.max(0, (speedKmh - cfg.minImpactSpeedKmh) / 60);
+    const energyFactor = Math.pow(normSpeed, cfg.speedExponent);
+    // Ramp cap & radius smoothly from 60 km/h up to 170+ km/h.
+    const hsT = Math.max(0, Math.min(1, (speedKmh - 60) / 110));
+    const radiusBoost = 1 + hsT * (cfg.highSpeedRadiusBoost - 1);
+    const capBoost = 1 + hsT * (cfg.highSpeedDentCapBoost - 1);
+    const radius = (0.55 + Math.min(1.0, normSpeed) * 0.7) * cfg.impactRadiusScale * radiusBoost;
+    const impulseMag = Math.min(28, energyFactor * 3.1 * cfg.deformationScale);
     const isLongitudinal = Math.abs(dirZ) > Math.abs(dirX) * 0.9;
+
+    // Above 90 km/h, ease yieldThreshold downward so kinetic energy folds metal permanently.
+    if (speedKmh > 90) {
+      const yieldEase = Math.max(0.45, 1.0 - Math.min(1, (speedKmh - 90) / 110) * 0.45);
+      this.activeYieldScale = Math.min(this.activeYieldScale, yieldEase);
+    }
+    this.activeCapBoost = Math.max(this.activeCapBoost, capBoost);
 
     let woke = false;
     for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
@@ -253,6 +266,89 @@ export class CarSoftBody {
     this.injectImpact(0.75, 0.58, 2.28, -0.35, 0.0, -0.94, 65);
   }
 
+  /** Synthetic ~140 km/h front-left high-speed impact for side-by-side preset comparison. */
+  injectTestHighSpeedImpact(): void {
+    this.injectImpact(0.75, 0.58, 2.28, -0.22, 0.0, -0.975, 140);
+  }
+
+  /** Zero-allocation wheel-arch displacement query driven by the nearest lower fender cage node. */
+  sampleWheelShift(wheelX: number, wheelZ: number, out: { x: number; y: number; z: number }): void {
+    const cfg = CITY_CONFIG.softBody;
+    if (!cfg.enabled || cfg.wheelDisplacementScale <= 0 || cfg.maxWheelShift <= 0) {
+      out.x = 0;
+      out.y = 0;
+      out.z = 0;
+      return;
+    }
+    const ix = wheelX < 0 ? 0 : 2;
+    const iz = wheelZ > 0 ? 3 : 1;
+    const i3 = nodeIndex(ix, 0, iz) * 3;
+    const s = cfg.wheelDisplacementScale;
+    let dx = this.plasticOffset[i3] * s;
+    let dy = this.plasticOffset[i3 + 1] * s * 0.4;
+    let dz = this.plasticOffset[i3 + 2] * s;
+    const mag = Math.hypot(dx, dy, dz);
+    if (mag > cfg.maxWheelShift && mag > 0) {
+      const k = cfg.maxWheelShift / mag;
+      dx *= k;
+      dy *= k;
+      dz *= k;
+    }
+    out.x = dx;
+    out.y = dy;
+    out.z = dz;
+  }
+
+  /**
+   * Anti-Inversion Safety Clamp: enforces monotonic Z-tier spacing outward from the cabin
+   * and prevents left/right outer X-tiers from crossing the vehicle centerline (`x = 0`).
+   */
+  private clampLatticeOrder(): void {
+    const minGapZ = 0.28;
+    const minHalfX = 0.18;
+    for (let iy = 0; iy < NY; iy++) {
+      // Z-tier monotonic guard outward from cabin (iz = 2)
+      for (let ix = 0; ix < NX; ix++) {
+        // Frontward: iz = 3 then iz = 4
+        let prevZ =
+          this.restPos[nodeIndex(ix, iy, 2) * 3 + 2] +
+          this.plasticOffset[nodeIndex(ix, iy, 2) * 3 + 2];
+        for (let iz = 3; iz < NZ; iz++) {
+          const i3 = nodeIndex(ix, iy, iz) * 3;
+          const curZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
+          if (curZ < prevZ + minGapZ) {
+            this.plasticOffset[i3 + 2] = prevZ + minGapZ - this.restPos[i3 + 2];
+          }
+          prevZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
+        }
+        // Rearward: iz = 1 then iz = 0
+        prevZ =
+          this.restPos[nodeIndex(ix, iy, 2) * 3 + 2] +
+          this.plasticOffset[nodeIndex(ix, iy, 2) * 3 + 2];
+        for (let iz = 1; iz >= 0; iz--) {
+          const i3 = nodeIndex(ix, iy, iz) * 3;
+          const curZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
+          if (curZ > prevZ - minGapZ) {
+            this.plasticOffset[i3 + 2] = prevZ - minGapZ - this.restPos[i3 + 2];
+          }
+          prevZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
+        }
+      }
+
+      // X-tier centerline guard: left (ix=0) <= -minHalfX, right (ix=2) >= +minHalfX
+      for (let iz = 0; iz < NZ; iz++) {
+        const l3 = nodeIndex(0, iy, iz) * 3;
+        if (this.restPos[l3] + this.plasticOffset[l3] > -minHalfX) {
+          this.plasticOffset[l3] = -minHalfX - this.restPos[l3];
+        }
+        const r3 = nodeIndex(2, iy, iz) * 3;
+        if (this.restPos[r3] + this.plasticOffset[r3] < minHalfX) {
+          this.plasticOffset[r3] = minHalfX - this.restPos[r3];
+        }
+      }
+    }
+  }
+
   /** Advances the 45-node elasto-plastic solver (0.00 ms when asleep!). */
   step(rawDt: number): boolean {
     const cfg = CITY_CONFIG.softBody;
@@ -267,8 +363,8 @@ export class CarSoftBody {
     const dt = Math.min(0.033, Math.max(0.0001, rawDt));
     const kSpring = cfg.springStiffness;
     const cDamp = cfg.springDamping;
-    const yieldThr = cfg.yieldThreshold;
-    const maxDentScale = cfg.maxDentScale;
+    const yieldThr = cfg.yieldThreshold * this.activeYieldScale;
+    const maxDentScale = cfg.maxDentScale * this.activeCapBoost;
     const coupling = cfg.neighborCoupling;
     const sleepEps = cfg.sleepEpsilon;
 
@@ -343,6 +439,9 @@ export class CarSoftBody {
       if (vMag > sleepEps || eMag > sleepEps) activeNodes++;
     }
 
+    // Enforce monotonic lattice order so high-speed crashes never invert polygons inside-out.
+    this.clampLatticeOrder();
+
     // 2. Skin all chassis vertices from restPos + sum(w_k * (plastic + elastic))
     const arr = this.posAttr.array as Float32Array;
     for (let v = 0; v < this.vertCount; v++) {
@@ -406,6 +505,8 @@ export class CarSoftBody {
       normAttr.needsUpdate = true;
     }
     this.isActive = false;
+    this.activeCapBoost = 1.0;
+    this.activeYieldScale = 1.0;
     this.telemetry.active = false;
     this.telemetry.damagePct = 0;
     this.telemetry.stepMs = 0;

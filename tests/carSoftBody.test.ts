@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import * as THREE from 'three';
 import { CarSoftBody, SOFT_BODY_NODE_COUNT } from '../src/vehicle/carSoftBody';
-import { CITY_CONFIG, resetCityConfig } from '../src/config/cityConfig';
+import { CITY_CONFIG, SOFTNESS_PRESETS, applySoftnessPreset, resetCityConfig } from '../src/config/cityConfig';
 import {
   COLLAPSIBLES_STORAGE_KEY,
   loadCollapsibleStates,
@@ -92,7 +92,7 @@ describe('CarSoftBody (45-node elasto-plastic cage)', () => {
       if (mag > maxPlasticMag) maxPlasticMag = mag;
     }
     expect(maxPlasticMag).toBeGreaterThan(0.01);
-    expect(maxPlasticMag).toBeLessThanOrEqual(0.35 * CITY_CONFIG.softBody.maxDentScale);
+    expect(maxPlasticMag).toBeLessThanOrEqual(0.35 * CITY_CONFIG.softBody.maxDentScale * CITY_CONFIG.softBody.highSpeedDentCapBoost);
 
     // Verify vertices actually deformed
     let movedVerts = 0;
@@ -112,6 +112,72 @@ describe('CarSoftBody (45-node elasto-plastic cage)', () => {
       expect(restored[i]).toBe(restCopy[i]);
     }
     geom.dispose();
+  });
+
+  it('scales non-linearly with speedExponent so 140 km/h crumples dramatically deeper than 25 km/h', () => {
+    const geomLow = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
+    const geomHigh = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
+    const softLow = new CarSoftBody(geomLow);
+    const softHigh = new CarSoftBody(geomHigh);
+
+    applySoftnessPreset('soft');
+    softLow.injectImpact(0.75, 0.58, 2.28, -0.22, 0, -0.975, 25);
+    softHigh.injectTestHighSpeedImpact();
+
+    for (let i = 0; i < 240; i++) {
+      softLow.step(1 / 60);
+      softHigh.step(1 / 60);
+    }
+
+    expect(softHigh.telemetry.damagePct).toBeGreaterThan(softLow.telemetry.damagePct * 3);
+    geomLow.dispose();
+    geomHigh.dispose();
+  });
+
+  it('enforces monotonic lattice anti-inversion at 220 km/h under Tin Can (Extreme)', () => {
+    const geom = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
+    const soft = new CarSoftBody(geom);
+    applySoftnessPreset('tin-can');
+
+    soft.injectImpact(0.75, 0.58, 2.28, -0.45, 0, -0.89, 220);
+    soft.injectImpact(-0.75, 0.58, -2.28, 0.45, 0, 0.89, 220);
+
+    for (let i = 0; i < 240; i++) {
+      soft.step(1 / 60);
+    }
+
+    // Check Z monotonic order outward from cabin (iz=2) and X centerline guard for all tiers.
+    const idx = (ix: number, iy: number, iz: number) => ((iz * 3 + iy) * 3 + ix) * 3;
+    for (let iy = 0; iy < 3; iy++) {
+      for (let ix = 0; ix < 3; ix++) {
+        const z = (iz: number) => soft.restPos[idx(ix, iy, iz) + 2] + soft.plasticOffset[idx(ix, iy, iz) + 2];
+        expect(z(4)).toBeGreaterThanOrEqual(z(3) + 0.279);
+        expect(z(3)).toBeGreaterThanOrEqual(z(2) + 0.279);
+        expect(z(1)).toBeLessThanOrEqual(z(2) - 0.279);
+        expect(z(0)).toBeLessThanOrEqual(z(1) - 0.279);
+      }
+      for (let iz = 0; iz < 5; iz++) {
+        const xL = soft.restPos[idx(0, iy, iz)] + soft.plasticOffset[idx(0, iy, iz)];
+        const xR = soft.restPos[idx(2, iy, iz)] + soft.plasticOffset[idx(2, iy, iz)];
+        expect(xL).toBeLessThanOrEqual(-0.179);
+        expect(xR).toBeGreaterThanOrEqual(0.179);
+      }
+    }
+    geom.dispose();
+  });
+
+  it('applies all 4 softness presets cleanly to CITY_CONFIG.softBody', () => {
+    expect(SOFTNESS_PRESETS.map((p) => p.id)).toEqual(['stiff', 'realistic', 'soft', 'tin-can']);
+    for (const preset of SOFTNESS_PRESETS) {
+      applySoftnessPreset(preset.id);
+      expect(CITY_CONFIG.softBody.softnessPreset).toBe(preset.id);
+      expect(CITY_CONFIG.softBody.speedExponent).toBe(preset.values.speedExponent);
+      expect(CITY_CONFIG.softBody.highSpeedDentCapBoost).toBe(preset.values.highSpeedDentCapBoost);
+      expect(CITY_CONFIG.softBody.highSpeedRadiusBoost).toBe(preset.values.highSpeedRadiusBoost);
+      expect(CITY_CONFIG.softBody.wheelDisplacementScale).toBe(preset.values.wheelDisplacementScale);
+      expect(CITY_CONFIG.softBody.maxWheelShift).toBe(preset.values.maxWheelShift);
+      expect(CITY_CONFIG.softBody.zoneCompliance).toEqual(preset.values.zoneCompliance);
+    }
   });
 });
 

@@ -66,6 +66,7 @@ export class DriveModeController {
   // Reusable car scratch objects (zero per-frame allocations)
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
+  private readonly tmpWheelShift = { x: 0, y: 0, z: 0 };
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false };
   private smoothSteer = 0;
 
@@ -282,6 +283,10 @@ export class DriveModeController {
     this.softBody.injectTestCornerImpact();
   }
 
+  testHighSpeedImpact(): void {
+    this.softBody.injectTestHighSpeedImpact();
+  }
+
   rebakeSoftBodyWeights(): void {
     this.softBody.rebakeSkinWeights();
   }
@@ -365,14 +370,16 @@ export class DriveModeController {
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
 
-    // Sync 2-node wheel hubs (suspension compression + steering) and continuous X-axis spin.
+    // Sync 2-node wheel hubs (suspension compression + steering + crumple displacement) and continuous X-axis spin.
+    const shift = this.tmpWheelShift;
     for (let i = 0; i < 4; i++) {
       const w = this.jolt.wheelSkid[i];
       const wd = this.carSplit.wheels[i];
       const hub = this.wheelHubs[i];
       const spin = this.wheelSpins[i];
+      this.softBody.sampleWheelShift(wd.x, wd.z, shift);
       // Hardpoint y = -0.02 in body-local space; subtract live suspension length (0.22..0.50m).
-      hub.position.set(wd.x, -0.02 - w.suspensionLength, wd.z);
+      hub.position.set(wd.x + shift.x, -0.02 - w.suspensionLength + shift.y, wd.z + shift.z);
       hub.rotation.y = w.steerAngle;
       // Positive X rotation rolls top of wheel forward (+Z) in RH Y-up.
       this.wheelSpinAngle[i] += w.angularVelocity * Math.min(dt, 0.05);

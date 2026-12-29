@@ -5,6 +5,7 @@ export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
 
 export type StabilityMode = 'dsc-on' | 'mdm' | 'dsc-off';
 export type DriveCameraView = 'close-chase' | 'far-chase' | 'hood' | 'cinematic';
+export type SoftnessPresetId = 'stiff' | 'realistic' | 'soft' | 'tin-can' | 'custom';
 
 export interface CityRuntimeConfig {
   crowns: {
@@ -235,9 +236,13 @@ export interface CityRuntimeConfig {
   };
   softBody: {
     enabled: boolean;
+    softnessPreset: SoftnessPresetId;
     repairOnReset: boolean;
     minImpactSpeedKmh: number;
     deformationScale: number;
+    speedExponent: number;
+    highSpeedDentCapBoost: number;
+    highSpeedRadiusBoost: number;
     impactRadiusScale: number;
     yieldThreshold: number;
     maxDentScale: number;
@@ -247,6 +252,8 @@ export interface CityRuntimeConfig {
     neighborCoupling: number;
     sleepEpsilon: number;
     wheelWellGuard: number;
+    wheelDisplacementScale: number;
+    maxWheelShift: number;
     zoneCompliance: {
       bumper: number;
       hoodFender: number;
@@ -558,23 +565,29 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     softBody: {
       enabled: true,
+      softnessPreset: 'soft',
       repairOnReset: false,
-      minImpactSpeedKmh: 12,
-      deformationScale: 1.0,
-      impactRadiusScale: 1.0,
-      yieldThreshold: 0.025,
-      maxDentScale: 1.0,
-      bucklingLiftBias: 0.18,
-      springStiffness: 180,
-      springDamping: 18,
-      neighborCoupling: 0.18,
+      minImpactSpeedKmh: 10,
+      deformationScale: 1.55,
+      speedExponent: 1.70,
+      highSpeedDentCapBoost: 1.95,
+      highSpeedRadiusBoost: 1.50,
+      impactRadiusScale: 1.25,
+      yieldThreshold: 0.014,
+      maxDentScale: 1.35,
+      bucklingLiftBias: 0.30,
+      springStiffness: 125,
+      springDamping: 13,
+      neighborCoupling: 0.32,
       sleepEpsilon: 0.001,
       wheelWellGuard: 0.25,
+      wheelDisplacementScale: 0.95,
+      maxWheelShift: 0.26,
       zoneCompliance: {
-        bumper: 1.0,
-        hoodFender: 0.78,
-        doorSill: 0.55,
-        cabinPillar: 0.22,
+        bumper: 1.35,
+        hoodFender: 1.15,
+        doorSill: 0.85,
+        cabinPillar: 0.42,
       },
       normalRecomputeInterval: 2,
       lightBreakThreshold: 0.16,
@@ -1013,4 +1026,154 @@ export function loadCityConfigFromJson(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Invalid JSON.' };
   }
+}
+
+export interface SoftnessPresetDef {
+  id: Exclude<SoftnessPresetId, 'custom'>;
+  label: string;
+  values: {
+    minImpactSpeedKmh: number;
+    deformationScale: number;
+    speedExponent: number;
+    highSpeedDentCapBoost: number;
+    highSpeedRadiusBoost: number;
+    yieldThreshold: number;
+    maxDentScale: number;
+    impactRadiusScale: number;
+    bucklingLiftBias: number;
+    neighborCoupling: number;
+    springStiffness: number;
+    springDamping: number;
+    zoneCompliance: {
+      bumper: number;
+      hoodFender: number;
+      doorSill: number;
+      cabinPillar: number;
+    };
+    wheelDisplacementScale: number;
+    maxWheelShift: number;
+  };
+}
+
+export const SOFTNESS_PRESETS: readonly SoftnessPresetDef[] = [
+  {
+    id: 'stiff',
+    label: 'Stiff (Arcade)',
+    values: {
+      minImpactSpeedKmh: 18,
+      deformationScale: 0.65,
+      speedExponent: 1.15,
+      highSpeedDentCapBoost: 1.15,
+      highSpeedRadiusBoost: 1.10,
+      yieldThreshold: 0.040,
+      maxDentScale: 0.70,
+      impactRadiusScale: 0.85,
+      bucklingLiftBias: 0.10,
+      neighborCoupling: 0.10,
+      springStiffness: 240,
+      springDamping: 24,
+      zoneCompliance: { bumper: 0.80, hoodFender: 0.55, doorSill: 0.35, cabinPillar: 0.12 },
+      wheelDisplacementScale: 0.35,
+      maxWheelShift: 0.12,
+    },
+  },
+  {
+    id: 'realistic',
+    label: 'Realistic (M-Sport)',
+    values: {
+      minImpactSpeedKmh: 12,
+      deformationScale: 1.10,
+      speedExponent: 1.50,
+      highSpeedDentCapBoost: 1.55,
+      highSpeedRadiusBoost: 1.30,
+      yieldThreshold: 0.022,
+      maxDentScale: 1.05,
+      impactRadiusScale: 1.05,
+      bucklingLiftBias: 0.20,
+      neighborCoupling: 0.20,
+      springStiffness: 170,
+      springDamping: 17,
+      zoneCompliance: { bumper: 1.10, hoodFender: 0.85, doorSill: 0.60, cabinPillar: 0.25 },
+      wheelDisplacementScale: 0.70,
+      maxWheelShift: 0.20,
+    },
+  },
+  {
+    id: 'soft',
+    label: 'Soft (High-Speed)',
+    values: {
+      minImpactSpeedKmh: 10,
+      deformationScale: 1.55,
+      speedExponent: 1.70,
+      highSpeedDentCapBoost: 1.95,
+      highSpeedRadiusBoost: 1.50,
+      yieldThreshold: 0.014,
+      maxDentScale: 1.35,
+      impactRadiusScale: 1.25,
+      bucklingLiftBias: 0.30,
+      neighborCoupling: 0.32,
+      springStiffness: 125,
+      springDamping: 13,
+      zoneCompliance: { bumper: 1.35, hoodFender: 1.15, doorSill: 0.85, cabinPillar: 0.42 },
+      wheelDisplacementScale: 0.95,
+      maxWheelShift: 0.26,
+    },
+  },
+  {
+    id: 'tin-can',
+    label: 'Tin Can (Extreme)',
+    values: {
+      minImpactSpeedKmh: 6,
+      deformationScale: 2.15,
+      speedExponent: 1.85,
+      highSpeedDentCapBoost: 2.35,
+      highSpeedRadiusBoost: 1.70,
+      yieldThreshold: 0.008,
+      maxDentScale: 1.65,
+      impactRadiusScale: 1.45,
+      bucklingLiftBias: 0.40,
+      neighborCoupling: 0.44,
+      springStiffness: 90,
+      springDamping: 10,
+      zoneCompliance: { bumper: 1.50, hoodFender: 1.40, doorSill: 1.15, cabinPillar: 0.68 },
+      wheelDisplacementScale: 1.15,
+      maxWheelShift: 0.30,
+    },
+  },
+];
+
+export const SOFTNESS_PRESET_STORAGE_KEY = 'citySim.softBody.preset.v1';
+
+/** Applies a built-in Softness Preset to CITY_CONFIG.softBody and persists the choice safely. */
+export function applySoftnessPreset(id: Exclude<SoftnessPresetId, 'custom'>): void {
+  const preset = SOFTNESS_PRESETS.find((p) => p.id === id);
+  if (!preset) return;
+  const sb = CITY_CONFIG.softBody;
+  sb.softnessPreset = preset.id;
+  sb.minImpactSpeedKmh = preset.values.minImpactSpeedKmh;
+  sb.deformationScale = preset.values.deformationScale;
+  sb.speedExponent = preset.values.speedExponent;
+  sb.highSpeedDentCapBoost = preset.values.highSpeedDentCapBoost;
+  sb.highSpeedRadiusBoost = preset.values.highSpeedRadiusBoost;
+  sb.yieldThreshold = preset.values.yieldThreshold;
+  sb.maxDentScale = preset.values.maxDentScale;
+  sb.impactRadiusScale = preset.values.impactRadiusScale;
+  sb.bucklingLiftBias = preset.values.bucklingLiftBias;
+  sb.neighborCoupling = preset.values.neighborCoupling;
+  sb.springStiffness = preset.values.springStiffness;
+  sb.springDamping = preset.values.springDamping;
+  sb.zoneCompliance.bumper = preset.values.zoneCompliance.bumper;
+  sb.zoneCompliance.hoodFender = preset.values.zoneCompliance.hoodFender;
+  sb.zoneCompliance.doorSill = preset.values.zoneCompliance.doorSill;
+  sb.zoneCompliance.cabinPillar = preset.values.zoneCompliance.cabinPillar;
+  sb.wheelDisplacementScale = preset.values.wheelDisplacementScale;
+  sb.maxWheelShift = preset.values.maxWheelShift;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(SOFTNESS_PRESET_STORAGE_KEY, preset.id);
+    }
+  } catch {
+    // Ignore storage quota/privacy restrictions.
+  }
+  notifyCityConfigChange('softBody', 'softnessPreset', false);
 }

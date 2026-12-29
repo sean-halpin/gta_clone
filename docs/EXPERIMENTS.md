@@ -144,3 +144,25 @@ Copy this structure for each new entry:
   - `enabled` (`true`), `repairOnReset` (`false`), `minImpactSpeedKmh` (`12`), `deformationScale` (`1.0`), `impactRadiusScale` (`1.0`), `yieldThreshold` (`0.025`), `maxDentScale` (`1.0`), `bucklingLiftBias` (`0.18`), `springStiffness` (`180`), `springDamping` (`18`), `neighborCoupling` (`0.18`), `sleepEpsilon` (`0.001`), `wheelWellGuard` (`0.25`, triggers `onRebakeSoftBody`), `zoneCompliance.{bumper, hoodFender, doorSill, cabinPillar}`, `normalRecomputeInterval` (`2`), `lightBreakThreshold` (`0.16`), `showCageDebug` (`false`).
 - **Verification:** `tests/carSoftBody.test.ts` (5 tests: sub-threshold ignore, heavy impact yield/clamp/sleep/repair, missing/malformed/valid/throwing `localStorage` handling). Full suite `18/18` files (`74/74` tests), `npm run typecheck`, and `npm run build` pass.
 - **Decision:** Keep.
+
+
+## Soft-Body Kinetic-Energy High-Speed Scaling, Anti-Inversion & Softness Presets
+- **Date:** 2026-12-29
+- **Goal:** Keep gentle bumps restrained while making high-speed crashes crumple deeply across hood/fenders/doors/roof without inverted polygons, and expose 4 persisted one-click Softness Presets.
+- **Kinetic-Energy Formula (`src/vehicle/carSoftBody.ts`):**
+  - `normSpeed = max(0, (speedKmh - minImpactSpeedKmh) / 60)`
+  - `energyFactor = pow(normSpeed, speedExponent)`
+  - `hsT = clamp((speedKmh - 60) / 110, 0, 1)` (ramps smoothly from `60 km/h` to `170+ km/h`)
+  - `radius = (0.55 + min(1.0, normSpeed) * 0.7) * impactRadiusScale * lerp(1, highSpeedRadiusBoost, hsT)`
+  - `impulseMag = min(28, energyFactor * 3.1 * deformationScale)`
+  - `activeCapBoost = max(activeCapBoost, lerp(1, highSpeedDentCapBoost, hsT))`
+  - Above `90 km/h`, `yieldThreshold` eases downward (`min 0.45×`) so high-energy impacts fold permanently into metal.
+- **Anti-Inversion Safety Clamp (`clampLatticeOrder()`):**
+  - Enforces monotonic Z-tier spacing outward from the cabin (`minGapZ = 0.28 m`) so front/rear tiers cannot pass past adjacent cabin tiers.
+  - Prevents left/right outer X-tiers from crossing the centerline (`|x| >= 0.18 m`).
+- **Softness Presets (`CITY_CONFIG.softBody.softnessPreset`, default `'soft'`, `citySim.softBody.preset.v1`):**
+  - `Stiff (Arcade)`, `Realistic (M-Sport)`, `Soft (High-Speed)`, `Tin Can (Extreme)`, plus automatic `Custom` when manually editing sliders.
+  - Zero-alloc wheel-arch displacement (`sampleWheelShift()`) driven by nearest lower fender node (`wheelDisplacementScale`, clamped to `maxWheelShift`).
+  - Added `Test 140 km/h` button alongside `Test 65 km/h` and `Repair Car` in Debug Menu.
+- **Verification:** `tests/carSoftBody.test.ts` (8 tests including non-linear `140 km/h` vs `25 km/h` scaling, `220 km/h` `Tin Can` lattice anti-inversion guard, and all 4 presets). Full suite `18/18` files (`77/77` tests), `npm run typecheck`, and `npm run build` pass.
+- **Decision:** Keep.

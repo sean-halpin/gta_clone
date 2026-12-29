@@ -5,7 +5,10 @@ import {
   MAX_SHADOW_FADE_END,
   type CityConfigSection,
   MOOD_PRESETS,
+  SOFTNESS_PRESETS,
+  type SoftnessPresetId,
   applyMoodPreset,
+  applySoftnessPreset,
   loadCityConfigFromJson,
   notifyCityConfigChange,
   resetCityConfig,
@@ -43,6 +46,7 @@ export interface DebugMenuCallbacks {
   onResetStreetProps?: () => void;
   onRepairCar?: () => void;
   onTestCornerImpact?: () => void;
+  onTestHighSpeedImpact?: () => void;
   onRebakeSoftBody?: () => void;
   getDriveTelemetry?: () => {
     active: boolean;
@@ -538,9 +542,21 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     hasSoftBodyControls: true,
     controls: [
+      {
+        kind: 'select',
+        key: 'softnessPreset',
+        label: 'Softness Preset',
+        options: [
+          ...SOFTNESS_PRESETS.map((p) => ({ value: p.id, label: p.label })),
+          { value: 'custom', label: 'Custom' },
+        ],
+      },
       { kind: 'bool', key: 'repairOnReset', label: 'Repair on Reset [R]' },
       { kind: 'range', key: 'minImpactSpeedKmh', label: 'Min Impact Speed (km/h)', min: 2, max: 45, step: 1 },
       { kind: 'range', key: 'deformationScale', label: 'Deformation Scale', min: 0.2, max: 2.5, step: 0.05 },
+      { kind: 'range', key: 'speedExponent', label: 'Speed Exponent (KE)', min: 1.0, max: 2.2, step: 0.05 },
+      { kind: 'range', key: 'highSpeedDentCapBoost', label: 'HS Dent Cap Boost', min: 1.0, max: 2.5, step: 0.05 },
+      { kind: 'range', key: 'highSpeedRadiusBoost', label: 'HS Radius Boost', min: 1.0, max: 2.0, step: 0.05 },
       { kind: 'range', key: 'impactRadiusScale', label: 'Impact Radius Scale', min: 0.5, max: 2.0, step: 0.05 },
       { kind: 'range', key: 'yieldThreshold', label: 'Yield Threshold (m)', min: 0.005, max: 0.08, step: 0.002 },
       { kind: 'range', key: 'maxDentScale', label: 'Max Dent Scale', min: 0.2, max: 2.0, step: 0.05 },
@@ -550,6 +566,8 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'neighborCoupling', label: 'Neighbor Coupling', min: 0.0, max: 0.6, step: 0.02 },
       { kind: 'range', key: 'sleepEpsilon', label: 'Sleep Epsilon (m)', min: 0.0002, max: 0.01, step: 0.0002 },
       { kind: 'range', key: 'wheelWellGuard', label: 'Wheel-Well Guard', min: 0.05, max: 1.0, step: 0.05, repack: true },
+      { kind: 'range', key: 'wheelDisplacementScale', label: 'Wheel Displacement', min: 0.0, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'maxWheelShift', label: 'Max Wheel Shift (m)', min: 0.0, max: 0.40, step: 0.01 },
       { kind: 'range', key: 'normalRecomputeInterval', label: 'Normal Update Interval', min: 1, max: 8, step: 1 },
       { kind: 'range', key: 'lightBreakThreshold', label: 'Light Break Threshold (m)', min: 0.04, max: 0.4, step: 0.01 },
       { kind: 'bool', key: 'showCageDebug', label: 'Show 45-Node Cage Debug' },
@@ -1194,6 +1212,18 @@ export class DebugMenu {
   }
 
   private applyChange(section: CityConfigSection, key: string, requiresRebuild = false): void {
+    // Auto-switch softnessPreset to 'custom' when editing individual soft-body tuning sliders.
+    if (
+      section === 'softBody' &&
+      key !== 'softnessPreset' &&
+      key !== 'enabled' &&
+      key !== 'repairOnReset' &&
+      key !== 'showCageDebug' &&
+      CITY_CONFIG.softBody.softnessPreset !== 'custom'
+    ) {
+      CITY_CONFIG.softBody.softnessPreset = 'custom';
+      for (const refresh of this.refreshers) refresh();
+    }
     notifyCityConfigChange(section, key, requiresRebuild);
     if (
       key === 'enabled' ||
@@ -1591,6 +1621,12 @@ export class DebugMenu {
             if (section.id === 'skyDome' && ctrl.key === 'cloudMode') {
               applyCloudMode(select.value as CloudMode);
               for (const refresh of this.refreshers) refresh();
+            } else if (section.id === 'softBody' && ctrl.key === 'softnessPreset') {
+              const id = select.value as SoftnessPresetId;
+              if (id !== 'custom') {
+                applySoftnessPreset(id);
+                for (const refresh of this.refreshers) refresh();
+              }
             }
             this.applyChange(section.id, ctrl.key, ctrl.requiresRebuild);
           });
@@ -1925,13 +1961,23 @@ export class DebugMenu {
         testBtn.type = 'button';
         testBtn.className = 'dd-btn dd-btn-primary';
         testBtn.style.flex = '1';
-        testBtn.textContent = 'Test Corner Impact';
+        testBtn.textContent = 'Test 65 km/h';
         testBtn.addEventListener('click', () => {
           this.callbacks.onTestCornerImpact?.();
           for (const refresh of this.refreshers) refresh();
         });
 
-        actionRow.append(repairBtn, testBtn);
+        const testHsBtn = document.createElement('button');
+        testHsBtn.type = 'button';
+        testHsBtn.className = 'dd-btn dd-btn-primary';
+        testHsBtn.style.flex = '1';
+        testHsBtn.textContent = 'Test 140 km/h';
+        testHsBtn.addEventListener('click', () => {
+          this.callbacks.onTestHighSpeedImpact?.();
+          for (const refresh of this.refreshers) refresh();
+        });
+
+        actionRow.append(repairBtn, testBtn, testHsBtn);
 
         const sbReadoutEl = document.createElement('div');
         sbReadoutEl.className = 'dd-status';
