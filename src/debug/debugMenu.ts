@@ -262,6 +262,8 @@ const SECTIONS: SectionDef[] = [
     title: 'Far-Horizon Skyline & Haze',
     toggleKey: 'horizonImpostorsEnabled',
     controls: [
+      { kind: 'bool', key: 'infiniteGroundEnabled', label: 'Infinite Avenue Ground' },
+      { kind: 'bool', key: 'impostorShaderDetail', label: 'Impostor Style Shaders' },
       { kind: 'range', key: 'horizonRadius', label: 'Horizon Radius (m)', min: 600, max: 2500, step: 50 },
       { kind: 'range', key: 'fogDensity', label: 'Fog Density', min: 0.0005, max: 0.005, step: 0.0001 },
       { kind: 'range', key: 'heightFogFalloff', label: 'Height Fog Falloff', min: 0, max: 1, step: 0.02 },

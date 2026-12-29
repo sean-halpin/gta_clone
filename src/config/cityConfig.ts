@@ -130,6 +130,8 @@ export interface CityRuntimeConfig {
   };
   horizon: {
     horizonImpostorsEnabled: boolean;
+    infiniteGroundEnabled: boolean;
+    impostorShaderDetail: boolean;
     horizonRadius: number;
     fogDensity: number;
     heightFogFalloff: number;
@@ -272,6 +274,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     horizon: {
       horizonImpostorsEnabled: true,
+      infiniteGroundEnabled: true,
+      impostorShaderDetail: true,
       horizonRadius: 2000,
       fogDensity: 0.0018,
       heightFogFalloff: 0.65,

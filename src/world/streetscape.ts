@@ -1292,17 +1292,10 @@ export class StreetscapeLibrary {
 
     addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats);
 
-    // Avenue & cross-street traffic signals share dim lens mesh + pole mesh to minimize draw calls.
-    const dimSignalMats = [
-      ...signalAveMats.map((m) => m.clone()),
-      ...signalAveMats.map((m) => m.clone()),
-      ...signalCrossMats.map((m) => m.clone()),
-      ...signalCrossMats.map((m) => m.clone()),
-    ];
+    // Avenue & cross-street traffic signals share pole mesh (dim bulbs merged into housing to save 1 draw call).
     addInst('prop-signal-pole', this.signalPoleGeometry, this.ironMaterial, [...signalAveMats, ...signalCrossMats]);
     addInst('prop-signal-green-ave', this.signalGreenGeom, this.signalGreenLitMat, signalAveMats);
     addInst('prop-signal-red-cross', this.signalRedGeom, this.signalRedLitMat, signalCrossMats);
-    addInst('prop-signal-dim-lenses', this.signalAmberGeom, this.signalRedDimMat, dimSignalMats);
 
     addInst('prop-street-sign-ave', this.streetSignAveGeom, this.streetSignAveMaterial, streetSignMats);
     addInst('prop-street-sign-cross', this.streetSignCrossGeom, this.streetSignCrossMaterial, streetSignMats);

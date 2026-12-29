@@ -880,8 +880,8 @@ export class ManhattanBuildingGenerator {
       }
     }
 
-    // Red FAA rooftop aviation warning beacons on tall towers (floorCount >= 22) -> 1 global draw call.
-    if (config.floorCount >= 22) {
+    // Red FAA rooftop aviation warning beacons on tall towers (floorCount >= 22) -> 1 global draw call when enabled.
+    if (CITY_CONFIG.crowns.faaBeaconsEnabled && config.floorCount >= 22) {
       const beaconMats: THREE.Matrix4[] = [];
       const halfW = Math.max(2, topW / 2 - 0.55);
       const halfD = Math.max(2, topD / 2 - 0.55);

@@ -169,6 +169,10 @@ export class CityStreamer {
     return this.activeCells.size;
   }
 
+  getCellFades(): ReadonlyMap<string, number> {
+    return this.cellFades;
+  }
+
   /**
    * Returns cell keys whose full-detail chunks have finished fading to 1.0.
    * Keeping fading-in chunks out of this set lets HorizonImpostorManager overlap

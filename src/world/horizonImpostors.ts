@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
 import { ANALYTIC_NIGHT_UNIFORMS } from '../lighting/analyticNightLighting';
+import { BAYER_4X4_GLSL } from '../utils/spatialHash';
 import { generateCell, worldToCell } from './cityLayout';
 import { type CityConfig, getCellSize } from './config';
 import { computeTierLayout } from './manhattan/ManhattanBuildingGenerator';
@@ -12,16 +13,22 @@ const SIDEWALK_Y = 0.15;
 const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aBaseColor;
   attribute float aStyleId;
+  attribute vec2 aTierBounds;
+  attribute float aHandoffFade;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
   varying vec3 vBaseColor;
   varying float vStyleId;
+  varying vec2 vTierBounds;
+  varying float vHandoffFade;
   varying float vFogDepth;
 
   void main() {
     vBaseColor = aBaseColor;
     vStyleId = aStyleId;
+    vTierBounds = aTierBounds;
+    vHandoffFade = aHandoffFade;
 
     mat4 instMat = modelMatrix * instanceMatrix;
     vec4 worldPosition = instMat * vec4(position, 1.0);
@@ -37,6 +44,7 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
 const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform float uNightFactor;
   uniform float uCrownUplighting;
+  uniform float uImpostorShaderDetail;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uHemiSkyColor;
@@ -52,67 +60,118 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldNormal;
   varying vec3 vBaseColor;
   varying float vStyleId;
+  varying vec2 vTierBounds;
+  varying float vHandoffFade;
   varying float vFogDepth;
+
+  ${BAYER_4X4_GLSL}
 
   float hash21(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
   }
 
   void main() {
-    vec3 N = normalize(vWorldNormal);
-    bool isWall = abs(N.y) < 0.5;
+    // Complementary 4x4 Bayer cross-dissolve handoff (exact complement of detailed chunk aChunkFade).
+    if (vHandoffFade < 0.999) {
+      if (vHandoffFade <= 0.001 || vHandoffFade < (1.0 - bayer4x4(gl_FragCoord.xy))) {
+        discard;
+      }
+    }
 
-    // 1. Directional sun/moon + hemisphere twilight fill
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    bool isRoof = N.y > 0.5;
+
+    // 1. Directional sun/moon + hemisphere sky/ground bounce for crisp X vs. Z corner contrast.
     float ndl = max(dot(N, normalize(uSunDir)), 0.0);
     vec3 hemi = mix(uHemiGroundColor, uHemiSkyColor, N.y * 0.5 + 0.5);
-    vec3 light = hemi * mix(0.65, 0.55, uNightFactor) + uSunColor * ndl * mix(0.85, 0.28, uNightFactor);
+    vec3 light = hemi * mix(0.68, 0.58, uNightFactor) + uSunColor * ndl * mix(0.95, 0.34, uNightFactor);
 
-    vec3 col = vBaseColor * light;
+    // Warm lower-canyon street bounce (y = 0..22m) matching foreground MeshStandardMaterial walls.
+    float canyonBounce = exp(-max(0.0, vWorldPos.y) * 0.095) * uNightFactor;
+    light += vec3(1.0, 0.84, 0.58) * (canyonBounce * 0.42);
 
-    if (isWall) {
-      // 2. Ultra-cheap world-space procedural facade grid (bayWidth = 4.0m, floorHeight = 3.5m)
+    vec3 col;
+
+    if (isRoof) {
+      // Dark slate/tar flat roof (#1b212b) — never bright wall stone!
+      vec3 roofBase = mix(vec3(0.14, 0.16, 0.19), vec3(0.025, 0.036, 0.052), uNightFactor);
+      col = roofBase * (0.65 + 0.35 * light);
+    } else if (uImpostorShaderDetail < 0.5) {
+      col = vBaseColor * light;
+    } else {
+      // 2. Style-matched fwidth()-antialiased procedural facade synthesis
       float horiz = abs(N.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
-      vec2 bayUv = vec2(fract(horiz * 0.25), fract(vWorldPos.y / 3.5));
+      vec2 bayUv = vec2(fract(horiz * 0.25), fract(max(0.0, vWorldPos.y - 5.15) / 3.5));
+      vec2 fw = max(fwidth(bayUv), vec2(0.004));
 
-      float winMarginX = vStyleId > 1.5 ? 0.06 : 0.17;
-      float winMinY = vStyleId > 1.5 ? 0.20 : 0.24;
-      float winMaxY = vStyleId > 1.5 ? 0.94 : 0.88;
-      float isWin = step(winMarginX, bayUv.x) * step(bayUv.x, 1.0 - winMarginX)
-                  * step(winMinY, bayUv.y) * step(bayUv.y, winMaxY);
+      float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.5);
+      // Dark recessed unlit glass (#0d1622) + twilight sky Fresnel reflection (never wall grey!).
+      vec3 glassDay = mix(vec3(0.055, 0.085, 0.125), vec3(0.12, 0.24, 0.36), fresnel);
+      vec3 glassNight = vec3(0.014, 0.028, 0.048) + vec3(0.055, 0.145, 0.22) * fresnel;
+      vec3 unlitGlass = mix(glassDay, glassNight, uNightFactor);
 
-      // Dark recessed glass / vertical spandrel rhythm
-      vec3 glassDay = mix(vec3(0.14, 0.19, 0.25), vec3(0.22, 0.36, 0.50), step(1.5, vStyleId));
-      vec3 glassNight = vec3(0.035, 0.085, 0.135);
-      vec3 unlitWin = mix(glassDay, glassNight, uNightFactor);
-
-      // Deterministic floor-correlated lit window ribbons at night
+      // Deterministic floor-correlated lit window bands at night
       vec2 bCell = floor((vWorldPos.xz + 19.0) / 38.0);
       float floorIdx = floor(vWorldPos.y / 3.5);
       float floorHash = hash21(vec2(bCell.x * 13.0 + bCell.y * 7.0, floorIdx));
       float bayHash = hash21(vec2(floor(horiz * 0.25), floorIdx + bCell.x * 3.0));
       float isCommercial = step(1.5, vStyleId) + step(vStyleId, 0.5) * step(18.0, vWorldPos.y);
       float litMask = isCommercial > 0.5
-        ? (floorHash < 0.26 ? step(0.22, bayHash) : step(0.92, bayHash))
+        ? (floorHash < 0.26 ? step(0.20, bayHash) : step(0.92, bayHash))
         : step(0.72, bayHash);
-      vec3 litColor = bayHash < 0.65 ? vec3(1.0, 0.78, 0.44) : vec3(0.82, 0.90, 1.0);
-      vec3 winCol = mix(unlitWin, litColor * 0.88, litMask * uNightFactor);
+      vec3 litColor = bayHash < 0.62 ? vec3(1.0, 0.76, 0.40) : vec3(0.80, 0.88, 1.0);
+      vec3 winCol = mix(unlitGlass, litColor * 0.86, litMask * uNightFactor);
 
-      col = mix(col, winCol, isWin);
+      vec3 wallBase = vBaseColor * light;
+      float distFromTop = max(0.0, vTierBounds.y - vWorldPos.y);
 
-      // Architectural crown uplighting on tall horizon towers
-      if (uNightFactor > 0.05 && uCrownUplighting > 0.01 && vWorldPos.y > 32.0) {
+      if (vStyleId < 0.5) {
+        // ART DECO: Bright vertical piers flanking dark charcoal/bronze spandrel columns (#181c1a)
+        float inBayX = smoothstep(0.16 - fw.x, 0.16 + fw.x, bayUv.x)
+                     * (1.0 - smoothstep(0.84 - fw.x, 0.84 + fw.x, bayUv.x));
+        float inWinY = smoothstep(0.26 - fw.y, 0.26 + fw.y, bayUv.y)
+                     * (1.0 - smoothstep(0.88 - fw.y, 0.88 + fw.y, bayUv.y));
+        vec3 darkSpandrel = vec3(0.035, 0.042, 0.040) * (0.6 + 0.4 * light);
+        col = mix(wallBase, darkSpandrel, inBayX);
+        col = mix(col, winCol, inBayX * inWinY);
+      } else if (vStyleId < 1.5) {
+        // BEAUX-ARTS: Cream limestone piers, belt-course shadow lines every 4 stories, dark top cornice & rusticated base
+        float inBayX = smoothstep(0.17 - fw.x, 0.17 + fw.x, bayUv.x)
+                     * (1.0 - smoothstep(0.83 - fw.x, 0.83 + fw.x, bayUv.x));
+        float inWinY = smoothstep(0.25 - fw.y, 0.25 + fw.y, bayUv.y)
+                     * (1.0 - smoothstep(0.86 - fw.y, 0.86 + fw.y, bayUv.y));
+        float beltShadow = 1.0 - smoothstep(0.0, 0.08, fract(vWorldPos.y / 14.0));
+        float corniceShadow = 1.0 - smoothstep(0.3, 1.4, distFromTop);
+        float baseDarken = 1.0 - 0.22 * (1.0 - smoothstep(4.5, 5.6, vWorldPos.y));
+        vec3 stoneWall = wallBase * baseDarken * (1.0 - beltShadow * 0.24 - corniceShadow * 0.35);
+        col = mix(stoneWall, winCol, inBayX * inWinY);
+      } else {
+        // INTERNATIONAL: Sleek dark steel-blue curtain-wall glass with fwidth()-filtered aluminum mullions
+        float mEdge = 1.0 - smoothstep(0.05 - fw.x, 0.05 + fw.x, min(bayUv.x, 1.0 - bayUv.x));
+        float mSub = 1.0 - smoothstep(0.025 - fw.x, 0.025 + fw.x, min(abs(bayUv.x - 0.333), abs(bayUv.x - 0.667)));
+        float spandrel = 1.0 - smoothstep(0.20 - fw.y, 0.20 + fw.y, bayUv.y);
+        float mullionMask = clamp(max(max(mEdge, mSub * 0.7), spandrel), 0.0, 1.0);
+        vec3 steelFrame = mix(vec3(0.16, 0.20, 0.25), vec3(0.08, 0.12, 0.17), uNightFactor) * (0.7 + 0.5 * light);
+        col = mix(winCol, steelFrame, mullionMask);
+      }
+
+      // Ground-floor warm retail glow band (y < 5.0m) at night
+      if (uNightFactor > 0.05 && vWorldPos.y < 5.0) {
+        float storeBand = (1.0 - smoothstep(3.8, 5.0, vWorldPos.y)) * smoothstep(0.12, 0.20, bayUv.x) * (1.0 - smoothstep(0.80, 0.88, bayUv.x));
+        col = mix(col, vec3(0.95, 0.68, 0.34) * 0.85, storeBand * 0.75 * uNightFactor);
+      }
+
+      // Architectural crown uplighting near top of tall horizon towers
+      if (uNightFactor > 0.05 && uCrownUplighting > 0.01 && vWorldPos.y > 26.0) {
         float bHash = hash21(bCell);
         vec3 crownTint = bHash < 0.65 ? vec3(1.0, 0.824, 0.541) : vec3(0.910, 0.949, 1.0);
-        float crownGrad = smoothstep(32.0, 68.0, vWorldPos.y);
-        col += crownTint * (0.2 + 0.8 * vBaseColor) * (crownGrad * 0.22 * uCrownUplighting * uNightFactor);
+        float topWash = (1.0 - smoothstep(0.0, 14.0, distFromTop)) * smoothstep(26.0, 48.0, vWorldPos.y);
+        col += crownTint * (0.2 + 0.8 * vBaseColor) * (topWash * 0.28 * uCrownUplighting * uNightFactor);
       }
-    } else {
-      // Subtle roof darkening
-      col *= 0.62;
     }
 
     // 3. Synchronized height-aware asymptotic atmospheric perspective + smooth 220m outer perimeter feather
-    // so discrete (playerCx, playerCz) ring updates never pop distant background towers into view.
     float camDist = length(vWorldPos - cameraPosition);
     float outerFade = smoothstep(uHorizonRadius, max(200.0, uHorizonRadius - 220.0), camDist);
     if (uHeightFogEnabled > 0.5) {
@@ -136,8 +195,9 @@ function styleToId(style: ArchitecturalStyle): number {
 
 /**
  * 1-draw-call Far-Horizon Skyscraper Impostor Ring (`chunkLoadRadius` -> `horizonRadius = 2000m`).
- * Reuses `generateCell` and `computeTierLayout` so distant silhouettes match full-detail chunks
- * with atomic zero-overlap handoff and zero per-frame CPU overhead.
+ * Renders style-matched architectural shaders (dark tar roofs, dark recessed glass, Art Deco
+ * spandrels, Beaux-Arts cornices, International curtain walls) with complementary Bayer
+ * cross-dissolve handoff as detailed chunks fade in.
  */
 export class HorizonImpostorManager {
   readonly mesh: THREE.InstancedMesh;
@@ -146,8 +206,13 @@ export class HorizonImpostorManager {
   private readonly config: CityConfig;
   private readonly baseColors = new Float32Array(MAX_IMPOSTOR_INSTANCES * 3);
   private readonly styleIds = new Float32Array(MAX_IMPOSTOR_INSTANCES);
+  private readonly tierBounds = new Float32Array(MAX_IMPOSTOR_INSTANCES * 2);
+  private readonly handoffFades = new Float32Array(MAX_IMPOSTOR_INSTANCES);
   private readonly colorAttr: THREE.InstancedBufferAttribute;
   private readonly styleAttr: THREE.InstancedBufferAttribute;
+  private readonly boundsAttr: THREE.InstancedBufferAttribute;
+  private readonly handoffAttr: THREE.InstancedBufferAttribute;
+  private readonly instanceCellKeys: string[] = [];
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
 
@@ -161,13 +226,18 @@ export class HorizonImpostorManager {
 
     this.colorAttr = new THREE.InstancedBufferAttribute(this.baseColors, 3);
     this.styleAttr = new THREE.InstancedBufferAttribute(this.styleIds, 1);
+    this.boundsAttr = new THREE.InstancedBufferAttribute(this.tierBounds, 2);
+    this.handoffAttr = new THREE.InstancedBufferAttribute(this.handoffFades, 1);
     this.geometry.setAttribute('aBaseColor', this.colorAttr);
     this.geometry.setAttribute('aStyleId', this.styleAttr);
+    this.geometry.setAttribute('aTierBounds', this.boundsAttr);
+    this.geometry.setAttribute('aHandoffFade', this.handoffAttr);
 
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
         uCrownUplighting: ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting,
+        uImpostorShaderDetail: { value: CITY_CONFIG.horizon.impostorShaderDetail ? 1.0 : 0.0 },
         uSunDir: { value: new THREE.Vector3(0.49, 0.53, 0.69) },
         uSunColor: { value: new THREE.Color(CITY_CONFIG.lighting.sunColor) },
         uHemiSkyColor: { value: new THREE.Color(CITY_CONFIG.lighting.hemiSkyColor) },
@@ -188,18 +258,20 @@ export class HorizonImpostorManager {
     this.mesh.count = 0;
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
-    this.mesh.frustumCulled = false; // Spans the entire 2km horizon ring around camera
+    this.mesh.frustumCulled = false;
   }
 
   /**
    * Rebuilds impostor matrices ONLY when the camera enters a new chunk cell or horizonRadius changes.
-   * Excludes any `(cx, cz)` currently mounted in `activeChunkKeys` for atomic handoff.
+   * Excludes any `(cx, cz)` fully mounted (`fade >= 1.0`), and assigns complementary `aHandoffFade = 1 - fade`
+   * to chunks currently fading in.
    */
   update(
     worldX: number,
     worldZ: number,
     activeChunkKeys: ReadonlySet<string>,
     force = false,
+    cellFades?: ReadonlyMap<string, number>,
   ): boolean {
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
     if (!this.mesh.visible) return false;
@@ -228,20 +300,35 @@ export class HorizonImpostorManager {
     const bayW = METRIC.bayWidth;
 
     let idx = 0;
+    this.instanceCellKeys.length = 0;
 
-    // Instance 0: 2.5km far-horizon dark asphalt ground plane (y = -0.12m, 0 extra draw calls)
-    // so distant avenues beyond chunkLoadRadius never reveal a sky gap between impostor towers.
-    const groundSpan = horizonRadius * 2.2;
-    this.dummy.position.set(worldX, -0.12, worldZ);
-    this.dummy.rotation.set(0, 0, 0);
-    this.dummy.scale.set(groundSpan, 0.1, groundSpan);
-    this.dummy.updateMatrix();
-    this.mesh.setMatrixAt(idx, this.dummy.matrix);
-    this.baseColors[idx * 3] = 0.15;
-    this.baseColors[idx * 3 + 1] = 0.16;
-    this.baseColors[idx * 3 + 2] = 0.19;
-    this.styleIds[idx] = 0.0;
-    idx += 1;
+    const pushBox = (
+      cellKeyStr: string,
+      x: number,
+      bottomY: number,
+      height: number,
+      z: number,
+      w: number,
+      d: number,
+      styleId: number,
+      handoff: number,
+    ) => {
+      if (idx >= MAX_IMPOSTOR_INSTANCES) return;
+      this.dummy.position.set(x, bottomY + height * 0.5, z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(w, height, d);
+      this.dummy.updateMatrix();
+      this.mesh.setMatrixAt(idx, this.dummy.matrix);
+      this.baseColors[idx * 3] = this.tmpColor.r;
+      this.baseColors[idx * 3 + 1] = this.tmpColor.g;
+      this.baseColors[idx * 3 + 2] = this.tmpColor.b;
+      this.styleIds[idx] = styleId;
+      this.tierBounds[idx * 2] = bottomY;
+      this.tierBounds[idx * 2 + 1] = bottomY + height;
+      this.handoffFades[idx] = handoff;
+      this.instanceCellKeys.push(cellKeyStr);
+      idx += 1;
+    };
 
     for (let dx = -maxCells; dx <= maxCells; dx++) {
       for (let dz = -maxCells; dz <= maxCells; dz++) {
@@ -256,6 +343,10 @@ export class HorizonImpostorManager {
         const distSq = (wx - worldX) * (wx - worldX) + (wz - worldZ) * (wz - worldZ);
         if (distSq > maxDistSq) continue;
 
+        const chunkFade = cellFades?.get(key) ?? 0.0;
+        const handoff = Math.max(0, Math.min(1, 1.0 - chunkFade));
+        if (handoff <= 0.001) continue;
+
         const cell = generateCell(cx, cz, this.config);
         const layout = computeTierLayout(cell.building);
         const palette = STYLE_PALETTES[cell.building.style];
@@ -263,55 +354,37 @@ export class HorizonImpostorManager {
         const sId = styleToId(cell.building.style);
 
         if (distSq > farSimplifySq) {
-          // Far outer ring (>52% horizonRadius): 1 clean box per building to stay < 70k extra tris.
-          const w = cell.building.widthBays * bayW;
-          const d = cell.building.depthBays * bayW;
-          const h = layout.totalHeight;
-          this.dummy.position.set(wx, SIDEWALK_Y + h * 0.5, wz);
-          this.dummy.rotation.set(0, 0, 0);
-          this.dummy.scale.set(w, h, d);
-          this.dummy.updateMatrix();
-          this.mesh.setMatrixAt(idx, this.dummy.matrix);
-          this.baseColors[idx * 3] = this.tmpColor.r;
-          this.baseColors[idx * 3 + 1] = this.tmpColor.g;
-          this.baseColors[idx * 3 + 2] = this.tmpColor.b;
-          this.styleIds[idx] = sId;
-          idx += 1;
+          pushBox(
+            key,
+            wx,
+            SIDEWALK_Y,
+            layout.totalHeight,
+            wz,
+            cell.building.widthBays * bayW,
+            cell.building.depthBays * bayW,
+            sId,
+            handoff,
+          );
         } else {
-          // Mid ring (chunkLoadRadius -> 52% horizonRadius): exact multi-tier setback silhouettes.
           const baseW = cell.building.widthBays * bayW;
           const baseD = cell.building.depthBays * bayW;
           const firstTier = layout.shaftTiers[0];
           const lowerH = layout.baseHeight + firstTier.height;
+          pushBox(key, wx + firstTier.offsetX, SIDEWALK_Y, lowerH, wz + firstTier.offsetZ, baseW, baseD, sId, handoff);
 
-          this.dummy.position.set(wx + firstTier.offsetX, SIDEWALK_Y + lowerH * 0.5, wz + firstTier.offsetZ);
-          this.dummy.rotation.set(0, 0, 0);
-          this.dummy.scale.set(baseW, lowerH, baseD);
-          this.dummy.updateMatrix();
-          this.mesh.setMatrixAt(idx, this.dummy.matrix);
-          this.baseColors[idx * 3] = this.tmpColor.r;
-          this.baseColors[idx * 3 + 1] = this.tmpColor.g;
-          this.baseColors[idx * 3 + 2] = this.tmpColor.b;
-          this.styleIds[idx] = sId;
-          idx += 1;
-
-          for (let t = 1; t < layout.shaftTiers.length && idx < MAX_IMPOSTOR_INSTANCES; t++) {
+          for (let t = 1; t < layout.shaftTiers.length; t++) {
             const tier = layout.shaftTiers[t];
-            const tw = tier.widthBays * bayW;
-            const td = tier.depthBays * bayW;
-            this.dummy.position.set(
+            pushBox(
+              key,
               wx + tier.offsetX,
-              SIDEWALK_Y + tier.startY + tier.height * 0.5,
+              SIDEWALK_Y + tier.startY,
+              tier.height,
               wz + tier.offsetZ,
+              tier.widthBays * bayW,
+              tier.depthBays * bayW,
+              sId,
+              handoff,
             );
-            this.dummy.scale.set(tw, tier.height, td);
-            this.dummy.updateMatrix();
-            this.mesh.setMatrixAt(idx, this.dummy.matrix);
-            this.baseColors[idx * 3] = this.tmpColor.r;
-            this.baseColors[idx * 3 + 1] = this.tmpColor.g;
-            this.baseColors[idx * 3 + 2] = this.tmpColor.b;
-            this.styleIds[idx] = sId;
-            idx += 1;
           }
         }
       }
@@ -321,12 +394,34 @@ export class HorizonImpostorManager {
     this.mesh.instanceMatrix.needsUpdate = true;
     this.colorAttr.needsUpdate = true;
     this.styleAttr.needsUpdate = true;
+    this.boundsAttr.needsUpdate = true;
+    this.handoffAttr.needsUpdate = true;
     return true;
   }
 
-  /** Syncs sun direction & lighting colors with zero rebuilds. */
+  /** Updates complementary `aHandoffFade = 1.0 - chunkFade` for chunks currently cross-dissolving. */
+  syncHandoffFades(cellFades: ReadonlyMap<string, number>): void {
+    if (!this.mesh.visible || this.mesh.count === 0) return;
+    let dirty = false;
+    for (let i = 0; i < this.instanceCellKeys.length; i++) {
+      const f = cellFades.get(this.instanceCellKeys[i]);
+      const target = f === undefined ? 1.0 : Math.max(0, Math.min(1, 1.0 - f));
+      if (Math.abs(this.handoffFades[i] - target) > 0.002) {
+        this.handoffFades[i] = target;
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      this.handoffAttr.needsUpdate = true;
+    }
+  }
+
+  /** Syncs sun direction, lighting colors, and shader detail toggle with zero rebuilds. */
   applyLiveConfig(): void {
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
+    this.material.uniforms.uImpostorShaderDetail.value = CITY_CONFIG.horizon.impostorShaderDetail
+      ? 1.0
+      : 0.0;
     const az = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunAzimuth);
     const el = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunElevation);
     this.material.uniforms.uSunDir.value.set(

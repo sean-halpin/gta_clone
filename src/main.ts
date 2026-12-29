@@ -22,6 +22,7 @@ import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG } from './world/config';
 import { CityStreamer } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
+import { InfiniteGroundPlane } from './world/infiniteGround';
 
 const container = document.getElementById('app');
 if (!container) {
@@ -102,10 +103,21 @@ scene.add(cityStreamer.group);
 cityStreamer.update(camera.position.x, camera.position.z);
 updateAnalyticNightUniforms();
 
+const infiniteGround = new InfiniteGroundPlane(config);
+scene.add(infiniteGround.mesh);
+infiniteGround.applyLiveConfig();
+infiniteGround.update(camera.position.x, camera.position.z);
+
 const horizonImpostors = new HorizonImpostorManager(config);
 scene.add(horizonImpostors.mesh);
 horizonImpostors.applyLiveConfig();
-horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true);
+horizonImpostors.update(
+  camera.position.x,
+  camera.position.z,
+  cityStreamer.getActiveCellKeys(),
+  true,
+  cityStreamer.getCellFades(),
+);
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 const timeOfDayController = new TimeOfDayController();
@@ -167,6 +179,7 @@ const debugMenu = new DebugMenu({
     }
     environment.applyLiveConfig(renderer);
     cityStreamer.applyLiveConfig();
+    infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
     if (key === 'horizonRadius' || key === 'horizonImpostorsEnabled') {
       horizonImpostors.update(
@@ -174,6 +187,7 @@ const debugMenu = new DebugMenu({
         camera.position.z,
         cityStreamer.getActiveCellKeys(),
         true,
+        cityStreamer.getCellFades(),
       );
     }
     syncBloomConfig();
@@ -191,12 +205,14 @@ const debugMenu = new DebugMenu({
   onRebuildCity: () => {
     cityStreamer.rebuildAll(camera.position.x, camera.position.z);
     environment.applyLiveConfig(renderer);
+    infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
     horizonImpostors.update(
       camera.position.x,
       camera.position.z,
       cityStreamer.getActiveCellKeys(),
       true,
+      cityStreamer.getCellFades(),
     );
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
@@ -350,6 +366,7 @@ function animate(now: number): void {
   if (tod.updated) {
     environment.applyLiveConfig(renderer);
     cityStreamer.applyLiveConfig();
+    infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
     syncBloomConfig();
     if (tod.sunMoved) {
@@ -359,9 +376,17 @@ function animate(now: number): void {
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
   const fadeFinished = cityStreamer.updateFade(dt);
   cityStreamer.updateFrustum(camera);
+  infiniteGround.update(camera.position.x, camera.position.z);
   if (chunksChanged || fadeFinished) {
-    horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys());
+    horizonImpostors.update(
+      camera.position.x,
+      camera.position.z,
+      cityStreamer.getActiveCellKeys(),
+      false,
+      cityStreamer.getCellFades(),
+    );
   }
+  horizonImpostors.syncHandoffFades(cityStreamer.getCellFades());
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
@@ -387,6 +412,7 @@ window.addEventListener('beforeunload', () => {
   flyby.dispose();
   debugMenu.dispose();
   flyCamera.dispose();
+  infiniteGround.dispose();
   horizonImpostors.dispose();
   cityStreamer.dispose();
   environment.dispose();
