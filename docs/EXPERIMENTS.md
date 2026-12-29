@@ -17,6 +17,17 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Persistent `CityBatchPool`, `InterleavedBuffer` & throttled `bufferSubData` (400 km/h benchmark)
+
+- **Goal / Hypothesis:** Eliminate `21–24 MB` per-swap GPU buffer upload stalls (`209–239 ms` `threeRenderMs`), lazy mid-drive shader compiles, and excess draw calls/triangles during the 24-crossing `400 km/h` (`912m`) on-rails benchmark.
+- **Approach:** Built `CityBatchPool` (`src/world/cityBatchPool.ts`) using `ChunkSlotPool` free-list slices per chunk, 1-instance `InstancedMesh` merged world pools packed into a single `InterleavedBuffer` (`stride = 11`: pos/norm/uv/color), disjoint `markDirtyUpdateRange()` ranges (no gap bridging), and a per-frame `DirtyUploadQueue` (`maxCalls = 3` while driving). Also disabled `chunkShellDitherEnabled` by default (`-15` lazy mid-drive programs), removed `vertexMorph` on permanent `wall`/`trim` shells so they static-merge (`-44` calls), collapsed 5 bloom blur materials to one kernel radius (`-4` programs), skipped redundant Beaux-Arts 3D sill boxes under `shaderWindowTrim`, removed the lazy `roof-lantern-glassLit` crown clone, tightened `streetDetailRadius`/`outerDetailRadius` (`95m`) and `parkedCarRenderRadius` (`78m`), fixed Z-only crossing detection + straddled-column `missedAheadChunks`, added `window.__lastRenderBreakdown`, and warmed 8 frames before sampling.
+- **Rejected experiment:** Staged mesh-by-mesh reveal during batch swaps double-rendered both old and new meshes (`2M+` tris) and was no better than atomic swap; removed.
+- **Result (headless Chrome/Metal, Apple M1 Pro, `1280×720`, `24` crossings / `912m`):**
+  - Baseline (`bench400-final4.json`): `143.31 avgFps`, `4.17 1% low`, `194.6 ms p99`, `405.5 ms worst`, `12.5 ms maxBatcherMs`, `47 programs`, `1 missedAheadChunks`, `136 calls`, `1.35M tris`.
+  - Instrumentation found `282.6 gl.bufferSubData` calls/frame averaging `12.75 ms` (spiking `45 ms`) across Chromium's Renderer→GPU-process IPC boundary.
+  - Pool + `InterleavedBuffer` + `DirtyUploadQueue(3)` + cuts (`bench400-pool9.json`): **`245.39 avgFps`**, **`33.65 1% low`**, **`15.4 ms p99`**, **`70.9 ms worst`**, **`0 frames >95ms`**, **`2.3 ms maxBatcherMs`**, **`45 programs`** (`<= 50`), **`0 missedAheadChunks`**, **`92 calls`** (`<= 110`), **`959k tris`**.
+- **Decision:** Keep. Huge win on average FPS, draw calls, programs, missed-ahead chunks, and `p99FrameMs`; further tail-spike (`p99 <= 9ms`, `worst <= 12ms`, `1% low >= 105`) and final `~59k` triangle trimming remain open.
+
 ### 2026-12-30 — Driver View, cabin backing, planted handling & widened stance
 
 - **Goal / Hypothesis:** Make cockpit view solid/readable, add a full Driver camera, stop high-speed MDM tail-out on gentle lane changes, and widen the wheel stance by half a tyre width without violating `Programs <= 50` or soft-body/collider contracts.

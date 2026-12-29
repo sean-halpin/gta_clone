@@ -84,7 +84,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     // Check repeated updates without a render to exercise the pending upload bound.
     streamer.updateFade(0.5);
     streamer.updateFade(0.5);
-    for (let i = 0; i < fade.count; i++) {
+    for (let i = 0; i < windows.count; i++) {
       expect(fade.getX(i)).toBeCloseTo(initial[i] === 0 ? 0.4995 : 1, 4);
     }
     expect(fade.updateRanges).toHaveLength(1);

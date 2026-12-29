@@ -1,0 +1,52 @@
+// Runs the 400 km/h on-rails audit in Chrome and prints the report + render/program breakdown.
+// Usage: node scripts/bench400.mjs [out.json]
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { chromium } from 'playwright-core';
+
+const PORT = 4174;
+const URL = `http://127.0.0.1:${PORT}/?bench=400kmh`;
+const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const OUT = process.argv[2] ?? 'bench400-out.json';
+
+async function waitForServer(url, timeoutMs = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try { if ((await fetch(url)).ok) return; } catch { /* retry */ }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('dev server timeout');
+}
+
+const server = spawn('npx', ['vite', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
+let browser;
+try {
+  await waitForServer(`http://127.0.0.1:${PORT}`);
+  browser = await chromium.launch({
+    executablePath: CHROME_PATH,
+    headless: true,
+    args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'],
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'warning' && msg.text().includes('CityBatchPool')) console.log('[warn]', msg.text());
+  });
+  await page.goto(URL);
+  await page.waitForFunction(() => window.__lastIntersectionBench, null, { timeout: 600000, polling: 1000 });
+  const result = await page.evaluate(() => ({
+    report: window.__lastIntersectionBench,
+    breakdown: window.__lastRenderBreakdown ?? null,
+    gl: (() => {
+      const c = document.createElement('canvas').getContext('webgl2');
+      const e = c?.getExtension('WEBGL_debug_renderer_info');
+      return e ? c.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown';
+    })(),
+  }));
+  fs.writeFileSync(OUT, JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result.report, (k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v), 1).slice(0, 6000));
+  console.log('GL:', result.gl);
+} finally {
+  await browser?.close();
+  server.kill();
+}

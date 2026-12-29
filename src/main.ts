@@ -1,3 +1,4 @@
+import { computeRenderBreakdown } from './debug/renderBreakdown';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -130,6 +131,14 @@ for (const rt of [
   rt.depthBuffer = false;
   rt.stencilBuffer = false;
   rt.samples = 0;
+}
+// Collapse the 5 separable-blur programs (KERNEL_RADIUS 3/5/7/9/11) into ONE: every material uses
+// KERNEL_RADIUS 11 with its original Gaussian coefficients zero-padded, so output is pixel-identical.
+for (const blur of bloomPass.separableBlurMaterials) {
+  const coeffs = blur.uniforms.gaussianCoefficients.value as number[];
+  while (coeffs.length < 11) coeffs.push(0);
+  blur.defines.KERNEL_RADIUS = 11;
+  blur.needsUpdate = true;
 }
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
@@ -444,6 +453,10 @@ async function runIntersectionBenchmark(speedKmh: number, crossings: number): Pr
     waitFrames++;
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   }
+  // Warm up a few steady-state frames so cold shader/PSO compilation stays out of the sample.
+  for (let i = 0; i < 8; i++) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
   const pos = driveController.getCarPosition();
   const c = worldToCell(pos.x, pos.z, config);
   benchProfiler.start(roadCenterX, cellKey(c.cx, c.cz), crossings, speedKmh, getCellSize(config));
@@ -462,6 +475,7 @@ const finishBench = (aborted = false): void => {
   driveController.setRailMode(null);
   driveController.setAutopilotInput(null);
   const report = benchProfiler.stop();
+  (window as unknown as Record<string, unknown>).__lastRenderBreakdown = computeRenderBreakdown(scene, renderer, camera);
   (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
   if (!aborted) {
     console.log(`[${Math.round(report.speedTargetKmh)}KMH BENCH SUMMARY]`, report);
@@ -1099,11 +1113,18 @@ function animate(now: number): void {
   if (benchProfiler.active && drivingActive) {
     const cp = driveController.getCarPosition();
     const cellSize = getCellSize(config);
-    const cellX = Math.round(cp.x / cellSize);
+    // The rail runs on the half-cell avenue centerline, so the car straddles columns floor/floor+1.
+    const cellX0 = Math.floor(cp.x / cellSize);
     const cellZ = Math.round(cp.z / cellSize);
-    const crossed = benchProfiler.updateCell(cellX, cellZ);
+    const crossed = benchProfiler.updateCell(cellX0, cellZ);
     let missedAhead = 0;
-    if (crossed && (!cityStreamer.hasActiveCell(cellX, cellZ + 1) || !driveController.hasJoltChunk(cellX, cellZ + 1))) missedAhead = 1;
+    if (
+      crossed &&
+      (!cityStreamer.hasActiveCell(cellX0, cellZ + 1) ||
+        !cityStreamer.hasActiveCell(cellX0 + 1, cellZ + 1) ||
+        !driveController.hasJoltChunk(cellX0, cellZ + 1) ||
+        !driveController.hasJoltChunk(cellX0 + 1, cellZ + 1))
+    ) missedAhead = 1;
     const driveTelemetry = driveController.getTelemetry();
     const joltStreamMs = driveController.getJoltStreamMs();
     const joltStepMs = driveTelemetry?.joltSimulationMs ?? 0;

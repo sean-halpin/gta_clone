@@ -1,0 +1,1055 @@
+import * as THREE from 'three';
+import { ensureDistanceFadeMaterial } from '../lighting/analyticNightLighting';
+import { RENDER_ORDER } from '../rendering/renderOrder';
+import { ChunkSlotPool, markDirtyUpdateRange } from './chunkSlotPool';
+import type { ChunkFadeBufferRange, PropSlotRef } from './cityBatcher';
+
+const OUTER_DETAIL_PREFIXES = [
+  'window-',
+  'roof-water-tower-',
+  'roof-hvac-',
+  'facade-',
+];
+
+const LIVE_TOGGLE_NAMES = new Set([
+  'prop-lamp-pool',
+  'prop-lamp-cone',
+  'prop-faa-beacon',
+  'prop-car-contact-shadow',
+]);
+
+// Movable/breakable props stay in a SINGLE unified InstancedMesh per asset (never static-merged,
+// never quadrant-split, frustumCulled=false) so Jolt updates slots directly in place with zero duplication.
+const DYNAMIC_PROP_NAMES = new Set([
+  'prop-parked-car-coupe',
+  'prop-car-contact-shadow',
+  'prop-lamp-post',
+  'prop-lamp-lens',
+  'prop-hydrant-red',
+]);
+
+const ZERO_SCALE_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
+const IDENTITY_MATRIX = new THREE.Matrix4();
+const TMP_INST_MAT = new THREE.Matrix4();
+const TMP_WORLD_MAT = new THREE.Matrix4();
+const TMP_COLOR = new THREE.Color();
+const TMP_VEC = new THREE.Vector3();
+const TMP_NORM = new THREE.Vector3();
+const TMP_NORMAL_MAT = new THREE.Matrix3();
+
+interface UpdateableBuffer {
+  updateRanges: Array<{ start: number; count: number }>;
+  addUpdateRange: (start: number, count: number) => void;
+  needsUpdate: boolean;
+}
+
+/**
+ * Queues dirty `[start, start + count)` ranges on CPU without calling `needsUpdate = true` yet.
+ * `CityBatchPool.flushDirtyUploads(maxCalls)` drains a bounded number of `gl.bufferSubData` calls
+ * per frame to eliminate Chromium IPC / ANGLE Metal pipeline stalls.
+ */
+class DirtyUploadQueue {
+  private readonly pending = new Map<UpdateableBuffer, Array<{ start: number; count: number }>>();
+  private readonly companions = new Map<UpdateableBuffer, UpdateableBuffer>();
+
+  /** Ensures `prereq` is flushed before `target` (e.g., vertex buffer before index buffer). */
+  requireBefore(target: UpdateableBuffer, prereq: UpdateableBuffer): void {
+    this.companions.set(target, prereq);
+  }
+
+  enqueue(buf: UpdateableBuffer, start: number, count: number): void {
+    if (count <= 0) return;
+    const end = start + count;
+    let list = this.pending.get(buf);
+    if (!list) {
+      list = [];
+      this.pending.set(buf, list);
+    }
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      const rEnd = r.start + r.count;
+      if (start <= rEnd && end >= r.start) {
+        r.start = Math.min(r.start, start);
+        r.count = Math.max(rEnd, end) - r.start;
+        return;
+      }
+    }
+    if (list.length < 8) {
+      list.push({ start, count });
+    } else {
+      // Collapse nearest pair to stay bounded without bridging huge gaps.
+      let bestIdx = 0;
+      let bestGap = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i];
+        const gap = start > r.start + r.count ? start - (r.start + r.count) : r.start - end;
+        if (gap < bestGap) {
+          bestGap = gap;
+          bestIdx = i;
+        }
+      }
+      const t = list[bestIdx];
+      const ns = Math.min(t.start, start);
+      const ne = Math.max(t.start + t.count, end);
+      t.start = ns;
+      t.count = ne - ns;
+    }
+  }
+
+  removeBuffer(buf: UpdateableBuffer): void {
+    this.pending.delete(buf);
+    this.companions.delete(buf);
+  }
+
+  hasPending(): boolean {
+    return this.pending.size > 0;
+  }
+
+  /** Flushes up to `maxCalls` dirty sub-ranges to Three.js (which executes 1 gl.bufferSubData each). */
+  flush(maxCalls: number): number {
+    if (this.pending.size === 0 || maxCalls <= 0) return 0;
+    let calls = 0;
+    for (const [buf, ranges] of this.pending) {
+      if (calls >= maxCalls) break;
+      const prereq = this.companions.get(buf);
+      if (prereq) {
+        const pRanges = this.pending.get(prereq);
+        if (pRanges && pRanges.length > 0) {
+          // Always flush the prerequisite (vertex buffer) first so indices never dangle.
+          while (pRanges.length > 0 && calls < maxCalls) {
+            const pr = pRanges.shift()!;
+            markDirtyUpdateRange(prereq, pr.start, pr.count);
+            calls += 1;
+          }
+          if (pRanges.length === 0) this.pending.delete(prereq);
+          if (calls >= maxCalls) break;
+        }
+      }
+      while (ranges.length > 0 && calls < maxCalls) {
+        const r = ranges.shift()!;
+        markDirtyUpdateRange(buf, r.start, r.count);
+        calls += 1;
+      }
+      if (ranges.length === 0) this.pending.delete(buf);
+    }
+    return calls;
+  }
+
+  clear(): void {
+    this.pending.clear();
+    this.companions.clear();
+  }
+}
+
+export const TIER_PROPS = 1;
+export const TIER_OUTER_DETAIL = 2;
+export const TIER_PARKED_CARS = 4;
+
+interface InstancedSlice {
+  kind: 'instanced';
+  pool: InstancedPool;
+  start: number;
+  count: number;
+  propUids: string[];
+  fadeRange?: ChunkFadeBufferRange;
+}
+
+interface MergedSlice {
+  kind: 'merged';
+  pool: MergedPool;
+  vStart: number;
+  vCount: number;
+  iStart: number;
+  iCount: number;
+}
+
+type ChunkSlice = InstancedSlice | MergedSlice;
+
+interface InstancedSource {
+  baseGeometry: THREE.BufferGeometry;
+  matrices: THREE.Matrix4[];
+  colors: THREE.Color[];
+  hasColors: boolean;
+  propUids: string[];
+  blindHeights: number[];
+  lightStates: number[];
+  windowSeeds: number[];
+  roomKeys: number[];
+}
+
+interface PoolEntryBase {
+  key: string;
+  name: string;
+  material: THREE.Material;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  mesh: THREE.InstancedMesh;
+}
+
+class InstancedPool implements PoolEntryBase {
+  readonly key: string;
+  readonly name: string;
+  readonly material: THREE.Material;
+  readonly castShadow: boolean;
+  readonly receiveShadow: boolean;
+  readonly isWindow: boolean;
+  readonly isDynamic: boolean;
+  readonly isShadowMesh: boolean;
+  readonly ownsGeometry: boolean;
+  readonly geometry: THREE.BufferGeometry;
+  mesh: THREE.InstancedMesh;
+  private slotPool: ChunkSlotPool;
+  private capacity: number;
+  private hasColorBuffer: boolean;
+  private blindAttr: THREE.InstancedBufferAttribute | null = null;
+  private lightAttr: THREE.InstancedBufferAttribute | null = null;
+  private seedAttr: THREE.InstancedBufferAttribute | null = null;
+  private roomAttr: THREE.InstancedBufferAttribute | null = null;
+  private fadeAttr: THREE.InstancedBufferAttribute | null = null;
+
+  constructor(
+    key: string,
+    name: string,
+    baseGeometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    castShadow: boolean,
+    receiveShadow: boolean,
+    isWindow: boolean,
+    isDynamic: boolean,
+    wantsColors: boolean,
+    initialCapacity: number,
+  ) {
+    this.key = key;
+    this.name = name;
+    this.material = material;
+    this.castShadow = castShadow;
+    this.receiveShadow = receiveShadow;
+    this.isWindow = isWindow;
+    this.isDynamic = isDynamic;
+    this.isShadowMesh = name === 'prop-car-contact-shadow';
+    this.ownsGeometry = isWindow;
+    this.capacity = Math.max(32, initialCapacity);
+    this.slotPool = new ChunkSlotPool(this.capacity);
+    this.hasColorBuffer = wantsColors;
+
+    if (isWindow) {
+      const winGeom = new THREE.BufferGeometry();
+      winGeom.setIndex(baseGeometry.getIndex());
+      winGeom.setAttribute('position', baseGeometry.getAttribute('position'));
+      winGeom.setAttribute('normal', baseGeometry.getAttribute('normal'));
+      winGeom.setAttribute('uv', baseGeometry.getAttribute('uv'));
+      this.blindAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1).setUsage(THREE.DynamicDrawUsage);
+      this.lightAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1).setUsage(THREE.DynamicDrawUsage);
+      this.seedAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1).setUsage(THREE.DynamicDrawUsage);
+      this.roomAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 4), 4).setUsage(THREE.DynamicDrawUsage);
+      const fadeArr = new Float32Array(this.capacity);
+      fadeArr.fill(1.0);
+      this.fadeAttr = new THREE.InstancedBufferAttribute(fadeArr, 1).setUsage(THREE.DynamicDrawUsage);
+      winGeom.setAttribute('aBlindHeight', this.blindAttr);
+      winGeom.setAttribute('aLightState', this.lightAttr);
+      winGeom.setAttribute('aWindowSeed', this.seedAttr);
+      winGeom.setAttribute('aRoomKey', this.roomAttr);
+      winGeom.setAttribute('aChunkFade', this.fadeAttr);
+      this.geometry = winGeom;
+    } else {
+      this.geometry = baseGeometry;
+    }
+
+    this.mesh = this.createMesh(this.capacity);
+    if (this.hasColorBuffer) {
+      const col = new Float32Array(this.capacity * 3);
+      col.fill(1.0);
+      this.mesh.instanceColor = new THREE.InstancedBufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage);
+    }
+    this.mesh.count = 0;
+  }
+
+  private createMesh(cap: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(this.geometry, this.material, cap);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.name = this.name;
+    mesh.castShadow = this.castShadow;
+    mesh.receiveShadow = this.receiveShadow;
+    mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    mesh.frustumCulled = !this.isDynamic;
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 50, 0), 800);
+    if (this.isDynamic) mesh.userData.isDynamicProp = true;
+    if (this.isWindow) mesh.userData.hasChunkFade = true;
+    mesh.userData.isPooledBatch = true;
+    return mesh;
+  }
+
+  replaceMeshWithLarger(
+    newCap: number,
+    parent: THREE.Group,
+    propSlotMap: Map<string, PropSlotRef[]>,
+    chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+  ): void {
+    const oldMesh = this.mesh;
+    const oldMatrices = oldMesh.instanceMatrix.array as Float32Array;
+    const oldColors = oldMesh.instanceColor ? (oldMesh.instanceColor.array as Float32Array) : null;
+
+    const newMesh = this.createMesh(newCap);
+    (newMesh.instanceMatrix.array as Float32Array).set(oldMatrices);
+    newMesh.instanceMatrix.needsUpdate = true;
+    if (this.hasColorBuffer) {
+      const col = new Float32Array(newCap * 3);
+      col.fill(1.0);
+      if (oldColors) col.set(oldColors);
+      newMesh.instanceColor = new THREE.InstancedBufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage);
+      newMesh.instanceColor.needsUpdate = true;
+    }
+
+    if (this.isWindow && this.blindAttr && this.lightAttr && this.seedAttr && this.roomAttr && this.fadeAttr) {
+      const growAttr = (oldAttr: THREE.InstancedBufferAttribute, itemSize: number) => {
+        const nextArr = new Float32Array(newCap * itemSize);
+        nextArr.set(oldAttr.array as Float32Array);
+        const nextAttr = new THREE.InstancedBufferAttribute(nextArr, itemSize).setUsage(THREE.DynamicDrawUsage);
+        nextAttr.needsUpdate = true;
+        return nextAttr;
+      };
+      const oldFade = this.fadeAttr;
+      this.blindAttr = growAttr(this.blindAttr, 1);
+      this.lightAttr = growAttr(this.lightAttr, 1);
+      this.seedAttr = growAttr(this.seedAttr, 1);
+      this.roomAttr = growAttr(this.roomAttr, 4);
+      this.fadeAttr = growAttr(this.fadeAttr, 1);
+      this.geometry.setAttribute('aBlindHeight', this.blindAttr);
+      this.geometry.setAttribute('aLightState', this.lightAttr);
+      this.geometry.setAttribute('aWindowSeed', this.seedAttr);
+      this.geometry.setAttribute('aRoomKey', this.roomAttr);
+      this.geometry.setAttribute('aChunkFade', this.fadeAttr);
+      for (const ranges of chunkFadeBuffers.values()) {
+        for (const r of ranges) {
+          if (r.attribute === oldFade) r.attribute = this.fadeAttr;
+        }
+      }
+    }
+
+    for (const refs of propSlotMap.values()) {
+      for (const ref of refs) {
+        if (ref.mesh === oldMesh) ref.mesh = newMesh;
+      }
+    }
+
+    newMesh.count = this.slotPool.highWaterMark;
+    newMesh.visible = oldMesh.visible;
+    parent.remove(oldMesh);
+    oldMesh.dispose();
+    parent.add(newMesh);
+    this.mesh = newMesh;
+    this.capacity = newCap;
+    this.slotPool = this.slotPool.cloneWithCapacity(newCap);
+    console.warn(`[CityBatchPool] InstancedPool GROW ${this.name} ${oldMesh.instanceMatrix.count} -> ${newCap}`);
+  }
+
+  writeSlice(
+    chunkKey: string,
+    src: InstancedSource,
+    fadeVal: number,
+    displacedProps: ReadonlyMap<string, THREE.Matrix4>,
+    propSlotMap: Map<string, PropSlotRef[]>,
+    chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+    parent: THREE.Group,
+    uploads: DirtyUploadQueue,
+  ): { slice: InstancedSlice; uploadBytes: number } {
+    const count = src.matrices.length;
+    if (src.hasColors && !this.hasColorBuffer) {
+      this.hasColorBuffer = true;
+      const col = new Float32Array(this.capacity * 3);
+      col.fill(1.0);
+      this.mesh.instanceColor = new THREE.InstancedBufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage);
+      this.mesh.instanceColor.needsUpdate = true;
+    }
+
+    let range = this.slotPool.allocate(chunkKey, count);
+    if (!range) {
+      const newCap = Math.max(this.capacity * 2, this.slotPool.highWaterMark + count + 64);
+      this.replaceMeshWithLarger(newCap, parent, propSlotMap, chunkFadeBuffers);
+      range = this.slotPool.allocate(chunkKey, count)!;
+    }
+
+    const { start } = range;
+    const matArr = this.mesh.instanceMatrix.array as Float32Array;
+    const colAttr = this.mesh.instanceColor;
+    const colArr = colAttr ? (colAttr.array as Float32Array) : null;
+    const recordedUids: string[] = [];
+
+    for (let i = 0; i < count; i++) {
+      const slot = start + i;
+      const uid = this.isDynamic ? src.propUids[i] : undefined;
+      const override = uid ? displacedProps.get(uid) : undefined;
+      const m = override ? (this.isShadowMesh ? ZERO_SCALE_MATRIX : override) : src.matrices[i];
+      matArr.set(m.elements, slot * 16);
+
+      if (colArr) {
+        const c = src.hasColors ? src.colors[i] : null;
+        colArr[slot * 3] = c ? c.r : 1.0;
+        colArr[slot * 3 + 1] = c ? c.g : 1.0;
+        colArr[slot * 3 + 2] = c ? c.b : 1.0;
+      }
+
+      if (uid) {
+        recordedUids.push(uid);
+        const ref: PropSlotRef = { mesh: this.mesh, index: slot, isShadow: this.isShadowMesh };
+        const list = propSlotMap.get(uid);
+        if (list) list.push(ref);
+        else propSlotMap.set(uid, [ref]);
+      }
+    }
+
+    let uploadBytes = count * 16 * 4;
+    uploads.enqueue(this.mesh.instanceMatrix, start * 16, count * 16);
+    if (colAttr) {
+      uploads.enqueue(colAttr, start * 3, count * 3);
+      uploadBytes += count * 3 * 4;
+    }
+
+    let fadeRange: ChunkFadeBufferRange | undefined;
+    if (this.isWindow && this.blindAttr && this.lightAttr && this.seedAttr && this.roomAttr && this.fadeAttr) {
+      (this.blindAttr.array as Float32Array).set(src.blindHeights, start);
+      (this.lightAttr.array as Float32Array).set(src.lightStates, start);
+      (this.seedAttr.array as Float32Array).set(src.windowSeeds, start);
+      (this.roomAttr.array as Float32Array).set(src.roomKeys, start * 4);
+      (this.fadeAttr.array as Float32Array).fill(fadeVal, start, start + count);
+      uploads.enqueue(this.blindAttr, start, count);
+      uploads.enqueue(this.lightAttr, start, count);
+      uploads.enqueue(this.seedAttr, start, count);
+      uploads.enqueue(this.roomAttr, start * 4, count * 4);
+      uploads.enqueue(this.fadeAttr, start, count);
+      uploadBytes += count * 8 * 4;
+      fadeRange = { attribute: this.fadeAttr, start, end: start + count };
+      if (fadeVal < 0.999) {
+        const list = chunkFadeBuffers.get(chunkKey);
+        if (list) list.push(fadeRange);
+        else chunkFadeBuffers.set(chunkKey, [fadeRange]);
+      }
+    }
+
+    this.mesh.count = this.slotPool.highWaterMark;
+    return {
+      slice: { kind: 'instanced', pool: this, start, count, propUids: recordedUids, fadeRange },
+      uploadBytes,
+    };
+  }
+
+  releaseSlice(
+    chunkKey: string,
+    slice: InstancedSlice,
+    propSlotMap: Map<string, PropSlotRef[]>,
+    uploads: DirtyUploadQueue,
+  ): number {
+    const matArr = this.mesh.instanceMatrix.array as Float32Array;
+    for (let i = 0; i < slice.count; i++) {
+      matArr.set(ZERO_SCALE_MATRIX.elements, (slice.start + i) * 16);
+    }
+    uploads.enqueue(this.mesh.instanceMatrix, slice.start * 16, slice.count * 16);
+    let uploadBytes = slice.count * 16 * 4;
+
+    if (this.isWindow && this.fadeAttr) {
+      (this.fadeAttr.array as Float32Array).fill(1.0, slice.start, slice.start + slice.count);
+      uploads.enqueue(this.fadeAttr, slice.start, slice.count);
+      uploadBytes += slice.count * 4;
+    }
+
+    for (let i = 0; i < slice.propUids.length; i++) {
+      const uid = slice.propUids[i];
+      const refs = propSlotMap.get(uid);
+      if (!refs) continue;
+      for (let j = refs.length - 1; j >= 0; j--) {
+        if (refs[j].mesh === this.mesh && refs[j].index >= slice.start && refs[j].index < slice.start + slice.count) {
+          refs.splice(j, 1);
+        }
+      }
+      if (refs.length === 0) propSlotMap.delete(uid);
+    }
+
+    this.slotPool.release(chunkKey);
+    this.mesh.count = this.slotPool.highWaterMark;
+    return uploadBytes;
+  }
+
+  dispose(): void {
+    if (this.ownsGeometry) this.geometry.dispose();
+    this.mesh.dispose();
+  }
+}
+
+interface MergedItem {
+  baseGeometry: THREE.BufferGeometry;
+  worldMatrix: THREE.Matrix4;
+  color: THREE.Color | null;
+}
+
+const VERT_STRIDE = 11; // position(3) + normal(3) + uv(2) + color(3)
+
+class MergedPool implements PoolEntryBase {
+  readonly key: string;
+  readonly name: string;
+  readonly material: THREE.Material;
+  readonly castShadow: boolean;
+  readonly receiveShadow: boolean;
+  readonly geometry: THREE.BufferGeometry;
+  mesh: THREE.InstancedMesh;
+  private vCapacity: number;
+  private iCapacity: number;
+  private vertexPool: ChunkSlotPool;
+  private indexPool: ChunkSlotPool;
+  private interleaved: THREE.InterleavedBuffer;
+  private indexAttr: THREE.BufferAttribute;
+
+  constructor(
+    key: string,
+    name: string,
+    material: THREE.Material,
+    castShadow: boolean,
+    receiveShadow: boolean,
+    initialVerts: number,
+    initialIndices: number,
+    uploads: DirtyUploadQueue,
+  ) {
+    this.key = key;
+    this.name = name;
+    this.material = material;
+    this.castShadow = castShadow;
+    this.receiveShadow = receiveShadow;
+    this.vCapacity = Math.max(1024, initialVerts);
+    this.iCapacity = Math.max(1536, initialIndices);
+    this.vertexPool = new ChunkSlotPool(this.vCapacity);
+    this.indexPool = new ChunkSlotPool(this.iCapacity);
+
+    this.interleaved = new THREE.InterleavedBuffer(
+      new Float32Array(this.vCapacity * VERT_STRIDE),
+      VERT_STRIDE,
+    ).setUsage(THREE.DynamicDrawUsage);
+    this.indexAttr = new THREE.BufferAttribute(new Uint32Array(this.iCapacity), 1).setUsage(THREE.DynamicDrawUsage);
+    uploads.requireBefore(this.indexAttr, this.interleaved);
+
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setIndex(this.indexAttr);
+    this.geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 0));
+    this.geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 3));
+    this.geometry.setAttribute('uv', new THREE.InterleavedBufferAttribute(this.interleaved, 2, 6));
+    this.geometry.setAttribute('color', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 8));
+    this.geometry.setDrawRange(0, 0);
+
+    // 1-instance InstancedMesh with identity matrix shares USE_INSTANCING shader variants (0 extra programs).
+    this.mesh = new THREE.InstancedMesh(this.geometry, this.material, 1);
+    this.mesh.setMatrixAt(0, IDENTITY_MATRIX);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.name = name;
+    this.mesh.castShadow = castShadow;
+    this.mesh.receiveShadow = receiveShadow;
+    this.mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.updateMatrix();
+    this.mesh.frustumCulled = true;
+    this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 50, 0), 800);
+    this.mesh.userData.isMergedBatch = true;
+    this.mesh.userData.isPooledBatch = true;
+  }
+
+  private growBuffers(newVCap: number, newICap: number, uploads: DirtyUploadQueue): void {
+    console.warn(`[CityBatchPool] MergedPool GROW ${this.name} V:${this.vCapacity}->${newVCap} I:${this.iCapacity}->${newICap}`);
+    if (newVCap > this.vCapacity) {
+      uploads.removeBuffer(this.interleaved);
+      const nextArr = new Float32Array(newVCap * VERT_STRIDE);
+      nextArr.set(this.interleaved.array as Float32Array);
+      this.interleaved = new THREE.InterleavedBuffer(nextArr, VERT_STRIDE).setUsage(THREE.DynamicDrawUsage);
+      this.interleaved.needsUpdate = true;
+      this.geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 0));
+      this.geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 3));
+      this.geometry.setAttribute('uv', new THREE.InterleavedBufferAttribute(this.interleaved, 2, 6));
+      this.geometry.setAttribute('color', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 8));
+      this.vCapacity = newVCap;
+      this.vertexPool = this.vertexPool.cloneWithCapacity(newVCap);
+    }
+    if (newICap > this.iCapacity) {
+      uploads.removeBuffer(this.indexAttr);
+      const nextArr = new Uint32Array(newICap);
+      nextArr.set(this.indexAttr.array as Uint32Array);
+      this.indexAttr = new THREE.BufferAttribute(nextArr, 1).setUsage(THREE.DynamicDrawUsage);
+      this.indexAttr.needsUpdate = true;
+      this.geometry.setIndex(this.indexAttr);
+      this.iCapacity = newICap;
+      this.indexPool = this.indexPool.cloneWithCapacity(newICap);
+    }
+    uploads.requireBefore(this.indexAttr, this.interleaved);
+  }
+
+  writeSlice(
+    chunkKey: string,
+    items: MergedItem[],
+    uploads: DirtyUploadQueue,
+  ): { slice: MergedSlice; uploadBytes: number } {
+    let totalV = 0;
+    let totalI = 0;
+    for (const it of items) {
+      const g = it.baseGeometry;
+      const v = g.attributes.position.count;
+      totalV += v;
+      totalI += g.index ? g.index.count : v;
+    }
+
+    let vRange = this.vertexPool.allocate(chunkKey, totalV);
+    let iRange = this.indexPool.allocate(chunkKey, totalI);
+    if (!vRange || !iRange) {
+      if (vRange) this.vertexPool.release(chunkKey);
+      if (iRange) this.indexPool.release(chunkKey);
+      const nextVCap = !vRange ? Math.max(this.vCapacity * 2, this.vertexPool.highWaterMark + totalV + 1024) : this.vCapacity;
+      const nextICap = !iRange ? Math.max(this.iCapacity * 2, this.indexPool.highWaterMark + totalI + 2048) : this.iCapacity;
+      this.growBuffers(nextVCap, nextICap, uploads);
+      vRange = this.vertexPool.allocate(chunkKey, totalV)!;
+      iRange = this.indexPool.allocate(chunkKey, totalI)!;
+    }
+
+    const vArr = this.interleaved.array as Float32Array;
+    const idxArr = this.indexAttr.array as Uint32Array;
+
+    let vOffset = vRange.start;
+    let iOffset = iRange.start;
+
+    for (const it of items) {
+      const g = it.baseGeometry;
+      const srcPos = g.attributes.position;
+      const srcNorm = g.attributes.normal;
+      const srcUv = g.attributes.uv;
+      const srcCol = g.attributes.color;
+      const srcIdx = g.index;
+      const vCount = srcPos.count;
+      const iCount = srcIdx ? srcIdx.count : vCount;
+      TMP_NORMAL_MAT.getNormalMatrix(it.worldMatrix);
+      const ir = it.color ? it.color.r : 1.0;
+      const ig = it.color ? it.color.g : 1.0;
+      const ib = it.color ? it.color.b : 1.0;
+
+      for (let i = 0; i < vCount; i++) {
+        TMP_VEC.fromBufferAttribute(srcPos, i).applyMatrix4(it.worldMatrix);
+        const o = (vOffset + i) * VERT_STRIDE;
+        vArr[o] = TMP_VEC.x;
+        vArr[o + 1] = TMP_VEC.y;
+        vArr[o + 2] = TMP_VEC.z;
+        if (srcNorm) {
+          TMP_NORM.fromBufferAttribute(srcNorm, i).applyMatrix3(TMP_NORMAL_MAT).normalize();
+          vArr[o + 3] = TMP_NORM.x;
+          vArr[o + 4] = TMP_NORM.y;
+          vArr[o + 5] = TMP_NORM.z;
+        } else {
+          vArr[o + 3] = 0;
+          vArr[o + 4] = 1;
+          vArr[o + 5] = 0;
+        }
+        if (srcUv) {
+          vArr[o + 6] = srcUv.getX(i);
+          vArr[o + 7] = srcUv.getY(i);
+        } else {
+          vArr[o + 6] = 0;
+          vArr[o + 7] = 0;
+        }
+        if (srcCol) {
+          vArr[o + 8] = srcCol.getX(i) * ir;
+          vArr[o + 9] = srcCol.getY(i) * ig;
+          vArr[o + 10] = srcCol.getZ(i) * ib;
+        } else {
+          vArr[o + 8] = ir;
+          vArr[o + 9] = ig;
+          vArr[o + 10] = ib;
+        }
+      }
+
+      if (srcIdx) {
+        for (let i = 0; i < iCount; i++) {
+          idxArr[iOffset + i] = srcIdx.getX(i) + vOffset;
+        }
+      } else {
+        for (let i = 0; i < iCount; i++) {
+          idxArr[iOffset + i] = vOffset + i;
+        }
+      }
+      vOffset += vCount;
+      iOffset += iCount;
+    }
+
+    uploads.enqueue(this.interleaved, vRange.start * VERT_STRIDE, totalV * VERT_STRIDE);
+    uploads.enqueue(this.indexAttr, iRange.start, totalI);
+    this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
+
+    const uploadBytes = (totalV * VERT_STRIDE + totalI) * 4;
+    return {
+      slice: {
+        kind: 'merged',
+        pool: this,
+        vStart: vRange.start,
+        vCount: totalV,
+        iStart: iRange.start,
+        iCount: totalI,
+      },
+      uploadBytes,
+    };
+  }
+
+  releaseSlice(chunkKey: string, slice: MergedSlice, uploads: DirtyUploadQueue): number {
+    (this.indexAttr.array as Uint32Array).fill(0, slice.iStart, slice.iStart + slice.iCount);
+    uploads.enqueue(this.indexAttr, slice.iStart, slice.iCount);
+    this.vertexPool.release(chunkKey);
+    this.indexPool.release(chunkKey);
+    this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
+    return slice.iCount * 4;
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    this.mesh.dispose();
+  }
+}
+
+/**
+ * Persistent per-material pooled city batcher.
+ *
+ * Unlike `buildGlobalInstancedBatches`, unchanged chunks NEVER move, re-bake, or re-upload.
+ * Entering chunks allocate a contiguous slice from `ChunkSlotPool` and upload only that chunk's
+ * dirty range via `addUpdateRange`. Exiting chunks zero their slice's scale (instanced) or
+ * indices (merged degenerate triangles) and return the slice to the free list.
+ */
+export class CityBatchPool {
+  readonly group = new THREE.Group();
+  private readonly instancedPools = new Map<string, InstancedPool>();
+  private readonly mergedPools = new Map<string, MergedPool>();
+  private readonly chunkSlices = new Map<string, ChunkSlice[]>();
+  private readonly chunkTiers = new Map<string, number>();
+  private readonly uploads = new DirtyUploadQueue();
+
+  constructor() {
+    this.group.name = 'city-global-batches';
+    this.group.matrixAutoUpdate = false;
+    this.group.updateMatrix();
+  }
+
+  hasChunk(key: string): boolean {
+    return this.chunkTiers.has(key);
+  }
+
+  getChunkTier(key: string): number | undefined {
+    return this.chunkTiers.get(key);
+  }
+
+  /**
+   * Inserts or re-bakes a single chunk into persistent pools when missing or when its tier mask changed.
+   * Returns estimated GPU bytes queued for upload (0 if unchanged).
+   */
+  setChunk(
+    chunkKey: string,
+    cell: THREE.Group,
+    tierMask: number,
+    fadeVal: number,
+    displacedProps: ReadonlyMap<string, THREE.Matrix4>,
+    propSlotMap: Map<string, PropSlotRef[]>,
+    chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+  ): number {
+    if (this.chunkTiers.get(chunkKey) === tierMask) return 0;
+
+    let uploadBytes = 0;
+    if (this.chunkSlices.has(chunkKey)) {
+      uploadBytes += this.removeChunk(chunkKey, propSlotMap, chunkFadeBuffers);
+    }
+
+    const includeProps = (tierMask & TIER_PROPS) !== 0;
+    const includeOuterDetail = (tierMask & TIER_OUTER_DETAIL) !== 0;
+    const includeParkedCars = (tierMask & TIER_PARKED_CARS) !== 0;
+
+    cell.updateMatrixWorld(true);
+    const mergedByKey = new Map<string, { name: string; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; items: MergedItem[] }>();
+    const instByKey = new Map<string, { name: string; mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; isWindow: boolean; isDynamic: boolean; src: InstancedSource }>();
+
+    cell.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (Array.isArray(obj.material)) return;
+
+      const geom = obj.geometry;
+      let mat: THREE.Material = obj.material;
+      const name = obj.name || 'batched-mesh';
+      const isCulledProp =
+        name !== 'prop-lamp-pool' &&
+        name !== 'prop-faa-beacon' &&
+        name !== 'prop-parked-car-coupe' &&
+        name !== 'prop-car-contact-shadow' &&
+        (name.startsWith('prop-') || name.startsWith('storefront-'));
+      const isOuterDetail = OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p));
+      const isParkedCar = name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow';
+
+      if (!includeProps && isCulledProp) return;
+      if (!includeParkedCars && isParkedCar) return;
+      if (!includeOuterDetail && isOuterDetail) return;
+
+      if (isOuterDetail || isCulledProp) {
+        mat = ensureDistanceFadeMaterial(mat);
+      }
+
+      const isWindow = name.startsWith('interior-windows-');
+      const isDynamic = DYNAMIC_PROP_NAMES.has(name);
+      const opts = (mat.userData?.analyticNightOptions ?? {}) as {
+        distanceShrink?: boolean;
+        illuminatedCrown?: boolean;
+        treeFoliage?: boolean;
+        vertexMorph?: boolean;
+      };
+      const canStaticMerge =
+        !isWindow &&
+        !isDynamic &&
+        !LIVE_TOGGLE_NAMES.has(name) &&
+        !opts.distanceShrink &&
+        !opts.illuminatedCrown &&
+        !opts.treeFoliage &&
+        !opts.vertexMorph;
+
+      if (canStaticMerge) {
+        const mKey = `${mat.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
+        let group = mergedByKey.get(mKey);
+        if (!group) {
+          group = { name, mat, castShadow: obj.castShadow, receiveShadow: obj.receiveShadow, items: [] };
+          mergedByKey.set(mKey, group);
+        }
+        if (obj instanceof THREE.InstancedMesh) {
+          for (let i = 0; i < obj.count; i++) {
+            obj.getMatrixAt(i, TMP_INST_MAT);
+            TMP_WORLD_MAT.multiplyMatrices(obj.matrixWorld, TMP_INST_MAT);
+            let c: THREE.Color | null = null;
+            if (obj.instanceColor) {
+              obj.getColorAt(i, TMP_COLOR);
+              c = TMP_COLOR.clone();
+            }
+            group.items.push({ baseGeometry: geom, worldMatrix: TMP_WORLD_MAT.clone(), color: c });
+          }
+        } else {
+          group.items.push({ baseGeometry: geom, worldMatrix: obj.matrixWorld.clone(), color: null });
+        }
+        return;
+      }
+
+      const iKey = isWindow
+        ? `win:${name}:${mat.uuid}`
+        : `std:${mat.uuid}:${geom.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
+      let entry = instByKey.get(iKey);
+      if (!entry) {
+        entry = {
+          name,
+          mat,
+          castShadow: obj.castShadow,
+          receiveShadow: obj.receiveShadow,
+          isWindow,
+          isDynamic,
+          src: {
+            baseGeometry: geom,
+            matrices: [],
+            colors: [],
+            hasColors: false,
+            propUids: [],
+            blindHeights: [],
+            lightStates: [],
+            windowSeeds: [],
+            roomKeys: [],
+          },
+        };
+        instByKey.set(iKey, entry);
+      }
+
+      if (obj instanceof THREE.InstancedMesh) {
+        const count = obj.count;
+        const blindAttr = isWindow ? (geom.getAttribute('aBlindHeight') as THREE.InstancedBufferAttribute | undefined) : undefined;
+        const lightAttr = isWindow ? (geom.getAttribute('aLightState') as THREE.InstancedBufferAttribute | undefined) : undefined;
+        const seedAttr = isWindow ? (geom.getAttribute('aWindowSeed') as THREE.InstancedBufferAttribute | undefined) : undefined;
+        const room = isWindow ? geom.getAttribute('aRoomKey') : undefined;
+        const srcUids = isDynamic ? (obj.userData.propUids as string[] | undefined) : undefined;
+
+        for (let i = 0; i < count; i++) {
+          obj.getMatrixAt(i, TMP_INST_MAT);
+          TMP_WORLD_MAT.multiplyMatrices(obj.matrixWorld, TMP_INST_MAT);
+          entry.src.matrices.push(TMP_WORLD_MAT.clone());
+          if (srcUids && srcUids[i]) entry.src.propUids.push(srcUids[i]);
+          if (obj.instanceColor) {
+            obj.getColorAt(i, TMP_COLOR);
+            entry.src.colors.push(TMP_COLOR.clone());
+            entry.src.hasColors = true;
+          } else if (entry.src.hasColors) {
+            entry.src.colors.push(new THREE.Color(0xffffff));
+          }
+          if (isWindow) {
+            entry.src.blindHeights.push(blindAttr ? blindAttr.getX(i) : 0);
+            entry.src.lightStates.push(lightAttr ? lightAttr.getX(i) : 0);
+            entry.src.windowSeeds.push(seedAttr ? seedAttr.getX(i) : 0.3);
+            entry.src.roomKeys.push(
+              room?.getX(i) ?? -1,
+              room?.getY(i) ?? 0,
+              room?.getZ(i) ?? 0,
+              room?.getW(i) ?? 0,
+            );
+          }
+        }
+      } else {
+        entry.src.matrices.push(obj.matrixWorld.clone());
+        if (entry.src.hasColors) entry.src.colors.push(new THREE.Color(0xffffff));
+      }
+    });
+
+    const slices: ChunkSlice[] = [];
+
+    for (const [mKey, group] of mergedByKey) {
+      if (group.items.length === 0) continue;
+      let pool = this.mergedPools.get(mKey);
+      if (!pool) {
+        let estV = 0;
+        let estI = 0;
+        for (const it of group.items) {
+          const v = it.baseGeometry.attributes.position.count;
+          estV += v;
+          estI += it.baseGeometry.index ? it.baseGeometry.index.count : v;
+        }
+        // Size generously so pools never grow mid-drive (initial chunk may be a park/small lot).
+        const isMajorShell =
+          group.name === 'entrance-metal' ||
+          group.name.includes('-trim') ||
+          group.name.includes('-wall');
+        const vFloor = isMajorShell ? 360_000 : 128_000;
+        const iFloor = isMajorShell ? 540_000 : 196_000;
+        pool = new MergedPool(
+          mKey,
+          group.name,
+          group.mat,
+          group.castShadow,
+          group.receiveShadow,
+          Math.max(vFloor, estV * 240),
+          Math.max(iFloor, estI * 240),
+          this.uploads,
+        );
+        this.mergedPools.set(mKey, pool);
+        this.group.add(pool.mesh);
+      }
+      const res = pool.writeSlice(chunkKey, group.items, this.uploads);
+      slices.push(res.slice);
+      uploadBytes += res.uploadBytes;
+    }
+
+    for (const [iKey, entry] of instByKey) {
+      const count = entry.src.matrices.length;
+      if (count === 0) continue;
+      let pool = this.instancedPools.get(iKey);
+      if (!pool) {
+        let floor = 1024;
+        if (entry.isWindow) floor = entry.name.includes('storefront') ? 4096 : 32_768;
+        else if (entry.name.startsWith('window-')) floor = 32_768;
+        else if (entry.name.includes('ac-trim')) floor = 2048;
+        const cap = Math.max(floor, count * 220);
+        pool = new InstancedPool(
+          iKey,
+          entry.name,
+          entry.src.baseGeometry,
+          entry.mat,
+          entry.castShadow,
+          entry.receiveShadow,
+          entry.isWindow,
+          entry.isDynamic,
+          entry.src.hasColors,
+          cap,
+        );
+        this.instancedPools.set(iKey, pool);
+        this.group.add(pool.mesh);
+      }
+      const res = pool.writeSlice(
+        chunkKey,
+        entry.src,
+        fadeVal,
+        displacedProps,
+        propSlotMap,
+        chunkFadeBuffers,
+        this.group,
+        this.uploads,
+      );
+      slices.push(res.slice);
+      uploadBytes += res.uploadBytes;
+    }
+
+    this.chunkSlices.set(chunkKey, slices);
+    this.chunkTiers.set(chunkKey, tierMask);
+    return uploadBytes;
+  }
+
+  removeChunk(
+    chunkKey: string,
+    propSlotMap: Map<string, PropSlotRef[]>,
+    chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+  ): number {
+    const slices = this.chunkSlices.get(chunkKey);
+    if (!slices) return 0;
+    let uploadBytes = 0;
+    for (let i = 0; i < slices.length; i++) {
+      const s = slices[i];
+      if (s.kind === 'instanced') {
+        uploadBytes += s.pool.releaseSlice(chunkKey, s, propSlotMap, this.uploads);
+      } else {
+        uploadBytes += s.pool.releaseSlice(chunkKey, s, this.uploads);
+      }
+    }
+    this.chunkSlices.delete(chunkKey);
+    this.chunkTiers.delete(chunkKey);
+    chunkFadeBuffers.delete(chunkKey);
+    return uploadBytes;
+  }
+
+  /** Keeps pooled non-dynamic bounding spheres centered on the active city window. */
+  updateBoundingSpheres(centerX: number, centerZ: number, radius = 800): void {
+    for (const pool of this.instancedPools.values()) {
+      if (pool.isDynamic || !pool.mesh.boundingSphere) continue;
+      pool.mesh.boundingSphere.center.set(centerX, 50, centerZ);
+      pool.mesh.boundingSphere.radius = radius;
+    }
+    for (const pool of this.mergedPools.values()) {
+      if (!pool.mesh.boundingSphere) continue;
+      pool.mesh.boundingSphere.center.set(centerX, 50, centerZ);
+      pool.mesh.boundingSphere.radius = radius;
+    }
+  }
+
+  applyVisibility(fn: (obj: THREE.Object3D) => void): void {
+    for (const pool of this.instancedPools.values()) fn(pool.mesh);
+    for (const pool of this.mergedPools.values()) fn(pool.mesh);
+  }
+
+  /** Flushes at most `maxCalls` queued GPU `bufferSubData` ranges this frame. */
+  flushDirtyUploads(maxCalls: number): number {
+    return this.uploads.flush(maxCalls);
+  }
+
+  hasPendingUploads(): boolean {
+    return this.uploads.hasPending();
+  }
+
+  clear(
+    propSlotMap: Map<string, PropSlotRef[]>,
+    chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+  ): void {
+    this.uploads.clear();
+    for (const pool of this.instancedPools.values()) {
+      this.group.remove(pool.mesh);
+      pool.dispose();
+    }
+    for (const pool of this.mergedPools.values()) {
+      this.group.remove(pool.mesh);
+      pool.dispose();
+    }
+    this.instancedPools.clear();
+    this.mergedPools.clear();
+    this.chunkSlices.clear();
+    this.chunkTiers.clear();
+    propSlotMap.clear();
+    chunkFadeBuffers.clear();
+  }
+
+  dispose(
+    propSlotMap: Map<string, PropSlotRef[]>,
+    chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+  ): void {
+    this.clear(propSlotMap, chunkFadeBuffers);
+  }
+}

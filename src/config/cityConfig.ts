@@ -311,6 +311,8 @@ export interface CityRuntimeConfig {
     streetDetailRadius: number;
     outerDetailRadius: number;
     outerDetailPadding: number;
+    /** Parked cars + contact shadows are only batched for chunks within this radius of the camera (m). */
+    parkedCarRenderRadius: number;
     frustumCullChunks: boolean;
     quadrantCullingEnabled: boolean;
     ditherFadeEnabled: boolean;
@@ -662,20 +664,23 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     streaming: {
       lockLoadRadiusToFog: true,
       chunkLoadRadius: 320,
-      streetDetailRadius: 120,
-      outerDetailRadius: 175,
-      outerDetailPadding: 60,
+      streetDetailRadius: 95,
+      outerDetailRadius: 95,
+      outerDetailPadding: 18,
+      parkedCarRenderRadius: 78,
       frustumCullChunks: true,
       quadrantCullingEnabled: true,
       ditherFadeEnabled: true,
-      chunkShellDitherEnabled: true,
+      // Off by default: the dither variants add ~15 extra shader programs that compile lazily mid-drive
+      // (100-290 ms stalls at 400 km/h). Impostors keep covering fading chunks until they reach 1.0.
+      chunkShellDitherEnabled: false,
       chunkFadeDuration: 2.0,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
       analyticalMasonryRelief: true,
       vertexGeoMorphEnabled: true,
-      detailFadeNear: 110,
-      detailFadeFar: 175,
+      detailFadeNear: 60,
+      detailFadeFar: 90,
       smoothDetailDither: true,
     },
     horizon: {

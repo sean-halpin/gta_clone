@@ -96,7 +96,10 @@ function getGeometryTriCount(geom: THREE.BufferGeometry): number {
  * Bakes multiple instance transforms of indexed/non-indexed geometries sharing one material
  * into a single indexed world-space BufferGeometry (zero shader changes, preserves vertexColors * instanceColor).
  */
-function bakeMergedWorldGeometry(buckets: BatchBucket[]): THREE.BufferGeometry {
+function* bakeMergedWorldGeometry(
+  buckets: BatchBucket[],
+  budget?: BatchBudget,
+): Generator<void, THREE.BufferGeometry, void> {
   let totalVertices = 0;
   let totalIndices = 0;
   for (const b of buckets) {
@@ -132,6 +135,7 @@ function bakeMergedWorldGeometry(buckets: BatchBucket[]): THREE.BufferGeometry {
     const iCount = idxAttr ? idxAttr.count : vCount;
 
     for (let m = 0; m < b.matrices.length; m++) {
+      if (budget?.over()) yield;
       const mat = b.matrices[m];
       normalMat.getNormalMatrix(mat);
       const ic = b.hasColors ? b.colors[m] : null;
@@ -193,6 +197,13 @@ function bakeMergedWorldGeometry(buckets: BatchBucket[]): THREE.BufferGeometry {
   return merged;
 }
 
+/** Cooperative per-frame time budget for incremental batch builds. */
+export interface BatchBudget {
+  /** Returns true once the current frame's slice of batch work is spent. */
+  over(): boolean;
+}
+
+/** Synchronous wrapper (initial load, tests): drains the incremental builder to completion. */
 export function buildGlobalInstancedBatches(
   cells: Iterable<THREE.Group>,
   cellFades?: ReadonlyMap<string, number>,
@@ -204,6 +215,32 @@ export function buildGlobalInstancedBatches(
   propSlotMap?: Map<string, PropSlotRef[]>,
   displacedProps?: ReadonlyMap<string, THREE.Matrix4>,
 ): THREE.Group {
+  const gen = buildGlobalInstancedBatchesIncremental(
+    cells, cellFades, includePropsPredicate, includeOuterDetailPredicate, chunkFadeBuffers,
+    quadrantCenterX, quadrantCenterZ, propSlotMap, displacedProps,
+  );
+  for (;;) {
+    const r = gen.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * Generator form of the batch build. It yields whenever `budget.over()` so the caller can spread
+ * the work over many frames (<= ~1 ms each) and only swap the finished group in on one cheap frame.
+ */
+export function* buildGlobalInstancedBatchesIncremental(
+  cells: Iterable<THREE.Group>,
+  cellFades?: ReadonlyMap<string, number>,
+  includePropsPredicate?: (cell: THREE.Group) => boolean,
+  includeOuterDetailPredicate?: (cell: THREE.Group) => boolean,
+  chunkFadeBuffers?: Map<string, ChunkFadeBufferRange[]>,
+  quadrantCenterX = 0,
+  quadrantCenterZ = 0,
+  propSlotMap?: Map<string, PropSlotRef[]>,
+  displacedProps?: ReadonlyMap<string, THREE.Matrix4>,
+  budget?: BatchBudget,
+): Generator<void, THREE.Group, void> {
   propSlotMap?.clear();
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
@@ -216,6 +253,7 @@ export function buildGlobalInstancedBatches(
   const tmpColor = new THREE.Color();
 
   for (const cell of cells) {
+    if (budget?.over()) yield;
     cell.updateMatrixWorld(true);
     const includeProps = includePropsPredicate ? includePropsPredicate(cell) : true;
     const includeOuterDetail = includeOuterDetailPredicate
@@ -238,6 +276,14 @@ export function buildGlobalInstancedBatches(
 
       if (!includeProps && isCulledProp) {
         return;
+      }
+      // Parked cars (1.6k tris each, never frustum-culled because Jolt moves them in place) are
+      // only batched near the camera so distant chunks don't re-submit hundreds of cars.
+      if (name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow') {
+        const r = CITY_CONFIG.streaming.parkedCarRenderRadius;
+        const dx = cell.position.x - quadrantCenterX;
+        const dz = cell.position.z - quadrantCenterZ;
+        if (dx * dx + dz * dz > r * r) return;
       }
       if (!includeOuterDetail && isOuterDetail) return;
 
@@ -394,13 +440,14 @@ export function buildGlobalInstancedBatches(
   }
 
   for (const groupBuckets of mergeGroups.values()) {
+    if (budget?.over()) yield;
     const first = groupBuckets[0];
     // If only a single bucket landed in the group, keep it as a lean InstancedMesh (no vertex duplication).
     if (groupBuckets.length === 1) {
       instancedBuckets.push(first);
       continue;
     }
-    const mergedGeom = bakeMergedWorldGeometry(groupBuckets);
+    const mergedGeom = yield* bakeMergedWorldGeometry(groupBuckets, budget);
     // Use a 1-instance InstancedMesh with identity matrix so merged static batches share
     // the exact USE_INSTANCING shader variants with instanced pools (avoids +7 duplicate programs).
     const mesh = new THREE.InstancedMesh(mergedGeom, first.material, 1);
@@ -418,11 +465,11 @@ export function buildGlobalInstancedBatches(
     outGroup.add(mesh);
   }
 
-  const emitInstancedBucket = (
+  const emitInstancedBucket = function* (
     bucket: BatchBucket,
     indices: number[] | null,
     nameSuffix = '',
-  ): void => {
+  ): Generator<void, void, void> {
     const count = indices ? indices.length : bucket.matrices.length;
     if (count === 0) return;
 
@@ -503,6 +550,7 @@ export function buildGlobalInstancedBatches(
     const isDynProp = DYNAMIC_PROP_NAMES.has(bucket.name);
     const isShadowMesh = bucket.name === 'prop-car-contact-shadow';
     for (let i = 0; i < count; i++) {
+      if ((i & 1023) === 1023 && budget?.over()) yield;
       const src = indices ? indices[i] : i;
       const uid = isDynProp ? bucket.propUids[src] : undefined;
       const override = uid && displacedProps ? displacedProps.get(uid) : undefined;
@@ -532,6 +580,7 @@ export function buildGlobalInstancedBatches(
   const quadSuffixes = ['-nw', '-ne', '-sw', '-se'];
 
   for (const bucket of instancedBuckets) {
+    if (budget?.over()) yield;
     const count = bucket.matrices.length;
     if (count === 0) continue;
     const totalTris = getGeometryTriCount(bucket.baseGeometry) * count;
@@ -555,11 +604,11 @@ export function buildGlobalInstancedBatches(
       }
       for (let q = 0; q < 4; q++) {
         if (quads[q].length > 0) {
-          emitInstancedBucket(bucket, quads[q], quadSuffixes[q]);
+          yield* emitInstancedBucket(bucket, quads[q], quadSuffixes[q]);
         }
       }
     } else {
-      emitInstancedBucket(bucket, null);
+      yield* emitInstancedBucket(bucket, null);
     }
   }
 

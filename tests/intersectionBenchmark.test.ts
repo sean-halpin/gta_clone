@@ -78,4 +78,22 @@ describe('intersection stress benchmark', () => {
     expect(report.offsetBreakdown.find((bucket) => bucket.offsetLabel === 'T+0')?.avgRafMs).toBeCloseTo(102);
     expect(report.offsetBreakdown.find((bucket) => bucket.offsetLabel === 'T+2')?.shadowRebakes).toBe(1);
   });
+
+  it('attributes a slow rAF delta to the PREVIOUS frame CPU work and counts only Z crossings', () => {
+    const prof = new IntersectionBenchmarkProfiler();
+    prof.start(19, '0,0', 24, 400, 38);
+    // X flipping on the half-cell rail must not register as a crossing.
+    expect(prof.updateCell(0, 0)).toBe(false);
+    expect(prof.updateCell(1, 0)).toBe(false);
+    expect(prof.updateCell(1, 1)).toBe(true);
+    // Frame 0: 40 ms of CPU. Frame 1 measures frame 0's wall time (45 ms), 2 ms of its own CPU.
+    prof.recordFrame(8, 40, 0, 0, 0, 0, 0, 0, 0, 30, 0, 100, 1000, 40, 400, 0, 0, 0, false, false, false);
+    prof.recordFrame(45, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 100, 1000, 40, 400, 0, 0, 0, false, false, false);
+    const report = prof.stop();
+    const worst = report.worstFrames[0];
+    expect(worst.rafDeltaMs).toBe(45);
+    expect(worst.prevCpuWorkMs).toBe(40);
+    expect(worst.gpuOrCompositorStallMs).toBeCloseTo(5, 5);
+    expect(worst.prevFrame?.threeRenderMs).toBe(30);
+  });
 });

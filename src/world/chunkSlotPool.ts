@@ -148,11 +148,26 @@ export class ChunkSlotPool {
     this.highWater = 0;
     this.activeCount = 0;
   }
+
+  /** Creates a new pool with a larger capacity preserving all existing allocations and free slices. */
+  cloneWithCapacity(newCapacity: number): ChunkSlotPool {
+    const next = new ChunkSlotPool(Math.max(newCapacity, this.highWater));
+    next.highWater = this.highWater;
+    next.activeCount = this.activeCount;
+    for (const [k, r] of this.rangesByKey) {
+      next.rangesByKey.set(k, { start: r.start, count: r.count });
+    }
+    for (const f of this.freeList) {
+      next.freeList.push({ start: f.start, count: f.count });
+    }
+    return next;
+  }
 }
 
 /**
- * Merges a new dirty `[offset, offset + count)` GPU buffer range into a `BufferAttribute`
- * without wiping existing pending ranges before Three.js uploads them.
+ * Adds a dirty `[offset, offset + count)` GPU buffer range to a `BufferAttribute`.
+ * Coalesces overlapping/adjacent ranges (or caps total ranges at 16) without bridging
+ * huge disjoint gaps between a released low slot and a newly allocated high slot.
  */
 export function markDirtyUpdateRange(
   attr: {
@@ -165,14 +180,40 @@ export function markDirtyUpdateRange(
 ): void {
   if (count <= 0) return;
   const end = offset + count;
-  const pending = attr.updateRanges[0];
-  if (pending) {
-    const newStart = Math.min(pending.start, offset);
-    const newEnd = Math.max(pending.start + pending.count, end);
-    pending.start = newStart;
-    pending.count = newEnd - newStart;
-  } else {
+  const ranges = attr.updateRanges;
+
+  // Merge with any existing overlapping or adjacent range.
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
+    const rEnd = r.start + r.count;
+    if (offset <= rEnd && end >= r.start) {
+      r.start = Math.min(r.start, offset);
+      r.count = Math.max(rEnd, end) - r.start;
+      attr.needsUpdate = true;
+      return;
+    }
+  }
+
+  // Keep disjoint ranges separate so we never re-upload the entire buffer between two chunks.
+  if (ranges.length < 16) {
     attr.addUpdateRange(offset, count);
+  } else {
+    // Fallback if heavily fragmented: expand the nearest range by span.
+    let bestIdx = 0;
+    let bestGap = Infinity;
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i];
+      const gap = offset > r.start + r.count ? offset - (r.start + r.count) : r.start - end;
+      if (gap < bestGap) {
+        bestGap = gap;
+        bestIdx = i;
+      }
+    }
+    const target = ranges[bestIdx];
+    const newStart = Math.min(target.start, offset);
+    const newEnd = Math.max(target.start + target.count, end);
+    target.start = newStart;
+    target.count = newEnd - newStart;
   }
   attr.needsUpdate = true;
 }

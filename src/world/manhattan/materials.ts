@@ -104,7 +104,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: isIntl ? 0.9 : 0.6,
             vertexColors: true,
           }),
-          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, vertexMorph: true },
+          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true },
         ),
         baseWall: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -132,7 +132,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: isIntl ? 1.0 : isArtDeco ? 0.9 : 0.65,
             vertexColors: true,
           }),
-          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, vertexMorph: true },
+          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true },
         ),
         dentil: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({

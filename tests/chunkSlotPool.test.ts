@@ -30,7 +30,7 @@ describe('ChunkSlotPool & dirty-range GPU uploads', () => {
     expect(pool.freeSlices).toBe(0);
   });
 
-  it('merges dirty GPU update ranges into a single bounded upload slice', () => {
+  it('coalesces adjacent GPU update ranges while keeping disjoint ranges separate', () => {
     const ranges: Array<{ start: number; count: number }> = [];
     const attr = {
       updateRanges: ranges,
@@ -44,8 +44,15 @@ describe('ChunkSlotPool & dirty-range GPU uploads', () => {
     expect(attr.needsUpdate).toBe(true);
     expect(ranges).toEqual([{ start: 160, count: 32 }]);
 
-    // Disjoint later update widens the single pending range cleanly
-    markDirtyUpdateRange(attr, 128, 16);
-    expect(ranges).toEqual([{ start: 128, count: 64 }]);
+    // Adjacent/overlapping update coalesces into the same range.
+    markDirtyUpdateRange(attr, 144, 16);
+    expect(ranges).toEqual([{ start: 144, count: 48 }]);
+
+    // Disjoint update stays separate so we never re-upload large gaps between chunks.
+    markDirtyUpdateRange(attr, 0, 16);
+    expect(ranges).toEqual([
+      { start: 144, count: 48 },
+      { start: 0, count: 16 },
+    ]);
   });
 });

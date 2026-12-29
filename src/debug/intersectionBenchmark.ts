@@ -41,12 +41,35 @@ export interface OffsetBucketStats {
   shadowRebakes: number;
 }
 
+/** Phase breakdown of the frame whose wall-clock time a worst `rafDeltaMs` actually measured (N-1). */
+export interface PrevBenchFrame {
+  cpuWorkMs: number;
+  blueprintMs: number;
+  cityBatcherMs: number;
+  impostorMs: number;
+  joltStreamMs: number;
+  joltStepMs: number;
+  groundRecenterMs: number;
+  vehicleCamAudioMs: number;
+  threeRenderMs: number;
+  unaccountedJsMs: number;
+  uploadedBufferBytes: number;
+  shadowRebaked: boolean;
+  groundRecentered: boolean;
+  drawCalls: number;
+  triangles: number;
+  programs: number;
+}
+
 export interface WorstBenchFrame {
+  prevFrame: PrevBenchFrame | null;
   frameIndex: number;
   crossingIndex: number;
   offsetFromCrossing: number;
   rafDeltaMs: number;
   cpuWorkMs: number;
+  /** CPU work of the PREVIOUS frame (rAF delta N reflects the wall-clock duration of frame N-1). */
+  prevCpuWorkMs: number;
   gpuOrCompositorStallMs: number;
   blueprintMs: number;
   cityBatcherMs: number;
@@ -138,6 +161,7 @@ export function computeAutopilotInput(
 export class IntersectionBenchmarkProfiler {
   private readonly rafDelta = new Float32Array(BENCH_RING_CAPACITY);
   private readonly cpuWork = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly prevCpuWork = new Float32Array(BENCH_RING_CAPACITY);
   private readonly gpuStall = new Float32Array(BENCH_RING_CAPACITY);
   private readonly unaccountedJs = new Float32Array(BENCH_RING_CAPACITY);
   private readonly blueprint = new Float32Array(BENCH_RING_CAPACITY);
@@ -168,7 +192,6 @@ export class IntersectionBenchmarkProfiler {
   speedTargetKmh = BENCH_TARGET_SPEED_KMH;
   cellSizeM = 38;
   lastCellKey = '';
-  private lastCellX = 0;
   private lastCellZ = 0;
   lastReport: IntersectionBenchReport | null = null;
 
@@ -178,7 +201,6 @@ export class IntersectionBenchmarkProfiler {
     this.roadCenterX = roadCenterX;
     this.lastCellKey = initialCellKey;
     const comma = initialCellKey.indexOf(',');
-    this.lastCellX = Number(initialCellKey.slice(0, comma));
     this.lastCellZ = Number(initialCellKey.slice(comma + 1));
     this.targetCrossings = Math.min(BENCH_RING_CAPACITY, Math.max(1, targetCrossings));
     this.speedTargetKmh = speedTargetKmh;
@@ -196,9 +218,15 @@ export class IntersectionBenchmarkProfiler {
   get crossings(): number { return this.crossingCount; }
   get frameCount(): number { return this.count; }
 
+  /**
+   * Counts a crossing only when the rail axis (Z) enters a new cell. The rail sits exactly on the
+   * half-cell avenue centerline (x = (k + 0.5) * cellSize), where `Math.round(x / cellSize)` flips
+   * on sub-millimetre jitter; counting X flips produced spurious crossings (24 "crossings" in ~38
+   * frames), which made the p99/1%-low statistics meaningless.
+   */
   updateCell(cx: number, cz: number): boolean {
-    if (cx === this.lastCellX && cz === this.lastCellZ) return false;
-    this.lastCellX = cx;
+    void cx;
+    if (cz === this.lastCellZ) return false;
     this.lastCellZ = cz;
     return true;
   }
@@ -225,7 +253,11 @@ export class IntersectionBenchmarkProfiler {
     if (i >= BENCH_RING_CAPACITY) return true;
     this.rafDelta[i] = rafDeltaMs;
     this.cpuWork[i] = cpuWorkMs;
-    this.gpuStall[i] = rafDeltaMs > 9.5 ? Math.max(0, rafDeltaMs - cpuWorkMs) : 0;
+    // rafDeltaMs at the start of frame N is the wall-clock duration of frame N-1, so the stall
+    // residual must be measured against the previous frame's CPU work (0 for the first sample).
+    const prevCpu = i > 0 ? this.cpuWork[i - 1] : 0;
+    this.prevCpuWork[i] = prevCpu;
+    this.gpuStall[i] = rafDeltaMs > 9.5 && i > 0 ? Math.max(0, rafDeltaMs - prevCpu) : 0;
     this.unaccountedJs[i] = Math.max(0, cpuWorkMs - (blueprintMs + cityBatcherMs + impostorMs + joltStreamMs +
       joltStepMs + groundRecenterMs + vehicleCamAudioMs + threeRenderMs));
     this.blueprint[i] = blueprintMs;
@@ -330,8 +362,19 @@ export class IntersectionBenchmarkProfiler {
         }
       }
       const raf = this.rafDelta[frameIndex];
+      const pi = frameIndex - 1;
+      const prevFrame: PrevBenchFrame | null = pi < 0 ? null : {
+        cpuWorkMs: this.cpuWork[pi], blueprintMs: this.blueprint[pi], cityBatcherMs: this.cityBatcher[pi],
+        impostorMs: this.impostor[pi], joltStreamMs: this.joltStream[pi], joltStepMs: this.joltStep[pi],
+        groundRecenterMs: this.groundRecenter[pi], vehicleCamAudioMs: this.vehicleCamAudio[pi],
+        threeRenderMs: this.render[pi], unaccountedJsMs: this.unaccountedJs[pi],
+        uploadedBufferBytes: this.uploadedBytes[pi], shadowRebaked: this.shadowRebaked[pi] !== 0,
+        groundRecentered: this.groundRecentered[pi] !== 0, drawCalls: this.drawCalls[pi],
+        triangles: this.triangles[pi], programs: this.programs[pi],
+      };
       worstFrames.push({
-        frameIndex, crossingIndex: closestCrossing, offsetFromCrossing, rafDeltaMs: raf, cpuWorkMs: this.cpuWork[frameIndex],
+        prevFrame,
+        frameIndex, crossingIndex: closestCrossing, offsetFromCrossing, rafDeltaMs: raf, cpuWorkMs: this.cpuWork[frameIndex], prevCpuWorkMs: this.prevCpuWork[frameIndex],
         gpuOrCompositorStallMs: this.gpuStall[frameIndex],
         blueprintMs: this.blueprint[frameIndex], cityBatcherMs: this.cityBatcher[frameIndex], impostorMs: this.impostor[frameIndex],
         joltStreamMs: this.joltStream[frameIndex], joltStepMs: this.joltStep[frameIndex],

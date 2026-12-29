@@ -706,7 +706,7 @@ export class ManhattanBuildingGenerator {
         for (let f = 0; f < tier.floors; f++) {
           const fy = tier.startY + f * floorH;
           slotTracker.registerSlot(buildingId, tierIndex * 100 + f + 1, face, i, 'window');
-          if (style === 'beaux-arts') {
+          if (style === 'beaux-arts' && !CITY_CONFIG.streaming.shaderWindowTrim) {
             windowMatrices.push(makeMatrix(x, fy, z, rotY));
           }
 
@@ -958,7 +958,8 @@ export class ManhattanBuildingGenerator {
           cursorY += tierH;
           radius *= 0.62;
         }
-        addInstancedModule(group, 'roof-lantern', assets.roofProps.lanternTier, matSet, lanternMatrices, true, true, true);
+        // Skip illuminatedCrown clone on rare spire lanterns so glassLit never compiles lazily mid-drive.
+        addInstancedModule(group, 'roof-lantern', assets.roofProps.lanternTier, matSet, lanternMatrices, true, true, false);
 
         addInstancedModule(group, 'roof-spire', assets.roofProps.spireNeedle, matSet, [
           makeScaledMatrix(topX, cursorY, topZ, crown.spireRadius, crown.spireHeight, crown.spireRadius),
