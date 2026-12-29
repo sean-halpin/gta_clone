@@ -6,6 +6,7 @@ import {
   createCylinderPart,
   mergeBufferGeometries,
 } from './manhattan/geometryUtils';
+import { heightCanvasToNormalTexture } from './manhattan/surfaceMaps';
 import { createSeededRandom } from './manhattan/types';
 
 export const STREET_ELEVATION = {
@@ -58,25 +59,26 @@ function makeFallbackTexture(
 }
 
 /**
- * Refined subtle dark charcoal asphalt (#1f2226 to #292d32) with low-contrast aggregate grain
- * and faint longitudinal tire-wear tracks along driving lanes.
+ * Upgraded 512x512 asphalt maps: subtle charcoal aggregate (#1f2226–#292d32),
+ * tangent-space normalMap, and wet/worn specular roughnessMap (tire tracks ~0.42,
+ * damp patches ~0.28, shoulder aggregate ~0.85).
  */
 function createAsphaltMaps(): {
   map: THREE.Texture;
-  bumpMap: THREE.Texture;
+  normalMap: THREE.Texture;
   roughnessMap: THREE.Texture;
 } {
   if (typeof document === 'undefined') {
     return {
       map: makeFallbackTexture(32, [35, 38, 42, 255], true),
-      bumpMap: makeFallbackTexture(32, [128, 128, 128, 255], false),
-      roughnessMap: makeFallbackTexture(32, [224, 224, 224, 255], false),
+      normalMap: makeFallbackTexture(32, [128, 128, 255, 255], false),
+      roughnessMap: makeFallbackTexture(32, [185, 185, 185, 255], false),
     };
   }
 
-  const size = 256;
+  const size = 512;
   const rand = createSeededRandom(701);
-  const makeCanvas = (isColor: boolean, builder: (data: Uint8ClampedArray) => void) => {
+  const makeCanvas = (builder: (data: Uint8ClampedArray) => void) => {
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -86,34 +88,35 @@ function createAsphaltMaps(): {
       builder(img.data);
       ctx.putImageData(img, 0, 0);
     }
-    return configureTexture(new THREE.CanvasTexture(canvas), true, isColor);
+    return canvas;
   };
 
-  const map = makeCanvas(true, (data) => {
+  const albedoCanvas = makeCanvas((data) => {
     for (let y = 0; y < size; y++) {
+      const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        // Subtle darker longitudinal tire-wear tracks along lane centers.
         const trackA = Math.exp(-Math.pow((u - 0.25) / 0.08, 2));
         const trackB = Math.exp(-Math.pow((u - 0.75) / 0.08, 2));
         const wear = (trackA + trackB) * 5.0;
-
-        // Low-contrast charcoal aggregate (#1f2226 = 31,34,38 to #292d32 = 41,45,50).
+        const damp =
+          Math.max(0, Math.sin(u * Math.PI * 2 + 0.6) * Math.sin(v * Math.PI * 2 - 0.4));
         const speck = (rand() - 0.5) * 9.0;
-        const base = Math.max(26, Math.min(46, Math.round(37 + speck - wear)));
+        const base = Math.max(24, Math.min(46, Math.round(37 + speck - wear - damp * 4.5)));
         const idx = (y * size + x) * 4;
         data[idx] = base;
         data[idx + 1] = base + 3;
-        data[idx + 2] = base + 7;
+        data[idx + 2] = base + 6;
         data[idx + 3] = 255;
       }
     }
   });
+  const map = configureTexture(new THREE.CanvasTexture(albedoCanvas), true, true);
   map.repeat.set(4, 4);
 
-  const bumpMap = makeCanvas(false, (data) => {
+  const heightCanvas = makeCanvas((data) => {
     for (let i = 0; i < size * size; i++) {
-      const v = Math.max(96, Math.min(168, Math.round(128 + (rand() - 0.5) * 44)));
+      const v = Math.max(92, Math.min(172, Math.round(128 + (rand() - 0.5) * 52)));
       const idx = i * 4;
       data[idx] = v;
       data[idx + 1] = v;
@@ -121,28 +124,61 @@ function createAsphaltMaps(): {
       data[idx + 3] = 255;
     }
   });
-  bumpMap.repeat.set(4, 4);
+  const normalMap = heightCanvasToNormalTexture(heightCanvas, 1.8);
+  normalMap.repeat.set(4, 4);
 
-  const roughnessMap = makeCanvas(false, (data) => {
+  const roughCanvas = makeCanvas((data) => {
     for (let y = 0; y < size; y++) {
+      const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        // Slightly smoother polished sheen in tire-wear tracks.
-        const wear =
-          Math.exp(-Math.pow((u - 0.25) / 0.08, 2)) +
-          Math.exp(-Math.pow((u - 0.75) / 0.08, 2));
-        const v = Math.max(195, Math.min(242, Math.round(224 + (rand() - 0.5) * 16 - wear * 16)));
+        // Worn tire tracks (~0.42 = 107), damp patches (~0.28 = 71), shoulder aggregate (~0.85 = 217).
+        const track = Math.min(
+          1,
+          Math.exp(-Math.pow((u - 0.25) / 0.085, 2)) +
+            Math.exp(-Math.pow((u - 0.75) / 0.085, 2)),
+        );
+        const dampPatch = Math.pow(
+          Math.max(0, Math.sin(u * Math.PI * 2 + 0.6) * Math.sin(v * Math.PI * 2 - 0.4)),
+          1.4,
+        );
+
+        let rough = 0.85 - track * 0.43 - dampPatch * 0.24 + (rand() - 0.5) * 0.08;
+        rough = Math.max(0.28, Math.min(0.92, rough));
+        const byte = Math.round(rough * 255);
         const idx = (y * size + x) * 4;
-        data[idx] = v;
-        data[idx + 1] = v;
-        data[idx + 2] = v;
+        data[idx] = byte;
+        data[idx + 1] = byte;
+        data[idx + 2] = byte;
         data[idx + 3] = 255;
       }
     }
   });
+  const roughnessMap = configureTexture(new THREE.CanvasTexture(roughCanvas), true, false);
   roughnessMap.repeat.set(4, 4);
 
-  return { map, bumpMap, roughnessMap };
+  return { map, normalMap, roughnessMap };
+}
+
+/** Soft-edged dark radial contact shadow texture for grounded vehicles (y = 0.008m). */
+function createContactShadowTexture(): THREE.Texture {
+  if (typeof document === 'undefined') {
+    return makeFallbackTexture(32, [0, 0, 0, 150], true);
+  }
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.14, size / 2, size / 2, size * 0.49);
+    grad.addColorStop(0.0, 'rgba(8, 10, 14, 0.72)');
+    grad.addColorStop(0.55, 'rgba(8, 10, 14, 0.36)');
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true);
 }
 
 /** Shared radial-gradient soft warm light pool texture (0xffd591 -> transparent). */
@@ -482,32 +518,33 @@ function createOrganicCanopyGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Detailed low-poly sedan / yellow cab body (4.6m long x 1.85m wide x 1.45m tall).
- * Includes tapered hood, rear trunk deck, front/rear bumpers, and sculpted cabin roof.
+ * Smooth beveled extruded sedan / yellow cab body (4.6m long x 1.85m wide x 1.45m tall).
+ * Uses a side-view THREE.Shape extruded across width with bevelEnabled = true.
  */
 function createParkedCarGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [
-    // Main lower chassis between wheels (y: 0.28 -> 0.80)
-    createBoxPart(1.85, 0.52, 4.3, 0, 0.54, 0),
-    // Front & rear bumpers (slight proud relief)
-    createBoxPart(1.88, 0.22, 0.28, 0, 0.38, 2.18),
-    createBoxPart(1.88, 0.22, 0.28, 0, 0.38, -2.18),
-    // Rear trunk deck
-    createBoxPart(1.76, 0.22, 0.95, 0, 0.84, -1.62),
-    // Cabin roof panel (sits at top y = 1.45m)
-    createBoxPart(1.52, 0.14, 1.85, 0, 1.38, -0.18),
-    // Corner roof pillars framing windows
-    createBoxPart(0.1, 0.54, 0.12, -0.71, 1.12, -1.02),
-    createBoxPart(0.1, 0.54, 0.12, 0.71, 1.12, -1.02),
-  ];
+  const profile = new THREE.Shape();
+  profile.moveTo(-2.16, 0.34);
+  profile.lineTo(2.16, 0.34);
+  profile.lineTo(2.18, 0.72); // Front bumper/grille
+  profile.lineTo(1.22, 0.84); // Tapered hood
+  profile.lineTo(0.68, 1.38); // Windshield slope
+  profile.lineTo(-0.98, 1.38); // Roofline
+  profile.lineTo(-1.38, 0.9); // Rear windshield slope
+  profile.lineTo(-2.14, 0.84); // Trunk deck
+  profile.closePath();
 
-  // Gently tapered front hood
-  const hood = new THREE.BoxGeometry(1.74, 0.18, 1.25);
-  hood.rotateX(0.08);
-  hood.translate(0, 0.82, 1.48);
-  parts.push(hood);
-
-  return mergeBufferGeometries(parts);
+  const extruded = new THREE.ExtrudeGeometry(profile, {
+    depth: 1.66,
+    bevelEnabled: true,
+    bevelThickness: 0.08,
+    bevelSize: 0.08,
+    bevelSegments: 2,
+  });
+  // Extrude runs along +Z; center width and rotate so X=width, Y=height, Z=length.
+  extruded.translate(0, 0, -0.83);
+  extruded.rotateY(-Math.PI / 2);
+  extruded.computeVertexNormals();
+  return extruded;
 }
 
 /** Dark reflective sloped front/rear windshields and recessed side cabin glass. */
@@ -607,6 +644,9 @@ export class StreetscapeLibrary {
   private readonly carHeadlightGeometry: THREE.BufferGeometry;
   private readonly carTaillightGeometry: THREE.BufferGeometry;
   private readonly taxiSignGeometry: THREE.BufferGeometry;
+  private readonly carShadowGeometry: THREE.PlaneGeometry;
+  private readonly carShadowMaterial: THREE.MeshBasicMaterial;
+  private readonly asphaltNormalMap: THREE.Texture;
 
   // Shared prop materials
   private readonly ironMaterial: THREE.MeshStandardMaterial;
@@ -636,19 +676,22 @@ export class StreetscapeLibrary {
     this.sidewalkExtent = config.buildingSize + STREET_ELEVATION.sidewalkWidth * 2;
 
     const asphalt = createAsphaltMaps();
+    this.asphaltNormalMap = asphalt.normalMap;
     const sidewalkTex = createSidewalkTexture();
     const markingsTex = createRoadMarkingsTexture(cellSize, this.sidewalkExtent);
     const lightPoolTex = createLightPoolTexture();
+    const contactShadowTex = createContactShadowTexture();
     const aveSignTex = createStreetSignTexture('5 AVE');
     const crossSignTex = createStreetSignTexture('W 42 ST');
     const treeGrateTex = createTreeGrateTexture();
     this.textures.push(
       asphalt.map,
-      asphalt.bumpMap,
+      asphalt.normalMap,
       asphalt.roughnessMap,
       sidewalkTex,
       markingsTex,
       lightPoolTex,
+      contactShadowTex,
       aveSignTex,
       crossSignTex,
       treeGrateTex,
@@ -668,11 +711,12 @@ export class StreetscapeLibrary {
 
     this.roadMaterial = new THREE.MeshStandardMaterial({
       map: asphalt.map,
-      bumpMap: asphalt.bumpMap,
-      bumpScale: 0.018,
+      normalMap: asphalt.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
       roughnessMap: asphalt.roughnessMap,
-      roughness: 1.0,
-      metalness: 0.05,
+      roughness: 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.25,
+      metalness: 0.08,
+      envMapIntensity: 0.85,
     });
 
     this.markingsMaterial = new THREE.MeshBasicMaterial({
@@ -760,6 +804,18 @@ export class StreetscapeLibrary {
     this.carHeadlightGeometry = createCarHeadlightsGeometry();
     this.carTaillightGeometry = createCarTaillightsGeometry();
     this.taxiSignGeometry = createTaxiRoofSignGeometry();
+    // Baked undercarriage contact shadow plane sitting at y = 0.008m.
+    this.carShadowGeometry = new THREE.PlaneGeometry(2.55, 5.25);
+    this.carShadowGeometry.rotateX(-Math.PI / 2);
+    this.carShadowGeometry.translate(0, 0.008, 0);
+    this.carShadowMaterial = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
 
     // Shared prop materials
     this.ironMaterial = new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 });
@@ -957,8 +1013,8 @@ export class StreetscapeLibrary {
       }
     }
 
-    // Parked sedans / yellow cabs parallel along straight curb segments (0.3m clear of curb).
-    // Reliable 2–4 vehicles per block face while skipping crosswalks and hydrants.
+    // Parked sedans / yellow cabs parallel along straight curb segments (0.3m clear of curb),
+    // facing WITH traffic on both sides of the two-way street.
     const carHalfW = 1.85 / 2;
     const carLaneOffset = curb + 0.3 + carHalfW;
     const carCandidates: Array<[number, number, number]> = [
@@ -966,8 +1022,8 @@ export class StreetscapeLibrary {
       [-2.8, carLaneOffset, Math.PI / 2],
       [2.8, -carLaneOffset, -Math.PI / 2],
       [-2.8, -carLaneOffset, -Math.PI / 2],
-      [carLaneOffset, -2.0, 0],
-      [-carLaneOffset, 2.2, Math.PI],
+      [carLaneOffset, -2.0, Math.PI],
+      [-carLaneOffset, 2.2, 0],
     ];
     if (CITY_CONFIG.streetscape.parkedCarsEnabled) {
       for (const [cx, cz, rotY] of carCandidates) {
@@ -1043,6 +1099,9 @@ export class StreetscapeLibrary {
     addInst('prop-parked-car-headlights', this.carHeadlightGeometry, this.headlightMaterial, carMats);
     addInst('prop-parked-car-taillights', this.carTaillightGeometry, this.taillightMaterial, carMats);
     addInst('prop-parked-taxi-sign', this.taxiSignGeometry, this.taxiSignMaterial, taxiMats);
+    if (CITY_CONFIG.ultraRealism.carContactShadows) {
+      addInst('prop-car-contact-shadow', this.carShadowGeometry, this.carShadowMaterial, carMats);
+    }
 
     return group;
   }
@@ -1060,6 +1119,14 @@ export class StreetscapeLibrary {
     this.lightPoolMaterial.opacity = CITY_CONFIG.streetscape.lightPoolIntensity;
     this.lightPoolMaterial.visible =
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
+
+    const useNormals = CITY_CONFIG.ultraRealism.normalMaps;
+    if (this.roadMaterial.normalMap !== (useNormals ? this.asphaltNormalMap : null)) {
+      this.roadMaterial.normalMap = useNormals ? this.asphaltNormalMap : null;
+      this.roadMaterial.needsUpdate = true;
+    }
+    this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
+    this.roadMaterial.envMapIntensity = 0.65 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35;
   }
 
   dispose(): void {
@@ -1094,6 +1161,8 @@ export class StreetscapeLibrary {
     this.carHeadlightGeometry.dispose();
     this.carTaillightGeometry.dispose();
     this.taxiSignGeometry.dispose();
+    this.carShadowGeometry.dispose();
+    this.carShadowMaterial.dispose();
 
     this.ironMaterial.dispose();
     this.lampLensMaterial.dispose();

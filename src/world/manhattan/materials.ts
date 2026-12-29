@@ -49,8 +49,8 @@ export class ManhattanMaterialLibrary {
         wall: new THREE.MeshStandardMaterial({
           color: p.wall,
           map: maps.map,
-          bumpMap: maps.bumpMap,
-          bumpScale: isIntl ? 0.012 : isArtDeco ? 0.032 : 0.038,
+          normalMap: maps.normalMap,
+          normalScale: new THREE.Vector2(isIntl ? 0.35 : 0.8, isIntl ? 0.35 : 0.8),
           roughnessMap: maps.roughnessMap,
           roughness: 1.0, // Driven directly by roughnessMap (0.65–0.9 masonry, 0.25–0.4 metal)
           metalness: isIntl ? 0.55 : 0.04,
@@ -60,8 +60,8 @@ export class ManhattanMaterialLibrary {
         baseWall: new THREE.MeshStandardMaterial({
           color: p.baseWall,
           map: isBeaux ? maps.map : null,
-          bumpMap: isBeaux ? maps.bumpMap : null,
-          bumpScale: isBeaux ? 0.055 : 0,
+          normalMap: isBeaux ? maps.normalMap : null,
+          normalScale: new THREE.Vector2(isBeaux ? 0.95 : 0, isBeaux ? 0.95 : 0),
           roughnessMap: isBeaux ? maps.roughnessMap : null,
           roughness: isBeaux ? 1.0 : isArtDeco ? 0.25 : 0.35,
           metalness: isArtDeco ? 0.2 : isIntl ? 0.65 : 0.05,
@@ -71,9 +71,9 @@ export class ManhattanMaterialLibrary {
         trim: new THREE.MeshStandardMaterial({
           color: p.trim,
           map: isBeaux || isArtDeco ? maps.map : null,
-          bumpMap: isIntl ? maps.bumpMap : maps.bumpMap,
-          bumpScale: isIntl ? 0.015 : 0.024,
-          roughnessMap: isIntl ? maps.roughnessMap : maps.roughnessMap,
+          normalMap: maps.normalMap,
+          normalScale: new THREE.Vector2(isIntl ? 0.4 : 0.65, isIntl ? 0.4 : 0.65),
+          roughnessMap: maps.roughnessMap,
           roughness: 1.0,
           metalness: isIntl ? 0.8 : isArtDeco ? 0.45 : 0.05,
           envMapIntensity: isIntl ? 1.0 : isArtDeco ? 0.9 : 0.65,
@@ -81,8 +81,8 @@ export class ManhattanMaterialLibrary {
         }),
         spandrel: new THREE.MeshStandardMaterial({
           color: p.spandrel,
-          bumpMap: isIntl ? null : maps.bumpMap,
-          bumpScale: isIntl ? 0 : 0.02,
+          normalMap: isIntl ? null : maps.normalMap,
+          normalScale: new THREE.Vector2(isIntl ? 0 : 0.5, isIntl ? 0 : 0.5),
           roughness: isIntl ? 0.14 : 0.65,
           metalness: isIntl ? 0.45 : 0.15,
           envMapIntensity: isIntl ? 0.95 : 0.65,

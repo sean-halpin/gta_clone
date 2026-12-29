@@ -108,6 +108,7 @@ export class CityCellBuilder {
     for (const assets of this.windowAssets.values()) {
       assets.material.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
       assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
+      assets.material.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
     }
     this.streetscape.applyLiveConfig();
     this.buildingGenerator.applyLiveConfig();

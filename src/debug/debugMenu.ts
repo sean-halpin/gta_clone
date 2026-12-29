@@ -159,6 +159,16 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'ultraRealism',
+    title: 'Ultra-Realism Rendering',
+    toggleKey: 'normalMaps',
+    controls: [
+      { kind: 'range', key: 'asphaltWetness', label: 'Asphalt Wetness', min: 0, max: 1, step: 0.05 },
+      { kind: 'range', key: 'glassWarping', label: 'Glass Warping', min: 0, max: 0.08, step: 0.002 },
+      { kind: 'bool', key: 'carContactShadows', label: 'Car Contact Shadows' },
+    ],
+  },
+  {
     id: 'diagnostics',
     title: 'Overlap & Joinery Diagnostics',
     toggleKey: 'unifiedCorners',

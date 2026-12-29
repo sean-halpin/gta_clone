@@ -63,6 +63,12 @@ export interface CityRuntimeConfig {
     threshold: number;
     radius: number;
   };
+  ultraRealism: {
+    normalMaps: boolean;
+    asphaltWetness: number;
+    glassWarping: number;
+    carContactShadows: boolean;
+  };
 }
 
 export type CityConfigSection = keyof CityRuntimeConfig;
@@ -132,6 +138,12 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       strength: 0.35,
       threshold: 0.88,
       radius: 0.55,
+    },
+    ultraRealism: {
+      normalMaps: true,
+      asphaltWetness: 0.5,
+      glassWarping: 0.025,
+      carContactShadows: true,
     },
   };
 }

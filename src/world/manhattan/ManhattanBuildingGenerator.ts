@@ -819,10 +819,11 @@ export class ManhattanBuildingGenerator {
   applyLiveConfig(): void {
     this.storefrontMaterial.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
     this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
+    this.storefrontMaterial.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
 
     const useTex = CITY_CONFIG.materials.proceduralTextures;
+    const useNormals = useTex && CITY_CONFIG.ultraRealism.normalMaps;
     const useAO = CITY_CONFIG.materials.bakedVertexAO;
-    const bump = CITY_CONFIG.materials.bumpScale;
     const env = CITY_CONFIG.lighting.envMapIntensity;
 
     for (const style of ARCHITECTURAL_STYLES) {
@@ -831,46 +832,46 @@ export class ManhattanBuildingGenerator {
       const isIntl = style === 'international';
       const isBeaux = style === 'beaux-arts';
 
-      // Procedural textures live toggle
       const nextMap = useTex ? maps.map : null;
-      const nextBump = useTex ? maps.bumpMap : null;
+      const nextNormal = useNormals ? maps.normalMap : null;
       const nextRough = useTex ? maps.roughnessMap : null;
 
-      if (matSet.wall.map !== nextMap || matSet.wall.vertexColors !== useAO) {
+      if (
+        matSet.wall.map !== nextMap ||
+        matSet.wall.normalMap !== nextNormal ||
+        matSet.wall.vertexColors !== useAO
+      ) {
         matSet.wall.map = nextMap;
-        matSet.wall.bumpMap = nextBump;
+        matSet.wall.normalMap = nextNormal;
         matSet.wall.roughnessMap = nextRough;
         matSet.wall.vertexColors = useAO;
         matSet.wall.needsUpdate = true;
       }
-      matSet.wall.bumpScale = useTex ? bump : 0;
       matSet.wall.roughness = useTex ? 1.0 : 0.78;
 
-      if (matSet.baseWall.vertexColors !== useAO || (isBeaux && matSet.baseWall.map !== nextMap)) {
+      if (matSet.baseWall.vertexColors !== useAO || (isBeaux && matSet.baseWall.normalMap !== nextNormal)) {
         if (isBeaux) {
           matSet.baseWall.map = nextMap;
-          matSet.baseWall.bumpMap = nextBump;
+          matSet.baseWall.normalMap = nextNormal;
           matSet.baseWall.roughnessMap = nextRough;
         }
         matSet.baseWall.vertexColors = useAO;
         matSet.baseWall.needsUpdate = true;
       }
-      matSet.baseWall.bumpScale = useTex && isBeaux ? bump * 1.4 : 0;
 
-      if (matSet.trim.bumpMap !== nextBump || matSet.trim.vertexColors !== useAO) {
+      if (matSet.trim.normalMap !== nextNormal || matSet.trim.vertexColors !== useAO) {
         matSet.trim.map = useTex && !isIntl ? maps.map : null;
-        matSet.trim.bumpMap = nextBump;
+        matSet.trim.normalMap = nextNormal;
         matSet.trim.roughnessMap = nextRough;
         matSet.trim.vertexColors = useAO;
         matSet.trim.needsUpdate = true;
       }
-      matSet.trim.bumpScale = useTex ? bump * 0.8 : 0;
 
-      if (matSet.spandrel.vertexColors !== useAO) {
+      if (matSet.spandrel.vertexColors !== useAO || (!isIntl && matSet.spandrel.normalMap !== nextNormal)) {
+        matSet.spandrel.normalMap = isIntl ? null : nextNormal;
         matSet.spandrel.vertexColors = useAO;
         matSet.spandrel.needsUpdate = true;
       }
-      matSet.spandrel.bumpScale = useTex && !isIntl ? bump * 0.65 : 0;
 
       // Update envMapIntensity across all building materials.
       for (const m of Object.values(matSet)) {

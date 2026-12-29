@@ -86,6 +86,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Benchmark Warm-Up Rule:** Any automated FPS profiler (`src/debug/perfProfiler.ts`) must flush `2` frames, discard at least `15` warm-up frames after rebuilds/shader changes, measure `60` steady-state frames, and isolate outlier spikes (`> 50ms`) into `stallMs` so rebuild stalls never skew steady-state FPS.
 - **Mandatory Post-Feature FPS Audit:** Whenever adding a new visual feature or mesh generator, run the Debug Drawer's **"Run FPS Audit"** and **"Audit Scene Meshes"** tools to verify `Δ Frame Time` stays within budget (`< 8.33ms` total for 120 FPS) before committing changes.
 
+## Photorealistic Material & Shader Standards
+
+- **Pre-Computed Tangent-Space Normal Maps:** Prefer tangent-space `normalMap` textures (`heightCanvasToNormalTexture` / `heightBufferToNormalBuffer` in `src/world/manhattan/surfaceMaps.ts`) over runtime `bumpMap` derivatives for crisp masonry, sidewalk, and asphalt relief at zero extra fragment cost.
+- **Grounded Vehicle Contact Shadows:** All grounded vehicles and large street props must include a zero-cost dark radial contact-shadow plane (`y = 0.008m`, `transparent: true`, `depthWrite: false`) instead of enabling dynamic `castShadow`.
+- **Architectural Glass Variation:** Window shaders must include subtle per-pane normal perturbation ("oil-canning") and an urban canyon reflection gradient below the horizon to avoid uniform plastic mirror reflections.
+
 ## Documentation Index
 
 | Document | Purpose |

@@ -18,7 +18,7 @@ describe('surfaceMaps', () => {
     for (const style of ARCHITECTURAL_STYLES) {
       const maps = createStyleSurfaceMaps(style);
 
-      for (const tex of [maps.map, maps.bumpMap, maps.roughnessMap]) {
+      for (const tex of [maps.map, maps.bumpMap, maps.normalMap, maps.roughnessMap]) {
         expect(tex).toBeInstanceOf(THREE.Texture);
         expect(tex.wrapS).toBe(THREE.RepeatWrapping);
         expect(tex.wrapT).toBe(THREE.RepeatWrapping);
@@ -30,13 +30,13 @@ describe('surfaceMaps', () => {
     }
   });
 
-  it('reuses one shared map set per style and enables vertexColors on masonry materials', () => {
+  it('reuses one shared map set per style and enables normalMap + vertexColors on masonry materials', () => {
     const library = new ManhattanMaterialLibrary();
     for (const style of ARCHITECTURAL_STYLES) {
       const matSet = library.get(style);
       const maps = library.getSurfaceMaps(style);
       expect(matSet.wall.map).toBe(maps.map);
-      expect(matSet.wall.bumpMap).toBe(maps.bumpMap);
+      expect(matSet.wall.normalMap).toBe(maps.normalMap);
       expect(matSet.wall.roughnessMap).toBe(maps.roughnessMap);
       expect(matSet.wall.vertexColors).toBe(true);
       expect(matSet.trim.vertexColors).toBe(true);

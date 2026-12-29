@@ -80,6 +80,7 @@ const VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
   varying float vBlindHeight;
   varying float vLightState;
+  varying float vPaneSeed;
 
   #include <fog_pars_vertex>
 
@@ -91,6 +92,7 @@ const VERTEX_SHADER = /* glsl */ `
     mat4 instMat = modelMatrix * instanceMatrix;
     vec4 worldPosition = instMat * vec4(position, 1.0);
     vWorldPos = worldPosition.xyz;
+    vPaneSeed = fract(sin(dot(instMat[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 
     // Extract instance tangent basis so parallax raycasting aligns at any rotation.
     vec3 worldRight = normalize(instMat[0].xyz);
@@ -119,6 +121,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uBlindColor;
   uniform vec3 uSkyColor;
   uniform float uFresnelStrength;
+  uniform float uGlassWarping;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -126,14 +129,31 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
   varying float vBlindHeight;
   varying float vLightState;
+  varying float vPaneSeed;
 
   #include <fog_pars_fragment>
 
   void main() {
+    // Subtle per-pane glass warping ("oil-canning") so adjacent panes reflect differently.
     vec3 N = normalize(vWorldNormal);
+    float warpPhase = vPaneSeed * 6.28318;
+    vec2 oilCan = uGlassWarping * vec2(
+      sin(vUv.x * 5.0 + warpPhase) * cos(vUv.y * 4.0 + warpPhase * 0.7),
+      cos(vUv.y * 6.0 + warpPhase * 1.3)
+    );
+    N = normalize(N + vec3(oilCan.x, oilCan.y, oilCan.x * 0.5));
+
     vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 R = reflect(-V, N);
     float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.0);
     float reflectMix = 0.09 + fresnel * uFresnelStrength;
+
+    // Urban canyon reflection gradient: sky blue above horizon, dark-to-lit building silhouettes below.
+    vec3 reflSky = mix(uSkyColor, vec3(0.28, 0.50, 0.78), clamp(R.y, 0.0, 1.0));
+    float canyonBand = smoothstep(0.0, -0.35, R.y);
+    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * 0.14;
+    vec3 reflCanyon = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.14), canyonBand) + vec3(0.95, 0.82, 0.55) * buildingWin;
+    vec3 envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.18, R.y));
 
     // 1. Horizontal slatted blinds drawn down from top edge.
     // Branch-light: when covered, skip room texture lookups and box raycasting entirely.
@@ -144,7 +164,7 @@ const FRAGMENT_SHADER = /* glsl */ `
       float slat = 0.84 + 0.16 * sin(vUv.y * 120.0);
       vec3 blindBase = uBlindColor * slat;
       vec3 blindLit = mix(blindBase * 0.42, blindBase * mix(vec3(1.0), uLitColor, 0.55) * 1.15, vLightState);
-      surfaceColor = mix(blindLit, uSkyColor, reflectMix * 0.65);
+      surfaceColor = mix(blindLit, envReflection, reflectMix * 0.65);
     } else {
       // 2. Parallax interior room box raycast in tangent space: X/Y in [-1, 1], Z in [-uRoomDepth, 0].
       vec3 ro = vec3(vUv.x * 2.0 - 1.0, vUv.y * 2.0 - 1.0, 0.0);
@@ -193,8 +213,8 @@ const FRAGMENT_SHADER = /* glsl */ `
       vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.45) * 1.38 * ao;
       vec3 roomColor = mix(dimRoom, litRoom, vLightState);
 
-      // 4. Exterior Fresnel sky reflection blended over the interior room.
-      surfaceColor = mix(roomColor, uSkyColor, reflectMix);
+      // 4. Exterior Fresnel urban canyon / sky reflection blended over the interior room.
+      surfaceColor = mix(roomColor, envReflection, reflectMix);
     }
 
     gl_FragColor = vec4(surfaceColor, 1.0);
@@ -374,6 +394,7 @@ export function createInteriorWindowMaterial(
       uBlindColor: { value: new THREE.Color(visuals.blindColor) },
       uSkyColor: { value: new THREE.Color(visuals.skyColor) },
       uFresnelStrength: { value: visuals.fresnelStrength },
+      uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
     },
   ]);
 
@@ -662,6 +683,7 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uBlindColor: { value: new THREE.Color(0x000000) },
       uSkyColor: { value: new THREE.Color(0x87ceeb) },
       uFresnelStrength: { value: 0.3 },
+      uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;

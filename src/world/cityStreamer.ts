@@ -83,11 +83,17 @@ export class CityStreamer {
     if (!this.batchGroup) return;
     const showInteriors = CITY_CONFIG.interiors.enabled;
     const showPools = CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
+    const showCarShadows =
+      CITY_CONFIG.streetscape.enabled &&
+      CITY_CONFIG.streetscape.parkedCarsEnabled &&
+      CITY_CONFIG.ultraRealism.carContactShadows;
     this.batchGroup.traverse((obj) => {
       if (obj.name.startsWith('interior-windows-')) {
         obj.visible = showInteriors;
       } else if (obj.name === 'prop-lamp-pool') {
         obj.visible = showPools;
+      } else if (obj.name === 'prop-car-contact-shadow') {
+        obj.visible = showCarShadows;
       }
     });
   }
