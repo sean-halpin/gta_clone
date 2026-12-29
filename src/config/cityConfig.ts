@@ -20,7 +20,6 @@ export interface CityRuntimeConfig {
     litRatioUpper: number;
     litRatioStorefront: number;
     blindClosedRatio: number;
-    fresnelReflection: number;
     litWindowBrightness: number;
     windowEmissiveScale: number;
     unlitWindowBrightness: number;
@@ -66,7 +65,6 @@ export interface CityRuntimeConfig {
   };
   materials: {
     proceduralTextures: boolean;
-    bumpScale: number;
     bakedVertexAO: boolean;
     groundGrimeHeight: number;
     groundGrimeDarkness: number;
@@ -236,7 +234,6 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       litRatioUpper: 0.35,
       litRatioStorefront: 0.9,
       blindClosedRatio: 0.2,
-      fresnelReflection: 0.58,
       litWindowBrightness: 0.75,
       windowEmissiveScale: 1,
       unlitWindowBrightness: 0.04,
@@ -282,7 +279,6 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     materials: {
       proceduralTextures: true,
-      bumpScale: 0.03,
       bakedVertexAO: true,
       groundGrimeHeight: 3.5,
       groundGrimeDarkness: 0.55,
@@ -451,7 +447,6 @@ export const NIGHT_PRESET = {
     litRatioUpper: 0.28,
     litRatioStorefront: 0.9,
     blindClosedRatio: 0.2,
-    fresnelReflection: 0.42,
     litWindowBrightness: 0.78,
     unlitWindowBrightness: 0.04,
     glassReflection: 0.42,
@@ -559,7 +554,6 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.horizon.outerHorizonFadeEnd = 2000;
       c.interiors.litRatioUpper = 0.35;
       c.interiors.litRatioStorefront = 0.85;
-      c.interiors.fresnelReflection = 0.58;
       c.interiors.glassReflection = 0.58;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
@@ -603,7 +597,6 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.horizon.maxMidFogOpacity = 0.7;
       c.horizon.outerHorizonFadeStart = 1350;
       c.horizon.outerHorizonFadeEnd = 2000;
-      c.interiors.fresnelReflection = 0.56;
       c.interiors.glassReflection = 0.56;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
@@ -673,7 +666,6 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.horizon.maxMidFogOpacity = 0.85;
       c.horizon.outerHorizonFadeStart = 1200;
       c.horizon.outerHorizonFadeEnd = 1900;
-      c.interiors.fresnelReflection = 0.52;
       c.interiors.glassReflection = 0.52;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
@@ -765,6 +757,15 @@ export function loadCityConfigFromJson(
             streaming.chunkFadeDuration = fadeDurationSeconds;
           }
           Object.assign(CITY_CONFIG.streaming, streaming);
+        } else if (section === 'interiors') {
+          const { fresnelReflection, ...interiors } = incoming as Record<string, unknown>;
+          if (!('glassReflection' in interiors) && typeof fresnelReflection === 'number') {
+            interiors.glassReflection = fresnelReflection;
+          }
+          Object.assign(CITY_CONFIG.interiors, interiors);
+        } else if (section === 'materials') {
+          const { bumpScale: _ignored, ...materials } = incoming as Record<string, unknown>;
+          Object.assign(CITY_CONFIG.materials, materials);
         } else {
           Object.assign(CITY_CONFIG[section], incoming);
         }

@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Debug UI audit and cleanup
+
+- **Goal / Hypothesis:** Audit every debug drawer control, badge, preset sync, and HUD readout after recent rendering upgrades, remove dead/conflicting fields, and improve usability.
+- **Approach:** Removed orphaned `materials.bumpScale` and `interiors.fresnelReflection` (with JSON load backwards-compat); fixed `flyby` numeric `toggleKey` bug; fixed `litRatioUpper`/`litRatioStorefront`/`blindClosedRatio` badges from `REBUILD` to `LIVE` and added `REPACK` badges (`horizonRadius`, `impostorInwardEpsilon`, `shadowHeightResolution`); decoupled `lockLoadRadiusToFog` from oversized legacy `fogSync.fogFar`; split `Performance & Profiling` out of `Overlap & Joinery Diagnostics`; fixed `Shadows:` telemetry readout (`ON (cached + macro)` / `OFF (disabled)` / `ON (auto)`); added automatic live DOM sync during `refreshTelemetry()` (ignoring focused inputs), parent-gated control disabling, `.dd-seam-banner`, `Shift+H` HUD toggle, and expanded `AUDIT_FEATURES` (`Horizon Shadow Map`, `Zoning & Park Blocks`, `Glass Warp & Masonry Weathering`).
+- **Result:** `tsc --noEmit`, `vitest run` (16 files, 57 tests), and `vite build` pass. Headless Chromium confirmed zero console/GLSL warnings, dead controls removed, `Performance & Profiling` split, `repackBadges: 3`, accurate shadow telemetry, and `Seam Calibration Mode` banner/disable/restore working cleanly across all 4 presets.
+- **Decision:** Keep.
+
 ### 2026-12-29 — Art direction: contrast, decoupled fog, zoning, rooftops, and weathering
 
 - **Goal / Hypothesis:** Fix flat daytime lighting, overly thick midground fog, tabletop skyline uniformity, clean CG rooftops, and uniform masonry/glass while preserving real-vs-impostor parity and 120 FPS invariants.

@@ -153,7 +153,10 @@ const flyby = new CinematicFlybyController(camera, renderer, config, {
 const onFlybyKey = (event: KeyboardEvent) => {
   const tag = (event.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if (event.code === 'KeyC') {
+  if (event.code === 'KeyH' && event.shiftKey && hudElement) {
+    event.preventDefault();
+    hudElement.style.display = hudElement.style.display === 'none' ? '' : 'none';
+  } else if (event.code === 'KeyC') {
     event.preventDefault();
     flyby.toggle();
   } else if (event.code === 'Escape' && flyby.isActive()) {
@@ -249,6 +252,8 @@ const debugMenu = new DebugMenu({
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
       shadowAutoUpdate: renderer.shadowMap.autoUpdate,
+      shadowsEnabled: CITY_CONFIG.lighting.shadowsEnabled,
+      macroShadowActive: CITY_CONFIG.horizon.shadowHeightMapEnabled && CITY_CONFIG.lighting.shadowsEnabled,
       shadowCasterCount: countShadowCasters(),
       visibleChunks: chunkStats.visible,
       totalChunks: chunkStats.total,

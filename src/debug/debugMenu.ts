@@ -41,6 +41,7 @@ interface RangeControlDef {
   max: number;
   step: number;
   requiresRebuild?: boolean;
+  repack?: boolean;
 }
 
 interface BoolControlDef {
@@ -48,6 +49,7 @@ interface BoolControlDef {
   key: string;
   label: string;
   requiresRebuild?: boolean;
+  repack?: boolean;
 }
 
 interface ColorControlDef {
@@ -55,6 +57,7 @@ interface ColorControlDef {
   key: string;
   label: string;
   requiresRebuild?: boolean;
+  repack?: boolean;
 }
 
 interface SelectControlDef {
@@ -63,6 +66,7 @@ interface SelectControlDef {
   label: string;
   options: Array<{ value: string; label: string }>;
   requiresRebuild?: boolean;
+  repack?: boolean;
 }
 
 type ControlDef = RangeControlDef | BoolControlDef | ColorControlDef | SelectControlDef;
@@ -70,11 +74,12 @@ type ControlDef = RangeControlDef | BoolControlDef | ColorControlDef | SelectCon
 interface SectionDef {
   id: CityConfigSection;
   title: string;
-  toggleKey: string;
+  toggleKey?: string;
   toggleRequiresRebuild?: boolean;
   defaultExpanded?: boolean;
   controls: ControlDef[];
   hasOverlapButton?: boolean;
+  hasPerfAuditButtons?: boolean;
 }
 
 const SECTIONS: SectionDef[] = [
@@ -132,14 +137,13 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'paneWarpStrength', label: 'Per-Pane Optical Warp', min: 0, max: 0.05, step: 0.002 },
       { kind: 'bool', key: 'colorTempVariation', label: 'Color Temp Variation' },
       { kind: 'bool', key: 'officeFloorBanding', label: 'Office Floor Bands' },
-      { kind: 'range', key: 'fresnelReflection', label: 'Fresnel Reflection', min: 0, max: 1, step: 0.01 },
       { kind: 'range', key: 'windowRecessDepth', label: 'Window Recess (m)', min: 0.02, max: 0.35, step: 0.01 },
       { kind: 'range', key: 'mullionBevelStrength', label: 'Mullion Bevel', min: 0, max: 1.5, step: 0.05 },
       { kind: 'range', key: 'blindParallaxOffset', label: 'Blind Parallax (m)', min: 0, max: 0.3, step: 0.01 },
       { kind: 'range', key: 'mullionShadowStrength', label: 'Mullion Shadow', min: 0, max: 0.8, step: 0.02 },
-      { kind: 'range', key: 'litRatioUpper', label: 'Lit Ratio (Upper)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'litRatioStorefront', label: 'Lit Ratio (Storefront)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'blindClosedRatio', label: 'Blind Closed Ratio', min: 0, max: 1, step: 0.01, requiresRebuild: true },
+      { kind: 'range', key: 'litRatioUpper', label: 'Lit Ratio (Upper)', min: 0, max: 1, step: 0.01 },
+      { kind: 'range', key: 'litRatioStorefront', label: 'Lit Ratio (Storefront)', min: 0, max: 1, step: 0.01 },
+      { kind: 'range', key: 'blindClosedRatio', label: 'Blind Closed Ratio', min: 0, max: 1, step: 0.01 },
     ],
   },
   {
@@ -163,7 +167,6 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'proceduralTextures',
     toggleRequiresRebuild: false,
     controls: [
-      { kind: 'range', key: 'bumpScale', label: 'Bump Scale', min: 0, max: 0.15, step: 0.002 },
       { kind: 'bool', key: 'bakedVertexAO', label: 'Baked Vertex AO' },
       { kind: 'range', key: 'groundGrimeHeight', label: 'Grime Height (m)', min: 0, max: 10, step: 0.25, requiresRebuild: true },
       { kind: 'range', key: 'groundGrimeDarkness', label: 'Grime Brightness', min: 0.2, max: 1.0, step: 0.02, requiresRebuild: true },
@@ -274,7 +277,6 @@ const SECTIONS: SectionDef[] = [
   {
     id: 'flyby',
     title: 'Cinematic Flyby & Recording',
-    toggleKey: 'durationSeconds',
     controls: [
       {
         kind: 'select',
@@ -325,8 +327,8 @@ const SECTIONS: SectionDef[] = [
       { kind: 'bool', key: 'impostorShaderDetail', label: 'Impostor Style Shaders' },
       { kind: 'bool', key: 'impostorEarlyZOrder', label: 'Impostor Early-Z Order' },
       { kind: 'bool', key: 'impostorFogEnabled', label: 'Impostor Shared Height Fog' },
-      { kind: 'range', key: 'horizonRadius', label: 'Horizon Radius (m)', min: 600, max: 2500, step: 50 },
-      { kind: 'range', key: 'impostorInwardEpsilon', label: 'Impostor Inward Epsilon (m)', min: 0, max: 0.3, step: 0.01 },
+      { kind: 'range', key: 'horizonRadius', label: 'Horizon Radius (m)', min: 600, max: 2500, step: 50, repack: true },
+      { kind: 'range', key: 'impostorInwardEpsilon', label: 'Impostor Inward Epsilon (m)', min: 0, max: 0.3, step: 0.01, repack: true },
       { kind: 'range', key: 'impostorLightScale', label: 'Impostor Light Scale', min: 0.4, max: 2.0, step: 0.05 },
       { kind: 'range', key: 'impostorBevelStrength', label: 'Impostor Bevel Relief', min: 0, max: 1.5, step: 0.05 },
       { kind: 'range', key: 'impostorVertexAoIntensity', label: 'Impostor Vertex AO', min: 0, max: 1.5, step: 0.05 },
@@ -336,7 +338,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'color', key: 'envAmbientLiftColor', label: 'Ambient Lift Color' },
       { kind: 'range', key: 'envAmbientLiftIntensity', label: 'Ambient Lift Intensity', min: 0, max: 0.5, step: 0.01 },
       { kind: 'bool', key: 'shadowHeightMapEnabled', label: 'Horizon Shadow Height Map' },
-      { kind: 'select', key: 'shadowHeightResolution', label: 'Shadow Map Resolution', options: [{ value: '256', label: '256 × 256' }, { value: '512', label: '512 × 512' }] },
+      { kind: 'select', key: 'shadowHeightResolution', label: 'Shadow Map Resolution', options: [{ value: '256', label: '256 × 256' }, { value: '512', label: '512 × 512' }], repack: true },
       { kind: 'range', key: 'shadowHeightSoftness', label: 'Macro Shadow Softness (m)', min: 0.5, max: 20, step: 0.5 },
       { kind: 'range', key: 'shadowHeightStrength', label: 'Macro Shadow Strength', min: 0, max: 1, step: 0.02 },
       { kind: 'bool', key: 'shadowHeightHandoff', label: 'Real to Horizon Shadow Handoff' },
@@ -365,6 +367,12 @@ const SECTIONS: SectionDef[] = [
     toggleRequiresRebuild: true,
     controls: [{ kind: 'bool', key: 'seamCalibrationMode', label: 'Seam Calibration Mode' }],
     hasOverlapButton: true,
+  },
+  {
+    id: 'diagnostics',
+    title: 'Performance & Profiling',
+    controls: [],
+    hasPerfAuditButtons: true,
   },
 ];
 
@@ -525,6 +533,28 @@ const STYLES = /* css */ `
     background: rgba(245, 158, 11, 0.16);
     color: #fcd34d;
     border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  .dd-badge-repack {
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .dd-row-disabled {
+    opacity: 0.45;
+  }
+  .dd-seam-banner {
+    display: none;
+    margin-top: 6px;
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: rgba(245, 158, 11, 0.18);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fde68a;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .dd-seam-banner.active {
+    display: block;
   }
   .dd-controls {
     display: none;
@@ -783,8 +813,16 @@ export class DebugMenu {
           ? 'dd-tel-warn'
           : 'dd-tel-ok';
     const fpsClass = t.fps >= 100 ? 'dd-tel-ok' : t.fps >= 55 ? 'dd-tel-warn' : 'dd-tel-bad';
-    const shadowClass = t.shadowAutoUpdate ? 'dd-tel-bad' : 'dd-tel-ok';
-    const shadowText = t.shadowAutoUpdate ? 'ON (warn)' : 'OFF (cached)';
+    const shadowClass = t.shadowAutoUpdate
+      ? 'dd-tel-bad'
+      : t.shadowsEnabled === false
+        ? 'dd-tel-warn'
+        : 'dd-tel-ok';
+    const shadowText = t.shadowsEnabled === false
+      ? 'OFF (disabled)'
+      : t.shadowAutoUpdate
+        ? 'ON (auto)'
+        : `ON (cached${t.macroShadowActive ? ' + macro' : ''})`;
 
     const chunks = t.totalChunks === undefined ? '—' : `${t.visibleChunks ?? t.totalChunks} / ${t.totalChunks}`;
     const sweep = t.horizonShadowSweepMs === undefined ? '—' : `${t.horizonShadowSweepMs.toFixed(2)} ms`;
@@ -797,6 +835,9 @@ export class DebugMenu {
       `<div>Shadow Sweep: <strong>${sweep}</strong></div>` +
       `<div class="dd-telemetry-wide">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>` +
       this.formatSkyTimings(t, true);
+    // Keep visible sliders/toggles synced when auto-cycling time of day or external presets run.
+    for (const refresh of this.refreshers) refresh();
+    this.root.querySelector('.dd-seam-banner')?.classList.toggle('active', CITY_CONFIG.diagnostics.seamCalibrationMode);
   }
 
   private formatSkyTimings(t: TelemetrySnapshot, reserveRows = false): string {
@@ -837,6 +878,15 @@ export class DebugMenu {
 
   private applyChange(section: CityConfigSection, key: string, requiresRebuild = false): void {
     notifyCityConfigChange(section, key, requiresRebuild);
+    if (
+      key === 'enabled' ||
+      key === 'cloudMode' ||
+      key === 'shaderRooftopsEnabled' ||
+      key === 'seamCalibrationMode'
+    ) {
+      for (const refresh of this.refreshers) refresh();
+      this.root.querySelector('.dd-seam-banner')?.classList.toggle('active', CITY_CONFIG.diagnostics.seamCalibrationMode);
+    }
     if (requiresRebuild) {
       this.scheduleRebuild();
     } else {
@@ -860,10 +910,18 @@ export class DebugMenu {
     }
   }
 
-  private makeBadge(requiresRebuild?: boolean): HTMLSpanElement {
+  private makeBadge(requiresRebuild?: boolean, repack?: boolean): HTMLSpanElement {
     const badge = document.createElement('span');
-    badge.className = `dd-badge ${requiresRebuild ? 'dd-badge-rebuild' : 'dd-badge-live'}`;
-    badge.textContent = requiresRebuild ? 'rebuild' : 'live';
+    if (requiresRebuild) {
+      badge.className = 'dd-badge dd-badge-rebuild';
+      badge.textContent = 'rebuild';
+    } else if (repack) {
+      badge.className = 'dd-badge dd-badge-repack';
+      badge.textContent = 'repack';
+    } else {
+      badge.className = 'dd-badge dd-badge-live';
+      badge.textContent = 'live';
+    }
     return badge;
   }
 
@@ -970,7 +1028,10 @@ export class DebugMenu {
       presetsWrap.appendChild(btn);
     }
 
-    header.append(headerTop, telemetry, presetsWrap, toolbar);
+    const seamBanner = document.createElement('div');
+    seamBanner.className = 'dd-seam-banner';
+    seamBanner.textContent = 'Seam Calibration ON — fog, bloom, ACES & streaming paused';
+    header.append(headerTop, telemetry, presetsWrap, toolbar, seamBanner);
     this.root.appendChild(header);
 
     // Scrollable section list
@@ -988,24 +1049,30 @@ export class DebugMenu {
       chevron.className = 'dd-chevron';
       chevron.textContent = section.defaultExpanded ? '▾' : '▸';
 
-      const toggleInput = document.createElement('input');
-      toggleInput.type = 'checkbox';
       const sectionObj = CITY_CONFIG[section.id] as Record<string, unknown>;
-      toggleInput.checked = Boolean(sectionObj[section.toggleKey]);
-      toggleInput.addEventListener('click', (e) => e.stopPropagation());
-      toggleInput.addEventListener('change', () => {
-        sectionObj[section.toggleKey] = toggleInput.checked;
-        this.applyChange(section.id, section.toggleKey, section.toggleRequiresRebuild);
-      });
-      this.refreshers.push(() => {
-        toggleInput.checked = Boolean(sectionObj[section.toggleKey]);
-      });
-
       const sTitle = document.createElement('span');
       sTitle.className = 'dd-section-title';
       sTitle.textContent = section.title;
 
-      sHeader.append(chevron, toggleInput, sTitle, this.makeBadge(section.toggleRequiresRebuild));
+      if (section.toggleKey) {
+        const toggleKey = section.toggleKey;
+        const toggleInput = document.createElement('input');
+        toggleInput.type = 'checkbox';
+        toggleInput.checked = Boolean(sectionObj[toggleKey]);
+        toggleInput.addEventListener('click', (e) => e.stopPropagation());
+        toggleInput.addEventListener('change', () => {
+          sectionObj[toggleKey] = toggleInput.checked;
+          this.applyChange(section.id, toggleKey, section.toggleRequiresRebuild);
+        });
+        this.refreshers.push(() => {
+          if (document.activeElement !== toggleInput) {
+            toggleInput.checked = Boolean(sectionObj[toggleKey]);
+          }
+        });
+        sHeader.append(chevron, toggleInput, sTitle, this.makeBadge(section.toggleRequiresRebuild));
+      } else {
+        sHeader.append(chevron, sTitle);
+      }
       sHeader.addEventListener('click', () => {
         const expanded = card.classList.toggle('expanded');
         chevron.textContent = expanded ? '▾' : '▸';
@@ -1015,6 +1082,24 @@ export class DebugMenu {
       const controls = document.createElement('div');
       controls.className = 'dd-controls';
       const trackedRows: Array<{ el: HTMLElement; label: string }> = [];
+
+      const isControlDisabled = (ctrlKey: string): boolean => {
+        if (section.id === 'skyDome' && ['cloudCoverage', 'cloudDensity', 'cloudErosion', 'cloudBase', 'cloudThickness', 'windSpeed', 'stormAbsorption'].includes(ctrlKey)) {
+          return CITY_CONFIG.skyDome.cloudMode === 'none' || !CITY_CONFIG.skyDome.enabled;
+        }
+        if (section.id === 'horizon' && ['parapetShadowStrength', 'rooftopWeathering', 'rooftopClutterDensity', 'roofEquipmentEnabled'].includes(ctrlKey)) {
+          return !CITY_CONFIG.horizon.shaderRooftopsEnabled;
+        }
+        if ((section.id === 'fogSync' || section.id === 'bloom') && CITY_CONFIG.diagnostics.seamCalibrationMode) {
+          return true;
+        }
+        if (section.id === 'horizon' && ['fogStart', 'fogDensity', 'heightFogFalloff', 'maxMidFogOpacity', 'outerHorizonFadeStart', 'outerHorizonFadeEnd'].includes(ctrlKey)) {
+          return CITY_CONFIG.diagnostics.seamCalibrationMode;
+        }
+        if (section.id === 'interiors' && !CITY_CONFIG.interiors.enabled) return true;
+        if (section.id === 'bloom' && !CITY_CONFIG.bloom.enabled) return true;
+        return false;
+      };
 
       for (const ctrl of section.controls) {
         if (ctrl.kind === 'range') {
@@ -1028,7 +1113,7 @@ export class DebugMenu {
           const lbl = document.createElement('span');
           lbl.className = 'dd-label';
           lbl.textContent = ctrl.label;
-          left.append(lbl, this.makeBadge(ctrl.requiresRebuild));
+          left.append(lbl, this.makeBadge(ctrl.requiresRebuild, ctrl.repack));
 
           const wrap = document.createElement('div');
           wrap.className = 'dd-range-wrap';
@@ -1059,10 +1144,18 @@ export class DebugMenu {
 
           slider.addEventListener('input', () => sync(slider.value));
           num.addEventListener('change', () => sync(num.value));
-          this.refreshers.push(() => {
-            slider.value = String(sectionObj[ctrl.key]);
-            num.value = String(sectionObj[ctrl.key]);
-          });
+          const syncState = () => {
+            if (document.activeElement !== slider && document.activeElement !== num) {
+              slider.value = String(sectionObj[ctrl.key]);
+              num.value = String(sectionObj[ctrl.key]);
+            }
+            const disabled = isControlDisabled(ctrl.key);
+            slider.disabled = disabled;
+            num.disabled = disabled;
+            row.classList.toggle('dd-row-disabled', disabled);
+          };
+          syncState();
+          this.refreshers.push(syncState);
 
           labelLine.append(left, num);
           wrap.append(slider);
@@ -1076,7 +1169,7 @@ export class DebugMenu {
           left.style.display = 'flex';
           left.style.alignItems = 'center';
           left.style.gap = '6px';
-          left.append(document.createTextNode(ctrl.label), this.makeBadge(ctrl.requiresRebuild));
+          left.append(document.createTextNode(ctrl.label), this.makeBadge(ctrl.requiresRebuild, ctrl.repack));
 
           const chk = document.createElement('input');
           chk.type = 'checkbox';
@@ -1085,9 +1178,16 @@ export class DebugMenu {
             sectionObj[ctrl.key] = chk.checked;
             this.applyChange(section.id, ctrl.key, ctrl.requiresRebuild);
           });
-          this.refreshers.push(() => {
-            chk.checked = Boolean(sectionObj[ctrl.key]);
-          });
+          const syncState = () => {
+            if (document.activeElement !== chk) {
+              chk.checked = Boolean(sectionObj[ctrl.key]);
+            }
+            const disabled = isControlDisabled(ctrl.key);
+            chk.disabled = disabled;
+            row.classList.toggle('dd-row-disabled', disabled);
+          };
+          syncState();
+          this.refreshers.push(syncState);
 
           row.append(left, chk);
           controls.appendChild(row);
@@ -1104,9 +1204,16 @@ export class DebugMenu {
             sectionObj[ctrl.key] = picker.value;
             this.applyChange(section.id, ctrl.key, ctrl.requiresRebuild);
           });
-          this.refreshers.push(() => {
-            picker.value = String(sectionObj[ctrl.key]);
-          });
+          const syncState = () => {
+            if (document.activeElement !== picker) {
+              picker.value = String(sectionObj[ctrl.key]);
+            }
+            const disabled = isControlDisabled(ctrl.key);
+            picker.disabled = disabled;
+            row.classList.toggle('dd-row-disabled', disabled);
+          };
+          syncState();
+          this.refreshers.push(syncState);
 
           row.appendChild(picker);
           controls.appendChild(row);
@@ -1117,7 +1224,10 @@ export class DebugMenu {
 
           const lbl = document.createElement('span');
           lbl.className = 'dd-label';
-          lbl.textContent = ctrl.label;
+          lbl.style.display = 'flex';
+          lbl.style.alignItems = 'center';
+          lbl.style.gap = '6px';
+          lbl.append(document.createTextNode(ctrl.label), this.makeBadge(ctrl.requiresRebuild, ctrl.repack));
 
           const select = document.createElement('select');
           select.className = 'dd-search';
@@ -1137,9 +1247,16 @@ export class DebugMenu {
             }
             this.applyChange(section.id, ctrl.key, ctrl.requiresRebuild);
           });
-          this.refreshers.push(() => {
-            select.value = String(sectionObj[ctrl.key]);
-          });
+          const syncState = () => {
+            if (document.activeElement !== select) {
+              select.value = String(sectionObj[ctrl.key]);
+            }
+            const disabled = isControlDisabled(ctrl.key);
+            select.disabled = disabled;
+            row.classList.toggle('dd-row-disabled', disabled);
+          };
+          syncState();
+          this.refreshers.push(syncState);
 
           row.append(lbl, select);
           controls.appendChild(row);
@@ -1197,25 +1314,31 @@ export class DebugMenu {
       if (section.hasOverlapButton) {
         const resultEl = document.createElement('div');
         resultEl.className = 'dd-status';
-        resultEl.textContent = 'No check run yet.';
-
-        const btnRow = document.createElement('div');
-        btnRow.className = 'dd-footer-row';
+        resultEl.textContent = 'No overlap check run yet.';
 
         const runBtn = document.createElement('button');
         runBtn.type = 'button';
         runBtn.className = 'dd-btn';
-        runBtn.style.flex = '1';
+        runBtn.style.width = '100%';
         runBtn.textContent = 'Overlap Check';
         runBtn.addEventListener('click', () => {
           const report = this.callbacks.onRunOverlapCheck();
           resultEl.textContent = `Coplanar: ${report.overlapCount} | Volume: ${report.volumeOverlapCount} (${report.totalTriangles} tris)`;
         });
 
+        controls.append(runBtn, resultEl);
+        trackedRows.push({ el: runBtn, label: 'overlap check coplanar volume joinery' });
+      }
+
+      if (section.hasPerfAuditButtons) {
+        const resultEl = document.createElement('div');
+        resultEl.className = 'dd-status';
+        resultEl.textContent = 'No audit run yet.';
+
         const meshAuditBtn = document.createElement('button');
         meshAuditBtn.type = 'button';
         meshAuditBtn.className = 'dd-btn';
-        meshAuditBtn.style.flex = '1';
+        meshAuditBtn.style.width = '100%';
         meshAuditBtn.textContent = 'Audit Scene Meshes';
         const auditOutput = document.createElement('div');
         meshAuditBtn.addEventListener('click', () => {
@@ -1237,8 +1360,6 @@ export class DebugMenu {
           auditOutput.innerHTML =
             `<table class="dd-audit-table"><thead><tr><th>Top Mesh</th><th>Tris/i</th><th>Count</th><th>Total</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
         });
-
-        btnRow.append(runBtn, meshAuditBtn);
 
         const fpsAuditWrap = document.createElement('div');
         const fpsAuditBtn = document.createElement('button');
@@ -1273,8 +1394,8 @@ export class DebugMenu {
         });
 
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(btnRow, resultEl, fpsAuditWrap);
-        trackedRows.push({ el: btnRow, label: 'overlap audit scene meshes fps benchmark' });
+        controls.append(meshAuditBtn, resultEl, fpsAuditWrap);
+        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling' });
       }
 
       card.appendChild(controls);

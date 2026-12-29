@@ -57,7 +57,7 @@ export class CityStreamer {
 
     const desiredRadius = computeEffectiveChunkRadius(
       getCellSize(this.config),
-      CITY_CONFIG.fogSync.fogFar,
+      Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius),
       {
         lockLoadRadiusToFog: CITY_CONFIG.streaming.lockLoadRadiusToFog,
         chunkLoadRadius: CITY_CONFIG.streaming.chunkLoadRadius,

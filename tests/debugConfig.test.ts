@@ -83,7 +83,6 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.interiors.litRatioUpper).toBe(0.28);
     expect(CITY_CONFIG.interiors.litRatioStorefront).toBe(0.9);
     expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(0.78);
-    expect(CITY_CONFIG.interiors.fresnelReflection).toBe(0.42);
     expect(CITY_CONFIG.interiors.glassReflection).toBe(0.42);
     expect(CITY_CONFIG.interiors.officeFloorBanding).toBe(true);
     expect(CITY_CONFIG.streetscape.lightPoolsEnabled).toBe(false);
@@ -113,6 +112,7 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.horizon.fogStart).toBe(240);
     expect(CITY_CONFIG.horizon.fogDensity).toBe(0.00065);
     expect(CITY_CONFIG.bloom.strength).toBe(0.35);
+    expect(CITY_CONFIG.diagnostics.seamCalibrationMode).toBe(false);
 
     applyMoodPreset('golden-hour');
     expect(CITY_CONFIG.lighting.sunElevation).toBe(22);

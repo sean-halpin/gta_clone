@@ -89,6 +89,7 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Zero Overhead When Closed:** Do not run per-frame DOM updates inside `requestAnimationFrame` when the debug drawer is collapsed.
 - **Live Slider Reactivity:** Every lighting, atmosphere, bloom, and window-shader parameter in `CITY_CONFIG` must bind directly to live Three.js uniforms or properties on slider `input` with zero city geometry rebuild required.
 - **JSON Round-Trip Parity:** **Dump JSON** export and **Load JSON** import (`loadCityConfigFromJson`) must preserve and restore the full `CITY_CONFIG` schema while synchronizing every visible debug drawer control.
+- **Debug UI Maintenance Rule:** Whenever a feature, uniform, or rendering pass is added, changed, or removed, its debug UI control, badge (`LIVE` / `REPACK` / `REBUILD`), preset sync, parent disable rule, and doc entry must be updated or pruned in the same pass.
 - **No Flex-Shrink on Accordion Sections:** Every section card in `.dd-body` must set `flex-shrink: 0` (with `flex: 1 1 0%; min-height: 0; overflow-y: auto;` on the scroll container) so expanding multiple panels never crushes sibling headers.
 - **Accurate Scene Render Telemetry:** When `EffectComposer` post-processing is active, record `renderer.info.render` immediately after the main 3D `RenderPass` rather than after fullscreen post-processing quads.
 

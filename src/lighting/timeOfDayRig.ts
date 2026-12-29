@@ -52,7 +52,7 @@ const NIGHT_ANCHOR: SolarKeyframe = {
   fogFar: NIGHT_PRESET.fogSync.fogFar,
   litRatioUpper: NIGHT_PRESET.interiors.litRatioUpper,
   litRatioStorefront: NIGHT_PRESET.interiors.litRatioStorefront,
-  fresnelReflection: NIGHT_PRESET.interiors.fresnelReflection,
+  fresnelReflection: NIGHT_PRESET.interiors.glassReflection,
   lightPoolIntensity: NIGHT_PRESET.streetscape.lightPoolIntensity,
   bloomStrength: NIGHT_PRESET.bloom.strength,
   bloomThreshold: NIGHT_PRESET.bloom.threshold,
@@ -300,7 +300,6 @@ export function applyTimeOfDay(
 
   config.interiors.litRatioUpper = kf.litRatioUpper;
   config.interiors.litRatioStorefront = kf.litRatioStorefront;
-  config.interiors.fresnelReflection = kf.fresnelReflection;
   config.interiors.glassReflection = kf.fresnelReflection;
 
   config.streetscape.lightPoolIntensity = kf.lightPoolIntensity;

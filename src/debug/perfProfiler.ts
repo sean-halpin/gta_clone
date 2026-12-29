@@ -23,6 +23,8 @@ export interface TelemetrySnapshot {
   geometries: number;
   textures: number;
   shadowAutoUpdate: boolean;
+  shadowsEnabled?: boolean;
+  macroShadowActive?: boolean;
   shadowCasterCount: number;
   visibleChunks?: number;
   totalChunks?: number;
@@ -257,6 +259,17 @@ const AUDIT_FEATURES: AuditFeatureToggle[] = [
   { label: 'Atmospheric Sky & Clouds', requiresRebuild: false, set: (c, v) => {
     c.skyDome.enabled = v;
     c.skyDome.cloudCoverage = v ? 0.61 : 0;
+  } },
+  { label: 'Horizon Shadow Map', requiresRebuild: false, set: (c, v) => {
+    c.horizon.shadowHeightMapEnabled = v;
+    c.horizon.shadowHeightHandoff = v;
+  } },
+  { label: 'Zoning & Park Blocks', requiresRebuild: true, set: (c, v) => {
+    c.zoning.enabled = v;
+  } },
+  { label: 'Glass Warp & Masonry Weathering', requiresRebuild: false, set: (c, v) => {
+    c.interiors.paneWarpStrength = v ? 0.018 : 0;
+    c.materials.masonryWeathering = v ? 0.55 : 0;
   } },
   { label: 'Selective Bloom', requiresRebuild: false, set: (c, v) => { c.bloom.enabled = v; } },
 ];

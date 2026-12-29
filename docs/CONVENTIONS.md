@@ -42,6 +42,7 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 - Use the 2-stage `computeSharedHeightFogFactor()` in every scene shader (real walls, parallax windows, impostors, and `infiniteGround.ts`): foreground clear zone (`max(0, fogDepth - fogStart)`) + street-hugging aerial haze (`fogDensity`, `heightFogFalloff`, `maxMidFogOpacity`), combined with a dedicated outer horizon ramp (`outerHorizonFadeStart → outerHorizonFadeEnd`).
 - Drive building height envelopes, standout hero towers, and park/plaza block cutouts exclusively from `src/world/skylineZoning.ts` so `cityLayout.ts`, `cityBuilder.ts`, `horizonImpostors.ts`, `horizonShadowSweep.ts`, and `infiniteGround.ts` stay aligned.
 - Keep rooftop weathering/clutter density (`rooftopWeathering`, `rooftopClutterDensity`), lighting contrast multipliers (`sunContrastScale`, `ambientFillScale`, `shadowDarkness`), per-pane optical warp (`paneWarpStrength`), and close-up masonry weathering (`masonryWeathering`) backed by `CITY_CONFIG` and exposed in `src/debug/debugMenu.ts`.
+- Whenever a feature, uniform, or rendering pass is added, changed, or removed, update or prune its debug UI control, badge (`LIVE` / `REPACK` / `REBUILD`), preset sync, and doc entry in the same pass.
 
 ## Testing
 
