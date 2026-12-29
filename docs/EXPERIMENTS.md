@@ -17,6 +17,11 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Skyline-to-storefront flyby
+
+- Timed cubic shots keep the descent and street run on their respective centerlines. The rounded intersection turn shares its endpoint tangents with the two straight legs. Separate aim keys hold the window and storefront views.
+- A 2,800-position sweep against the generated building envelopes measured over `2m` of clearance at every sample. Portrait Chrome previews verified the five shots and the final position two blocks west of the turn intersection.
+
 ### 2026-12-29 — Horizon shadow sweep and HDR skyline
 
 - Reused one red-channel sample across the skyline and real shadow handoff. Chrome verified the `256²` and `512²` modes, stable sampling within a stride, refresh on sun movement, and live handoff toggling. The last measured sweeps took `0.20ms` at `256²` and `1.20ms` at `512²`. The main-thread dispatch and publication path peaked at `0.10ms` during the flight.

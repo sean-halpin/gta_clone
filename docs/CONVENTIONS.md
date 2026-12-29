@@ -26,6 +26,8 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 - Publish horizon texture pixels with their world-space sampling transform in the same frame. Keep the texture linear and reuse the per-resolution arrays.
 - Keep distant and nearby impostor branches on the same scene-linear lighting and height-fog path. The far branch removes fine features while retaining the broad silhouette and window/crown glow.
 
+- Keep flyby cubic control points inside their street corridors and use separate camera aim keyframes for side-facing shots. Check the interpolated route against generated building bounds.
+
 ## Testing
 
 - Write unit tests for simulation, math, collision, and state transitions.

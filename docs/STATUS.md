@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-29
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 49 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 50 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
@@ -33,6 +33,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - `castShadow = true` restricted to primary building massing (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire).
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
+  - Press `C` for the 28-second cinematic flyby. It starts at `140m`, descends past first-floor windows and storefronts, then turns left and crosses two blocks at street level.
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.
 - **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, `tests/interiorWindows.test.ts`, `tests/surfaceMaps.test.ts`, `tests/streetscape.test.ts`, `tests/overlapDetector.test.ts`, `tests/debugConfig.test.ts`, `tests/perfProfiler.test.ts`, and `tests/cinematicFlyby.test.ts`.
 

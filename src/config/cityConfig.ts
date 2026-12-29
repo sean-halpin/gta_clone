@@ -277,8 +277,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       unifiedCorners: true,
     },
     flyby: {
-      durationSeconds: 18,
-      startAltitude: 115,
+      durationSeconds: 28,
+      startAltitude: 140,
       streetAltitude: 2.6,
       bankIntensity: 0.5,
       aspectPreset: 'reels-9-16',

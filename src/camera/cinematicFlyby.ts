@@ -33,32 +33,90 @@ function pickSupportedMimeType(): { mimeType: string; extension: string } {
   return { mimeType: 'video/webm', extension: 'webm' };
 }
 
+interface FlybyKeyframe {
+  time: number;
+  position: THREE.Vector3;
+  /** World velocity per unit of normalized playback time. */
+  velocity: THREE.Vector3;
+  yaw: number;
+  pitch: number;
+}
+
+interface FlybyShot {
+  from: FlybyKeyframe;
+  to: FlybyKeyframe;
+  path: THREE.CubicBezierCurve3;
+}
+
 /**
- * Pure helper generating collision-free avenue-centerline waypoints for the
- * 3-stage Manhattan rooftop-to-storefront flyby.
+ * The descent follows one avenue, the rounded turn stays inside its intersection,
+ * and the final leg follows the perpendicular street centerline. Each cubic stays
+ * inside the hull of its control points, including between sampled positions.
  */
-export function buildAvenueFlybyWaypoints(
+function buildFlybyShots(
   cityConfig: Pick<CityConfig, 'buildingSize' | 'streetWidth'>,
   startAltitude: number,
   streetAltitude: number,
-): THREE.Vector3[] {
-  const cellSize = getCellSize(cityConfig);
-  // Road centerline halfway between block columns x=0 (Art Deco) and x=cellSize (Beaux-Arts).
-  const avenueX = cellSize * 0.5;
-  const crossZ = cellSize * 0.5;
+): FlybyShot[] {
+  const block = getCellSize(cityConfig);
+  const intersection = block * 0.5;
+  const radius = cityConfig.streetWidth * 0.25;
+  const windowAltitude = Math.max(7.2, streetAltitude + 3);
+  const turnStart = 0.76;
+  const turnEnd = 0.82;
+  // Match the straight legs to the endpoint tangents of a cubic quarter circle.
+  const turnSpeed = 4 * (Math.SQRT2 - 1) * radius / (turnEnd - turnStart);
 
-  return [
-    // Stage 1: Skyline & rooftop reveal strictly along the avenue centerline (never inside a building)
-    new THREE.Vector3(avenueX, startAltitude, crossZ + cellSize * 2.6),
-    new THREE.Vector3(avenueX, startAltitude * 0.78, crossZ + cellSize * 1.9),
-    // Stage 2: Smooth canyon dive down the avenue centerline (t = 0.30 -> 0.65)
-    new THREE.Vector3(avenueX, Math.max(streetAltitude + 26, startAltitude * 0.44), crossZ + cellSize * 1.2),
-    new THREE.Vector3(avenueX, Math.max(streetAltitude + 10, 14), crossZ + cellSize * 0.55),
-    // Stage 3: Street & storefront glide into intersection reveal (t = 0.65 -> 1.0)
-    new THREE.Vector3(avenueX, streetAltitude, crossZ + 4),
-    new THREE.Vector3(avenueX, streetAltitude, crossZ - cellSize * 0.65),
-    new THREE.Vector3(avenueX, streetAltitude + 1.2, crossZ - cellSize * 1.3),
+  const avenue = (time: number, blocksSouth: number, altitude: number, speed: number,
+    yaw: number, pitch: number): FlybyKeyframe => ({
+    time,
+    position: new THREE.Vector3(intersection, altitude, intersection + blocksSouth * block),
+    velocity: new THREE.Vector3(0, 0, -speed),
+    yaw: THREE.MathUtils.degToRad(yaw),
+    pitch: THREE.MathUtils.degToRad(pitch),
+  });
+
+  const keyframes: FlybyKeyframe[] = [
+    // Skyline glide south of the Art Deco and Beaux-Arts blocks.
+    avenue(0, 2.6, startAltitude, 0, -22, -15),
+    avenue(0.13, 2.10, startAltitude, 5 * block, -18, -27),
+    // Descend to the first shaft windows and pan along the facade on the left.
+    avenue(0.39, 1.55, windowAltitude, 2.2 * block, -68, -2),
+    avenue(0.51, 1.20, windowAltitude, 2.2 * block, -72, -2),
+    // Cross the next intersection while descending to the storefront glass.
+    avenue(0.62, 0.67, streetAltitude, 3.3 * block, -72, -5),
+    avenue(0.70, 0.39, streetAltitude, 3.2 * block, -68, -4),
+    avenue(turnStart, radius / block, streetAltitude, turnSpeed, 0, -2),
+    {
+      time: turnEnd,
+      position: new THREE.Vector3(intersection - radius, streetAltitude, intersection),
+      velocity: new THREE.Vector3(-turnSpeed, 0, 0),
+      yaw: -Math.PI / 2,
+      pitch: THREE.MathUtils.degToRad(-2),
+    },
+    {
+      time: 1,
+      position: new THREE.Vector3(intersection - 2 * block, streetAltitude, intersection),
+      velocity: new THREE.Vector3(),
+      yaw: -Math.PI / 2,
+      pitch: 0,
+    },
   ];
+
+  return keyframes.slice(1).map((to, i) => {
+    const from = keyframes[i];
+    const tangentScale = (to.time - from.time) / 3;
+    return {
+      from,
+      to,
+      path: new THREE.CubicBezierCurve3(
+        from.position,
+        from.position.clone().addScaledVector(from.velocity, tangentScale),
+        to.position.clone().addScaledVector(to.velocity, -tangentScale),
+        to.position,
+      ),
+    };
+  });
 }
 
 /**
@@ -71,13 +129,14 @@ export class CinematicFlybyController {
   private readonly cityConfig: CityConfig;
   private readonly callbacks: FlybyCallbacks;
 
-  private curve: THREE.CatmullRomCurve3 | null = null;
+  private shots: FlybyShot[] = [];
+  private shotIndex = 0;
   private active = false;
   private recording = false;
   private elapsed = 0;
-  private duration = 18;
+  private duration = 28;
   private currentRoll = 0;
-  private prevTangentX = 0;
+  private previousYaw = 0;
 
   private savedPos = new THREE.Vector3();
   private savedQuat = new THREE.Quaternion();
@@ -91,8 +150,6 @@ export class CinematicFlybyController {
   // Pre-allocated scratch vectors (zero per-frame GC stalls).
   private readonly posScratch = new THREE.Vector3();
   private readonly lookScratch = new THREE.Vector3();
-  private readonly dampedLook = new THREE.Vector3();
-  private readonly tangentScratch = new THREE.Vector3();
   private readonly upScratch = new THREE.Vector3(0, 1, 0);
 
   // Native MediaRecorder capture state
@@ -136,24 +193,15 @@ export class CinematicFlybyController {
     this.savedQuat.copy(this.camera.quaternion);
 
     const cfg = CITY_CONFIG.flyby;
-    const waypoints = buildAvenueFlybyWaypoints(
-      this.cityConfig,
-      cfg.startAltitude,
-      cfg.streetAltitude,
-    );
-    this.curve = new THREE.CatmullRomCurve3(waypoints, false, 'catmullrom', 0.45);
+    this.shots = buildFlybyShots(this.cityConfig, cfg.startAltitude, cfg.streetAltitude);
+    this.shotIndex = 0;
+    this.previousYaw = this.shots[0].from.yaw;
     this.duration = Math.max(4, cfg.durationSeconds);
     this.elapsed = 0;
     this.currentRoll = 0;
     this.active = true;
 
-    this.curve.getPointAt(0, this.posScratch);
-    this.curve.getPointAt(0.06, this.dampedLook);
-    this.curve.getTangentAt(0, this.tangentScratch);
-    this.prevTangentX = this.tangentScratch.x;
-
-    this.camera.position.copy(this.posScratch);
-    this.camera.lookAt(this.dampedLook);
+    this.applyShot(0, 0);
 
     if (withRecording) {
       this.beginRecording();
@@ -166,7 +214,7 @@ export class CinematicFlybyController {
     if (!this.active && !this.recording) return;
 
     this.active = false;
-    this.curve = null;
+    this.shots = [];
 
     if (this.recording) {
       this.finishRecording();
@@ -188,42 +236,42 @@ export class CinematicFlybyController {
 
   /** Updates camera position/look/roll with zero per-frame allocations. Returns true while active. */
   update(dt: number): boolean {
-    if (!this.active || !this.curve) return false;
-
-    this.elapsed += dt;
-    const linearT = Math.min(1, this.elapsed / this.duration);
-    const easedT = smoothstep(linearT);
-
-    this.curve.getPointAt(easedT, this.posScratch);
-    const lookT = Math.min(1, easedT + 0.06);
-    this.curve.getPointAt(lookT, this.lookScratch);
-    this.curve.getTangentAt(easedT, this.tangentScratch);
-
-    // Exponential damping on look-at target for fluid cinematic turns.
-    const dampAlpha = 1 - Math.exp(-dt * 4.5);
-    this.dampedLook.lerp(this.lookScratch, dampAlpha);
-
-    // Subtle roll banking proportional to horizontal turn rate, clamped to ±0.04 rad.
-    const turnRate = dt > 1e-4 ? (this.tangentScratch.x - this.prevTangentX) / dt : 0;
-    this.prevTangentX = this.tangentScratch.x;
-    const targetRoll = THREE.MathUtils.clamp(
-      turnRate * 0.08 * CITY_CONFIG.flyby.bankIntensity,
-      -MAX_BANK_RAD,
-      MAX_BANK_RAD,
-    );
-    this.currentRoll = THREE.MathUtils.lerp(this.currentRoll, targetRoll, dampAlpha);
-
-    this.camera.position.copy(this.posScratch);
-    this.camera.up.copy(this.upScratch);
-    this.camera.lookAt(this.dampedLook);
-    this.camera.rotateZ(this.currentRoll);
-
-    if (linearT >= 1) {
+    if (!this.active) return false;
+    if (this.elapsed >= this.duration) {
       this.stop();
       return false;
     }
 
+    // Render the exact endpoint once before restoring the user's camera.
+    this.elapsed = Math.min(this.duration, this.elapsed + dt);
+    this.applyShot(this.elapsed / this.duration, dt);
     return true;
+  }
+
+  private applyShot(progress: number, dt: number): void {
+    while (this.shotIndex < this.shots.length - 1 && progress > this.shots[this.shotIndex].to.time) {
+      this.shotIndex += 1;
+    }
+    const { from, to, path } = this.shots[this.shotIndex];
+    const t = (progress - from.time) / (to.time - from.time);
+    const aim = smoothstep(t);
+    const yaw = THREE.MathUtils.lerp(from.yaw, to.yaw, aim);
+    const pitch = THREE.MathUtils.lerp(from.pitch, to.pitch, aim);
+    const yawRate = dt > 1e-4 ? (yaw - this.previousYaw) / dt : 0;
+    this.previousYaw = yaw;
+    const targetRoll = THREE.MathUtils.clamp(
+      yawRate * 0.08 * CITY_CONFIG.flyby.bankIntensity,
+      -MAX_BANK_RAD,
+      MAX_BANK_RAD,
+    );
+    this.currentRoll = THREE.MathUtils.lerp(this.currentRoll, targetRoll, 1 - Math.exp(-dt * 4.5));
+
+    path.getPoint(t, this.posScratch);
+    this.lookScratch.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    this.camera.position.copy(this.posScratch);
+    this.camera.up.copy(this.upScratch);
+    this.camera.lookAt(this.lookScratch.add(this.posScratch));
+    this.camera.rotateZ(this.currentRoll);
   }
 
   dispose(): void {
