@@ -56,7 +56,7 @@ const flyCamera = new FlyCameraController(camera, renderer.domElement);
 const frameStats = new FrameStatsTracker(30);
 
 const runOverlapCheck = () => {
-  const firstCell = cityStreamer.group.children.find((c) => c.name.startsWith('city-cell-'));
+  const firstCell = cityStreamer.getFirstCellGroup();
   if (!firstCell) {
     return { totalTriangles: 0, overlapCount: 0, overlaps: [], volumeOverlapCount: 0, volumeOverlaps: [] };
   }

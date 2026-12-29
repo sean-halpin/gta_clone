@@ -1,0 +1,171 @@
+import * as THREE from 'three';
+
+interface BatchBucket {
+  name: string;
+  baseGeometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  matrices: THREE.Matrix4[];
+  colors: THREE.Color[];
+  hasColors: boolean;
+  blindHeights: number[];
+  lightStates: number[];
+  hasWindowAttrs: boolean;
+}
+
+/**
+ * Collapses all repeated THREE.Mesh and THREE.InstancedMesh objects across
+ * active city cells into ONE global THREE.InstancedMesh per unique
+ * (geometry/shared-base, material, castShadow, receiveShadow) key.
+ *
+ * - Light pools collapse to 1 draw call across the entire city.
+ * - Interior windows collapse to 4 draw calls total (3 styles + storefront).
+ * - Streetscape props & building modules collapse from ~1,700+ calls to < 120 calls.
+ */
+export function buildGlobalInstancedBatches(
+  cells: Iterable<THREE.Group>,
+): THREE.Group {
+  const outGroup = new THREE.Group();
+  outGroup.name = 'city-global-batches';
+
+  const buckets = new Map<string, BatchBucket>();
+  const instMat = new THREE.Matrix4();
+  const worldMat = new THREE.Matrix4();
+  const tmpColor = new THREE.Color();
+
+  for (const cell of cells) {
+    cell.updateMatrixWorld(true);
+
+    cell.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (Array.isArray(obj.material)) return; // Skip multi-material if any
+
+      const geom = obj.geometry;
+      const mat = obj.material;
+      const name = obj.name || 'batched-mesh';
+
+      // Window geometries are per-chunk shells sharing base position/normal/uv BufferAttributes;
+      // key by mesh name + material uuid so all windows of one style merge into 1 draw call.
+      const isWindow = name.startsWith('interior-windows-');
+      const key = isWindow
+        ? `win:${name}:${mat.uuid}`
+        : `std:${mat.uuid}:${geom.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
+
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          name,
+          baseGeometry: geom,
+          material: mat,
+          castShadow: obj.castShadow,
+          receiveShadow: obj.receiveShadow,
+          matrices: [],
+          colors: [],
+          hasColors: false,
+          blindHeights: [],
+          lightStates: [],
+          hasWindowAttrs: isWindow,
+        };
+        buckets.set(key, bucket);
+      }
+
+      if (obj instanceof THREE.InstancedMesh) {
+        const count = obj.count;
+        const blindAttr = isWindow
+          ? (geom.getAttribute('aBlindHeight') as THREE.InstancedBufferAttribute | undefined)
+          : undefined;
+        const lightAttr = isWindow
+          ? (geom.getAttribute('aLightState') as THREE.InstancedBufferAttribute | undefined)
+          : undefined;
+
+        for (let i = 0; i < count; i++) {
+          obj.getMatrixAt(i, instMat);
+          worldMat.multiplyMatrices(obj.matrixWorld, instMat);
+          bucket.matrices.push(worldMat.clone());
+
+          if (obj.instanceColor) {
+            obj.getColorAt(i, tmpColor);
+            bucket.colors.push(tmpColor.clone());
+            bucket.hasColors = true;
+          } else if (bucket.hasColors) {
+            bucket.colors.push(new THREE.Color(0xffffff));
+          }
+
+          if (isWindow) {
+            bucket.blindHeights.push(blindAttr ? blindAttr.getX(i) : 0);
+            bucket.lightStates.push(lightAttr ? lightAttr.getX(i) : 0);
+          }
+        }
+      } else {
+        bucket.matrices.push(obj.matrixWorld.clone());
+        if (bucket.hasColors) {
+          bucket.colors.push(new THREE.Color(0xffffff));
+        }
+      }
+    });
+  }
+
+  for (const bucket of buckets.values()) {
+    const count = bucket.matrices.length;
+    if (count === 0) continue;
+
+    let geometry = bucket.baseGeometry;
+    if (bucket.hasWindowAttrs) {
+      // Share base vertex attributes with zero buffer duplication, attach global instance attributes.
+      const winGeom = new THREE.BufferGeometry();
+      winGeom.setIndex(bucket.baseGeometry.getIndex());
+      winGeom.setAttribute('position', bucket.baseGeometry.getAttribute('position'));
+      winGeom.setAttribute('normal', bucket.baseGeometry.getAttribute('normal'));
+      winGeom.setAttribute('uv', bucket.baseGeometry.getAttribute('uv'));
+
+      const blindAttr = new THREE.InstancedBufferAttribute(
+        new Float32Array(bucket.blindHeights),
+        1,
+      );
+      const lightAttr = new THREE.InstancedBufferAttribute(
+        new Float32Array(bucket.lightStates),
+        1,
+      );
+      blindAttr.needsUpdate = true;
+      lightAttr.needsUpdate = true;
+      winGeom.setAttribute('aBlindHeight', blindAttr);
+      winGeom.setAttribute('aLightState', lightAttr);
+      geometry = winGeom;
+    }
+
+    const mesh = new THREE.InstancedMesh(geometry, bucket.material, count);
+    mesh.name = bucket.name;
+    mesh.castShadow = bucket.castShadow;
+    mesh.receiveShadow = bucket.receiveShadow;
+
+    for (let i = 0; i < count; i++) {
+      mesh.setMatrixAt(i, bucket.matrices[i]);
+      if (bucket.hasColors) {
+        mesh.setColorAt(i, bucket.colors[i] ?? tmpColor.setHex(0xffffff));
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    mesh.frustumCulled = true;
+    outGroup.add(mesh);
+  }
+
+  return outGroup;
+}
+
+/**
+ * Releases only the global InstancedMesh instance buffers & temporary window attribute shells.
+ * Shared geometries, materials, and textures owned by builders stay alive.
+ */
+export function disposeGlobalInstancedBatches(group: THREE.Group): void {
+  group.traverse((obj) => {
+    if (obj instanceof THREE.InstancedMesh) {
+      if (obj.name.startsWith('interior-windows-')) {
+        obj.geometry.dispose();
+      }
+      obj.dispose();
+    }
+  });
+}

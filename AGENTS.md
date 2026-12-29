@@ -75,9 +75,10 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 ## Performance Budgets & Repeatable Profiling Standards
 
-- **Draw Call Budget (`<= 250` calls):** City-scale scenes should stay under `250` WebGL draw calls per frame. Any repeated street prop, architectural module, or decal (`> 10` instances) **must** use `THREE.InstancedMesh`.
+- **Strict Draw Call Cap (`<= 150` total calls):** Total `renderer.info.render.calls` for the entire visible city must stay at or below `150`. Never create individual `THREE.Mesh` objects inside loops for props, decals, windows, or building bays—always collapse repeated elements into global `THREE.InstancedMesh` batches (`src/world/cityBatcher.ts`) or `mergeBufferGeometries()`.
 - **Shadow Caster Restriction:** Only primary building massing shells may have `castShadow = true`, and `renderer.shadowMap.autoUpdate` must remain `false` unless lighting or chunks change.
-- **Mandatory Post-Feature FPS Audit:** Whenever adding a new visual feature or mesh generator, run the Debug Drawer's **"Run FPS Audit"** and **"Audit Scene Meshes"** tools (`src/debug/perfProfiler.ts`) to verify `Δ Frame Time` stays within budget (`< 8.33ms` total for 120 FPS) before committing changes.
+- **Benchmark Warm-Up Rule:** Any automated FPS profiler (`src/debug/perfProfiler.ts`) must flush `2` frames, discard at least `15` warm-up frames after rebuilds/shader changes, measure `60` steady-state frames, and isolate outlier spikes (`> 50ms`) into `stallMs` so rebuild stalls never skew steady-state FPS.
+- **Mandatory Post-Feature FPS Audit:** Whenever adding a new visual feature or mesh generator, run the Debug Drawer's **"Run FPS Audit"** and **"Audit Scene Meshes"** tools to verify `Δ Frame Time` stays within budget (`< 8.33ms` total for 120 FPS) before committing changes.
 
 ## Documentation Index
 

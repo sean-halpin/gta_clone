@@ -74,38 +74,27 @@ describe('interiorWindows', () => {
     batch.dispose();
   });
 
-  it('mounts window InstancedMesh per chunk atomically and reuses shared style materials', () => {
+  it('collapses streamed city windows into global per-style InstancedMeshes under 150 total calls', () => {
     const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 1 });
     streamer.update(0, 0);
 
-    const materialsByStyle = new Map<string, THREE.ShaderMaterial>();
-    let cellCount = 0;
-
-    for (const child of streamer.group.children) {
-      if (!child.name.startsWith('city-cell-')) continue;
-      cellCount += 1;
-
-      const chunkWindows: THREE.InstancedMesh[] = [];
-      child.traverse((obj) => {
-        if (obj instanceof THREE.InstancedMesh && obj.name.startsWith('interior-windows-')) {
-          chunkWindows.push(obj);
-          expect(obj.frustumCulled).toBe(true);
-          expect(obj.boundingSphere).not.toBeNull();
-
-          const mat = obj.material as THREE.ShaderMaterial;
-          const prev = materialsByStyle.get(obj.name);
-          if (prev) {
-            expect(mat).toBe(prev);
-          } else {
-            materialsByStyle.set(obj.name, mat);
-          }
+    let totalInstancedMeshes = 0;
+    const windowMeshes: THREE.InstancedMesh[] = [];
+    streamer.group.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        totalInstancedMeshes += 1;
+        expect(obj.frustumCulled).toBe(true);
+        expect(obj.boundingSphere).not.toBeNull();
+        if (obj.name.startsWith('interior-windows-')) {
+          windowMeshes.push(obj);
         }
-      });
+      }
+    });
 
-      expect(chunkWindows.length).toBeGreaterThanOrEqual(1);
-    }
-
-    expect(cellCount).toBe(9);
+    // At most 4 global window InstancedMeshes (art-deco, beaux-arts, international, storefront).
+    expect(windowMeshes.length).toBeGreaterThanOrEqual(1);
+    expect(windowMeshes.length).toBeLessThanOrEqual(ARCHITECTURAL_STYLES.length + 1);
+    expect(totalInstancedMeshes).toBeLessThanOrEqual(150);
     streamer.dispose();
   });
 });

@@ -850,12 +850,12 @@ export class DebugMenu {
             const rowsHtml = report.results
               .map(
                 (r) =>
-                  `<tr><td>${r.feature}</td><td>${r.deltaMs >= 0 ? '+' : ''}${r.deltaMs.toFixed(2)}</td><td>${r.deltaFps >= 0 ? '+' : ''}${r.deltaFps}</td><td>${r.deltaCalls >= 0 ? '+' : ''}${r.deltaCalls}</td></tr>`,
+                  `<tr><td>${r.feature}</td><td>${r.deltaMs >= 0 ? '+' : ''}${r.deltaMs.toFixed(2)}</td><td>${r.deltaFps >= 0 ? '+' : ''}${r.deltaFps}</td><td>${r.deltaCalls >= 0 ? '+' : ''}${r.deltaCalls}</td><td>${r.stallMs.toFixed(0)}</td></tr>`,
               )
               .join('');
             auditOutput.innerHTML =
-              `<div class="dd-status">Baseline: ${report.baseline.fps} FPS (${report.baseline.avgMs}ms, ${report.baseline.calls} calls)</div>` +
-              `<table class="dd-audit-table"><thead><tr><th>Feature</th><th>Δms</th><th>ΔFPS</th><th>ΔCalls</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+              `<div class="dd-status">Baseline: ${report.baseline.fps} FPS (${report.baseline.avgMs}ms, ${report.baseline.calls} calls, stall ${report.baseline.stallMs}ms)</div>` +
+              `<table class="dd-audit-table"><thead><tr><th>Feature</th><th>Δms</th><th>ΔFPS</th><th>ΔCalls</th><th>Stall</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
           } finally {
             fpsAuditBtn.disabled = false;
             fpsAuditBtn.textContent = 'Run FPS Audit';

@@ -6,8 +6,12 @@ import {
   createDefaultCityConfig,
 } from '../config/cityConfig';
 
-export const DRAW_CALL_BUDGET = 250;
+export const DRAW_CALL_BUDGET = 150;
 export const FRAME_TIME_BUDGET_MS = 8.33; // 120 FPS
+export const BENCHMARK_FLUSH_FRAMES = 2;
+export const BENCHMARK_WARMUP_FRAMES = 15;
+export const BENCHMARK_MEASURE_FRAMES = 60;
+const OUTLIER_FRAME_MS = 50;
 
 export interface TelemetrySnapshot {
   fps: number;
@@ -173,10 +177,11 @@ export interface FeatureAuditResult {
   deltaMs: number;
   deltaCalls: number;
   deltaTriangles: number;
+  stallMs: number;
 }
 
 export interface FeatureAuditReport {
-  baseline: { fps: number; avgMs: number; calls: number; triangles: number };
+  baseline: { fps: number; avgMs: number; calls: number; triangles: number; stallMs: number };
   results: FeatureAuditResult[];
 }
 
@@ -205,21 +210,54 @@ const AUDIT_FEATURES: AuditFeatureToggle[] = [
   { label: 'Parked Cars', requiresRebuild: true, set: (c, v) => { c.streetscape.parkedCarsEnabled = v; } },
 ];
 
-function waitFrames(count: number): Promise<number> {
+/**
+ * Flushes pending rebuild/shader-compile frames, discards warm-up frames,
+ * then measures `measureFrames` steady-state frames. Spikes > 50ms are tracked
+ * separately in `stallMs` so they never pollute steady-state FPS.
+ */
+function measureSteadyFrames(
+  flushFrames = BENCHMARK_FLUSH_FRAMES,
+  warmupFrames = BENCHMARK_WARMUP_FRAMES,
+  measureFrames = BENCHMARK_MEASURE_FRAMES,
+): Promise<{ avgMs: number; stallMs: number }> {
   return new Promise((resolve) => {
-    let remaining = count;
-    let totalMs = 0;
+    let phase: 'flush' | 'warmup' | 'measure' = 'flush';
+    let remaining = flushFrames;
+    let sumMs = 0;
+    let countMs = 0;
+    let stallMs = 0;
     let last = performance.now();
 
     const step = (now: number) => {
-      totalMs += now - last;
+      const dt = now - last;
       last = now;
+
+      if (phase === 'measure') {
+        if (dt > OUTLIER_FRAME_MS) {
+          stallMs += dt;
+        } else {
+          sumMs += dt;
+          countMs += 1;
+        }
+      }
+
       remaining -= 1;
       if (remaining <= 0) {
-        resolve(totalMs / count);
-      } else {
-        requestAnimationFrame(step);
+        if (phase === 'flush') {
+          phase = 'warmup';
+          remaining = warmupFrames;
+        } else if (phase === 'warmup') {
+          phase = 'measure';
+          remaining = measureFrames;
+          last = performance.now();
+        } else {
+          const avgMs = countMs > 0 ? sumMs / countMs : stallMs > 0 ? OUTLIER_FRAME_MS : 0;
+          resolve({ avgMs, stallMs });
+          return;
+        }
       }
+
+      requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   });
@@ -244,7 +282,7 @@ function restoreConfig(target: CityRuntimeConfig, source: CityRuntimeConfig): vo
  */
 export async function runFeatureFpsAudit(
   callbacks: FeatureAuditCallbacks,
-  framesPerStep = 40,
+  measureFrames = BENCHMARK_MEASURE_FRAMES,
 ): Promise<FeatureAuditReport> {
   const snapshot = cloneConfig(CITY_CONFIG);
   const totalSteps = AUDIT_FEATURES.length + 1;
@@ -257,9 +295,14 @@ export async function runFeatureFpsAudit(
     }
     callbacks.rebuildCity();
     callbacks.applyLive();
-    callbacks.onProgress?.('Measuring baseline...', 1, totalSteps);
+    callbacks.onProgress?.('Warming baseline...', 1, totalSteps);
 
-    const baseAvgMs = await waitFrames(framesPerStep);
+    const baseTiming = await measureSteadyFrames(
+      BENCHMARK_FLUSH_FRAMES,
+      BENCHMARK_WARMUP_FRAMES,
+      measureFrames,
+    );
+    const baseAvgMs = baseTiming.avgMs;
     const baseInfo = callbacks.getRenderInfo();
     const baseFps = baseAvgMs > 0 ? Math.round(1000 / baseAvgMs) : 0;
 
@@ -278,7 +321,12 @@ export async function runFeatureFpsAudit(
       callbacks.applyLive();
 
       callbacks.onProgress?.(`Testing ${feature.label}...`, i + 2, totalSteps);
-      const avgMs = await waitFrames(framesPerStep);
+      const timing = await measureSteadyFrames(
+        BENCHMARK_FLUSH_FRAMES,
+        BENCHMARK_WARMUP_FRAMES,
+        measureFrames,
+      );
+      const avgMs = timing.avgMs;
       const info = callbacks.getRenderInfo();
       const fps = avgMs > 0 ? Math.round(1000 / avgMs) : 0;
 
@@ -290,10 +338,11 @@ export async function runFeatureFpsAudit(
         deltaMs: Number((avgMs - baseAvgMs).toFixed(2)),
         deltaCalls: info.calls - baseInfo.calls,
         deltaTriangles: info.triangles - baseInfo.triangles,
+        stallMs: Number(timing.stallMs.toFixed(1)),
       });
     }
 
-    // Sort from most expensive (highest Δ ms) to cheapest.
+    // Sort from most expensive (highest steady-state Δ ms) to cheapest.
     results.sort((a, b) => b.deltaMs - a.deltaMs);
 
     const report: FeatureAuditReport = {
@@ -302,6 +351,7 @@ export async function runFeatureFpsAudit(
         avgMs: Number(baseAvgMs.toFixed(2)),
         calls: baseInfo.calls,
         triangles: baseInfo.triangles,
+        stallMs: Number(baseTiming.stallMs.toFixed(1)),
       },
       results,
     };
