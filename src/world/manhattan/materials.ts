@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { injectAnalyticNightLighting } from '../../lighting/analyticNightLighting';
 import {
   type StyleSurfaceMaps,
+  createDentilStripMaps,
   createStyleSurfaceMaps,
   disposeStyleSurfaceMaps,
 } from './surfaceMaps';
@@ -15,6 +16,7 @@ export interface StyleMaterialSet {
   wall: THREE.MeshStandardMaterial;
   baseWall: THREE.MeshStandardMaterial;
   trim: THREE.MeshStandardMaterial;
+  dentil: THREE.MeshStandardMaterial;
   spandrel: THREE.MeshStandardMaterial;
   mullion: THREE.MeshStandardMaterial;
   glass: THREE.MeshPhysicalMaterial;
@@ -34,6 +36,7 @@ export interface StyleMaterialSet {
  */
 export class ManhattanMaterialLibrary {
   private readonly surfaceMaps = new Map<ArchitecturalStyle, StyleSurfaceMaps>();
+  private readonly dentilMaps = createDentilStripMaps();
   private readonly sets = new Map<ArchitecturalStyle, StyleMaterialSet>();
 
   constructor() {
@@ -88,6 +91,19 @@ export class ManhattanMaterialLibrary {
             vertexColors: true,
           }),
           { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, crownBoost: 1.3 },
+        ),
+        dentil: injectAnalyticNightLighting(
+          new THREE.MeshStandardMaterial({
+            color: p.trim,
+            map: this.dentilMaps.map,
+            normalMap: this.dentilMaps.normalMap,
+            normalScale: new THREE.Vector2(1.15, 1.15),
+            roughness: 0.82,
+            metalness: 0.05,
+            envMapIntensity: 0.65,
+            vertexColors: true,
+          }),
+          { streetScale: 0.78, storefrontScale: 0.9, isBuildingFacade: true, crownBoost: 1.4 },
         ),
         spandrel: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
@@ -217,5 +233,7 @@ export class ManhattanMaterialLibrary {
       disposeStyleSurfaceMaps(maps);
     }
     this.surfaceMaps.clear();
+    this.dentilMaps.map.dispose();
+    this.dentilMaps.normalMap.dispose();
   }
 }

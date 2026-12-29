@@ -205,13 +205,9 @@ export function createCornerModule(
   buckets.wall!.push(createBoxPart(mass, h, mass, 0, h / 2, 0));
 
   if (!isInner && style === 'beaux-arts') {
-    // Alternating stone quoins for classical corner weight.
-    const quoinCount = 5;
-    const stepH = h / quoinCount;
-    for (let i = 0; i < quoinCount; i++) {
-      const qSize = i % 2 === 0 ? mass + 0.24 : mass + 0.1;
-      buckets.trim!.push(createBoxPart(qSize, stepH * 0.78, qSize, 0, (i + 0.5) * stepH, 0));
-    }
+    // Silhouette-matched single continuous corner column (replaces 5 stacked 3D quoin cubes)
+    // relying on shared ashlar normalMap + mortar grooves so corners never shift across LODs.
+    buckets.trim!.push(createBoxPart(mass + 0.16, h, mass + 0.16, 0, h / 2, 0));
   } else if (!isInner && style === 'art-deco') {
     // Stepped vertical corner buttress.
     buckets.trim!.push(createBoxPart(mass * 0.68, h, mass + 0.22, 0, h / 2, 0));
@@ -345,16 +341,11 @@ export function createRusticatedWall(
     trim: [],
   };
 
-  buckets.baseWall!.push(createBoxPart(w, h, 0.34, 0, h / 2, 0.17));
+  buckets.baseWall!.push(createBoxPart(w, h, 0.44, 0, h / 2, 0.22));
 
   if (style === 'beaux-arts') {
-    const courses = 6;
-    const courseH = h / courses;
-    for (let i = 0; i < courses; i++) {
-      buckets.baseWall!.push(
-        createBoxPart(w, courseH * 0.78, 0.16, 0, (i + 0.5) * courseH, 0.42),
-      );
-    }
+    // Single continuous ashlar slab (replaces 6 stacked 3D stone course boxes) using shared normalMap.
+    buckets.trim!.push(createBoxPart(w, 0.24, 0.5, 0, 0.12, 0.25));
   } else if (style === 'art-deco') {
     buckets.trim!.push(createBoxPart(w, 0.22, 0.48, 0, 0.35, 0.24));
     buckets.trim!.push(createBoxPart(w, 0.18, 0.46, 0, h - 0.2, 0.23));
@@ -421,11 +412,7 @@ export function createSetbackCap(style: ArchitecturalStyle): ModuleGeometrySet {
     // Projecting balustrade coping cap above the parapet wall (no coplanar side/back faces).
     buckets.trim!.push(createBoxPart(w, 0.2, 0.52, 0, parapetH + 0.1, 0.2));
   } else if (style === 'art-deco') {
-    buckets.accent!.push(createBoxPart(w, 0.16, 0.46, 0, parapetH + 0.08, 0.19));
-    // Short stepped merlon accents standing on top of the setback parapet.
-    buckets.trim!.push(createBoxPart(0.38, 0.55, 0.42, 0, parapetH + 0.435, 0.17));
-    buckets.trim!.push(createBoxPart(0.24, 0.35, 0.42, -w * 0.32, parapetH + 0.335, 0.17));
-    buckets.trim!.push(createBoxPart(0.24, 0.35, 0.42, w * 0.32, parapetH + 0.335, 0.17));
+    buckets.accent!.push(createBoxPart(w, 0.18, 0.46, 0, parapetH + 0.09, 0.19));
   } else {
     buckets.metal!.push(createBoxPart(w, 0.12, 0.42, 0, parapetH + 0.06, 0.18));
   }
@@ -444,22 +431,18 @@ export function createCrownModule(style: ArchitecturalStyle): ModuleGeometrySet 
   const w = METRIC.bayWidth;
   const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
     trim: [],
+    dentil: [],
     accent: [],
     wall: [],
   };
 
   if (style === 'beaux-arts') {
-    // Parapet wall behind cornice (Z: 0.0 -> 0.36)
-    buckets.wall!.push(createBoxPart(w, 0.95, 0.36, 0, 1.625, 0.18));
-    // Lower bed molding / frieze (Z: -0.02 -> 0.56)
-    buckets.trim!.push(createBoxPart(w, 0.46, 0.58, 0, 0.23, 0.27));
-    // Bold dentil blocks under the soffit (strictly in front of parapet plane: Z: 0.36 -> 0.78)
-    const dentils = 8;
-    const spacing = w / dentils;
-    for (let i = 0; i < dentils; i++) {
-      const dx = -w / 2 + (i + 0.5) * spacing;
-      buckets.trim!.push(createBoxPart(0.26, 0.36, 0.42, dx, 0.64, 0.57));
-    }
+    // Solid continuous frieze backing + parapet wall (prevents floating cornice sky gaps at all LODs)
+    buckets.wall!.push(createBoxPart(w, 1.95, 0.44, 0, 1.125, 0.22));
+    // Lower bed molding (Z: -0.02 -> 0.56)
+    buckets.trim!.push(createBoxPart(w, 0.42, 0.58, 0, 0.21, 0.27));
+    // Single continuous normal-mapped dentil moulding strip (12 tris, replaces 8 individual 3D dentil cubes!)
+    buckets.dentil!.push(createBoxPart(w, 0.38, 0.44, 0, 0.62, 0.58));
     // Heavy overhanging classical cornice slab (Z: -0.04 -> 1.32, ~1.0m projection)
     buckets.trim!.push(createBoxPart(w, 0.4, 1.36, 0, 1.02, 0.64));
   } else if (style === 'art-deco') {

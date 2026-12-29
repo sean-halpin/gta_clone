@@ -26,14 +26,10 @@ interface BatchBucket {
  * - Interior windows collapse to 4 draw calls total (3 styles + storefront).
  * - Streetscape props & building modules collapse from ~1,700+ calls to < 120 calls.
  */
+// Macro silhouettes (crown-*, setback-cap-*, belt-*, pier-*, corner-*) stay permanently visible
+// across ALL distances for 100% silhouette invariance; only secondary breakup props are distance-culled.
 const OUTER_DETAIL_PREFIXES = [
   'window-',
-  'corner-trim',
-  'crown-trim',
-  'crown-accent',
-  'pier-',
-  'belt-',
-  'setback-cap-',
   'roof-water-tower-',
   'roof-hvac-',
   'facade-',

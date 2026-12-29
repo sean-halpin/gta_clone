@@ -425,12 +425,27 @@ export class ManhattanBuildingGenerator {
     const sconceMatrices: THREE.Matrix4[] = [];
     const flagpoleMatrices: THREE.Matrix4[] = [];
 
-    const makeMatrix = (x: number, y: number, z: number, rotY: number, sy = 1): THREE.Matrix4 => {
+    const makeMatrix = (x: number, y: number, z: number, rotY: number, sy = 1, sx = 1): THREE.Matrix4 => {
       this.dummy.position.set(x, y, z);
       this.dummy.rotation.set(0, rotY, 0);
-      this.dummy.scale.set(1, sy, 1);
+      this.dummy.scale.set(sx, sy, 1);
       this.dummy.updateMatrix();
       return this.dummy.matrix.clone();
+    };
+
+    const pushFullWidthBelt = (
+      wBays: number,
+      dBays: number,
+      cx: number,
+      cz: number,
+      y: number,
+    ) => {
+      const hw = (wBays * bayW) / 2;
+      const hd = (dBays * bayW) / 2;
+      beltMatrices.push(makeMatrix(cx, y, cz + hd, 0, 1, wBays));
+      beltMatrices.push(makeMatrix(cx, y, cz - hd, Math.PI, 1, wBays));
+      beltMatrices.push(makeMatrix(cx + hw, y, cz, Math.PI / 2, 1, dBays));
+      beltMatrices.push(makeMatrix(cx - hw, y, cz, -Math.PI / 2, 1, dBays));
     };
 
     const forEachPerimeterBay = (
@@ -502,10 +517,10 @@ export class ManhattanBuildingGenerator {
           awningColors.push(new THREE.Color(hex));
         }
       }
-
-      // Belt course separating Base from Shaft
-      beltMatrices.push(makeMatrix(x, layout.baseHeight, z, rotY));
     });
+
+    // Single full-width horizontal belt bars separating Base from Shaft (6x fewer tris).
+    pushFullWidthBelt(config.widthBays, config.depthBays, 0, 0, layout.baseHeight);
 
     // Closed 90-degree corner caps for the base belt course.
     const baseHalfW = baseW / 2;
@@ -542,15 +557,12 @@ export class ManhattanBuildingGenerator {
 
       const isTopTier = tierIndex === layout.shaftTiers.length - 1;
 
-      // Corner modules stacked across the tier height (skip heavy masonry corners on International glass towers).
+      // Single unbroken full-tier-height corner columns (18x fewer triangles, permanent across all LODs).
       if (style !== 'international') {
-        for (let f = 0; f < tier.floors; f++) {
-          const fy = tier.startY + f * floorH;
-          cornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ + halfD, 0));
-          cornerMatrices.push(makeMatrix(tier.offsetX + halfW, fy, tier.offsetZ + halfD, 0));
-          cornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ - halfD, 0));
-          cornerMatrices.push(makeMatrix(tier.offsetX + halfW, fy, tier.offsetZ - halfD, 0));
-        }
+        cornerMatrices.push(makeMatrix(tier.offsetX - halfW, tier.startY, tier.offsetZ + halfD, 0, tier.floors));
+        cornerMatrices.push(makeMatrix(tier.offsetX + halfW, tier.startY, tier.offsetZ + halfD, 0, tier.floors));
+        cornerMatrices.push(makeMatrix(tier.offsetX - halfW, tier.startY, tier.offsetZ - halfD, 0, tier.floors));
+        cornerMatrices.push(makeMatrix(tier.offsetX + halfW, tier.startY, tier.offsetZ - halfD, 0, tier.floors));
       }
 
       // Choose a fire-escape bay column for Beaux-Arts rear/side facades.
@@ -558,18 +570,18 @@ export class ManhattanBuildingGenerator {
       const fireEscapeBayIndex = Math.floor(tier.depthBays / 2);
 
       forEachPerimeterBay(tier.widthBays, tier.depthBays, tier.offsetX, tier.offsetZ, (face, i, count, x, z, rotY) => {
+        // Single unbroken vertical pier running from tier base to tier top (12-24 tris, 18x fewer tris).
+        if (i < count - 1) {
+          const offset = bayW / 2;
+          const px = x + Math.cos(rotY) * offset;
+          const pz = z - Math.sin(rotY) * offset;
+          pierMatrices.push(makeMatrix(px, tier.startY, pz, rotY, tier.floors));
+        }
+
         for (let f = 0; f < tier.floors; f++) {
           const fy = tier.startY + f * floorH;
           slotTracker.registerSlot(buildingId, tierIndex * 100 + f + 1, face, i, 'window');
           windowMatrices.push(makeMatrix(x, fy, z, rotY));
-
-          // Vertical solid piers between adjacent bays
-          if (i < count - 1) {
-            const offset = bayW / 2;
-            const px = x + Math.cos(rotY) * offset;
-            const pz = z - Math.sin(rotY) * offset;
-            pierMatrices.push(makeMatrix(px, fy, pz, rotY));
-          }
 
           // Queue parallax interior-mapped window quad recessed behind mullions/masonry.
           const planeOffset = getWindowPlaneOffset(style);
@@ -592,11 +604,6 @@ export class ManhattanBuildingGenerator {
           if (face === 0 && i === Math.floor(count / 2) && f === 1 && tierIndex === 0 && style !== 'international') {
             flagpoleMatrices.push(makeMatrix(x, fy, z, rotY));
           }
-
-          // Periodic belt course every 6 floors on taller shafts
-          if (f > 0 && f % 6 === 0 && style !== 'international') {
-            beltMatrices.push(makeMatrix(x, fy, z, rotY));
-          }
         }
 
         // Top of tier: final crown cornice on top tier, clean setback parapet cap on lower tiers.
@@ -609,10 +616,11 @@ export class ManhattanBuildingGenerator {
         }
       });
 
-      // Closed 90-degree corner caps for periodic belt courses on taller shafts.
+      // Full-width periodic belt bars + closed 90-degree corner caps every 6 floors on taller shafts.
       if (style !== 'international') {
         for (let f = 6; f < tier.floors; f += 6) {
           const fy = tier.startY + f * floorH;
+          pushFullWidthBelt(tier.widthBays, tier.depthBays, tier.offsetX, tier.offsetZ, fy);
           beltCornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ + halfD, 0));
           beltCornerMatrices.push(makeMatrix(tier.offsetX + halfW, fy, tier.offsetZ + halfD, 0));
           beltCornerMatrices.push(makeMatrix(tier.offsetX - halfW, fy, tier.offsetZ - halfD, 0));

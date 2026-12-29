@@ -146,11 +146,11 @@ export function createStyleSurfaceMaps(style: ArchitecturalStyle): StyleSurfaceM
         const speckle = noise * 22;
 
         if (isMortar) {
-          albedoR = 178 + speckle * 0.5;
-          albedoG = 171 + speckle * 0.5;
-          albedoB = 158 + speckle * 0.5;
-          bump = 52;
-          rough = 232;
+          albedoR = 148 + speckle * 0.5;
+          albedoG = 141 + speckle * 0.5;
+          albedoB = 130 + speckle * 0.5;
+          bump = 36;
+          rough = 238;
         } else {
           albedoR = 242 + blockTint + speckle * 0.6;
           albedoG = 236 + blockTint + speckle * 0.6;
@@ -253,4 +253,55 @@ export function disposeStyleSurfaceMaps(maps: StyleSurfaceMaps): void {
   maps.bumpMap.dispose();
   maps.normalMap.dispose();
   maps.roughnessMap.dispose();
+}
+
+/**
+ * Generates a shared procedural repeating Beaux-Arts cornice dentil strip
+ * (alternating bright carved stone teeth + deep recessed shadow pockets + tangent normal bevels)
+ * so rooflines render crisp dentil moulding on a single 12-triangle strip at all LOD distances.
+ */
+export function createDentilStripMaps(): { map: THREE.Texture; normalMap: THREE.Texture } {
+  const size = typeof document === 'undefined' ? 64 : 128;
+  const albedoData = new Uint8Array(size * size * 4);
+  const heightData = new Uint8Array(size * size * 4);
+  const teeth = 4; // 4 dentil teeth per 2.0m UV repeat (8 teeth per 4.0m bay)
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const toothPhase = (u * teeth) % 1;
+      const inTooth = toothPhase > 0.16 && toothPhase < 0.78 && v > 0.12 && v < 0.88;
+      const idx = (y * size + x) * 4;
+
+      if (inTooth) {
+        // Bright carved limestone dentil tooth with subtle underside shadow
+        const shade = v < 0.25 ? 210 : 244;
+        albedoData[idx] = shade;
+        albedoData[idx + 1] = shade - 4;
+        albedoData[idx + 2] = shade - 12;
+        albedoData[idx + 3] = 255;
+        heightData[idx] = 235;
+        heightData[idx + 1] = 235;
+        heightData[idx + 2] = 235;
+        heightData[idx + 3] = 255;
+      } else {
+        // Deep recessed shadow pocket between dentil blocks
+        albedoData[idx] = 92;
+        albedoData[idx + 1] = 88;
+        albedoData[idx + 2] = 82;
+        albedoData[idx + 3] = 255;
+        heightData[idx] = 35;
+        heightData[idx + 1] = 35;
+        heightData[idx + 2] = 35;
+        heightData[idx + 3] = 255;
+      }
+    }
+  }
+
+  const normalData = heightBufferToNormalBuffer(heightData, size, 3.2);
+  return {
+    map: makeDataTexture(albedoData, size, true),
+    normalMap: makeDataTexture(normalData, size, false),
+  };
 }
