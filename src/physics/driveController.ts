@@ -2,15 +2,27 @@ import * as THREE from 'three';
 import { CITY_CONFIG, type DriveCameraView, type StabilityMode } from '../config/cityConfig';
 import { type CityConfig, getCellSize } from '../world/config';
 import {
-  createSportCoupeGeometrySplit,
+  createHeroCarGlassMaterial,
   createSportCoupeMaterial,
+  getSportCoupeLightUniforms,
   SPORT_COUPE_PALETTE,
-  type SplitSportCoupeGeometries,
+  type HeroCarGlassMaterial,
 } from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { VehicleContactShadowSystem } from '../effects/contactShadows';
 import { SkidmarkSystem } from '../effects/skidmarks';
-import { CarSoftBody } from '../vehicle/carSoftBody';
+import { CarSoftBody, type WheelPoseSample } from '../vehicle/carSoftBody';
+import {
+  createFallbackHeroCarModel,
+  loadHeroCarModel,
+  type HeroModelMetrics,
+  type LoadedHeroCarModel,
+} from '../vehicle/carModelLoader';
+import {
+  PLAYER_REST_WHEEL_CENTER_LOCAL_Y,
+  PLAYER_WHEEL_HARDPOINT_Y,
+  PLAYER_WHEEL_SPECS,
+} from '../vehicle/playerCarSpec';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
 import { VehicleCameraRig } from './vehicleCamera';
@@ -26,13 +38,18 @@ const STABILITY_CYCLE: readonly StabilityMode[] = ['dsc-on', 'mdm', 'dsc-off'];
 export class DriveModeController {
   readonly carGroup = new THREE.Group();
   readonly debugCollidersGroup = new THREE.Group();
-  private readonly carMesh: THREE.Mesh;
-  private readonly carSplit: SplitSportCoupeGeometries;
+  private carMesh!: THREE.Mesh;
+  private glassMesh: THREE.Mesh | null = null;
+  private heroModel: LoadedHeroCarModel;
+  private heroModelLoadPromise: Promise<void> | null = null;
   private readonly wheelHubs: THREE.Group[] = [];
-  private readonly wheelSpins: THREE.Mesh[] = [];
+  private readonly wheelSpins: THREE.Group[] = [];
   private readonly wheelSpinAngle = [0, 0, 0, 0];
   private readonly carMat: THREE.MeshStandardMaterial;
-  private readonly softBody: CarSoftBody;
+  private readonly heroGlassMat: HeroCarGlassMaterial;
+  private softBody!: CarSoftBody;
+  private meshOffsetAbs = 0;
+  private disposed = false;
   private readonly contactShadows: VehicleContactShadowSystem;
   private readonly cameraRig = new VehicleCameraRig();
   private readonly carVel = new THREE.Vector3();
@@ -66,7 +83,8 @@ export class DriveModeController {
   // Reusable car scratch objects (zero per-frame allocations)
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
-  private readonly tmpWheelShift = { x: 0, y: 0, z: 0 };
+  private readonly heroWhiteColor = new THREE.Color(1, 1, 1);
+  private readonly wheelPose: WheelPoseSample = { x: 0, y: 0, z: 0, toe: 0, camber: 0, wobble: 0 };
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false, steerDevice: 'keyboard' };
   private autopilotOverride: DriveInput | null = null;
   private railCenterX: number | null = null;
@@ -85,55 +103,40 @@ export class DriveModeController {
     this.cellSize = getCellSize(config);
     this.propSink = propSink;
 
-    // Reuse our single PS3-era BMW coupe material (+0 shader programs!) with split 2-node wheels.
-    this.carSplit = createSportCoupeGeometrySplit();
+    // Existing shared multi-part PBR material (+0 shader programs vs. parked coupes) + one
+    // shared transparent hero glass material for the GLB window panes.
     this.carMat = createSportCoupeMaterial();
+    this.carMat.name = 'sport-coupe-v3';
     // Apply vibrant Portimao Blue metallic paint directly to the player's coupe.
     this.carMat.color.setHex(SPORT_COUPE_PALETTE[1]);
-    this.carMesh = new THREE.Mesh(this.carSplit.chassis, this.carMat);
-    this.carMesh.name = 'player-bmw-coupe';
-    this.carMesh.castShadow = true;
-    this.carMesh.receiveShadow = true;
-    // Offset vertically down by ride height (~0.735m) so tires rest flush at y = 0.0.
-    this.carMesh.position.y = -0.735;
-
+    this.heroGlassMat = createHeroCarGlassMaterial();
     this.carGroup.name = 'player-vehicle-root';
-    this.carGroup.add(this.carMesh);
+    this.scene.add(this.carGroup);
 
-    // 45-node elasto-plastic control cage skinning the player BMW chassis (0.00 ms when asleep).
-    this.softBody = new CarSoftBody(this.carSplit.chassis);
+    // Start with the existing procedural player car; asynchronously swap in public hero GLB.
+    this.heroModel = createFallbackHeroCarModel();
+    this.buildHeroVisuals();
+    this.heroModelLoadPromise = loadHeroCarModel()
+      .then((model) => {
+        if (this.disposed) {
+          model.dispose();
+          return;
+        }
+        if (model.source === 'glb') {
+          this.replaceHeroModel(model);
+        } else {
+          // Already running the procedural fallback; release duplicate fallback buffers.
+          model.dispose();
+        }
+      })
+      .catch(() => undefined);
 
     // Decoupled ground-projected, yaw-only feathered contact shadows (never pitch/roll/flip with chassis).
     this.contactShadows = new VehicleContactShadowSystem(this.scene);
-
-    // 2-node wheel hierarchy: wheelHub (steer + suspension + stationary red caliper)
-    //                        -> wheelSpin (tyre + 5-spoke alloy rim + brake rotor spinning around +X)
-    const wheelNames = ['FR', 'FL', 'RR', 'RL'];
-    for (let i = 0; i < 4; i++) {
-      const wd = this.carSplit.wheels[i];
-      const hub = new THREE.Group();
-      hub.name = `wheelHub_${wheelNames[i]}`;
-      hub.position.set(wd.x, -0.36, wd.z);
-
-      const caliperMesh = new THREE.Mesh(wd.caliper, this.carMat);
-      caliperMesh.name = `wheelCaliper_${wheelNames[i]}`;
-      caliperMesh.castShadow = false;
-      caliperMesh.receiveShadow = true;
-
-      const spinMesh = new THREE.Mesh(wd.spin, this.carMat);
-      spinMesh.name = `wheelSpin_${wheelNames[i]}`;
-      spinMesh.castShadow = false;
-      spinMesh.receiveShadow = true;
-
-      hub.add(caliperMesh, spinMesh);
-      this.carGroup.add(hub);
-      this.wheelHubs.push(hub);
-      this.wheelSpins.push(spinMesh);
-    }
     this.carGroup.visible = false;
     this.debugCollidersGroup.name = 'jolt-debug-colliders';
     this.debugCollidersGroup.visible = false;
-    this.scene.add(this.carGroup, this.debugCollidersGroup);
+    this.scene.add(this.debugCollidersGroup);
     this.skidmarks = new SkidmarkSystem(this.scene);
 
     this.onKeyDown = (e: KeyboardEvent) => {
@@ -160,6 +163,168 @@ export class DriveModeController {
     };
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  private clearHeroVisuals(): void {
+    if (this.carMesh) this.carGroup.remove(this.carMesh);
+    if (this.glassMesh) this.carGroup.remove(this.glassMesh);
+    for (const hub of this.wheelHubs) this.carGroup.remove(hub);
+    this.wheelHubs.length = 0;
+    this.wheelSpins.length = 0;
+    this.glassMesh = null;
+  }
+
+  /** 1-instance wrapper shares the exact instanced `sport-coupe-v3` program with parked coupes (+0 programs). */
+  private makeHeroOpaqueMesh(geometry: THREE.BufferGeometry, name: string): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, this.carMat, 1);
+    mesh.name = name;
+    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    this.heroWhiteColor.setRGB(1, 1, 1);
+    mesh.setColorAt(0, this.heroWhiteColor);
+    if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.StaticDrawUsage);
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  private buildHeroVisuals(): void {
+    const model = this.heroModel;
+    const meshOffsetY = model.metrics.meshOffsetY;
+    this.meshOffsetAbs = -meshOffsetY;
+
+    this.carMesh = this.makeHeroOpaqueMesh(model.chassis, model.source === 'glb' ? 'player-hero-coupe' : 'player-bmw-coupe');
+    this.carMesh.castShadow = true;
+    this.carMesh.receiveShadow = true;
+    this.carMesh.position.y = meshOffsetY;
+    this.carGroup.add(this.carMesh);
+
+    if (model.glass) {
+      this.glassMesh = new THREE.Mesh(model.glass, this.heroGlassMat);
+      this.glassMesh.name = 'player-hero-glass';
+      this.glassMesh.castShadow = false;
+      this.glassMesh.receiveShadow = false;
+      this.glassMesh.frustumCulled = false;
+      this.glassMesh.renderOrder = 2;
+      this.glassMesh.position.y = meshOffsetY;
+      this.carGroup.add(this.glassMesh);
+    }
+
+    // 2-node wheel hierarchy: wheelHub (steer + suspension + stationary red caliper)
+    // -> wheelSpin (wheel_spin_template clone spinning around +X, with inner Y-rotation
+    // wrapper on the -X side so alloy rims face outward without negative-scale inversion).
+    for (const spec of PLAYER_WHEEL_SPECS) {
+      const wd = model.wheels[spec.slot];
+      if (!wd) continue;
+      const hub = new THREE.Group();
+      hub.name = `wheelHub_${spec.slot}`;
+      // Nominal rest hub height (hardpoint - rest suspension = anchor.y + meshOffsetY).
+      hub.position.set(wd.anchor.x, PLAYER_REST_WHEEL_CENTER_LOCAL_Y, wd.anchor.z);
+
+      const caliperWrap = new THREE.Group();
+      caliperWrap.name = `wheelCaliperWrap_${spec.slot}`;
+      if (wd.mirrored) caliperWrap.rotation.y = Math.PI;
+      const caliperMesh = this.makeHeroOpaqueMesh(wd.caliper, `wheelCaliper_${spec.slot}`);
+      caliperMesh.castShadow = false;
+      caliperMesh.receiveShadow = true;
+      caliperWrap.add(caliperMesh);
+      hub.add(caliperWrap);
+
+      const spin = new THREE.Group();
+      spin.name = `wheelSpin_${spec.slot}`;
+      const spinWrap = new THREE.Group();
+      spinWrap.name = `wheelSpinWrap_${spec.slot}`;
+      if (wd.mirrored) spinWrap.rotation.y = Math.PI;
+      const spinMesh = this.makeHeroOpaqueMesh(wd.spin, `wheelSpinMesh_${spec.slot}`);
+      spinMesh.castShadow = false;
+      spinMesh.receiveShadow = true;
+      spinWrap.add(spinMesh);
+      spin.add(spinWrap);
+      hub.add(spin);
+
+      this.carGroup.add(hub);
+      this.wheelHubs.push(hub);
+      this.wheelSpins.push(spin);
+    }
+
+    // 45-node elasto-plastic control cage skinning all opaque chassis + glass sub-meshes
+    // together (wheels/calipers stay on Jolt-driven hubs outside the cage).
+    if (this.softBody) this.softBody.dispose();
+    const skinGeoms: THREE.BufferGeometry[] = [model.chassis];
+    if (model.glass) skinGeoms.push(model.glass);
+    this.softBody = new CarSoftBody(skinGeoms, meshOffsetY);
+  }
+
+  private replaceHeroModel(model: LoadedHeroCarModel): void {
+    if (this.disposed) {
+      model.dispose();
+      return;
+    }
+    const oldModel = this.heroModel;
+    this.clearHeroVisuals();
+    if (this.softBody) this.softBody.dispose();
+    this.wheelSpinAngle.fill(0);
+    this.heroModel = model;
+    this.buildHeroVisuals();
+    oldModel.dispose();
+    if (this.active) this.resetCar();
+  }
+
+  getHeroModelMetrics(): HeroModelMetrics {
+    return this.heroModel.metrics;
+  }
+
+  isHeroGlbLoaded(): boolean {
+    return this.heroModel.source === 'glb';
+  }
+
+  /** Read-only diagnostics used by live verification and tests (zero per-frame work). */
+  getHeroSceneDebugInfo() {
+    const uniforms = getSportCoupeLightUniforms(this.carMat);
+    const hubs = this.wheelHubs.map((hub, i) => {
+      const spin = this.wheelSpins[i];
+      const caliperWrap = hub.children.find((c) => c.name.startsWith('wheelCaliperWrap_'));
+      const spinWrap = spin?.children.find((c) => c.name.startsWith('wheelSpinWrap_'));
+      return {
+        hubName: hub.name,
+        hubPos: [hub.position.x, hub.position.y, hub.position.z] as [number, number, number],
+        hubRotY: hub.rotation.y,
+        spinName: spin?.name ?? '',
+        spinRotX: spin?.rotation.x ?? 0,
+        spinWrapRotY: spinWrap?.rotation.y ?? 0,
+        caliperWrapRotY: caliperWrap?.rotation.y ?? 0,
+      };
+    });
+    return {
+      source: this.heroModel.source,
+      carMeshName: this.carMesh?.name ?? '',
+      glassMeshName: this.glassMesh?.name ?? '',
+      meshOffsetAbs: this.meshOffsetAbs,
+      softBodyMeshOffsetY: this.softBody ? (this.softBody as unknown as { meshOffsetY?: number }).meshOffsetY : null,
+      lightUniforms: uniforms
+        ? {
+            intact: [
+              uniforms.uCarLightIntact.value.x,
+              uniforms.uCarLightIntact.value.y,
+              uniforms.uCarLightIntact.value.z,
+              uniforms.uCarLightIntact.value.w,
+            ],
+            brake: uniforms.uCarBrake.value,
+          }
+        : null,
+      hubs,
+    };
+  }
+
+  private updateHeroLightUniforms(brakeInput: number): void {
+    const uniforms = getSportCoupeLightUniforms(this.carMat);
+    if (!uniforms) return;
+    const intact = this.softBody.telemetry.lightsIntact;
+    uniforms.uCarLightIntact.value.set(
+      intact[0] ? 1 : 0,
+      intact[1] ? 1 : 0,
+      intact[2] ? 1 : 0,
+      intact[3] ? 1 : 0,
+    );
+    uniforms.uCarBrake.value = THREE.MathUtils.clamp(brakeInput, 0, 1);
   }
 
   cycleCamera(): void {
@@ -270,6 +435,9 @@ export class DriveModeController {
     if (!this.jolt) {
       this.initializing = true;
       try {
+        // Ensure the staged hero GLB (or procedural fallback) is mounted before driving starts.
+        if (this.heroModelLoadPromise) await this.heroModelLoadPromise;
+        if (this.disposed) return;
         this.jolt = await JoltPhysicsWorld.create(this.config);
       } finally {
         this.initializing = false;
@@ -285,6 +453,7 @@ export class DriveModeController {
     this.jolt.getInterpolatedChassis(this.carPos, this.carQuat);
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
+    this.updateHeroLightUniforms(0);
     this.cameraRig.resetBehind(this.carQuat);
     this.audio.setDriveActive(true);
     void this.audio.ensureStarted();
@@ -417,20 +586,31 @@ export class DriveModeController {
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
 
-    // Sync 2-node wheel hubs (suspension compression + steering + crumple displacement) and continuous X-axis spin.
-    const shift = this.tmpWheelShift;
-    for (let i = 0; i < 4; i++) {
+    // Sync 2-node wheel hubs from live Jolt wheel hardpoints/suspension + soft-body pose offsets.
+    // All 4 wheels share positive spin sign in Jolt wheel angular velocity: positive X rotation
+    // rolls the top of each wheel forward (+Z), including mirrored -X wheels (inner Y-PI wrapper).
+    const wheelDt = Math.min(dt, 0.08);
+    for (let i = 0; i < PLAYER_WHEEL_SPECS.length; i++) {
+      const spec = PLAYER_WHEEL_SPECS[i];
       const w = this.jolt.wheelSkid[i];
-      const wd = this.carSplit.wheels[i];
+      const wd = this.heroModel.wheels[spec.slot];
       const hub = this.wheelHubs[i];
       const spin = this.wheelSpins[i];
-      this.softBody.sampleWheelShift(wd.x, wd.z, shift);
-      // Hardpoint y = -0.02 in body-local space; subtract live suspension length (0.22..0.50m).
-      hub.position.set(wd.x + shift.x, -0.02 - w.suspensionLength + shift.y, wd.z + shift.z);
-      hub.rotation.y = w.steerAngle;
-      // Positive X rotation rolls top of wheel forward (+Z) in RH Y-up.
-      this.wheelSpinAngle[i] += w.angularVelocity * Math.min(dt, 0.08);
+      if (!wd || !hub || !spin) continue;
+      this.softBody.sampleWheelPose(wd.anchor.x, wd.anchor.z, this.wheelPose);
+      const pose = this.wheelPose;
+      hub.position.set(
+        wd.anchor.x + pose.x,
+        PLAYER_WHEEL_HARDPOINT_Y - w.suspensionLength + pose.y,
+        wd.anchor.z + pose.z,
+      );
+      const steer = spec.steered ? w.steerAngle : 0;
+      hub.rotation.set(0, steer + pose.toe, pose.camber);
+      this.wheelSpinAngle[i] += w.angularVelocity * wheelDt;
       spin.rotation.x = this.wheelSpinAngle[i];
+      spin.rotation.z = pose.wobble > 0
+        ? Math.sin(this.wheelSpinAngle[i] * 2.6 + i * 1.7) * pose.wobble
+        : 0;
     }
 
     this.jolt.syncDebugColliders(this.debugCollidersGroup, CITY_CONFIG.driving.showColliders);
@@ -448,10 +628,10 @@ export class DriveModeController {
         }
         this.camShakeAmp = Math.max(this.camShakeAmp, ev.intensity * (ev.kind === 'parkedCar' ? 0.22 : 0.14));
         if (ev.closingSpeedKmh > 0) {
-          // carMesh sits at y = -0.735 inside carGroup relative to Jolt body origin.
+          // carMesh sits at negative meshOffsetY inside carGroup relative to Jolt body origin.
           this.softBody.injectImpact(
             ev.localX,
-            ev.localY + 0.735,
+            ev.localY + this.meshOffsetAbs,
             ev.localZ,
             ev.inwardX,
             ev.inwardY,
@@ -462,6 +642,7 @@ export class DriveModeController {
       }
     }
     this.softBody.step(dt);
+    this.updateHeroLightUniforms(this.autopilotOverride ? this.autopilotOverride.brake : this.input.brake);
     this.softBody.syncDebugCage(this.carGroup, this.active && CITY_CONFIG.softBody.showCageDebug);
     this.softBody.syncImpactPreviewArrow(this.carGroup, this.active && CITY_CONFIG.softBody.tester.previewVector);
 
@@ -573,20 +754,19 @@ export class DriveModeController {
   }
 
   dispose(): void {
+    this.disposed = true;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     this.audio.dispose();
     this.skidmarks.dispose();
-    this.softBody.dispose();
+    this.softBody?.dispose();
     this.contactShadows.dispose();
     this.jolt?.dispose();
     this.jolt = null;
+    this.clearHeroVisuals();
     this.scene.remove(this.carGroup, this.debugCollidersGroup);
-    this.carSplit.chassis.dispose();
-    for (const wd of this.carSplit.wheels) {
-      wd.spin.dispose();
-      wd.caliper.dispose();
-    }
+    this.heroModel.dispose();
     this.carMat.dispose();
+    this.heroGlassMat.dispose();
   }
 }

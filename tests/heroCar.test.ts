@@ -1,0 +1,229 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as THREE from 'three';
+import {
+  HERO_MATERIAL_SLOTS,
+  createFallbackHeroCarModel,
+  loadHeroCarModel,
+  resolveHeroMaterialSlotMapping,
+  type LoadedHeroCarModel,
+} from '../src/vehicle/carModelLoader';
+import {
+  PLAYER_WHEEL_POSITIONS,
+  PLAYER_WHEEL_RADIUS,
+  PLAYER_WHEEL_WIDTH,
+  PLAYER_WHEEL_SPECS,
+  PLAYER_REST_WHEEL_CENTER_LOCAL_Y,
+} from '../src/vehicle/playerCarSpec';
+import {
+  SPORT_COUPE_PART,
+  createHeroCarGlassMaterial,
+  createSportCoupeMaterial,
+  getSportCoupeLightUniforms,
+} from '../src/world/sportCoupe';
+import { DriveModeController } from '../src/physics/driveController';
+import { DEFAULT_CITY_CONFIG } from '../src/world/config';
+import { resetCityConfig } from '../src/config/cityConfig';
+
+describe('Hero sport coupe GLB player vehicle', () => {
+  beforeEach(() => {
+    resetCityConfig();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('maps all 15 GLB material slots onto the shared PBR materials with coordinate-mapped light corners', () => {
+    expect(HERO_MATERIAL_SLOTS.length).toBe(15);
+    for (const slot of HERO_MATERIAL_SLOTS) {
+      const mapping = resolveHeroMaterialSlotMapping(slot, 0.5);
+      expect(mapping).not.toBeNull();
+      expect(['sport-coupe-v3', 'hero-car-glass-v1']).toContain(mapping!.material);
+    }
+    expect(resolveHeroMaterialSlotMapping('body_paint')).toEqual({
+      material: 'sport-coupe-v3',
+      partId: SPORT_COUPE_PART.PAINT,
+    });
+    expect(resolveHeroMaterialSlotMapping('glass_tinted')).toEqual({ material: 'hero-car-glass-v1' });
+    expect(resolveHeroMaterialSlotMapping('glass_clear_lens')).toEqual({ material: 'hero-car-glass-v1' });
+    expect(resolveHeroMaterialSlotMapping('brake_caliper')).toEqual({
+      material: 'sport-coupe-v3',
+      partId: SPORT_COUPE_PART.CALIPER,
+    });
+
+    // Engine +X is the left side; GLB headlight_FL sits at -X (engine FR), etc.
+    expect(resolveHeroMaterialSlotMapping('headlight_FL', -0.54)).toEqual({
+      material: 'sport-coupe-v3',
+      partId: SPORT_COUPE_PART.HEADLIGHT_FR,
+      corner: 'FR',
+    });
+    expect(resolveHeroMaterialSlotMapping('headlight_FR', 0.54)).toEqual({
+      material: 'sport-coupe-v3',
+      partId: SPORT_COUPE_PART.HEADLIGHT_FL,
+      corner: 'FL',
+    });
+    expect(resolveHeroMaterialSlotMapping('taillight_RL', -0.5)).toEqual({
+      material: 'sport-coupe-v3',
+      partId: SPORT_COUPE_PART.TAILLIGHT_RR,
+      corner: 'RR',
+    });
+    expect(resolveHeroMaterialSlotMapping('taillight_RR', 0.5)).toEqual({
+      material: 'sport-coupe-v3',
+      partId: SPORT_COUPE_PART.TAILLIGHT_RL,
+      corner: 'RL',
+    });
+  });
+
+  it('exposes shared light-break/brake uniforms and a single-pass transparent glass material', () => {
+    const mat = createSportCoupeMaterial();
+    const uniforms = getSportCoupeLightUniforms(mat);
+    expect(uniforms).toBeDefined();
+    expect(uniforms!.uCarLightIntact.value.toArray()).toEqual([1, 1, 1, 1]);
+    expect(uniforms!.uCarBrake.value).toBe(0);
+    uniforms!.uCarLightIntact.value.set(0, 1, 1, 0);
+    uniforms!.uCarBrake.value = 1;
+    expect(getSportCoupeLightUniforms(mat)!.uCarLightIntact.value.toArray()).toEqual([0, 1, 1, 0]);
+    expect(mat.customProgramCacheKey()).toBe('sport-coupe-v3');
+    mat.dispose();
+
+    const glass = createHeroCarGlassMaterial();
+    expect(glass.transparent).toBe(true);
+    expect(glass.forceSinglePass).toBe(true);
+    expect(glass.depthWrite).toBe(false);
+    expect(glass.customProgramCacheKey()).toBe('hero-car-glass-v1');
+    glass.dispose();
+  });
+
+  it('reconciles Jolt wheel settings with hero anchors and satisfies wheel radius/width constants', () => {
+    expect(PLAYER_WHEEL_RADIUS).toBeCloseTo(0.34, 4);
+    expect(PLAYER_WHEEL_WIDTH).toBeCloseTo(0.25, 4);
+    expect(PLAYER_WHEEL_POSITIONS).toEqual([
+      [-0.78, -0.02, 1.38, true],
+      [0.78, -0.02, 1.38, true],
+      [-0.78, -0.02, -1.38, false],
+      [0.78, -0.02, -1.38, false],
+    ]);
+  });
+
+  it('falls back to the procedural player coupe in Node/headless environments and disposes cleanly', async () => {
+    const model = await loadHeroCarModel();
+    expect(model.source).toBe('fallback');
+    expect(model.glass).toBeNull();
+    expect(model.metrics.materialSlots).toEqual([...HERO_MATERIAL_SLOTS]);
+    expect(Object.keys(model.wheels).sort()).toEqual(['FL', 'FR', 'RL', 'RR']);
+    expect(model.wheels.FR.anchor.toArray()).toEqual([-0.78, 0.335, 1.38]);
+    expect(model.wheels.FL.anchor.toArray()).toEqual([0.78, 0.335, 1.38]);
+    expect(model.wheels.RR.anchor.toArray()).toEqual([-0.78, 0.335, -1.38]);
+    expect(model.wheels.RL.anchor.toArray()).toEqual([0.78, 0.335, -1.38]);
+    expect(model.metrics.meshOffsetY).toBeCloseTo(-0.735, 4);
+    for (const slot of ['FR', 'FL', 'RR', 'RL'] as const) {
+      expect(model.wheels[slot].spin.getAttribute('aCarPart')).toBeDefined();
+      expect(model.wheels[slot].caliper.getAttribute('aCarPart')).toBeDefined();
+    }
+    expect(() => model.dispose()).not.toThrow();
+    expect(() => model.dispose()).not.toThrow();
+  });
+
+  it('mounts the 4 hub/spin/caliper hierarchies with mirrored -X wrappers and symmetric forward spin', () => {
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    (globalThis as unknown as { window?: unknown }).window = { addEventListener, removeEventListener };
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 1000);
+    const controller = new DriveModeController(scene, camera, DEFAULT_CITY_CONFIG);
+    try {
+      const fallback = createFallbackHeroCarModel();
+      const glass = new THREE.PlaneGeometry(1.2, 0.6);
+      glass.translate(0, 1.05, 0.2);
+      const wheels = {} as LoadedHeroCarModel['wheels'];
+      for (const spec of PLAYER_WHEEL_SPECS) {
+        const src = fallback.wheels[spec.slot];
+        wheels[spec.slot] = {
+          ...src,
+          anchor: new THREE.Vector3(spec.x, 0.34, spec.z),
+          mirrored: spec.mirrored,
+        };
+      }
+      const synthetic: LoadedHeroCarModel = {
+        source: 'glb',
+        chassis: fallback.chassis,
+        glass,
+        wheels,
+        metrics: {
+          ...fallback.metrics,
+          source: 'glb',
+          wheelRadius: 0.34,
+          meshOffsetY: -0.833,
+          wheelAnchors: {
+            FR: [-0.78, 0.34, 1.38],
+            FL: [0.78, 0.34, 1.38],
+            RR: [-0.78, 0.34, -1.38],
+            RL: [0.78, 0.34, -1.38],
+          },
+        },
+        dispose(): void {
+          fallback.chassis.dispose();
+          fallback.wheels.FR.spin.dispose();
+          fallback.wheels.FR.caliper.dispose();
+          glass.dispose();
+        },
+      };
+
+      const privateCtrl = controller as unknown as {
+        replaceHeroModel(m: LoadedHeroCarModel): void;
+        getHeroSceneDebugInfo(): {
+          source: string;
+          carMeshName: string;
+          glassMeshName: string;
+          meshOffsetAbs: number;
+          softBodyMeshOffsetY: number | null;
+          hubs: Array<{
+            hubName: string;
+            hubPos: [number, number, number];
+            spinName: string;
+            spinWrapRotY: number;
+            caliperWrapRotY: number;
+          }>;
+        };
+      };
+      privateCtrl.replaceHeroModel(synthetic);
+      const debug = privateCtrl.getHeroSceneDebugInfo();
+      expect(debug.source).toBe('glb');
+      expect(debug.carMeshName).toBe('player-hero-coupe');
+      expect(debug.glassMeshName).toBe('player-hero-glass');
+      expect(debug.meshOffsetAbs).toBeCloseTo(0.833, 4);
+      expect(debug.softBodyMeshOffsetY).toBeCloseTo(-0.833, 4);
+      expect(debug.hubs.map((h) => h.hubName)).toEqual([
+        'wheelHub_FR',
+        'wheelHub_FL',
+        'wheelHub_RR',
+        'wheelHub_RL',
+      ]);
+      expect(debug.hubs[0].hubPos[1]).toBeCloseTo(PLAYER_REST_WHEEL_CENTER_LOCAL_Y, 4);
+
+      // -X side wheels/calipers get an inner 180° Y wrapper; +X side stays unrotated
+      // (no negative scale). Positive spin.rotation.x must roll the wheel top toward +Z on both sides.
+      const spinTheta = 0.4;
+      for (const spec of PLAYER_WHEEL_SPECS) {
+        const hub = controller.carGroup.getObjectByName(`wheelHub_${spec.slot}`)!;
+        const spin = hub.getObjectByName(`wheelSpin_${spec.slot}`)!;
+        const spinWrap = spin.children[0];
+        const caliperWrap = hub.children.find((c) => c.name.startsWith('wheelCaliperWrap_'))!;
+        expect(spinWrap.rotation.y).toBeCloseTo(spec.mirrored ? Math.PI : 0, 5);
+        expect(caliperWrap.rotation.y).toBeCloseTo(spec.mirrored ? Math.PI : 0, 5);
+        expect(hub.position.x).toBeCloseTo(spec.x, 4);
+        expect(hub.position.z).toBeCloseTo(spec.z, 4);
+
+        spin.rotation.x = spinTheta;
+        spin.updateMatrix();
+        const top = new THREE.Vector3(0, PLAYER_WHEEL_RADIUS, 0).applyMatrix4(spin.matrix);
+        expect(top.z).toBeGreaterThan(0);
+        expect(top.z).toBeCloseTo(Math.sin(spinTheta) * PLAYER_WHEEL_RADIUS, 5);
+      }
+    } finally {
+      controller.dispose();
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
+  });
+});

@@ -121,6 +121,38 @@ describe('CarSoftBody (45-node elasto-plastic cage)', () => {
     geom.dispose();
   });
 
+  it('skins multiple bound geometries (opaque chassis + transparent glass) and repairs both together', () => {
+    const chassis = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
+    const glass = new THREE.PlaneGeometry(1.2, 0.7, 2, 2);
+    glass.translate(0, 1.0, 1.35);
+    const chassisRest = new Float32Array(chassis.getAttribute('position').array as Float32Array);
+    const glassRest = new Float32Array(glass.getAttribute('position').array as Float32Array);
+    const soft = new CarSoftBody([chassis, glass], -0.833);
+
+    soft.injectImpact(0.75, 0.58, 2.28, -0.35, 0.0, -0.94, 120);
+    for (let i = 0; i < 180; i++) soft.step(1 / 60);
+
+    const chassisPos = chassis.getAttribute('position').array as Float32Array;
+    const glassPos = glass.getAttribute('position').array as Float32Array;
+    let chassisMoved = 0;
+    let glassMoved = 0;
+    for (let i = 0; i < chassisRest.length; i++) {
+      if (Math.abs(chassisPos[i] - chassisRest[i]) > 1e-4) chassisMoved++;
+    }
+    for (let i = 0; i < glassRest.length; i++) {
+      if (Math.abs(glassPos[i] - glassRest[i]) > 1e-4) glassMoved++;
+    }
+    expect(chassisMoved).toBeGreaterThan(0);
+    expect(glassMoved).toBeGreaterThan(0);
+
+    soft.repair();
+    for (let i = 0; i < chassisRest.length; i++) expect(chassisPos[i]).toBeCloseTo(chassisRest[i], 4);
+    for (let i = 0; i < glassRest.length; i++) expect(glassPos[i]).toBeCloseTo(glassRest[i], 4);
+    expect(soft.telemetry.lightsIntact).toEqual([true, true, true, true]);
+    chassis.dispose();
+    glass.dispose();
+  });
+
   it('scales non-linearly with speedExponent so 140 km/h crumples dramatically deeper than 25 km/h', () => {
     const geomLow = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
     const geomHigh = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);

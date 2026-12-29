@@ -745,6 +745,20 @@ if (import.meta.env.DEV) {
   };
   devWin.__calibration = {
     optDiagnostics: collectOptDiagnostics,
+    heroCarDebug: () => ({
+      active: driveController.isActive(),
+      loading: driveController.isLoading(),
+      metrics: driveController.getHeroModelMetrics(),
+      scene: driveController.getHeroSceneDebugInfo(),
+    }),
+    driveCar: {
+      telemetry: () => driveController.getTelemetry(),
+      wheelSkid: () => driveController.getWheelSkid(),
+      softBody: () => driveController.getSoftBodyTelemetry(),
+      fireImpact: () => driveController.fireDirectionalImpact(),
+      repair: () => driveController.repairCar(),
+      reset: () => driveController.resetCar(),
+    },
     flybyControl: {
       start: () => flyby.start(false),
       stop: () => flyby.stop(),

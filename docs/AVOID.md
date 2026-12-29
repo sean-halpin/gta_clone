@@ -39,6 +39,10 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 
 - **Sampling a wide-pan lookAt spline with `getPointAt(s)`.** Arc-length parameterization lets long Act IV skyline targets consume spline length and shift Acts I–III gaze timing. Use uniform `getPoint` with act-aligned keyframe groups (`lookCurveParamFromS`) and regression-test roof look + Act IV yaw sweep (`>= 100°`).
 
+- **Transparent `DoubleSide` materials without `forceSinglePass = true`.** Three r170 renders double-sided transparent materials in two passes, creating two compiled program variants (`6177`/`5123` vs `6177`/`1027` masks). Set `forceSinglePass = true` on hero glass and keep opaque hero meshes as 1-instance `InstancedMesh` with `instanceColor` so they share the parked `sport-coupe-v3` program instead of adding a non-instanced variant.
+- **Mapping GLB `_FL/_FR/_RL/_RR` names directly onto engine corners.** The staged hero GLB uses the opposite X convention (`wheel_anchor_FL` and `headlight_FL` sit at `X=-0.78`, while engine `+X` is left). Map anchors/lights by coordinate/sign (`src/vehicle/playerCarSpec.ts`, `resolveHeroMaterialSlotMapping`) or wheels/soft-body corner lights will appear on the wrong side.
+- **Updating Jolt wheel hardpoints without reconciling the visual mesh offset and hull.** The hero GLB tyres touch local `Y=0` with anchors at `Y=0.34` and rest suspension `0.473m`; visual mesh sits at `-0.833m` (not `-0.735m`) and soft-body impact coordinates/debug cage must use the same offset.
+
 ## Dead Ends / Rejected Approaches
 
 - **Coplanar `Z = 0` back faces in modular facade parts.** Relief elements (Art Deco crown fins, gold trim bands, dentils, spandrel bars) that share `Z = 0` with a parapet/wall back face Z-fight badly when viewed from rooftops. Either place trim strictly in front of the wall plane (`z >= wallDepth`) or make vertical fins slightly thicker than the wall on both sides (`z < 0` to `z > wallDepth`).

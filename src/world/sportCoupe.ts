@@ -23,7 +23,28 @@ export const SPORT_COUPE_PART = {
   TAILLIGHT: 5,
   CALIPER: 6,
   INTERIOR: 7,
+  GLASS_CLEAR: 8,
+  CHROME: 9,
+  BRAKE_ROTOR: 10,
+  UNDERBODY: 11,
+  // Per-corner hero GLB light slots (engine coordinates: FL = +X front, FR = -X front, etc.)
+  HEADLIGHT_FL: 12,
+  HEADLIGHT_FR: 13,
+  TAILLIGHT_RL: 14,
+  TAILLIGHT_RR: 15,
 } as const;
+
+export interface SportCoupeLightUniforms {
+  uCarLightIntact: { value: THREE.Vector4 };
+  uCarBrake: { value: number };
+}
+
+export interface HeroCarGlassMaterial extends THREE.MeshStandardMaterial {
+  userData: {
+    heroCarGlass?: boolean;
+    [key: string]: unknown;
+  };
+}
 
 export const SPORT_COUPE_UNIFORMS = {
   uCarMetallic: { value: CITY_CONFIG.streetscape.carMetallic },
@@ -821,6 +842,11 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
     vertexColors: true,
     envMapIntensity: 1.75,
   });
+  const lightUniforms: SportCoupeLightUniforms = {
+    uCarLightIntact: { value: new THREE.Vector4(1, 1, 1, 1) },
+    uCarBrake: { value: 0 },
+  };
+  mat.userData.carLightUniforms = lightUniforms;
 
   injectAnalyticNightLighting(mat, {
     streetScale: 1.12,
@@ -835,6 +861,8 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
     shader.uniforms.uCarMetallic = SPORT_COUPE_UNIFORMS.uCarMetallic;
     shader.uniforms.uCarNightLights = SPORT_COUPE_UNIFORMS.uCarNightLights;
     shader.uniforms.uCarFadeDistance = SPORT_COUPE_UNIFORMS.uCarFadeDistance;
+    shader.uniforms.uCarLightIntact = lightUniforms.uCarLightIntact;
+    shader.uniforms.uCarBrake = lightUniforms.uCarBrake;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -867,6 +895,8 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         `#include <common>
         uniform float uCarMetallic;
         uniform float uCarNightLights;
+        uniform vec4 uCarLightIntact;
+        uniform float uCarBrake;
         varying float vCarPart;`,
       )
       .replace(
@@ -885,8 +915,20 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           diffuseColor.rgb = vec3( 0.84, 0.04, 0.04 );
         } else if ( vCarPart > 5.5 && vCarPart < 6.5 ) {
           diffuseColor.rgb = vec3( 0.78, 0.06, 0.05 );
-        } else if ( vCarPart > 6.5 ) {
+        } else if ( vCarPart > 6.5 && vCarPart < 7.5 ) {
           diffuseColor.rgb = vec3( 0.055, 0.058, 0.064 ) * vColor.rgb;
+        } else if ( vCarPart > 7.5 && vCarPart < 8.5 ) {
+          diffuseColor.rgb = vec3( 0.82, 0.90, 1.0 );
+        } else if ( vCarPart > 8.5 && vCarPart < 9.5 ) {
+          diffuseColor.rgb = vec3( 0.88, 0.90, 0.94 ) * vColor.rgb;
+        } else if ( vCarPart > 9.5 && vCarPart < 10.5 ) {
+          diffuseColor.rgb = vec3( 0.42, 0.44, 0.46 ) * vColor.rgb;
+        } else if ( vCarPart > 10.5 && vCarPart < 11.5 ) {
+          diffuseColor.rgb = vec3( 0.022, 0.024, 0.026 ) * vColor.rgb;
+        } else if ( vCarPart > 11.5 && vCarPart < 13.5 ) {
+          diffuseColor.rgb = vec3( 0.94, 0.98, 1.0 );
+        } else if ( vCarPart > 13.5 && vCarPart < 15.5 ) {
+          diffuseColor.rgb = vec3( 0.84, 0.04, 0.04 );
         }`,
       )
       .replace(
@@ -904,6 +946,20 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           roughnessFactor = 0.14;
         } else if ( vCarPart < 6.5 ) {
           roughnessFactor = 0.32;
+        } else if ( vCarPart < 7.5 ) {
+          roughnessFactor = 0.92;
+        } else if ( vCarPart < 8.5 ) {
+          roughnessFactor = 0.05;
+        } else if ( vCarPart < 9.5 ) {
+          roughnessFactor = 0.14;
+        } else if ( vCarPart < 10.5 ) {
+          roughnessFactor = 0.34;
+        } else if ( vCarPart < 11.5 ) {
+          roughnessFactor = 0.90;
+        } else if ( vCarPart < 13.5 ) {
+          roughnessFactor = 0.10;
+        } else if ( vCarPart < 15.5 ) {
+          roughnessFactor = 0.16;
         } else {
           roughnessFactor = 0.92;
         }`,
@@ -923,6 +979,20 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           metalnessFactor = 0.15;
         } else if ( vCarPart < 6.5 ) {
           metalnessFactor = 0.45;
+        } else if ( vCarPart < 7.5 ) {
+          metalnessFactor = 0.04;
+        } else if ( vCarPart < 8.5 ) {
+          metalnessFactor = 0.15;
+        } else if ( vCarPart < 9.5 ) {
+          metalnessFactor = 0.94;
+        } else if ( vCarPart < 10.5 ) {
+          metalnessFactor = 0.88;
+        } else if ( vCarPart < 11.5 ) {
+          metalnessFactor = 0.05;
+        } else if ( vCarPart < 13.5 ) {
+          metalnessFactor = 0.10;
+        } else if ( vCarPart < 15.5 ) {
+          metalnessFactor = 0.15;
         } else {
           metalnessFactor = 0.04;
         }`,
@@ -946,6 +1016,18 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           } else if ( vCarPart > 4.5 && vCarPart < 5.5 ) {
             float carGlow = clamp( 0.25 + uNightFactor * 1.15 + smoothstep( 0.15, 0.8, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 ) * 0.45, 0.0, 1.5 );
             totalEmissiveRadiance += vec3( 1.0, 0.06, 0.04 ) * ( uCarNightLights * 1.45 * carGlow );
+          } else if ( vCarPart > 11.5 && vCarPart < 13.5 ) {
+            // Per-corner hero headlights with soft-body break state.
+            float intact = vCarPart < 12.5 ? uCarLightIntact.x : uCarLightIntact.y;
+            float carGlow = clamp( 0.35 + uNightFactor * 1.15 + smoothstep( 0.15, 0.8, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 ) * 0.45, 0.0, 1.5 );
+            totalEmissiveRadiance += vec3( 0.94, 0.98, 1.0 ) * ( uCarNightLights * 1.65 * carGlow * intact );
+          } else if ( vCarPart > 13.5 && vCarPart < 15.5 ) {
+            // Per-corner hero taillights: always glow at night and brighten unmistakably under foot braking.
+            float intact = vCarPart < 14.5 ? uCarLightIntact.z : uCarLightIntact.w;
+            float carGlow = clamp( 0.25 + uNightFactor * 1.15 + smoothstep( 0.15, 0.8, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 ) * 0.45, 0.0, 1.5 );
+            float brake = clamp( uCarBrake, 0.0, 1.0 );
+            vec3 tailTint = mix( vec3( 1.0, 0.06, 0.04 ), vec3( 1.0, 0.18, 0.07 ), brake );
+            totalEmissiveRadiance += tailTint * ( ( uCarNightLights * 1.45 * carGlow ) + brake * 4.5 ) * intact;
           }
         }`,
       );
@@ -958,5 +1040,33 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
     distanceFade: false,
     distanceShrink: false,
   };
+  return mat;
+}
+
+export function getSportCoupeLightUniforms(material: THREE.Material): SportCoupeLightUniforms | undefined {
+  return material.userData.carLightUniforms as SportCoupeLightUniforms | undefined;
+}
+
+/**
+ * Shared transparent PBR glass for the player hero GLB only (parked cars keep the opaque
+ * shared sport-coupe material). Vertex alpha carries the GLB tinted/clear lens split.
+ */
+export function createHeroCarGlassMaterial(): HeroCarGlassMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.05,
+    metalness: 0.16,
+    vertexColors: true,
+    transparent: true,
+    opacity: 1,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    envMapIntensity: 1.85,
+  }) as HeroCarGlassMaterial;
+  mat.name = 'hero_car_glass';
+  // Single forward/back pass keeps the shared transparent glass shader to one program.
+  mat.forceSinglePass = true;
+  mat.customProgramCacheKey = () => 'hero-car-glass-v1';
+  mat.userData.heroCarGlass = true;
   return mat;
 }

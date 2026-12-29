@@ -111,10 +111,10 @@ const CORNER_NODE_RL = nodeIndex(2, 1, 0); // +X, beltline, -Z rear
 const CORNER_NODE_RR = nodeIndex(0, 1, 0); // -X, beltline, -Z rear
 
 const WHEEL_CENTERS: ReadonlyArray<[number, number, number]> = [
-  [-0.90, 0.335,  1.38],
-  [ 0.90, 0.335,  1.38],
-  [-0.90, 0.335, -1.38],
-  [ 0.90, 0.335, -1.38],
+  [-0.78, 0.34,  1.38],
+  [ 0.78, 0.34,  1.38],
+  [-0.78, 0.34, -1.38],
+  [ 0.78, 0.34, -1.38],
 ];
 
 function nodeIndex(ix: number, iy: number, iz: number): number {
@@ -136,6 +136,25 @@ export interface SoftBodyTelemetry {
   } | null;
 }
 
+export interface WheelPoseSample {
+  x: number;
+  y: number;
+  z: number;
+  toe: number;
+  camber: number;
+  wobble: number;
+}
+
+interface GeometryBinding {
+  geom: THREE.BufferGeometry;
+  posAttr: THREE.BufferAttribute;
+  restVerts: Float32Array;
+  restNormals: Float32Array | null;
+  vertNodeIdx: Uint8Array;
+  vertNodeW: Float32Array;
+  vertCount: number;
+}
+
 /**
  * 45-Node (3×3×5) Elasto-Plastic Control Cage with top-4 IDW skinning.
  * - Sleeps at 0.00 ms steady-state cost once settled.
@@ -152,13 +171,9 @@ export class CarSoftBody {
   private readonly linksA: Uint8Array;
   private readonly linksB: Uint8Array;
 
-  private readonly geom: THREE.BufferGeometry;
-  private readonly restVerts: Float32Array;
-  private readonly restNormals: Float32Array | null;
-  private readonly posAttr: THREE.BufferAttribute;
-  private readonly vertNodeIdx: Uint8Array;
-  private readonly vertNodeW: Float32Array;
-  private readonly vertCount: number;
+  private readonly bindings: GeometryBinding[] = [];
+  private readonly meshOffsetY: number;
+  private readonly wheelPoseScratch: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
 
   private isActive = false;
   private activeFrames = 0;
@@ -183,15 +198,28 @@ export class CarSoftBody {
     lastImpact: null,
   };
 
-  constructor(chassisGeom: THREE.BufferGeometry) {
-    this.geom = chassisGeom;
-    this.posAttr = chassisGeom.getAttribute('position') as THREE.BufferAttribute;
-    this.posAttr.setUsage(THREE.DynamicDrawUsage);
-    this.vertCount = this.posAttr.count;
-    this.restVerts = new Float32Array(this.posAttr.array as Float32Array);
-
-    const normAttr = chassisGeom.getAttribute('normal') as THREE.BufferAttribute | undefined;
-    this.restNormals = normAttr ? new Float32Array(normAttr.array as Float32Array) : null;
+  constructor(
+    chassisGeoms: THREE.BufferGeometry | THREE.BufferGeometry[],
+    meshOffsetY = -0.735,
+  ) {
+    this.meshOffsetY = meshOffsetY;
+    const geoms = Array.isArray(chassisGeoms) ? chassisGeoms : [chassisGeoms];
+    for (const geom of geoms) {
+      const posAttr = geom.getAttribute('position') as THREE.BufferAttribute;
+      if (!posAttr) continue;
+      posAttr.setUsage(THREE.DynamicDrawUsage);
+      const normAttr = geom.getAttribute('normal') as THREE.BufferAttribute | undefined;
+      const vertCount = posAttr.count;
+      this.bindings.push({
+        geom,
+        posAttr,
+        restVerts: new Float32Array(posAttr.array as Float32Array),
+        restNormals: normAttr ? new Float32Array(normAttr.array as Float32Array) : null,
+        vertNodeIdx: new Uint8Array(vertCount * 4),
+        vertNodeW: new Float32Array(vertCount * 4),
+        vertCount,
+      });
+    }
 
     // 1. Build 3×3×5 local-space control cage wrapping the BMW chassis
     const xs = [-0.90, 0.0, 0.90];
@@ -234,9 +262,7 @@ export class CarSoftBody {
     this.linksA = new Uint8Array(aList);
     this.linksB = new Uint8Array(bList);
 
-    // 3. Precompute top-4 IDW skinning weights (one-time)
-    this.vertNodeIdx = new Uint8Array(this.vertCount * 4);
-    this.vertNodeW = new Float32Array(this.vertCount * 4);
+    // 3. Precompute top-4 IDW skinning weights for every bound geometry (one-time)
     this.rebakeSkinWeights();
   }
 
@@ -246,52 +272,55 @@ export class CarSoftBody {
     const topIdx = [0, 0, 0, 0];
     const topDistSq = [Infinity, Infinity, Infinity, Infinity];
 
-    for (let v = 0; v < this.vertCount; v++) {
-      const vx = this.restVerts[v * 3];
-      const vy = this.restVerts[v * 3 + 1];
-      const vz = this.restVerts[v * 3 + 2];
+    for (const binding of this.bindings) {
+      const { restVerts, vertCount, vertNodeIdx, vertNodeW } = binding;
+      for (let v = 0; v < vertCount; v++) {
+        const vx = restVerts[v * 3];
+        const vy = restVerts[v * 3 + 1];
+        const vz = restVerts[v * 3 + 2];
 
-      topDistSq[0] = topDistSq[1] = topDistSq[2] = topDistSq[3] = Infinity;
-      for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
-        const dx = vx - this.restPos[n * 3];
-        const dy = vy - this.restPos[n * 3 + 1];
-        const dz = vz - this.restPos[n * 3 + 2];
-        const dSq = dx * dx + dy * dy + dz * dz;
-        if (dSq < topDistSq[3]) {
-          let slot = 3;
-          while (slot > 0 && dSq < topDistSq[slot - 1]) {
-            topDistSq[slot] = topDistSq[slot - 1];
-            topIdx[slot] = topIdx[slot - 1];
-            slot--;
+        topDistSq[0] = topDistSq[1] = topDistSq[2] = topDistSq[3] = Infinity;
+        for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+          const dx = vx - this.restPos[n * 3];
+          const dy = vy - this.restPos[n * 3 + 1];
+          const dz = vz - this.restPos[n * 3 + 2];
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq < topDistSq[3]) {
+            let slot = 3;
+            while (slot > 0 && dSq < topDistSq[slot - 1]) {
+              topDistSq[slot] = topDistSq[slot - 1];
+              topIdx[slot] = topIdx[slot - 1];
+              slot--;
+            }
+            topDistSq[slot] = dSq;
+            topIdx[slot] = n;
           }
-          topDistSq[slot] = dSq;
-          topIdx[slot] = n;
         }
-      }
 
-      let wSum = 0;
-      const base = v * 4;
-      for (let k = 0; k < 4; k++) {
-        const dist = Math.sqrt(topDistSq[k]);
-        const w = 1 / (Math.pow(dist, 3.5) + 1e-4);
-        this.vertNodeIdx[base + k] = topIdx[k];
-        this.vertNodeW[base + k] = w;
-        wSum += w;
-      }
-
-      // Guard wheel wells so crumpled fenders don't clip aggressively through spinning tyres
-      let guard = 1.0;
-      for (let c = 0; c < 4; c++) {
-        const [wx, wy, wz] = WHEEL_CENTERS[c];
-        const d = Math.hypot(vx - wx, vy - wy, vz - wz);
-        if (d < 0.48) {
-          guard = Math.min(guard, guardFactor + (1 - guardFactor) * (d / 0.48));
+        let wSum = 0;
+        const base = v * 4;
+        for (let k = 0; k < 4; k++) {
+          const dist = Math.sqrt(topDistSq[k]);
+          const w = 1 / (Math.pow(dist, 3.5) + 1e-4);
+          vertNodeIdx[base + k] = topIdx[k];
+          vertNodeW[base + k] = w;
+          wSum += w;
         }
-      }
 
-      const invSum = (wSum > 0 ? 1 / wSum : 0) * guard;
-      for (let k = 0; k < 4; k++) {
-        this.vertNodeW[base + k] *= invSum;
+        // Guard wheel wells so crumpled fenders don't clip aggressively through spinning tyres
+        let guard = 1.0;
+        for (let c = 0; c < 4; c++) {
+          const [wx, wy, wz] = WHEEL_CENTERS[c];
+          const d = Math.hypot(vx - wx, vy - wy, vz - wz);
+          if (d < 0.48) {
+            guard = Math.min(guard, guardFactor + (1 - guardFactor) * (d / 0.48));
+          }
+        }
+
+        const invSum = (wSum > 0 ? 1 / wSum : 0) * guard;
+        for (let k = 0; k < 4; k++) {
+          vertNodeW[base + k] *= invSum;
+        }
       }
     }
   }
@@ -454,6 +483,47 @@ export class CarSoftBody {
     out.x = dx;
     out.y = dy;
     out.z = dz;
+  }
+
+  /**
+   * Zero-allocation wheel pose query: displacement + cage-derived toe, camber and bent-rim wobble.
+   * Deformation from the 45-node cage drives all 4 wheel hubs through the same plastic/elastic state.
+   */
+  sampleWheelPose(wheelX: number, wheelZ: number, out: WheelPoseSample): void {
+    this.sampleWheelShift(wheelX, wheelZ, this.wheelPoseScratch);
+    out.x = this.wheelPoseScratch.x;
+    out.y = this.wheelPoseScratch.y;
+    out.z = this.wheelPoseScratch.z;
+    const cfg = CITY_CONFIG.softBody;
+    if (!cfg.enabled) {
+      out.toe = 0;
+      out.camber = 0;
+      out.wobble = 0;
+      return;
+    }
+    const ix = wheelX < 0 ? 0 : 2;
+    const iz = wheelZ > 0 ? 3 : 1;
+    const lower = nodeIndex(ix, 0, iz) * 3;
+    const upper = nodeIndex(ix, 1, iz) * 3;
+    const center = nodeIndex(1, 1, iz) * 3;
+    const pl = this.plasticOffset;
+    const el = this.elasticOffset;
+    const dzLowerCenter = (pl[lower + 2] + el[lower + 2]) - (pl[center + 2] + el[center + 2]);
+    const dxUpperLower = (pl[upper] + el[upper]) - (pl[lower] + el[lower]);
+    const side = wheelX < 0 ? -1 : 1;
+    const dispMag = Math.hypot(pl[lower], pl[lower + 1], pl[lower + 2]);
+    const s = cfg.wheelDisplacementScale;
+    out.toe = THREE.MathUtils.clamp(
+      -side * Math.atan2(dzLowerCenter, 0.9) * s * 1.4,
+      -0.24,
+      0.24,
+    );
+    out.camber = THREE.MathUtils.clamp(
+      -Math.atan2(dxUpperLower, 0.54) * s * 0.9,
+      -0.22,
+      0.22,
+    );
+    out.wobble = THREE.MathUtils.clamp((dispMag - cfg.yieldThreshold) * 0.35, 0, 0.055);
   }
 
   /**
@@ -641,33 +711,37 @@ export class CarSoftBody {
       return false;
     }
 
-    // 2. Skin all chassis vertices from restPos + sum(w_k * (plastic + elastic))
-    const arr = this.posAttr.array as Float32Array;
-    for (let v = 0; v < this.vertCount; v++) {
-      const v3 = v * 3;
-      const b4 = v * 4;
-      let dx = 0;
-      let dy = 0;
-      let dz = 0;
-      for (let k = 0; k < 4; k++) {
-        const n3 = this.vertNodeIdx[b4 + k] * 3;
-        const w = this.vertNodeW[b4 + k];
-        dx += w * (this.plasticOffset[n3] + this.elasticOffset[n3]);
-        dy += w * (this.plasticOffset[n3 + 1] + this.elasticOffset[n3 + 1]);
-        dz += w * (this.plasticOffset[n3 + 2] + this.elasticOffset[n3 + 2]);
+    // 2. Skin all bound chassis/glass vertices from restPos + sum(w_k * (plastic + elastic))
+    for (const binding of this.bindings) {
+      const arr = binding.posAttr.array as Float32Array;
+      const restVerts = binding.restVerts;
+      const { vertCount, vertNodeIdx, vertNodeW } = binding;
+      for (let v = 0; v < vertCount; v++) {
+        const v3 = v * 3;
+        const b4 = v * 4;
+        let dx = 0;
+        let dy = 0;
+        let dz = 0;
+        for (let k = 0; k < 4; k++) {
+          const n3 = vertNodeIdx[b4 + k] * 3;
+          const w = vertNodeW[b4 + k];
+          dx += w * (this.plasticOffset[n3] + this.elasticOffset[n3]);
+          dy += w * (this.plasticOffset[n3 + 1] + this.elasticOffset[n3 + 1]);
+          dz += w * (this.plasticOffset[n3 + 2] + this.elasticOffset[n3 + 2]);
+        }
+        arr[v3] = restVerts[v3] + dx;
+        arr[v3 + 1] = restVerts[v3 + 1] + dy;
+        arr[v3 + 2] = restVerts[v3 + 2] + dz;
       }
-      arr[v3] = this.restVerts[v3] + dx;
-      arr[v3 + 1] = this.restVerts[v3 + 1] + dy;
-      arr[v3 + 2] = this.restVerts[v3 + 2] + dz;
+      binding.posAttr.needsUpdate = true;
     }
-    this.posAttr.needsUpdate = true;
 
     // 3. Sleep automatically when settled (+ guaranteed final normal pass!)
     const settled = maxVel < Math.max(0.01, sleepEps * 10) && maxEl < sleepEps;
     this.activeFrames += 1;
     const interval = Math.max(1, Math.round(cfg.normalRecomputeInterval));
     if (settled || this.activeFrames % interval === 0) {
-      this.geom.computeVertexNormals();
+      for (const binding of this.bindings) binding.geom.computeVertexNormals();
     }
     if (settled) {
       this.elasticOffset.fill(0);
@@ -705,12 +779,14 @@ export class CarSoftBody {
     this.plasticOffset.fill(0);
     this.elasticOffset.fill(0);
     this.velocity.fill(0);
-    (this.posAttr.array as Float32Array).set(this.restVerts);
-    this.posAttr.needsUpdate = true;
-    const normAttr = this.geom.getAttribute('normal') as THREE.BufferAttribute | undefined;
-    if (normAttr && this.restNormals) {
-      (normAttr.array as Float32Array).set(this.restNormals);
-      normAttr.needsUpdate = true;
+    for (const binding of this.bindings) {
+      (binding.posAttr.array as Float32Array).set(binding.restVerts);
+      binding.posAttr.needsUpdate = true;
+      const normAttr = binding.geom.getAttribute('normal') as THREE.BufferAttribute | undefined;
+      if (normAttr && binding.restNormals) {
+        (normAttr.array as Float32Array).set(binding.restNormals);
+        normAttr.needsUpdate = true;
+      }
     }
     this.isActive = false;
     this.activeCapBoost = 1.0;
@@ -742,7 +818,7 @@ export class CarSoftBody {
         new THREE.ConeGeometry(0.11, 0.28, 8),
         new THREE.MeshBasicMaterial({ color: 0xf97316 }),
       );
-      this.previewGroup.position.y = -0.735;
+      this.previewGroup.position.y = this.meshOffsetY;
       this.previewGroup.add(this.previewLine, this.previewHead);
       parent.add(this.previewGroup);
     }
@@ -803,14 +879,14 @@ export class CarSoftBody {
       const sg = new THREE.SphereGeometry(0.055, 6, 6);
       const sm = new THREE.MeshBasicMaterial({ color: 0xffffff });
       this.debugNodesMesh = new THREE.InstancedMesh(sg, sm, SOFT_BODY_NODE_COUNT);
-      this.debugNodesMesh.position.y = -0.735;
+      this.debugNodesMesh.position.y = this.meshOffsetY;
       this.debugNodesMesh.frustumCulled = false;
 
       const linePos = new Float32Array(this.linksA.length * 6);
       const lg = new THREE.BufferGeometry();
       lg.setAttribute('position', new THREE.BufferAttribute(linePos, 3).setUsage(THREE.DynamicDrawUsage));
       this.debugLinksMesh = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.5 }));
-      this.debugLinksMesh.position.y = -0.735;
+      this.debugLinksMesh.position.y = this.meshOffsetY;
       this.debugLinksMesh.frustumCulled = false;
 
       this.debugGroup.add(this.debugNodesMesh, this.debugLinksMesh);

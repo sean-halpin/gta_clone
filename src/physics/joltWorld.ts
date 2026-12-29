@@ -7,6 +7,11 @@ import { SteeringFilter, type SteeringFilterTuning, type SteeringInputDevice } f
 import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
 import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
+import {
+  PLAYER_WHEEL_POSITIONS,
+  PLAYER_WHEEL_RADIUS,
+  PLAYER_WHEEL_WIDTH,
+} from '../vehicle/playerCarSpec';
 
 export const LAYER_NON_MOVING = 0;
 export const LAYER_MOVING = 1;
@@ -42,15 +47,10 @@ const BMW_BASE_TORQUE = 600; // Nm plateau (3.0L I6 twin-turbo)
 const BMW_GEAR_RATIOS = [4.25, 2.75, 1.98, 1.55, 1.24, 1.0, 0.82, 0.64];
 const BMW_REVERSE_RATIO = -2.1; // Crisp ~39 km/h reverse
 const BMW_DIFF_RATIO = 3.15;
-const WHEEL_RADIUS = 0.335;
-const WHEEL_WIDTH = 0.25;
-// Hardpoint at y = -0.02 with 0.22..0.50m travel (~0.38m rest length -> ~0.735m ride height)
-const WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> = [
-  [-0.86, -0.02,  1.38, true],  // FR (steered; in RH Y-up +Z fwd, -X is right)
-  [ 0.86, -0.02,  1.38, true],  // FL (steered; +X is left)
-  [-0.86, -0.02, -1.38, false], // RR (driven)
-  [ 0.86, -0.02, -1.38, false], // RL (driven)
-];
+// Reconciled 1:1 with the staged hero GLB wheel anchors (see src/vehicle/playerCarSpec.ts).
+const WHEEL_RADIUS = PLAYER_WHEEL_RADIUS;
+const WHEEL_WIDTH = PLAYER_WHEEL_WIDTH;
+const WHEEL_POSITIONS = PLAYER_WHEEL_POSITIONS;
 
 export interface WheelSkidTelemetry {
   hasContact: boolean;
@@ -322,23 +322,32 @@ interface ChunkColliderRecord {
 }
 
 /**
- * 16-vertex tapered BMW coupe ConvexHull vertices in Jolt body-local space
- * (carMesh sits at y = -0.795 inside carGroup, which tracks body GetPosition()).
+ * 16-vertex tapered coupe ConvexHull vertices in Jolt body-local space, reconciled
+ * 1:1 with `public/assets/cars/sports_coupe_hero.glb` bounds (`min y 0.14m`, `max y 1.439m`,
+ * `z ±2.31m`, `width 1.86m`) and the `-0.833m` visual mesh offset inside `carGroup`.
  */
 const PLAYER_HULL_VERTICES: ReadonlyArray<[number, number, number]> = [
-  // Lower floor / raised ~24cm skid clearance (y_visual = 0.24 -> -0.555)
-  [-0.86, -0.555, -1.65], [ 0.86, -0.555, -1.65],
-  [-0.86, -0.555,  1.65], [ 0.86, -0.555,  1.65],
-  // Tapered nose & rear overhang lower corners (y_visual = 0.34 -> -0.455)
-  [-0.72, -0.455,  2.28], [ 0.72, -0.455,  2.28],
-  [-0.76, -0.455, -2.26], [ 0.76, -0.455, -2.26],
-  // Beltline / flared fenders (y_visual = 0.86 -> +0.065)
-  [-0.90,  0.065, -1.85], [ 0.90,  0.065, -1.85],
-  [-0.88,  0.065,  1.88], [ 0.88,  0.065,  1.88],
-  // Tapered greenhouse roof (y_visual = 1.35 -> +0.555)
-  [-0.65,  0.555, -0.82], [ 0.65,  0.555, -0.82],
-  [-0.65,  0.555,  0.34], [ 0.65,  0.555,  0.34],
+  // Lower floor / skid clearance (y_visual = 0.17 -> -0.663 body-local)
+  [-0.88, -0.663, -1.68], [ 0.88, -0.663, -1.68],
+  [-0.88, -0.663,  1.68], [ 0.88, -0.663,  1.68],
+  // Tapered nose & rear overhang lower corners (y_visual = 0.30 -> -0.533)
+  [-0.76, -0.533,  2.30], [ 0.76, -0.533,  2.30],
+  [-0.80, -0.533, -2.30], [ 0.80, -0.533, -2.30],
+  // Beltline / flared fenders (y_visual = 0.88 -> +0.047)
+  [-0.93,  0.047, -1.85], [ 0.93,  0.047, -1.85],
+  [-0.91,  0.047,  1.90], [ 0.91,  0.047,  1.90],
+  // Tapered greenhouse roof (y_visual = 1.44 -> +0.607)
+  [-0.68,  0.607, -0.82], [ 0.68,  0.607, -0.82],
+  [-0.68,  0.607,  0.40], [ 0.68,  0.607,  0.40],
 ];
+const PLAYER_HULL_MIN: [number, number, number] = [-0.93, -0.663, -2.30];
+const PLAYER_HULL_MAX: [number, number, number] = [0.93, 0.607, 2.30];
+const PLAYER_HULL_SIZE: [number, number, number] = [
+  PLAYER_HULL_MAX[0] - PLAYER_HULL_MIN[0],
+  PLAYER_HULL_MAX[1] - PLAYER_HULL_MIN[1],
+  PLAYER_HULL_MAX[2] - PLAYER_HULL_MIN[2],
+];
+const PLAYER_HULL_CENTER_Y = (PLAYER_HULL_MIN[1] + PLAYER_HULL_MAX[1]) * 0.5;
 
 const CATEGORY_COLORS: Record<ColliderCategory, number> = {
   curb: 0x06b6d4,      // Cyan
@@ -410,6 +419,7 @@ export class JoltPhysicsWorld {
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpMat4 = new THREE.Matrix4();
   private readonly dbgVec = new THREE.Vector3();
+  private readonly dbgOriginVec = new THREE.Vector3();
   private readonly dbgQuat = new THREE.Quaternion();
   private readonly wheelLocalPos = [
     new THREE.Vector3(),
@@ -569,7 +579,7 @@ export class JoltPhysicsWorld {
     this.bodyInterface.AddBody(this.groundBodyId, Jolt.EActivation_DontActivate);
     Jolt.destroy(groundSettings);
 
-    // 3. Build tight 16-vertex tapered BMW coupe ConvexHullShape (raised ~24cm skid clearance).
+    // 3. Build tight 16-vertex tapered coupe ConvexHullShape matching the hero GLB silhouette.
     const hullSettings = new Jolt.ConvexHullShapeSettings();
     const pts = hullSettings.mPoints;
     pts.clear();
@@ -1830,8 +1840,9 @@ export class JoltPhysicsWorld {
     const com = this.carBody.GetCenterOfMassPosition();
     return {
       counts: { ...this.categoryCounts },
-      playerVisualSize: [1.85, 1.35, 4.64],
-      playerPhysicsSize: [1.80, 1.11, 4.54],
+      // Full GLB bounds include side mirrors (2.154m wide); hull matches the 1.86m body shell.
+      playerVisualSize: [2.154, 1.4394, 4.6338],
+      playerPhysicsSize: [...PLAYER_HULL_SIZE],
       playerComOffset: [
         Number((com.GetX() - pos.GetX()).toFixed(3)),
         Number((com.GetY() - pos.GetY()).toFixed(3)),
@@ -1908,7 +1919,7 @@ export class JoltPhysicsWorld {
         const pMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, wireframe: true, transparent: true, opacity: 0.9 });
         const pMesh = new THREE.Mesh(unitBox, pMat);
         pMesh.name = 'dbg-player-hull';
-        pMesh.scale.set(1.80, 1.11, 4.54);
+        pMesh.scale.set(PLAYER_HULL_SIZE[0], PLAYER_HULL_SIZE[1], PLAYER_HULL_SIZE[2]);
         group.add(pMesh);
         hullGeom.dispose();
 
@@ -1940,14 +1951,21 @@ export class JoltPhysicsWorld {
     if (hullObj) {
       const jp = this.carBody.GetPosition();
       const jq = this.carBody.GetRotation();
-      hullObj.position.set(jp.GetX(), jp.GetY(), jp.GetZ());
       hullObj.quaternion.set(jq.GetX(), jq.GetY(), jq.GetZ(), jq.GetW());
+      // Hull bounds center sits slightly below the Jolt body origin after the -0.833m mesh offset.
+      this.dbgVec.set(0, PLAYER_HULL_CENTER_Y, 0).applyQuaternion(hullObj.quaternion);
+      hullObj.position.set(
+        jp.GetX() + this.dbgVec.x,
+        jp.GetY() + this.dbgVec.y,
+        jp.GetZ() + this.dbgVec.z,
+      );
+      this.dbgVec.set(jp.GetX(), jp.GetY(), jp.GetZ());
       for (let i = 0; i < 4; i++) {
         const wo = group.getObjectByName(`dbg-player-wheel-${i}`);
         if (!wo) continue;
-        this.getWheelLocalTransform(i, this.dbgVec, this.dbgQuat);
-        this.dbgVec.applyQuaternion(hullObj.quaternion).add(hullObj.position);
-        wo.position.copy(this.dbgVec);
+        this.getWheelLocalTransform(i, this.dbgOriginVec, this.dbgQuat);
+        this.dbgOriginVec.applyQuaternion(hullObj.quaternion).add(this.dbgVec);
+        wo.position.copy(this.dbgOriginVec);
         wo.quaternion.copy(hullObj.quaternion);
       }
     }

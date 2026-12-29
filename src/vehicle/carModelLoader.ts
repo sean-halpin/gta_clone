@@ -1,0 +1,592 @@
+import * as THREE from 'three';
+import {
+  SPORT_COUPE_PART,
+  createSportCoupeGeometrySplit,
+} from '../world/sportCoupe';
+import {
+  PLAYER_REST_SUSPENSION_LENGTH,
+  PLAYER_WHEEL_HARDPOINT_Y,
+  PLAYER_WHEEL_SPECS,
+  type HeroWheelSlot,
+} from './playerCarSpec';
+
+export const HERO_CAR_GLB_URL = '/assets/cars/sports_coupe_hero.glb';
+
+export type HeroMaterialSlotName =
+  | 'body_paint'
+  | 'glass_tinted'
+  | 'glass_clear_lens'
+  | 'interior_dark'
+  | 'dark_trim'
+  | 'chrome_metal'
+  | 'underbody_matte'
+  | 'headlight_FL'
+  | 'headlight_FR'
+  | 'taillight_RL'
+  | 'taillight_RR'
+  | 'tyre_rubber'
+  | 'alloy_rim'
+  | 'brake_rotor'
+  | 'brake_caliper';
+
+export type HeroLightCorner = 'FL' | 'FR' | 'RL' | 'RR';
+
+export interface HeroMaterialSlotMapping {
+  material: 'sport-coupe-v3' | 'hero-car-glass-v1';
+  partId?: number;
+  corner?: HeroLightCorner;
+}
+
+export interface HeroModelMetrics {
+  source: 'glb' | 'fallback';
+  forwardAxis: '+Z';
+  bounds: { min: [number, number, number]; max: [number, number, number] };
+  chassisBounds: { min: [number, number, number]; max: [number, number, number] };
+  rawAnchors: Record<string, [number, number, number]>;
+  wheelAnchors: Record<HeroWheelSlot, [number, number, number]>;
+  wheelRadius: number;
+  wheelWidth: number;
+  meshOffsetY: number;
+  hierarchy: Array<{ depth: number; name: string; type: string }>;
+  materialSlots: string[];
+  materialMapping: Record<string, HeroMaterialSlotMapping>;
+}
+
+export interface LoadedHeroWheel {
+  slot: HeroWheelSlot;
+  anchor: THREE.Vector3;
+  spin: THREE.BufferGeometry;
+  caliper: THREE.BufferGeometry;
+  mirrored: boolean;
+  steered: boolean;
+  isRear: boolean;
+}
+
+export interface LoadedHeroCarModel {
+  source: 'glb' | 'fallback';
+  chassis: THREE.BufferGeometry;
+  glass: THREE.BufferGeometry | null;
+  wheels: Record<HeroWheelSlot, LoadedHeroWheel>;
+  metrics: HeroModelMetrics;
+  dispose(): void;
+}
+
+interface RawHeroPart {
+  geom: THREE.BufferGeometry;
+  partId: number;
+  glassRgba?: [number, number, number, number];
+}
+
+const WHEEL_SLOT_TO_PART: Record<string, number> = {
+  tyre_rubber: SPORT_COUPE_PART.TRIM_TIRE,
+  alloy_rim: SPORT_COUPE_PART.ALLOY,
+  brake_rotor: SPORT_COUPE_PART.BRAKE_ROTOR,
+  chrome_metal: SPORT_COUPE_PART.CHROME,
+  brake_caliper: SPORT_COUPE_PART.CALIPER,
+};
+
+const GLB_GLASS_RGBA: Record<'glass_tinted' | 'glass_clear_lens', [number, number, number, number]> = {
+  // Subtle dark-blue tint revealing the modeled cabin interior.
+  glass_tinted: [0.06, 0.08, 0.1, 0.56],
+  // Clear headlight/taillight outer lenses over the emitters.
+  glass_clear_lens: [0.86, 0.93, 1.0, 0.16],
+};
+
+const FALLBACK_RAW_SLOT_MAP: Record<HeroMaterialSlotName, HeroMaterialSlotMapping> = {
+  body_paint: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.PAINT },
+  glass_tinted: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.GLASS },
+  glass_clear_lens: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.GLASS_CLEAR },
+  interior_dark: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.INTERIOR },
+  dark_trim: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.TRIM_TIRE },
+  chrome_metal: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.CHROME },
+  underbody_matte: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.UNDERBODY },
+  // GLB corner names use the opposite X convention from the engine (+X = left):
+  // GLB *_FL/*_RL sit at -X (engine right) and GLB *_FR/*_RR sit at +X (engine left).
+  headlight_FL: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.HEADLIGHT_FR, corner: 'FR' },
+  headlight_FR: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.HEADLIGHT_FL, corner: 'FL' },
+  taillight_RL: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.TAILLIGHT_RR, corner: 'RR' },
+  taillight_RR: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.TAILLIGHT_RL, corner: 'RL' },
+  tyre_rubber: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.TRIM_TIRE },
+  alloy_rim: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.ALLOY },
+  brake_rotor: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.BRAKE_ROTOR },
+  brake_caliper: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.CALIPER },
+};
+
+export const HERO_MATERIAL_SLOTS: readonly HeroMaterialSlotName[] = [
+  'body_paint',
+  'glass_tinted',
+  'glass_clear_lens',
+  'interior_dark',
+  'dark_trim',
+  'chrome_metal',
+  'underbody_matte',
+  'headlight_FL',
+  'headlight_FR',
+  'taillight_RL',
+  'taillight_RR',
+  'tyre_rubber',
+  'alloy_rim',
+  'brake_rotor',
+  'brake_caliper',
+];
+
+function materialNameOf(mesh: THREE.Mesh): string {
+  const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  return mat?.name ?? '';
+}
+
+function cloneTransformedGeometry(mesh: THREE.Mesh, invRootWorld: THREE.Matrix4): THREE.BufferGeometry {
+  const geom = mesh.geometry.clone();
+  const rel = new THREE.Matrix4().multiplyMatrices(invRootWorld, mesh.matrixWorld);
+  geom.applyMatrix4(rel);
+  if (!geom.getAttribute('normal')) geom.computeVertexNormals();
+  return geom;
+}
+
+/** Merges cloned indexed GLB parts into one indexed BufferGeometry with vertex colors + aCarPart. */
+function mergeHeroParts(parts: RawHeroPart[], colorSize: 3 | 4, withCarPart: boolean): THREE.BufferGeometry {
+  let totalVertices = 0;
+  let totalIndices = 0;
+  for (const part of parts) {
+    ensureIndex(part.geom);
+    totalVertices += part.geom.getAttribute('position').count;
+    totalIndices += part.geom.index!.count;
+  }
+  const positions = new Float32Array(totalVertices * 3);
+  const normals = new Float32Array(totalVertices * 3);
+  const colors = new Float32Array(totalVertices * colorSize);
+  const partIds = withCarPart ? new Float32Array(totalVertices) : null;
+  const IndexArray = totalVertices <= 65535 ? Uint16Array : Uint32Array;
+  const indices = new IndexArray(totalIndices);
+
+  let vOffset = 0;
+  let iOffset = 0;
+  for (const part of parts) {
+    const geom = part.geom;
+    const pos = geom.getAttribute('position');
+    const norm = geom.getAttribute('normal');
+    const index = geom.index!;
+    const count = pos.count;
+    // Read via component accessors so interleaved/non-zero-offset GLTF attributes stay correct.
+    for (let i = 0; i < count; i++) {
+      const o3 = (vOffset + i) * 3;
+      positions[o3] = pos.getX(i);
+      positions[o3 + 1] = pos.getY(i);
+      positions[o3 + 2] = pos.getZ(i);
+      if (norm) {
+        normals[o3] = norm.getX(i);
+        normals[o3 + 1] = norm.getY(i);
+        normals[o3 + 2] = norm.getZ(i);
+      }
+    }
+    if (part.glassRgba) {
+      for (let i = 0; i < count; i++) {
+        const o = (vOffset + i) * 4;
+        colors[o] = part.glassRgba[0];
+        colors[o + 1] = part.glassRgba[1];
+        colors[o + 2] = part.glassRgba[2];
+        colors[o + 3] = part.glassRgba[3];
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        const y = pos.getY(i);
+        const yAo = 0.78 + 0.22 * Math.max(0, Math.min(1, y / 0.55));
+        const o = (vOffset + i) * 3;
+        colors[o] = yAo;
+        colors[o + 1] = yAo;
+        colors[o + 2] = yAo;
+      }
+    }
+    if (partIds) partIds.fill(part.partId, vOffset, vOffset + count);
+    const srcIdx = index.array;
+    for (let i = 0; i < srcIdx.length; i++) indices[iOffset + i] = srcIdx[i] + vOffset;
+    vOffset += count;
+    iOffset += srcIdx.length;
+    geom.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, colorSize));
+  if (partIds) merged.setAttribute('aCarPart', new THREE.BufferAttribute(partIds, 1));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function ensureIndex(geom: THREE.BufferGeometry): void {
+  if (geom.index) return;
+  const count = geom.getAttribute('position')?.count ?? 0;
+  const IndexArray = count <= 65535 ? Uint16Array : Uint32Array;
+  const indices = new IndexArray(count);
+  for (let i = 0; i < count; i++) indices[i] = i;
+  geom.setIndex(new THREE.BufferAttribute(indices, 1));
+}
+
+function resolveChassisSlotMapping(
+  slotName: string,
+  centerX: number,
+): { mapping: HeroMaterialSlotMapping; isGlass: boolean } | null {
+  if (slotName === 'glass_tinted' || slotName === 'glass_clear_lens') {
+    return {
+      mapping: { material: 'hero-car-glass-v1' },
+      isGlass: true,
+    };
+  }
+  if (slotName === 'headlight_FL' || slotName === 'headlight_FR') {
+    // Engine convention: +X is left (FL). GLB names are flipped on X, so map by actual vertex position.
+    const corner: HeroLightCorner = centerX > 0 ? 'FL' : 'FR';
+    return {
+      mapping: {
+        material: 'sport-coupe-v3',
+        partId: corner === 'FL' ? SPORT_COUPE_PART.HEADLIGHT_FL : SPORT_COUPE_PART.HEADLIGHT_FR,
+        corner,
+      },
+      isGlass: false,
+    };
+  }
+  if (slotName === 'taillight_RL' || slotName === 'taillight_RR') {
+    const corner: HeroLightCorner = centerX > 0 ? 'RL' : 'RR';
+    return {
+      mapping: {
+        material: 'sport-coupe-v3',
+        partId: corner === 'RL' ? SPORT_COUPE_PART.TAILLIGHT_RL : SPORT_COUPE_PART.TAILLIGHT_RR,
+        corner,
+      },
+      isGlass: false,
+    };
+  }
+  const fallback = FALLBACK_RAW_SLOT_MAP[slotName as HeroMaterialSlotName];
+  if (!fallback) return null;
+  return { mapping: fallback, isGlass: false };
+}
+
+/** Pure mapping used by the GLB loader and tests; `centerX` resolves coordinate-mapped light corners. */
+export function resolveHeroMaterialSlotMapping(
+  slotName: string,
+  centerX = 0,
+): HeroMaterialSlotMapping | null {
+  return resolveChassisSlotMapping(slotName, centerX)?.mapping ?? null;
+}
+
+function collectHierarchy(root: THREE.Object3D): Array<{ depth: number; name: string; type: string }> {
+  const out: Array<{ depth: number; name: string; type: string }> = [];
+  const walk = (obj: THREE.Object3D, depth: number): void => {
+    out.push({ depth, name: obj.name || '(unnamed)', type: obj.type });
+    for (const child of obj.children) walk(child, depth + 1);
+  };
+  walk(root, 0);
+  return out;
+}
+
+function computeModelBounds(
+  chassis: THREE.BufferGeometry,
+  glass: THREE.BufferGeometry | null,
+  wheels: Record<HeroWheelSlot, LoadedHeroWheel>,
+): { bounds: HeroModelMetrics['bounds']; chassisBounds: HeroModelMetrics['chassisBounds'] } {
+  chassis.computeBoundingBox();
+  const cb = chassis.boundingBox!;
+  const chassisBounds: HeroModelMetrics['chassisBounds'] = {
+    min: [cb.min.x, cb.min.y, cb.min.z],
+    max: [cb.max.x, cb.max.y, cb.max.z],
+  };
+  const full = cb.clone();
+  const tmp = new THREE.Box3();
+  if (glass) {
+    glass.computeBoundingBox();
+    if (glass.boundingBox) full.union(glass.boundingBox);
+  }
+  for (const spec of PLAYER_WHEEL_SPECS) {
+    const wheel = wheels[spec.slot];
+    if (!wheel) continue;
+    wheel.spin.computeBoundingBox();
+    if (wheel.spin.boundingBox) {
+      tmp.copy(wheel.spin.boundingBox);
+      tmp.translate(wheel.anchor);
+      full.union(tmp);
+    }
+  }
+  return {
+    chassisBounds,
+    bounds: {
+      min: [full.min.x, full.min.y, full.min.z],
+      max: [full.max.x, full.max.y, full.max.z],
+    },
+  };
+}
+
+function computeMeshOffsetY(anchorY: number): number {
+  const restCenterLocalY = PLAYER_WHEEL_HARDPOINT_Y - PLAYER_REST_SUSPENSION_LENGTH;
+  return restCenterLocalY - anchorY;
+}
+
+/** Procedural fallback preserving the existing split sport-coupe player car when GLB cannot load. */
+export function createFallbackHeroCarModel(): LoadedHeroCarModel {
+  const split = createSportCoupeGeometrySplit();
+  const owned: THREE.BufferGeometry[] = [split.chassis];
+  const slots: HeroWheelSlot[] = ['FR', 'FL', 'RR', 'RL'];
+  const wheels = {} as Record<HeroWheelSlot, LoadedHeroWheel>;
+  const specBySlot = new Map(PLAYER_WHEEL_SPECS.map((spec) => [spec.slot, spec]));
+  const rawAnchors: Record<string, [number, number, number]> = {};
+  const wheelAnchors = {} as Record<HeroWheelSlot, [number, number, number]>;
+
+  for (let i = 0; i < 4; i++) {
+    const wd = split.wheels[i];
+    const slot = slots[i];
+    const spec = specBySlot.get(slot)!;
+    owned.push(wd.spin, wd.caliper);
+    // Keep hub anchors aligned with the reconciled Jolt hardpoints (spec.x ± 0.78, ± 1.38)
+    // while preserving the procedural split geometry's original 0.335m radius and chassis offset.
+    const anchor = new THREE.Vector3(spec.x, 0.335, spec.z);
+    wheels[slot] = {
+      slot,
+      anchor,
+      spin: wd.spin,
+      caliper: wd.caliper,
+      mirrored: false,
+      steered: spec.steered,
+      isRear: spec.isRear,
+    };
+    rawAnchors[spec.glbAnchorName] = [anchor.x, anchor.y, anchor.z];
+    wheelAnchors[slot] = [anchor.x, anchor.y, anchor.z];
+  }
+
+  const { bounds, chassisBounds } = computeModelBounds(split.chassis, null, wheels);
+  const metrics: HeroModelMetrics = {
+    source: 'fallback',
+    forwardAxis: '+Z',
+    bounds,
+    chassisBounds,
+    rawAnchors,
+    wheelAnchors,
+    wheelRadius: 0.335,
+    wheelWidth: 0.25,
+    // Old procedural coupe chassis geometry expects the original -0.735m vertical mesh offset.
+    meshOffsetY: -0.735,
+    hierarchy: [
+      { depth: 0, name: 'procedural_fallback', type: 'Group' },
+      { depth: 1, name: 'chassis_root', type: 'Mesh' },
+      { depth: 1, name: 'wheel_spin_template', type: 'Mesh' },
+      { depth: 1, name: 'brake_caliper_template', type: 'Mesh' },
+    ],
+    materialSlots: [...HERO_MATERIAL_SLOTS],
+    materialMapping: { ...FALLBACK_RAW_SLOT_MAP },
+  };
+
+  let disposed = false;
+  return {
+    source: 'fallback',
+    chassis: split.chassis,
+    glass: null,
+    wheels,
+    metrics,
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      for (const geom of owned) geom.dispose();
+    },
+  };
+}
+
+async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+
+  const chassisRoot = root.getObjectByName('chassis_root');
+  const wheelTemplate = root.getObjectByName('wheel_spin_template');
+  const caliperTemplate = root.getObjectByName('brake_caliper_template');
+  if (!chassisRoot || !wheelTemplate || !caliperTemplate) {
+    throw new Error('Hero GLB missing chassis_root / wheel templates.');
+  }
+  const invChassisWorld = chassisRoot.matrixWorld.clone().invert();
+
+  const rawAnchors: Record<string, [number, number, number]> = {};
+  for (const spec of PLAYER_WHEEL_SPECS) {
+    const node = root.getObjectByName(spec.glbAnchorName);
+    if (!node) throw new Error(`Hero GLB missing ${spec.glbAnchorName}.`);
+    const worldPos = new THREE.Vector3();
+    node.getWorldPosition(worldPos);
+    worldPos.applyMatrix4(invChassisWorld);
+    rawAnchors[spec.glbAnchorName] = [worldPos.x, worldPos.y, worldPos.z];
+  }
+
+  const opaqueParts: RawHeroPart[] = [];
+  const glassParts: RawHeroPart[] = [];
+  const materialMapping: Record<string, HeroMaterialSlotMapping> = {};
+  const materialSlotSet = new Set<string>();
+
+  chassisRoot.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const slotName = materialNameOf(obj);
+    if (!slotName) return;
+    materialSlotSet.add(slotName);
+    const geom = cloneTransformedGeometry(obj, invChassisWorld);
+    geom.computeBoundingBox();
+    const box = geom.boundingBox!;
+    const centerX = (box.min.x + box.max.x) * 0.5;
+    const resolved = resolveChassisSlotMapping(slotName, centerX);
+    if (!resolved) {
+      geom.dispose();
+      return;
+    }
+    materialMapping[slotName] = resolved.mapping;
+    if (resolved.isGlass) {
+      const rgba = GLB_GLASS_RGBA[slotName as 'glass_tinted' | 'glass_clear_lens'] ?? [0.08, 0.1, 0.12, 0.5];
+      glassParts.push({ geom, partId: SPORT_COUPE_PART.GLASS, glassRgba: rgba });
+    } else {
+      opaqueParts.push({ geom, partId: resolved.mapping.partId ?? SPORT_COUPE_PART.PAINT });
+    }
+  });
+
+  const extractTemplateParts = (
+    template: THREE.Object3D,
+  ): { parts: RawHeroPart[]; tyreBounds?: THREE.Box3; slots: string[] } => {
+    const invTemplate = template.matrixWorld.clone().invert();
+    const parts: RawHeroPart[] = [];
+    const slots: string[] = [];
+    let tyreBounds: THREE.Box3 | undefined;
+    template.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const slotName = materialNameOf(obj);
+      if (!slotName) return;
+      slots.push(slotName);
+      const partId = WHEEL_SLOT_TO_PART[slotName];
+      if (partId === undefined) return;
+      const geom = cloneTransformedGeometry(obj, invTemplate);
+      if (slotName === 'tyre_rubber') {
+        geom.computeBoundingBox();
+        if (geom.boundingBox) tyreBounds = geom.boundingBox.clone();
+      }
+      parts.push({ geom, partId });
+    });
+    return { parts, tyreBounds, slots };
+  };
+
+  const wheelExtract = extractTemplateParts(wheelTemplate);
+  const caliperExtract = extractTemplateParts(caliperTemplate);
+  if (wheelExtract.parts.length === 0 || caliperExtract.parts.length === 0) {
+    throw new Error('Hero GLB wheel/caliper templates contain no mapped primitives.');
+  }
+  for (const slotName of [...wheelExtract.slots, ...caliperExtract.slots]) {
+    materialSlotSet.add(slotName);
+    if (!materialMapping[slotName]) {
+      const partId = WHEEL_SLOT_TO_PART[slotName];
+      if (partId !== undefined) materialMapping[slotName] = { material: 'sport-coupe-v3', partId };
+    }
+  }
+  const wheelSpinGeom = mergeHeroParts(wheelExtract.parts, 3, true);
+  const caliperGeom = mergeHeroParts(caliperExtract.parts, 3, true);
+  for (const glassSlot of ['glass_tinted', 'glass_clear_lens'] as const) {
+    if (materialSlotSet.has(glassSlot) || glassSlot === 'glass_tinted') {
+      materialMapping[glassSlot] = { material: 'hero-car-glass-v1' };
+    }
+  }
+  const chassisGeom = mergeHeroParts(opaqueParts, 3, true);
+  const glassGeom = glassParts.length > 0 ? mergeHeroParts(glassParts, 4, false) : null;
+
+  const tyreBox = wheelExtract.tyreBounds;
+  const wheelRadius = tyreBox ? (tyreBox.max.y - tyreBox.min.y) * 0.5 : 0.34;
+  const wheelWidth = tyreBox ? tyreBox.max.x - tyreBox.min.x : 0.25;
+
+  const wheels = {} as Record<HeroWheelSlot, LoadedHeroWheel>;
+  const wheelAnchors = {} as Record<HeroWheelSlot, [number, number, number]>;
+  for (const spec of PLAYER_WHEEL_SPECS) {
+    const raw = rawAnchors[spec.glbAnchorName];
+    const anchor = new THREE.Vector3(raw[0], raw[1], raw[2]);
+    wheels[spec.slot] = {
+      slot: spec.slot,
+      anchor,
+      spin: wheelSpinGeom,
+      caliper: caliperGeom,
+      mirrored: spec.mirrored,
+      steered: spec.steered,
+      isRear: spec.isRear,
+    };
+    wheelAnchors[spec.slot] = [anchor.x, anchor.y, anchor.z];
+  }
+
+  const { bounds, chassisBounds } = computeModelBounds(chassisGeom, glassGeom, wheels);
+  const hierarchy = collectHierarchy(root);
+  const firstAnchor = PLAYER_WHEEL_SPECS[0];
+  const firstAnchorY = rawAnchors[firstAnchor.glbAnchorName]?.[1] ?? firstAnchor.glbAnchorY;
+  // Ensure every documented GLB material slot has an explicit mapping entry.
+  for (const slot of HERO_MATERIAL_SLOTS) {
+    if (!materialMapping[slot]) {
+      materialMapping[slot] = FALLBACK_RAW_SLOT_MAP[slot];
+    }
+  }
+  const orderedSlots = [
+    ...HERO_MATERIAL_SLOTS.filter((slot) => materialSlotSet.has(slot)),
+    ...[...materialSlotSet].filter((slot) => !(HERO_MATERIAL_SLOTS as readonly string[]).includes(slot)),
+  ];
+
+  const metrics: HeroModelMetrics = {
+    source: 'glb',
+    forwardAxis: '+Z',
+    bounds,
+    chassisBounds,
+    rawAnchors,
+    wheelAnchors,
+    wheelRadius,
+    wheelWidth,
+    meshOffsetY: computeMeshOffsetY(firstAnchorY),
+    hierarchy,
+    materialSlots: orderedSlots,
+    materialMapping,
+  };
+
+  // Dispose original GLTF resources after cloning/merging (no GPU leaks on async swap).
+  const disposedMaterials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.geometry.dispose();
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (m && !disposedMaterials.has(m)) {
+        disposedMaterials.add(m);
+        const material = m as THREE.MeshStandardMaterial;
+        material.map?.dispose();
+        material.normalMap?.dispose();
+        material.roughnessMap?.dispose();
+        material.metalnessMap?.dispose();
+        material.emissiveMap?.dispose();
+        material.dispose();
+      }
+    }
+  });
+
+  const owned: THREE.BufferGeometry[] = [chassisGeom, wheelSpinGeom, caliperGeom];
+  if (glassGeom) owned.push(glassGeom);
+  let disposed = false;
+  return {
+    source: 'glb',
+    chassis: chassisGeom,
+    glass: glassGeom,
+    wheels,
+    metrics,
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      for (const geom of owned) geom.dispose();
+    },
+  };
+}
+
+/** Loads the staged hero GLB in browsers, with graceful procedural fallback in Node/tests or on error. */
+export async function loadHeroCarModel(
+  options: { url?: string; forceFallback?: boolean } = {},
+): Promise<LoadedHeroCarModel> {
+  if (options.forceFallback || typeof window === 'undefined' || typeof document === 'undefined') {
+    return createFallbackHeroCarModel();
+  }
+  try {
+    return await loadGlbHeroModel(options.url ?? HERO_CAR_GLB_URL);
+  } catch (err) {
+    console.warn('[carModelLoader] Hero GLB failed; using procedural fallback.', err);
+    return createFallbackHeroCarModel();
+  }
+}

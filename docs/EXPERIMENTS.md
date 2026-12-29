@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Player hero GLB integration & shader-program budget
+
+- **Goal / Hypothesis:** Replace the player-only procedural coupe with `public/assets/cars/sports_coupe_hero.glb` while keeping parked coupes untouched, binding all 15 GLB slots without exceeding `50` compiled programs.
+- **Approach:** Staged the GLB, added `GLTFLoader` async swap + Node fallback, mapped all GLB slots as vertex `aCarPart` IDs on shared `sport-coupe-v3` (+ 4-component RGBA vertex-color glass on `hero-car-glass-v1`), mounted 1-instance `InstancedMesh` wrappers with white `instanceColor` for opaque player meshes (reusing the parked-car instanced program), set `forceSinglePass = true` on transparent `DoubleSide` glass, deferred all chassis/glass into a multi-geometry `CarSoftBody`, and reconciled Jolt wheel settings/hull (`radius 0.34`, `±0.78`, `-0.833m` mesh offset).
+- **Result:** Live Chrome/Metal headless run at `1280×720`: hero GLB loaded (`source: glb`, 4 mirrored `-X` wrappers, 15 slots mapped); `renderer.info.programs` `48 -> 50` on Drive Mode entry (`+1` single-pass glass, `+1` existing contact-shadow shader; no new `sport-coupe-v3` variant because the player's 1-instance `InstancedMesh` matches the parked program); calls `125 -> 136`. Throttle: wheel spin deltas all positive (`19.93, 19.93, 54.03, 57.89`); foot brake: front locks immediately and all four lock by `0.82s`; handbrake: rear wheels lock by `0.40s`; corner impact breaks corner light uniform (`[false,true,true,true]` -> `[0,1,1,1]`), shifts wheel hubs, and `Repair Car` restores rest geometry/lights; side/front/rear captures show concave outward rims/red calipers on both sides and tinted glass revealing the cabin.
+- **Decision:** Keep. Steering/braking timing observations match existing Jolt wheel behavior; `DoubleSide` transparent materials must use `forceSinglePass` and 1-instance `InstancedMesh` sharing requires `instanceColor` to match the instanced program key.
+
 ### 2026-12-29 — Targeted GPU/CPU optimization quick wins
 
 - **Goal / Hypothesis:** Capture baseline, then apply low-risk renderer/shader/batch/HUD optimizations without structural refactors (no quadrant batch split, no facade atlas, no streaming rework) while preserving real/impostor sync, opaque Early-Z impostors, shared fog, linear-to-ACES pipeline, and zero per-frame allocations.

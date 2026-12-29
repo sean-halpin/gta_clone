@@ -97,6 +97,14 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
   - Use seeded pseudo-random variation per bay (blind heights, lit/unlit emissive panes, prop placement).
 - **Generator Config:** `{ widthBays, depthBays, floorCount, setbackSteps, style, seed }`.
 
+## Player Hero Vehicle (GLB)
+
+- **Single Spec Source:** `src/vehicle/playerCarSpec.ts` owns the player wheel hardpoints (`FR/FL/RR/RL` in Jolt order, `x = ±0.78`, `y = -0.02`, `z = ±1.38`, radius `0.34`, width `0.25`, rest suspension `0.473m`) consumed by both `joltWorld.ts` and `driveController.ts`.
+- **Coordinate Mapping:** Hero GLB labels (`wheel_anchor_FL`, `headlight_FL`, `taillight_RL`) sit on the negative-X (car right in engine convention); map them by coordinate/sign, never raw name. Visual GLB mesh offset is `-0.833m` (anchor `0.34` + rest suspension `-0.493`); soft-body impact coordinates add `meshOffsetAbs`.
+- **Wheel Hierarchy & Mirroring:** Mount `wheelHub_{slot}` (steer/suspension) -> `wheelSpin_{slot}` (continuous `+X` spin, positive rolls top toward `+Z`); place a `wheelSpinWrap_{slot}`/`wheelCaliperWrap_{slot}` child with `rotation.y = Math.PI` on the `-X` side rather than negative scale. Calipers remain children of `wheelHub` so they do not spin.
+- **Shared Materials & Programs:** All opaque hero slots use `sport-coupe-v3` `aCarPart` IDs; glass slots share one `hero-car-glass-v1` transparent RGBA material with `forceSinglePass = true`. Render opaque player meshes through 1-instance `InstancedMesh` with white `instanceColor` to reuse the parked-car instanced program (`Programs <= 50` on Drive Mode entry).
+- **Soft-Body Binding:** Merge all `chassis_root` sub-meshes into opaque + glass geometries and pass both to `CarSoftBody` with the same mesh offset; wheels/calipers stay outside the cage. Node/headless tests use `loadHeroCarModel()`'s procedural fallback.
+
 ## Dynamic Prop Colliders & Single-Owner Rendering (Zero Duplication)
 
 ### Making Street Props & Parked BMWs Collidable
