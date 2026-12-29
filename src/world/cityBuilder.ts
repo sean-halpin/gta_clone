@@ -119,6 +119,9 @@ export class CityCellBuilder {
       assets.material.uniforms.uNightFactor.value = nightFactor;
       assets.material.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness;
       assets.material.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
+      assets.material.uniforms.uColorTempVariation.value = CITY_CONFIG.interiors.colorTempVariation
+        ? 1.0
+        : 0.0;
       assets.material.uniforms.uDitherFadeEnabled.value = CITY_CONFIG.streaming.ditherFadeEnabled
         ? 1.0
         : 0.0;

@@ -202,12 +202,13 @@ function createLightPoolTexture(): THREE.Texture {
         const dx = (x - half) / half;
         const dy = (y - half) / half;
         const r = Math.min(1, Math.hypot(dx, dy));
-        const falloff = Math.pow(1.0 - r, 2.5);
-        const alpha = Math.round(falloff * 145);
+        // Ultra-soft cubic/exponential falloff with warm sodium-vapor gradient (#ffd28a -> #ff9e3d -> 0).
+        const falloff = Math.pow(Math.max(0.0, 1.0 - r), 3.2);
+        const alpha = Math.round(falloff * 165);
         const idx = (y * size + x) * 4;
         data[idx] = 255;
-        data[idx + 1] = 192;
-        data[idx + 2] = 104;
+        data[idx + 1] = Math.round(210 - r * 52); // 210 -> 158
+        data[idx + 2] = Math.round(138 - r * 77); // 138 -> 61
         data[idx + 3] = alpha;
       }
     }
@@ -631,11 +632,15 @@ export class StreetscapeLibrary {
   private readonly markingsMaterial: THREE.MeshStandardMaterial;
   private readonly sidewalkMaterial: THREE.MeshStandardMaterial;
 
-  // Streetlamp + additive ground light pool
+  // Streetlamp + additive ground light pool + volumetric cone
   private readonly lampPostGeometry: THREE.BufferGeometry;
   private readonly lampLensGeometry: THREE.BufferGeometry;
   private readonly lightPoolGeometry: THREE.PlaneGeometry;
   private readonly lightPoolMaterial: THREE.MeshBasicMaterial;
+  private readonly lampConeGeometry: THREE.CylinderGeometry;
+  private readonly lampConeMaterial: THREE.ShaderMaterial;
+  private readonly signalSpillGeometry: THREE.PlaneGeometry;
+  private readonly signalGreenSpillMat: THREE.MeshBasicMaterial;
 
   // Hydrants, traffic signals (exclusive lit state), street signs
   private readonly hydrantRedGeometry: THREE.BufferGeometry;
@@ -777,11 +782,59 @@ export class StreetscapeLibrary {
     this.lightPoolMaterial = new THREE.MeshBasicMaterial({
       map: lightPoolTex,
       transparent: true,
+      opacity: CITY_CONFIG.streetscape.lightPoolIntensity,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
+    });
+    // Low-poly open-ended volumetric light cone (20 tris, Fresnel-faded additive ShaderMaterial).
+    this.lampConeGeometry = new THREE.CylinderGeometry(0.15, 2.6, 5.5, 10, 1, true);
+    this.lampConeMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: new THREE.Color(0xffbe66) },
+        uOpacity: { value: CITY_CONFIG.streetscape.volumetricConeOpacity },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          float edgeFade = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 2.0);
+          float vertFade = pow(clamp(vUv.y, 0.0, 1.0), 1.4);
+          float alpha = edgeFade * vertFade * uOpacity;
+          gl_FragColor = vec4(uColor * alpha, alpha);
+        }
+      `,
+    });
+    this.signalSpillGeometry = new THREE.PlaneGeometry(3.5, 3.5);
+    this.signalSpillGeometry.rotateX(-Math.PI / 2);
+    this.signalGreenSpillMat = new THREE.MeshBasicMaterial({
+      map: lightPoolTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
 
     // Fire hydrant (red body + silver cap/nozzles)
@@ -944,7 +997,10 @@ export class StreetscapeLibrary {
     const lampEdge = curb - STREET_ELEVATION.lampCurbInset; // 0.45m inward from curb edge
 
     const lampMats: THREE.Matrix4[] = [];
+    const coneMats: THREE.Matrix4[] = [];
     const poolMats: THREE.Matrix4[] = [];
+    const signalGreenSpillMats: THREE.Matrix4[] = [];
+    const signalRedSpillMats: THREE.Matrix4[] = [];
     const hydrantMats: THREE.Matrix4[] = [];
     const signalAveMats: THREE.Matrix4[] = []; // Green lit, Red/Amber dim
     const signalCrossMats: THREE.Matrix4[] = []; // Red lit, Amber/Green dim
@@ -985,6 +1041,7 @@ export class StreetscapeLibrary {
     if (CITY_CONFIG.streetscape.enabled) {
       for (const [lx, lz, rotY] of lampPlacements) {
         lampMats.push(makeMat(lx, sy, lz, rotY));
+        coneMats.push(makeMat(lx + Math.sin(rotY) * 1.4, sy + 2.75, lz + Math.cos(rotY) * 1.4, rotY));
         if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
           // Road-level pool shifted slightly into the roadway (y = 0.016m)
           poolMats.push(makeMat(lx + Math.sin(rotY) * 2.2, 0.016, lz + Math.cos(rotY) * 2.2, 0, 1.0));
@@ -1001,9 +1058,11 @@ export class StreetscapeLibrary {
     // Corner traffic signals oriented to face oncoming traffic lanes:
     // Avenue pole faces oncoming traffic (+Z / -Z) with GREEN lit; Cross-street faces (+X / -X) with RED lit.
     signalAveMats.push(makeMat(lampEdge - 0.8, sy, lampEdge - 0.8, 0));
+    signalGreenSpillMats.push(makeMat(lampEdge - 0.4, 0.014, lampEdge + 1.4, 0));
     streetSignMats.push(makeMat(lampEdge - 0.8, sy, lampEdge - 0.8, 0));
 
     signalCrossMats.push(makeMat(-lampEdge + 0.8, sy, -lampEdge + 0.8, -Math.PI / 2));
+    signalRedSpillMats.push(makeMat(-lampEdge - 1.4, 0.014, -lampEdge + 0.4, 0));
     streetSignMats.push(makeMat(-lampEdge + 0.8, sy, -lampEdge + 0.8, -Math.PI / 2));
 
     // Fire hydrants & trash bins near block corners
@@ -1097,24 +1156,32 @@ export class StreetscapeLibrary {
       group.add(mesh);
     };
 
+    // Combine avenue & cross-street signal ground spills into 1 draw call using instanceColor.
+    const signalSpillMats = [...signalGreenSpillMats, ...signalRedSpillMats];
+    const signalSpillColors = [
+      ...signalGreenSpillMats.map(() => new THREE.Color(0x22ff66)),
+      ...signalRedSpillMats.map(() => new THREE.Color(0xff2222)),
+    ];
     addInst('prop-lamp-post', this.lampPostGeometry, this.ironMaterial, lampMats);
     addInst('prop-lamp-lens', this.lampLensGeometry, this.lampLensMaterial, lampMats);
     addInst('prop-lamp-pool', this.lightPoolGeometry, this.lightPoolMaterial, poolMats);
+    addInst('prop-lamp-cone', this.lampConeGeometry, this.lampConeMaterial, coneMats);
+    addInst('prop-signal-spill', this.signalSpillGeometry, this.signalGreenSpillMat, signalSpillMats, signalSpillColors);
 
     addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats);
     addInst('prop-hydrant-cap', this.hydrantCapGeometry, this.silverMaterial, hydrantMats);
 
-    // Avenue traffic signal (ONLY green lit)
-    addInst('prop-signal-pole-ave', this.signalPoleGeometry, this.ironMaterial, signalAveMats);
-    addInst('prop-signal-red-ave', this.signalRedGeom, this.signalRedDimMat, signalAveMats);
-    addInst('prop-signal-amber-ave', this.signalAmberGeom, this.signalAmberDimMat, signalAveMats);
+    // Avenue & cross-street traffic signals share dim lens mesh + pole mesh to minimize draw calls.
+    const dimSignalMats = [
+      ...signalAveMats.map((m) => m.clone()),
+      ...signalAveMats.map((m) => m.clone()),
+      ...signalCrossMats.map((m) => m.clone()),
+      ...signalCrossMats.map((m) => m.clone()),
+    ];
+    addInst('prop-signal-pole', this.signalPoleGeometry, this.ironMaterial, [...signalAveMats, ...signalCrossMats]);
     addInst('prop-signal-green-ave', this.signalGreenGeom, this.signalGreenLitMat, signalAveMats);
-
-    // Cross-street traffic signal (ONLY red lit)
-    addInst('prop-signal-pole-cross', this.signalPoleGeometry, this.ironMaterial, signalCrossMats);
     addInst('prop-signal-red-cross', this.signalRedGeom, this.signalRedLitMat, signalCrossMats);
-    addInst('prop-signal-amber-cross', this.signalAmberGeom, this.signalAmberDimMat, signalCrossMats);
-    addInst('prop-signal-green-cross', this.signalGreenGeom, this.signalGreenDimMat, signalCrossMats);
+    addInst('prop-signal-dim-lenses', this.signalAmberGeom, this.signalRedDimMat, dimSignalMats);
 
     addInst('prop-street-sign-ave', this.streetSignAveGeom, this.streetSignAveMaterial, streetSignMats);
     addInst('prop-street-sign-cross', this.streetSignCrossGeom, this.streetSignCrossMaterial, streetSignMats);
@@ -1152,6 +1219,9 @@ export class StreetscapeLibrary {
     this.lightPoolMaterial.opacity = CITY_CONFIG.streetscape.lightPoolIntensity;
     this.lightPoolMaterial.visible =
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
+    this.lampConeMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.volumetricConeOpacity;
+    this.lampConeMaterial.visible =
+      CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.volumetricCones;
 
     const useNormals = CITY_CONFIG.ultraRealism.normalMaps;
     if (this.roadMaterial.normalMap !== (useNormals ? this.asphaltNormalMap : null)) {
@@ -1161,7 +1231,7 @@ export class StreetscapeLibrary {
     this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
     const env = CITY_CONFIG.lighting.envMapIntensity;
     this.roadMaterial.envMapIntensity = env * (0.75 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35);
-    this.sidewalkMaterial.envMapIntensity = env * 0.65;
+    this.sidewalkMaterial.envMapIntensity = env * 0.35; // Prevent cool night sky turning sidewalk corners blue.
     this.carBodyMaterial.envMapIntensity = env;
     this.carGlassMaterial.envMapIntensity = env * 1.15;
     this.headlightMaterial.emissiveIntensity = CITY_CONFIG.streetscape.headlightIntensity;

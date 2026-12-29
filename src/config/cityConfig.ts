@@ -17,6 +17,7 @@ export interface CityRuntimeConfig {
     litWindowBrightness: number;
     unlitWindowBrightness: number;
     glassReflection: number;
+    colorTempVariation: boolean;
   };
   fogSync: {
     enabled: boolean;
@@ -56,6 +57,8 @@ export interface CityRuntimeConfig {
     streetlampSpacing: number;
     lightPoolsEnabled: boolean;
     lightPoolIntensity: number;
+    volumetricCones: boolean;
+    volumetricConeOpacity: number;
     awningCoverage: number;
     treesEnabled: boolean;
     parkedCarsEnabled: boolean;
@@ -131,6 +134,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       litWindowBrightness: 0.75,
       unlitWindowBrightness: 0.04,
       glassReflection: 0.45,
+      colorTempVariation: true,
     },
     fogSync: {
       enabled: true,
@@ -170,6 +174,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       streetlampSpacing: 20,
       lightPoolsEnabled: true,
       lightPoolIntensity: 0.65,
+      volumetricCones: true,
+      volumetricConeOpacity: 0.14,
       awningCoverage: 0.55,
       treesEnabled: true,
       parkedCarsEnabled: true,

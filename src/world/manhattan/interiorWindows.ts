@@ -75,6 +75,7 @@ const VERTEX_SHADER = /* glsl */ `
   attribute float aBlindHeight;
   attribute float aLightState;
   attribute float aChunkFade;
+  attribute float aWindowSeed;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -83,6 +84,7 @@ const VERTEX_SHADER = /* glsl */ `
   varying float vBlindHeight;
   varying float vLightState;
   varying float vChunkFade;
+  varying float vWindowSeed;
   varying float vPaneSeed;
 
   #include <fog_pars_vertex>
@@ -92,6 +94,7 @@ const VERTEX_SHADER = /* glsl */ `
     vBlindHeight = aBlindHeight;
     vLightState = aLightState;
     vChunkFade = aChunkFade;
+    vWindowSeed = aWindowSeed;
 
     mat4 instMat = modelMatrix * instanceMatrix;
     vec4 worldPosition = instMat * vec4(position, 1.0);
@@ -130,6 +133,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uLitBrightness;
   uniform float uUnlitBrightness;
   uniform float uDitherFadeEnabled;
+  uniform float uColorTempVariation;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -138,6 +142,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying float vBlindHeight;
   varying float vLightState;
   varying float vChunkFade;
+  varying float vWindowSeed;
   varying float vPaneSeed;
 
   #include <fog_pars_fragment>
@@ -226,10 +231,25 @@ const FRAGMENT_SHADER = /* glsl */ `
 
       vec3 texColor = texture2D(uAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
 
-      // Depth ambient occlusion + live-tunable dim/emissive lighting state.
+      // Per-window Kelvin color temperature variation + brightness multiplier via aWindowSeed.
+      vec3 tempColor = uLitColor;
+      float perWinMult = 1.0;
+      if (uColorTempVariation > 0.5) {
+        if (vWindowSeed < 0.45) {
+          tempColor = vec3(1.0, 0.745, 0.42); // Warm residential tungsten #ffbe6b
+        } else if (vWindowSeed < 0.75) {
+          tempColor = vec3(1.0, 0.941, 0.831); // Soft warm white #fff0d4
+        } else if (vWindowSeed < 0.92) {
+          tempColor = vec3(0.8, 0.886, 1.0); // Cool office fluorescent #cce2ff
+        } else {
+          tempColor = vec3(0.851, 0.518, 0.231); // Dim cozy amber #d9843b
+        }
+        perWinMult = 0.50 + 0.65 * fract(vWindowSeed * 17.3);
+      }
+
       float ao = mix(1.0, 0.56, depthFrac);
       vec3 dimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 6.0, 0.0) * ao;
-      vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.5) * (uLitBrightness * 1.45) * ao;
+      vec3 litRoom = texColor * mix(vec3(1.0), tempColor, 0.65) * (uLitBrightness * 1.45 * perWinMult) * ao;
       vec3 roomColor = mix(dimRoom, litRoom, vLightState);
 
       // 4. Exterior Fresnel urban canyon / sky reflection blended over the interior room.
@@ -418,6 +438,7 @@ export function createInteriorWindowMaterial(
       uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
+      uColorTempVariation: { value: CITY_CONFIG.interiors.colorTempVariation ? 1.0 : 0.0 },
     },
   ]);
 
@@ -454,6 +475,7 @@ export class StyleWindowBatch {
   private matrices: THREE.Matrix4[] = [];
   private blindHeights: number[] = [];
   private lightStates: number[] = [];
+  private windowSeeds: number[] = [];
 
   constructor(style: ArchitecturalStyle, sharedAssets?: SharedWindowStyleAssets) {
     this.style = style;
@@ -507,6 +529,9 @@ export class StyleWindowBatch {
     const litProbability = Math.max(0, Math.min(1, CITY_CONFIG.interiors.litRatioUpper));
     const lightRoll = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 2) : rng();
     this.lightStates.push(lightRoll < litProbability ? 1.0 : 0.0);
+
+    const winSeed = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 3) : rng();
+    this.windowSeeds.push(winSeed);
   }
 
   getCount(): number {
@@ -517,6 +542,7 @@ export class StyleWindowBatch {
     this.matrices = [];
     this.blindHeights = [];
     this.lightStates = [];
+    this.windowSeeds = [];
   }
 
   /**
@@ -542,12 +568,15 @@ export class StyleWindowBatch {
     const fadeArr = new Float32Array(count);
     fadeArr.fill(1.0);
     const fadeAttr = new THREE.InstancedBufferAttribute(fadeArr, 1);
+    const seedAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.windowSeeds), 1);
     blindAttr.needsUpdate = true;
     lightAttr.needsUpdate = true;
     fadeAttr.needsUpdate = true;
+    seedAttr.needsUpdate = true;
     meshGeometry.setAttribute('aBlindHeight', blindAttr);
     meshGeometry.setAttribute('aLightState', lightAttr);
     meshGeometry.setAttribute('aChunkFade', fadeAttr);
+    meshGeometry.setAttribute('aWindowSeed', seedAttr);
 
     const mesh = new THREE.InstancedMesh(meshGeometry, this.material, count);
     mesh.name = `interior-windows-${this.style}`;
@@ -717,16 +746,17 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
     {
       uAtlas: { value: atlasTexture },
       uRoomDepth: { value: 1.75 },
-      uLitColor: { value: new THREE.Color(0xffcf82) },
+      uLitColor: { value: new THREE.Color(0xffc770) },
       uAmbientColor: { value: new THREE.Color(0x4a433a) },
       uBlindColor: { value: new THREE.Color(0x000000) },
       uSkyColor: { value: new THREE.Color(0x87ceeb) },
       uFresnelStrength: { value: 0.3 },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
       uNightFactor: { value: 0.0 },
-      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
+      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness * 1.25 },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
+      uColorTempVariation: { value: 0.0 },
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;

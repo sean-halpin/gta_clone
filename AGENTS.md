@@ -145,6 +145,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Strict Chunk Spatial Ownership:** Every procedural mesh/instance generated for chunk `(cx, cz)` must lie strictly within that chunk's `[minX, maxX) × [minZ, maxZ)` bounds so adjacent chunks never overlap or Z-fight at seams.
 - **Hysteresis Buffer (`>= 1.5 × chunkSize`):** `chunkUnloadRadius` must always exceed `chunkLoadRadius` by at least `1.5 × chunkSize` to prevent boundary thrashing.
 
+## Night-Time Photorealism Standards
+
+- **Multi-Temperature Window Lighting:** Lit interior windows must vary across at least 4 realistic Kelvin color temperatures (warm tungsten `#ffbe6b`, soft warm white `#fff0d4`, cool office fluorescent `#cce2ff`, cozy amber `#d9843b`) and per-window brightness multipliers via `aWindowSeed`—never uniform single-color grids.
+- **Soft Falloff & Volumetric Streetlights:** Streetlamp ground pools must use cubic/exponential radial falloff (`pow(1.0 - r, 3.2)`) paired with Fresnel-faded additive volumetric cones (`InstancedMesh`, `<= 20` tris per cone, `castShadow = false`).
+- **Material Continuity at Corners:** Sidewalk corner pieces must share the exact weathered concrete material (`#7d8187`, `roughness: 0.88`, low `envMapIntensity`) as straight sidewalk runs with zero color/tint seams.
+
 ## Documentation Index
 
 | Document | Purpose |

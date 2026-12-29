@@ -43,22 +43,21 @@ describe('streetscape', () => {
       }
     });
 
-    // Exclusive traffic signal states: Avenue = green lit, Cross = red lit.
+    // Exclusive traffic signal states: Avenue = green lit, Cross = red lit, inactive lenses shared & dim.
     const aveGreen = (street.getObjectByName('prop-signal-green-ave') as THREE.InstancedMesh)
-      .material as THREE.MeshStandardMaterial;
-    const aveRed = (street.getObjectByName('prop-signal-red-ave') as THREE.InstancedMesh)
       .material as THREE.MeshStandardMaterial;
     const crossRed = (street.getObjectByName('prop-signal-red-cross') as THREE.InstancedMesh)
       .material as THREE.MeshStandardMaterial;
-    const crossGreen = (street.getObjectByName('prop-signal-green-cross') as THREE.InstancedMesh)
+    const dimLenses = (street.getObjectByName('prop-signal-dim-lenses') as THREE.InstancedMesh)
       .material as THREE.MeshStandardMaterial;
 
     expect(aveGreen.emissiveIntensity).toBe(3.0);
-    expect(aveRed.emissiveIntensity).toBe(0.05);
     expect(crossRed.emissiveIntensity).toBe(3.0);
-    expect(crossGreen.emissiveIntensity).toBe(0.05);
+    expect(dimLenses.emissiveIntensity).toBe(0.05);
 
     expect(street.getObjectByName('prop-lamp-lens')).toBeDefined();
+    expect(street.getObjectByName('prop-lamp-cone')).toBeDefined();
+    expect(street.getObjectByName('prop-signal-spill')).toBeDefined();
     expect(street.getObjectByName('prop-street-sign-ave')).toBeDefined();
     expect(street.getObjectByName('prop-street-sign-cross')).toBeDefined();
     expect(street.getObjectByName('prop-manhole')).toBeDefined();

@@ -257,6 +257,8 @@ export class CityStreamer {
         }
       } else if (obj.name === 'prop-lamp-pool') {
         obj.visible = showPools;
+      } else if (obj.name === 'prop-lamp-cone') {
+        obj.visible = CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.volumetricCones;
       } else if (obj.name === 'prop-car-contact-shadow') {
         obj.visible = showCarShadows;
       }
