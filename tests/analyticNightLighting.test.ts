@@ -36,6 +36,8 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('ribbonGlow');
     expect(fakeShader.fragmentShader).toContain('crownGlow');
     expect(fakeShader.fragmentShader).toContain('anShFeather');
+    expect(fakeShader.fragmentShader).toContain('anReliefAO');
+    expect(fakeShader.vertexShader).toContain('anMorph');
 
     applyMoodPreset('dusk-night');
     updateAnalyticNightUniforms();

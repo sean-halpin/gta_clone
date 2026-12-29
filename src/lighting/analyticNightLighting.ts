@@ -16,6 +16,8 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uDetailFadeNear: { value: CITY_CONFIG.streaming.detailFadeNear },
   uDetailFadeFar: { value: CITY_CONFIG.streaming.detailFadeFar },
   uSmoothDetailDither: { value: CITY_CONFIG.streaming.smoothDetailDither ? 1.0 : 0.0 },
+  uAnalyticalMasonryRelief: { value: CITY_CONFIG.streaming.analyticalMasonryRelief ? 1.0 : 0.0 },
+  uVertexGeoMorphEnabled: { value: CITY_CONFIG.streaming.vertexGeoMorphEnabled ? 1.0 : 0.0 },
   uFogColor: { value: new THREE.Color(CITY_CONFIG.fogSync.fogColor) },
   uFogDensity: { value: CITY_CONFIG.horizon.fogDensity },
   uHeightFogFalloff: { value: CITY_CONFIG.horizon.heightFogFalloff },
@@ -46,6 +48,8 @@ export interface AnalyticNightInjectOptions {
   crownBoost?: number;
   /** Enables smooth 4x4 Bayer distance dither dissolve (detailFadeNear -> detailFadeFar). */
   distanceFade?: boolean;
+  /** Enables continuous vertex-shader extrusion morph (detailFadeFar -> detailFadeNear) for 3D trim. */
+  vertexMorph?: boolean;
 }
 
 /**
@@ -76,6 +80,14 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither.value = CITY_CONFIG.streaming.smoothDetailDither
     ? 1.0
     : 0.0;
+  ANALYTIC_NIGHT_UNIFORMS.uAnalyticalMasonryRelief.value = CITY_CONFIG.streaming
+    .analyticalMasonryRelief
+    ? 1.0
+    : 0.0;
+  ANALYTIC_NIGHT_UNIFORMS.uVertexGeoMorphEnabled.value = CITY_CONFIG.streaming
+    .vertexGeoMorphEnabled
+    ? 1.0
+    : 0.0;
   ANALYTIC_NIGHT_UNIFORMS.uFogColor.value.set(
     CITY_CONFIG.fogSync.enabled ? CITY_CONFIG.fogSync.fogColor : CITY_CONFIG.skyDome.horizonColor,
   );
@@ -87,12 +99,28 @@ export function updateAnalyticNightUniforms(): void {
 }
 
 const VERTEX_PARS = /* glsl */ `
+  uniform float uDetailFadeNear;
+  uniform float uDetailFadeFar;
+  uniform float uVertexGeoMorphEnabled;
+  uniform float uAnalyticVertexMorph;
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
   varying float vAnalyticFogDepth;
 `;
 
 const VERTEX_BODY = /* glsl */ `
+  {
+    vec4 anPrePos = vec4( transformed, 1.0 );
+    #ifdef USE_INSTANCING
+      anPrePos = instanceMatrix * anPrePos;
+    #endif
+    anPrePos = modelMatrix * anPrePos;
+    if ( uAnalyticVertexMorph > 0.5 && uVertexGeoMorphEnabled > 0.5 && transformed.z > 0.02 ) {
+      float anVDist = length( anPrePos.xyz - cameraPosition );
+      float anMorph = smoothstep( uDetailFadeFar, uDetailFadeNear, anVDist );
+      transformed.z *= mix( 0.12, 1.0, anMorph );
+    }
+  }
   #include <project_vertex>
   vAnalyticFogDepth = -mvPosition.z;
   {
@@ -121,6 +149,7 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
   uniform float uSmoothDetailDither;
+  uniform float uAnalyticalMasonryRelief;
   uniform vec3 uAnFogColor;
   uniform float uAnFogDensity;
   uniform float uAnHeightFogFalloff;
@@ -161,6 +190,17 @@ const FRAGMENT_BODY = /* glsl */ `
     if ( anLodAlpha <= 0.001 || ( anLodAlpha < 0.999 && anLodAlpha < bayer4x4( gl_FragCoord.xy ) ) ) {
       discard;
     }
+  }
+  // Analytical world-space masonry bay relief (zero-triangle horizontal pier V-grooves, sills & lintels).
+  if ( uAnalyticIsBuilding > 0.5 && uAnalyticalMasonryRelief > 0.5 && abs( vAnalyticWorldNormal.y ) < 0.5 ) {
+    float anCourse = fract( vAnalyticWorldPos.y / 0.7 );
+    float anGroove = 1.0 - smoothstep( 0.0, 0.09, anCourse );
+    float anBevelTop = smoothstep( 0.09, 0.16, anCourse ) * ( 1.0 - smoothstep( 0.16, 0.28, anCourse ) );
+    float anFloorFrac = fract( max( 0.0, vAnalyticWorldPos.y - 5.15 ) / 3.5 );
+    float anSillBand = smoothstep( 0.19, 0.23, anFloorFrac ) * ( 1.0 - smoothstep( 0.24, 0.29, anFloorFrac ) );
+    float anLintelShadow = smoothstep( 0.84, 0.88, anFloorFrac ) * ( 1.0 - smoothstep( 0.89, 0.94, anFloorFrac ) );
+    float anReliefAO = 1.0 - anGroove * 0.16 - anLintelShadow * 0.14 + anBevelTop * 0.05 + anSillBand * 0.07;
+    outgoingLight *= anReliefAO;
   }
   if ( uNightFactor > 0.01 ) {
     vec3 anN = normalize( vAnalyticWorldNormal );
@@ -294,6 +334,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const isBuildingFacade = options.isBuildingFacade ? 1.0 : 0.0;
   const crownBoost = options.crownBoost ?? 1.0;
   const distanceFade = options.distanceFade ? 1.0 : 0.0;
+  const vertexMorph = options.vertexMorph ? 1.0 : 0.0;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
@@ -305,6 +346,8 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uDetailFadeNear = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear;
     shader.uniforms.uDetailFadeFar = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar;
     shader.uniforms.uSmoothDetailDither = ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither;
+    shader.uniforms.uAnalyticalMasonryRelief = ANALYTIC_NIGHT_UNIFORMS.uAnalyticalMasonryRelief;
+    shader.uniforms.uVertexGeoMorphEnabled = ANALYTIC_NIGHT_UNIFORMS.uVertexGeoMorphEnabled;
     shader.uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
     shader.uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
     shader.uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
@@ -320,6 +363,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uAnalyticIsBuilding = { value: isBuildingFacade };
     shader.uniforms.uAnalyticCrownBoost = { value: crownBoost };
     shader.uniforms.uAnalyticDistanceFade = { value: distanceFade };
+    shader.uniforms.uAnalyticVertexMorph = { value: vertexMorph };
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
@@ -333,6 +377,6 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v6-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}`;
+    `analytic-night-v7-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}`;
   return material;
 }

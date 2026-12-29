@@ -118,21 +118,29 @@ export class CityStreamer {
     return false;
   }
 
-  /** Smoothly animates ONLY newly mounted perimeter chunks (`0.0 -> 1.0`). Already-mounted chunks stay locked at `1.0`. */
-  updateFade(dt: number): void {
-    if (!this.batchGroup || dt <= 0) return;
+  /**
+   * Smoothly animates ONLY newly mounted perimeter chunks (`0.0 -> 1.0`). Already-mounted chunks stay locked at `1.0`.
+   * Returns true if any chunk just reached `1.0` so HorizonImpostorManager can hide its overlapping impostor.
+   */
+  updateFade(dt: number): boolean {
+    if (!this.batchGroup || dt <= 0) return false;
     const duration = Math.max(0.05, CITY_CONFIG.streaming.fadeDurationSeconds);
     const fadeEnabled = CITY_CONFIG.streaming.ditherFadeEnabled;
     let anyChanged = false;
+    let anyFinished = false;
 
     for (const [key, fade] of this.cellFades.entries()) {
       if (fade >= 1.0) continue;
       const next = fadeEnabled ? Math.min(1.0, fade + dt / duration) : 1.0;
-      this.cellFades.set(key, next >= 0.999 ? 1.0 : next);
+      const clamped = next >= 0.999 ? 1.0 : next;
+      this.cellFades.set(key, clamped);
       anyChanged = true;
+      if (clamped >= 1.0) {
+        anyFinished = true;
+      }
     }
 
-    if (!anyChanged) return;
+    if (!anyChanged) return false;
 
     this.batchGroup.traverse((obj) => {
       if (!(obj instanceof THREE.InstancedMesh) || !obj.name.startsWith('interior-windows-')) return;
@@ -154,14 +162,26 @@ export class CityStreamer {
         fadeAttr.needsUpdate = true;
       }
     });
+    return anyFinished;
   }
 
   getActiveCellCount(): number {
     return this.activeCells.size;
   }
 
+  /**
+   * Returns cell keys whose full-detail chunks have finished fading to 1.0.
+   * Keeping fading-in chunks out of this set lets HorizonImpostorManager overlap
+   * until the detailed replacement chunk is 100% opaque.
+   */
   getActiveCellKeys(): ReadonlySet<string> {
-    return new Set(this.activeCells.keys());
+    const out = new Set<string>();
+    for (const key of this.activeCells.keys()) {
+      if ((this.cellFades.get(key) ?? 1.0) >= 0.999) {
+        out.add(key);
+      }
+    }
+    return out;
   }
 
   getChunkStats(): { visible: number; total: number } {

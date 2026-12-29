@@ -21,6 +21,7 @@ describe('HorizonImpostorManager', () => {
     // Shader includes synchronized height-aware asymptotic atmospheric perspective.
     expect(manager.material.fragmentShader).toContain('uHeightFogFalloff');
     expect(manager.material.fragmentShader).toContain('uMaxMidFogOpacity');
+    expect(manager.material.fragmentShader).toContain('outerFade');
 
     manager.dispose();
   });

@@ -111,32 +111,17 @@ export function createWindowBay(
     return finalizeSlots(buckets);
   }
 
-  // Masonry-framed bays (Art Deco & Beaux-Arts) with recessed window opening.
-  // Continuous spandrel backing lives permanently in createSpandrelColumn (zero LOD color shift).
+  // Masonry-framed bays (Art Deco & Beaux-Arts):
+  // Structural vertical piers (createSolidPier), recessed spandrel columns (createSpandrelColumn),
+  // and analytical ashlar/lintel relief live permanently in the base building shell (zero per-floor
+  // window-wall bloat or LOD pop-in). Retain only lean vertex-morphed sill/pilaster trim here.
   const isArtDeco = style === 'art-deco';
-  const wallDepth = isArtDeco ? 0.36 : 0.32;
   const sidePierW = variant === 'narrow' ? 0.32 : isArtDeco ? 0.58 : 0.62;
   const openW = w - sidePierW * 2;
   const spandrelH = 0.85;
-  const lintelH = isArtDeco ? 0.36 : 0.45;
 
-  // Continuous left & right masonry piers (projecting uninterrupted base-to-crown)
-  buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, -w / 2 + sidePierW / 2, h / 2, wallDepth / 2));
-  buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, w / 2 - sidePierW / 2, h / 2, wallDepth / 2));
-
-  if (!isArtDeco) {
-    // Beaux-Arts: classic masonry lintel flush with jambs.
-    buckets.wall!.push(createBoxPart(openW, lintelH, wallDepth, 0, h - lintelH / 2, wallDepth / 2));
-  }
-
-  // Per-window sash bars & muntins are now rendered procedurally with fwidth() anti-aliasing
-  // inside createInteriorWindowMaterial (zero 3D mullion sub-mesh pop-in or triangle bloat).
-  // Retain silhouette-defining sill/lintel/pilaster trim only.
   if (style === 'beaux-arts') {
-    buckets.trim!.push(createBoxPart(openW + 0.28, 0.16, 0.4, 0, spandrelH + 0.02, 0.28));
-    buckets.trim!.push(createBoxPart(openW + 0.34, 0.24, 0.34, 0, h - lintelH + 0.14, 0.35));
-    // Classical keystone (proud of lintel)
-    buckets.trim!.push(createBoxPart(0.28, 0.36, 0.18, 0, h - lintelH + 0.16, 0.49));
+    buckets.trim!.push(createBoxPart(openW + 0.24, 0.16, 0.36, 0, spandrelH + 0.02, 0.26));
   } else {
     // Art Deco: continuous fluted pilaster ribs projecting cleanly in front of the stone piers (Z: 0.36 -> 0.50)
     buckets.trim!.push(createBoxPart(0.18, h, 0.14, -w / 2 + 0.18, h / 2, 0.43));

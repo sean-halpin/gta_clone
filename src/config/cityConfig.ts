@@ -122,6 +122,8 @@ export interface CityRuntimeConfig {
     fadeDurationSeconds: number;
     deterministicWindowHash: boolean;
     shaderWindowTrim: boolean;
+    analyticalMasonryRelief: boolean;
+    vertexGeoMorphEnabled: boolean;
     detailFadeNear: number;
     detailFadeFar: number;
     smoothDetailDither: boolean;
@@ -256,14 +258,16 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       lockLoadRadiusToFog: true,
       chunkLoadRadius: 320,
       streetDetailRadius: 120,
-      outerDetailRadius: 72,
+      outerDetailRadius: 175,
       frustumCullChunks: true,
       ditherFadeEnabled: true,
       fadeDurationSeconds: 0.6,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
-      detailFadeNear: 95,
-      detailFadeFar: 135,
+      analyticalMasonryRelief: true,
+      vertexGeoMorphEnabled: true,
+      detailFadeNear: 110,
+      detailFadeFar: 175,
       smoothDetailDither: true,
     },
     horizon: {

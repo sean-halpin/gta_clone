@@ -586,10 +586,17 @@ export class ManhattanBuildingGenerator {
           pierMatrices.push(makeMatrix(px, tier.startY, pz, rotY, tier.floors));
         }
 
+        // Art Deco fluted pilasters & International I-beam ribs run unbroken full tier height (18x fewer tris).
+        if (style !== 'beaux-arts') {
+          windowMatrices.push(makeMatrix(x, tier.startY, z, rotY, tier.floors));
+        }
+
         for (let f = 0; f < tier.floors; f++) {
           const fy = tier.startY + f * floorH;
           slotTracker.registerSlot(buildingId, tierIndex * 100 + f + 1, face, i, 'window');
-          windowMatrices.push(makeMatrix(x, fy, z, rotY));
+          if (style === 'beaux-arts') {
+            windowMatrices.push(makeMatrix(x, fy, z, rotY));
+          }
 
           // Queue parallax interior-mapped window quad recessed behind mullions/masonry.
           const planeOffset = getWindowPlaneOffset(style);

@@ -111,14 +111,19 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
       col *= 0.62;
     }
 
-    // 3. Synchronized height-aware asymptotic atmospheric perspective
+    // 3. Synchronized height-aware asymptotic atmospheric perspective + smooth 220m outer perimeter feather
+    // so discrete (playerCx, playerCz) ring updates never pop distant background towers into view.
+    float camDist = length(vWorldPos - cameraPosition);
+    float outerFade = smoothstep(uHorizonRadius, max(200.0, uHorizonRadius - 220.0), camDist);
     if (uHeightFogEnabled > 0.5) {
       float heightDensity = mix(1.0, 1.0 - uHeightFogFalloff, clamp(vWorldPos.y / 140.0, 0.0, 1.0));
       float rawFog = 1.0 - exp(-vFogDepth * uFogDensity * heightDensity);
       float horizonBlend = smoothstep(uHorizonRadius * 0.78, uHorizonRadius * 0.98, vFogDepth);
-      float fogCap = mix(uMaxMidFogOpacity, 0.97, horizonBlend);
-      float fogFactor = min(rawFog, fogCap);
-      col = mix(col, uFogColor, fogFactor);
+      float fogCap = mix(uMaxMidFogOpacity, 0.98, horizonBlend);
+      float fogFactor = max(min(rawFog, fogCap), 1.0 - outerFade);
+      col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+    } else {
+      col = mix(uFogColor, col, outerFade);
     }
 
     gl_FragColor = vec4(col, 1.0);

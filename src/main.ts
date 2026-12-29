@@ -357,9 +357,9 @@ function animate(now: number): void {
     }
   }
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
-  cityStreamer.updateFade(dt);
+  const fadeFinished = cityStreamer.updateFade(dt);
   cityStreamer.updateFrustum(camera);
-  if (chunksChanged) {
+  if (chunksChanged || fadeFinished) {
     horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys());
   }
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
