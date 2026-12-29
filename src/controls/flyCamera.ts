@@ -63,9 +63,26 @@ export class FlyCameraController {
     this.deceleration = options.deceleration ?? DEFAULT_DECELERATION;
 
     this.camera.rotation.order = 'YXZ';
-    this.applyRotation();
+    this.syncFromCamera(true);
     this.bindEvents();
     this.tryRequestPointerLock();
+  }
+
+  /** Syncs internal yaw/pitch from camera quaternion (never leaves roll or stale angles). */
+  syncFromCamera(keepDefaultIfIdentity = false): void {
+    const q = this.camera.quaternion;
+    const isIdentity =
+      Math.abs(q.x) < 1e-5 &&
+      Math.abs(q.y) < 1e-5 &&
+      Math.abs(q.z) < 1e-5 &&
+      Math.abs(q.w - 1) < 1e-5;
+    if (!keepDefaultIfIdentity || !isIdentity) {
+      const euler = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+      this.yaw = euler.y;
+      this.pitch = THREE.MathUtils.clamp(euler.x, -PITCH_LIMIT, PITCH_LIMIT);
+    }
+    this.camera.rotation.order = 'YXZ';
+    this.applyRotation();
   }
 
   isFocused(): boolean {
@@ -168,8 +185,10 @@ export class FlyCameraController {
   }
 
   private applyRotation(): void {
+    this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
+    this.camera.rotation.z = 0;
   }
 
   private rotateBy(dx: number, dy: number): void {

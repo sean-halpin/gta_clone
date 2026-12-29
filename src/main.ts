@@ -811,6 +811,9 @@ function animate(now: number): void {
   }
 
   const drivingActive = driveController.update(dt);
+  if (lastHudDriveActive === true && !drivingActive) {
+    flyCamera.syncFromCamera();
+  }
   updateHudHints(drivingActive);
   const showDrivingHud =
     drivingActive &&

@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { CITY_CONFIG, loadCityConfigFromJson, serializeCityConfig } from './cityConfig';
 
 export const STORAGE_KEY_CONFIG = 'gta_clone.cityConfig.v1';
@@ -78,7 +78,15 @@ export function restoreCameraPose(camera: THREE.PerspectiveCamera): boolean {
     const vals = [...parsed.pos, ...parsed.quat, parsed.fov];
     if (!vals.every((v) => Number.isFinite(v))) return false;
     camera.position.set(parsed.pos[0], parsed.pos[1], parsed.pos[2]);
-    camera.quaternion.set(parsed.quat[0], parsed.quat[1], parsed.quat[2], parsed.quat[3]);
+    camera.quaternion.set(parsed.quat[0], parsed.quat[1], parsed.quat[2], parsed.quat[3]).normalize();
+    // Always restore as clean level YXZ yaw/pitch with zero roll so FlyCameraController works cleanly.
+    const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+    camera.rotation.order = 'YXZ';
+    camera.rotation.set(
+      Math.max(-Math.PI / 2 + 0.02, Math.min(Math.PI / 2 - 0.02, euler.x)),
+      euler.y,
+      0,
+    );
     camera.fov = Math.max(25, Math.min(110, parsed.fov));
     camera.updateProjectionMatrix();
     return true;
