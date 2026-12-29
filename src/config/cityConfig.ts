@@ -218,6 +218,10 @@ export interface CityRuntimeConfig {
     rearGripScale: number;
     skidmarksEnabled: boolean;
     skidmarksOpacity: number;
+    breakablePropsEnabled: boolean;
+    breakSpeedThresholdKmh: number;
+    impactBleedScale: number;
+    parkedCarDrag: number;
     showHud: boolean;
     headlightsOn: boolean;
     digitalTriggerRampMs: number;
@@ -509,6 +513,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       rearGripScale: 0.94,
       skidmarksEnabled: true,
       skidmarksOpacity: 0.72,
+      breakablePropsEnabled: true,
+      breakSpeedThresholdKmh: 18,
+      impactBleedScale: 1.0,
+      parkedCarDrag: 1.0,
       showHud: true,
       headlightsOn: false,
       digitalTriggerRampMs: 220,

@@ -103,6 +103,43 @@ export interface ColliderAuditReport {
   } | null;
 }
 
+export type BreakablePropKind = 'lampPost' | 'hydrant';
+
+export interface ImpactEvent {
+  kind: 'parkedCar' | 'lampPost' | 'hydrant';
+  intensity: number; // 0..1
+}
+
+export interface DynamicPropRecord {
+  id: JoltNS.BodyID;
+  kind: BreakablePropKind;
+  colorHex?: number;
+  radius: number;
+  halfH: number;
+}
+
+export interface DynamicParkedCarRecord {
+  id: JoltNS.BodyID;
+  chunkKey: string;
+  colorHex: number;
+}
+
+interface BreakableStaticMeta {
+  bodyId: JoltNS.BodyID;
+  chunkKey: string;
+  propKey: string;
+  kind: BreakablePropKind;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  halfH: number;
+  rotY: number;
+}
+
+const MAX_BROKEN_LAMPS = 16;
+const MAX_BROKEN_HYDRANTS = 12;
+
 export interface LiveBodyRecord {
   id: JoltNS.BodyID;
   category: ColliderCategory;
@@ -159,8 +196,23 @@ export class JoltPhysicsWorld {
   private readonly vehicleStepListener: JoltNS.VehicleConstraintStepListener;
   private readonly controller: JoltNS.WheeledVehicleController;
   private readonly tireCallbacks: JoltNS.WheeledVehicleControllerCallbacksJS;
+  private readonly contactListener: JoltNS.ContactListenerJS;
   private readonly collisionTester: JoltNS.VehicleCollisionTesterCastCylinder;
   private currentHandbrake = 0;
+
+  // Dynamic parked cars, breakaway props & post-step contact queue (NEVER mutate inside OnContactAdded!)
+  private readonly breakableByBodyIdx = new Map<number, BreakableStaticMeta>();
+  private readonly parkedCarByBodyIdx = new Map<number, DynamicParkedCarRecord>();
+  readonly brokenPropIds = new Set<string>();
+  readonly dynamicParkedCars: DynamicParkedCarRecord[] = [];
+  readonly brokenLamps: DynamicPropRecord[] = [];
+  readonly brokenHydrants: DynamicPropRecord[] = [];
+  private readonly breakQueue: BreakableStaticMeta[] = [];
+  private readonly impactEvents: ImpactEvent[] = [];
+  private readonly preStepVel = new THREE.Vector3();
+  private readonly preStepAngVel = new THREE.Vector3();
+  private lastCarHitAudioMs = 0;
+  awakeParkedCarCount = 0;
   private readonly wheelRight: JoltNS.Vec3;
   private readonly wheelUp: JoltNS.Vec3;
 
@@ -476,6 +528,39 @@ export class JoltPhysicsWorld {
     };
     this.tireCallbacks.SetWheeledVehicleController(this.controller);
 
+    // ContactListenerJS: ONLY enqueue breakaway/impact events; NEVER mutate bodies inside callback!
+    this.contactListener = new Jolt.ContactListenerJS();
+    this.contactListener.OnContactValidate = () => Jolt.ValidateResult_AcceptAllContactsForThisBodyPair;
+    this.contactListener.OnContactAdded = (inBody1Ptr, inBody2Ptr) => {
+      const b1 = Jolt.wrapPointer(inBody1Ptr, Jolt.Body);
+      const b2 = Jolt.wrapPointer(inBody2Ptr, Jolt.Body);
+      const idx1 = b1.GetID().GetIndex();
+      const idx2 = b2.GetID().GetIndex();
+      const carIdx = this.carBodyId.GetIndex();
+      if (idx1 !== carIdx && idx2 !== carIdx) return;
+      const otherIdx = idx1 === carIdx ? idx2 : idx1;
+
+      const meta = this.breakableByBodyIdx.get(otherIdx);
+      if (meta && CITY_CONFIG.driving.breakablePropsEnabled) {
+        if (this.breakQueue.length < 16) this.breakQueue.push(meta);
+        return;
+      }
+      if (this.parkedCarByBodyIdx.has(otherIdx)) {
+        const now = performance.now();
+        if (now - this.lastCarHitAudioMs > 140) {
+          this.lastCarHitAudioMs = now;
+          const spd = this.preStepVel.length();
+          if (spd > 2.2) {
+            this.impactEvents.push({
+              kind: 'parkedCar',
+              intensity: Math.min(1, spd / 28),
+            });
+          }
+        }
+      }
+    };
+    this.physicsSystem.SetContactListener(this.contactListener);
+
     Jolt.destroy(vehicleSettings);
 
     this.prevPos.copy(this.spawnPos);
@@ -567,8 +652,16 @@ export class JoltPhysicsWorld {
     for (const [key, rec] of this.chunks.entries()) {
       if (!desired.has(key)) {
         for (const id of rec.bodyIds) {
+          const idx = id.GetIndex();
+          this.breakableByBodyIdx.delete(idx);
+          this.parkedCarByBodyIdx.delete(idx);
           this.bodyInterface.RemoveBody(id);
           this.bodyInterface.DestroyBody(id);
+        }
+        for (let i = this.dynamicParkedCars.length - 1; i >= 0; i--) {
+          if (this.dynamicParkedCars[i].chunkKey === key) {
+            this.dynamicParkedCars.splice(i, 1);
+          }
         }
         this.chunks.delete(key);
         this.debugDirty = true;
@@ -662,7 +755,7 @@ export class JoltPhysicsWorld {
     cz: number,
     radius: number,
     halfH: number,
-  ): void {
+  ): JoltNS.BodyID {
     const { Jolt } = this;
     const shape = new Jolt.CylinderShape(halfH, radius, Math.min(0.02, radius * 0.25));
     const settings = new Jolt.BodyCreationSettings(
@@ -680,6 +773,52 @@ export class JoltPhysicsWorld {
     Jolt.destroy(settings);
     rec.bodyIds.push(id);
     rec.bodies.push({ id, category, kind: 'cylinder', hx: radius, hy: halfH, hz: radius });
+    return id;
+  }
+
+  private addDynamicParkedCar(
+    rec: ChunkColliderRecord,
+    cx: number,
+    cy: number,
+    cz: number,
+    rotY: number,
+    colorHex: number,
+  ): void {
+    const { Jolt } = this;
+    const drag = CITY_CONFIG.driving.parkedCarDrag;
+    const boxSettings = new Jolt.BoxShapeSettings(new Jolt.Vec3(0.92, 0.62, 2.31));
+    const comSettings = new Jolt.OffsetCenterOfMassShapeSettings(
+      new Jolt.Vec3(0, -0.18, 0),
+      boxSettings,
+    );
+    const shape = comSettings.Create().Get();
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+    const settings = new Jolt.BodyCreationSettings(
+      shape,
+      new Jolt.RVec3(cx, cy, cz),
+      new Jolt.Quat(q.x, q.y, q.z, q.w),
+      Jolt.EMotionType_Dynamic,
+      LAYER_MOVING,
+    );
+    settings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
+    settings.mMassPropertiesOverride.mMass = 1650;
+    settings.mAllowSleeping = true;
+    settings.mFriction = 0.98;
+    settings.mRestitution = 0.08;
+    settings.mLinearDamping = 0.72 * drag;
+    settings.mAngularDamping = 0.92 * drag;
+    const body = this.bodyInterface.CreateBody(settings);
+    const id = body.GetID();
+    // Starts asleep at near-zero CPU cost; wakes automatically on contact!
+    this.bodyInterface.AddBody(id, Jolt.EActivation_DontActivate);
+    Jolt.destroy(settings);
+    Jolt.destroy(comSettings);
+
+    rec.bodyIds.push(id);
+    rec.bodies.push({ id, category: 'parkedCar', kind: 'box', hx: 0.92, hy: 0.62, hz: 2.31 });
+    const pRec: DynamicParkedCarRecord = { id, chunkKey: rec.key, colorHex };
+    this.dynamicParkedCars.push(pRec);
+    this.parkedCarByBodyIdx.set(id.GetIndex(), pRec);
   }
 
   private buildChunkRecord(cell: ReturnType<typeof generateCell>): ChunkColliderRecord {
@@ -714,14 +853,44 @@ export class JoltPhysicsWorld {
 
     // 4. Street props & parked BMWs from the EXACT shared deterministic placement source.
     const props = computeCellStreetProps(cell.building.seed, sidewalkExtent);
-    for (const lp of props.lamps) {
-      this.addStaticCylinder(rec, 'pole', bx + lp.x, sy + 2.5, bz + lp.z, 0.10, 2.5);
+    for (let i = 0; i < props.lamps.length; i++) {
+      const lp = props.lamps[i];
+      const propKey = `${cell.key}:lamp:${i}`;
+      if (this.brokenPropIds.has(propKey)) continue;
+      const id = this.addStaticCylinder(rec, 'pole', bx + lp.x, sy + 2.5, bz + lp.z, 0.10, 2.5);
+      this.breakableByBodyIdx.set(id.GetIndex(), {
+        bodyId: id,
+        chunkKey: rec.key,
+        propKey,
+        kind: 'lampPost',
+        x: bx + lp.x,
+        y: sy + 2.5,
+        z: bz + lp.z,
+        radius: 0.10,
+        halfH: 2.5,
+        rotY: lp.rotY,
+      });
     }
     for (const sig of props.signals) {
       this.addStaticCylinder(rec, 'pole', bx + sig.x, sy + 2.6, bz + sig.z, 0.11, 2.6);
     }
-    for (const h of props.hydrants) {
-      this.addStaticCylinder(rec, 'pole', bx + h.x, sy + 0.42, bz + h.z, 0.16, 0.42);
+    for (let i = 0; i < props.hydrants.length; i++) {
+      const h = props.hydrants[i];
+      const propKey = `${cell.key}:hydrant:${i}`;
+      if (this.brokenPropIds.has(propKey)) continue;
+      const id = this.addStaticCylinder(rec, 'pole', bx + h.x, sy + 0.42, bz + h.z, 0.16, 0.42);
+      this.breakableByBodyIdx.set(id.GetIndex(), {
+        bodyId: id,
+        chunkKey: rec.key,
+        propKey,
+        kind: 'hydrant',
+        x: bx + h.x,
+        y: sy + 0.42,
+        z: bz + h.z,
+        radius: 0.16,
+        halfH: 0.42,
+        rotY: h.rotY,
+      });
     }
     for (const tr of props.trashBins) {
       this.addStaticCylinder(rec, 'pole', bx + tr.x, sy + 0.48, bz + tr.z, 0.24, 0.48);
@@ -733,8 +902,8 @@ export class JoltPhysicsWorld {
       const px = bx + c.x;
       const pz = bz + c.z;
       if (Math.hypot(px - this.spawnPos.x, pz - this.spawnPos.z) > 4.2) {
-        // Strict half-extents for parked BMW coupe (1.84m W x 1.24m H x 4.62m L), lifted by +halfH.
-        this.addStaticBox(rec, 'parkedCar', px, 0.68, pz, 0.92, 0.62, 2.31, c.rotY, 0, 0, 0.15);
+        // Sleeping dynamic parked BMW coupe (1,650 kg, high park-brake friction & damping).
+        this.addDynamicParkedCar(rec, px, 0.68, pz, c.rotY, c.colorHex);
       }
     }
 
@@ -795,7 +964,17 @@ export class JoltPhysicsWorld {
     while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
       this.prevPos.copy(this.currPos);
       this.prevQuat.copy(this.currQuat);
+      // Snapshot pre-step velocities so breakaway props bleed momentum instead of brick-wall stopping.
+      const preV = this.carBody.GetLinearVelocity();
+      this.preStepVel.set(preV.GetX(), preV.GetY(), preV.GetZ());
+      const preW = this.carBody.GetAngularVelocity();
+      this.preStepAngVel.set(preW.GetX(), preW.GetY(), preW.GetZ());
+
       this.joltInterface.Step(FIXED_DT, 1);
+
+      if (this.breakQueue.length > 0) {
+        this.drainBreakQueue();
+      }
 
       const jp = this.carBody.GetPosition();
       const jq = this.carBody.GetRotation();
@@ -924,6 +1103,13 @@ export class JoltPhysicsWorld {
       };
     }
     this.lastCarSpeedMs = newSpeedMs;
+
+    // Count awake dynamic parked cars cleanly (zero allocations).
+    let awakeCars = 0;
+    for (let i = 0; i < this.dynamicParkedCars.length; i++) {
+      if (this.bodyInterface.IsActive(this.dynamicParkedCars[i].id)) awakeCars += 1;
+    }
+    this.awakeParkedCarCount = awakeCars;
 
     this.telemetry.speedKmh = curSpeedKmh;
     this.telemetry.slipAngleDeg = slipAngleDeg;
@@ -1127,10 +1313,175 @@ export class JoltPhysicsWorld {
     }
   }
 
+  private drainBreakQueue(): void {
+    const preSpeedMs = this.preStepVel.length();
+    const minBreakMs = CITY_CONFIG.driving.breakSpeedThresholdKmh / 3.6;
+    const bleedScale = CITY_CONFIG.driving.impactBleedScale;
+
+    while (this.breakQueue.length > 0) {
+      const meta = this.breakQueue.pop()!;
+      if (this.brokenPropIds.has(meta.propKey)) continue;
+      if (preSpeedMs < minBreakMs) continue;
+
+      this.brokenPropIds.add(meta.propKey);
+      this.breakableByBodyIdx.delete(meta.bodyId.GetIndex());
+
+      // Remove intact static body from Jolt & chunk record.
+      this.bodyInterface.RemoveBody(meta.bodyId);
+      this.bodyInterface.DestroyBody(meta.bodyId);
+      const cRec = this.chunks.get(meta.chunkKey);
+      if (cRec) {
+        const bi = cRec.bodyIds.indexOf(meta.bodyId);
+        if (bi >= 0) cRec.bodyIds.splice(bi, 1);
+        const mi = cRec.bodies.findIndex((b) => b.id === meta.bodyId);
+        if (mi >= 0) cRec.bodies.splice(mi, 1);
+      }
+
+      // Spawn dynamic tumbling pole/hydrant inside capped ring pool.
+      this.spawnBrokenProp(meta);
+
+      // Moderate momentum bleed instead of 1-frame dead stop.
+      const baseBleed = meta.kind === 'hydrant' ? 0.22 : 0.16;
+      const keep = Math.max(0.45, 1.0 - Math.min(0.55, baseBleed * bleedScale));
+      this.scratchVec.Set(
+        this.preStepVel.x * keep,
+        this.preStepVel.y * keep + (meta.kind === 'hydrant' ? 0.35 : 0.18),
+        this.preStepVel.z * keep,
+      );
+      this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
+      this.scratchVec.Set(
+        this.preStepAngVel.x * 0.9,
+        this.preStepAngVel.y + (Math.random() - 0.5) * 0.28 * bleedScale,
+        this.preStepAngVel.z * 0.9,
+      );
+      this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
+
+      this.impactEvents.push({
+        kind: meta.kind,
+        intensity: Math.min(1, preSpeedMs / 25),
+      });
+      this.debugDirty = true;
+    }
+  }
+
+  private spawnBrokenProp(meta: BreakableStaticMeta): void {
+    const { Jolt } = this;
+    const isLamp = meta.kind === 'lampPost';
+    const pool = isLamp ? this.brokenLamps : this.brokenHydrants;
+    const maxCap = isLamp ? MAX_BROKEN_LAMPS : MAX_BROKEN_HYDRANTS;
+
+    if (pool.length >= maxCap) {
+      const oldest = pool.shift()!;
+      this.bodyInterface.RemoveBody(oldest.id);
+      this.bodyInterface.DestroyBody(oldest.id);
+    }
+
+    const shape = new Jolt.CylinderShape(meta.halfH, meta.radius, Math.min(0.02, meta.radius * 0.25));
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), meta.rotY);
+    const settings = new Jolt.BodyCreationSettings(
+      shape,
+      new Jolt.RVec3(meta.x, meta.y, meta.z),
+      new Jolt.Quat(q.x, q.y, q.z, q.w),
+      Jolt.EMotionType_Dynamic,
+      LAYER_MOVING,
+    );
+    settings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
+    settings.mMassPropertiesOverride.mMass = isLamp ? 110 : 70;
+    settings.mAllowSleeping = true;
+    settings.mFriction = isLamp ? 0.55 : 0.60;
+    settings.mRestitution = isLamp ? 0.25 : 0.20;
+    settings.mLinearDamping = 0.22;
+    settings.mAngularDamping = 0.28;
+
+    const body = this.bodyInterface.CreateBody(settings);
+    const id = body.GetID();
+    this.bodyInterface.AddBody(id, Jolt.EActivation_Activate);
+    Jolt.destroy(settings);
+
+    // Apply topple impulse + angular launch kick from player velocity.
+    const launchScale = isLamp ? 0.85 : 1.05;
+    this.scratchVec.Set(
+      this.preStepVel.x * launchScale,
+      Math.max(1.8, this.preStepVel.length() * (isLamp ? 0.22 : 0.34)),
+      this.preStepVel.z * launchScale,
+    );
+    this.bodyInterface.SetLinearVelocity(id, this.scratchVec);
+    // Perpendicular spin vector so tall lamp post shears & pivots naturally away from bumper.
+    this.scratchVec.Set(
+      this.preStepVel.z * (isLamp ? 0.38 : 0.65),
+      (Math.random() - 0.5) * 1.4,
+      -this.preStepVel.x * (isLamp ? 0.38 : 0.65),
+    );
+    this.bodyInterface.SetAngularVelocity(id, this.scratchVec);
+
+    pool.push({ id, kind: meta.kind, radius: meta.radius, halfH: meta.halfH });
+  }
+
+  /** Copies pending impact events into caller array and clears internal queue (zero allocations). */
+  consumeImpactEvents(out: ImpactEvent[]): number {
+    const n = this.impactEvents.length;
+    for (let i = 0; i < n; i++) out.push(this.impactEvents[i]);
+    this.impactEvents.length = 0;
+    return n;
+  }
+
+  /** Restores all broken lamp posts/hydrants and resets displaced parked cars cleanly. */
+  resetDynamicProps(): void {
+    for (const p of this.brokenLamps) {
+      this.bodyInterface.RemoveBody(p.id);
+      this.bodyInterface.DestroyBody(p.id);
+    }
+    this.brokenLamps.length = 0;
+    for (const p of this.brokenHydrants) {
+      this.bodyInterface.RemoveBody(p.id);
+      this.bodyInterface.DestroyBody(p.id);
+    }
+    this.brokenHydrants.length = 0;
+    this.brokenPropIds.clear();
+    this.breakQueue.length = 0;
+    this.impactEvents.length = 0;
+
+    // Force full 3×3 chunk collider rebuild to restore intact props & parked cars.
+    for (const rec of this.chunks.values()) {
+      for (const id of rec.bodyIds) {
+        this.breakableByBodyIdx.delete(id.GetIndex());
+        this.parkedCarByBodyIdx.delete(id.GetIndex());
+        this.bodyInterface.RemoveBody(id);
+        this.bodyInterface.DestroyBody(id);
+      }
+    }
+    this.chunks.clear();
+    this.dynamicParkedCars.length = 0;
+    this.lastCenterKey = '';
+    this.debugDirty = true;
+    this.updateChunkColliders(this.currPos.x, this.currPos.z);
+  }
+
+  getBodyWorldTransform(id: JoltNS.BodyID, outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
+    const p = this.bodyInterface.GetPosition(id);
+    const q = this.bodyInterface.GetRotation(id);
+    outPos.set(p.GetX(), p.GetY(), p.GetZ());
+    outQuat.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
+  }
+
+  isBodyActive(id: JoltNS.BodyID): boolean {
+    return this.bodyInterface.IsActive(id);
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     const { Jolt } = this;
+    for (const p of this.brokenLamps) {
+      this.bodyInterface.RemoveBody(p.id);
+      this.bodyInterface.DestroyBody(p.id);
+    }
+    this.brokenLamps.length = 0;
+    for (const p of this.brokenHydrants) {
+      this.bodyInterface.RemoveBody(p.id);
+      this.bodyInterface.DestroyBody(p.id);
+    }
+    this.brokenHydrants.length = 0;
     for (const rec of this.chunks.values()) {
       for (const id of rec.bodyIds) {
         this.bodyInterface.RemoveBody(id);
@@ -1138,8 +1489,12 @@ export class JoltPhysicsWorld {
       }
     }
     this.chunks.clear();
+    this.dynamicParkedCars.length = 0;
+    this.breakableByBodyIdx.clear();
+    this.parkedCarByBodyIdx.clear();
     this.physicsSystem.RemoveStepListener(this.vehicleStepListener);
     this.physicsSystem.RemoveConstraint(this.vehicleConstraint);
+    Jolt.destroy(this.contactListener);
     Jolt.destroy(this.vehicleStepListener);
     Jolt.destroy(this.tireCallbacks);
     Jolt.destroy(this.collisionTester);

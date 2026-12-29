@@ -587,6 +587,7 @@ const debugMenu = new DebugMenu({
   },
   onResetCar: () => driveController.resetCar(),
   onClearSkidmarks: () => driveController.clearSkidmarks(),
+  onResetStreetProps: () => driveController.resetStreetProps(),
   getDriveTelemetry: () => ({
     active: driveController.isActive(),
     loading: driveController.isLoading(),
@@ -595,6 +596,7 @@ const debugMenu = new DebugMenu({
     audio: driveController.getAudioStatus(),
     colliderAudit: driveController.getColliderAuditReport(),
     wheelSkid: driveController.getWheelSkid() ?? undefined,
+    dynamicCounts: driveController.getDynamicCounts(),
   }),
   onAutoBalance: () =>
     autoBalanceCurrentLighting({

@@ -39,6 +39,7 @@ export interface DebugMenuCallbacks {
   onToggleDriveMode?: () => Promise<void>;
   onResetCar?: () => void;
   onClearSkidmarks?: () => void;
+  onResetStreetProps?: () => void;
   getDriveTelemetry?: () => {
     active: boolean;
     loading: boolean;
@@ -79,6 +80,7 @@ export interface DebugMenuCallbacks {
       isLocked: boolean;
       isSpinning: boolean;
     }>;
+    dynamicCounts?: { awakeCars: number; brokenProps: number };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -488,6 +490,10 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'combinedSlipCoupling', label: 'Combined Slip (k)', min: 0.0, max: 1.2, step: 0.05 },
       { kind: 'bool', key: 'skidmarksEnabled', label: 'Skidmarks On/Off' },
       { kind: 'range', key: 'skidmarksOpacity', label: 'Skidmarks Opacity', min: 0.1, max: 1.0, step: 0.05 },
+      { kind: 'bool', key: 'breakablePropsEnabled', label: 'Breakable Street Props' },
+      { kind: 'range', key: 'breakSpeedThresholdKmh', label: 'Break Threshold (km/h)', min: 8, max: 60, step: 1 },
+      { kind: 'range', key: 'impactBleedScale', label: 'Impact Speed Bleed', min: 0.2, max: 2.0, step: 0.05 },
+      { kind: 'range', key: 'parkedCarDrag', label: 'Parked Car Drag', min: 0.3, max: 2.0, step: 0.05 },
       { kind: 'range', key: 'suspensionFrequency', label: 'Suspension Stiffness (Hz)', min: 1.2, max: 3.8, step: 0.1 },
       { kind: 'range', key: 'suspensionDamping', label: 'Suspension Damping', min: 0.3, max: 1.2, step: 0.05 },
       { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1 },
@@ -1655,6 +1661,16 @@ export class DebugMenu {
           this.callbacks.onClearSkidmarks?.();
         });
 
+        const resetPropsBtn = document.createElement('button');
+        resetPropsBtn.type = 'button';
+        resetPropsBtn.className = 'dd-btn';
+        resetPropsBtn.style.width = '100%';
+        resetPropsBtn.style.marginBottom = '4px';
+        resetPropsBtn.textContent = 'Reset Street Props & Cars';
+        resetPropsBtn.addEventListener('click', () => {
+          this.callbacks.onResetStreetProps?.();
+        });
+
         const skidBarEl = document.createElement('div');
         skidBarEl.className = 'dd-status';
         skidBarEl.style.fontSize = '10px';
@@ -1693,8 +1709,10 @@ export class DebugMenu {
           const rep = dt.colliderAudit;
           if (rep) {
             const imp = rep.lastImpact ? `${rep.lastImpact.category} ${rep.lastImpact.impulse}N·s` : 'none';
+            const dyn = dt.dynamicCounts;
+            const dynTxt = dyn ? ` | Awake:${dyn.awakeCars} Brk:${dyn.brokenProps}` : '';
             auditReadoutEl.textContent =
-              `3×3: Bld ${rep.counts.buildings} · Curb ${rep.counts.curbs} · Pole ${rep.counts.poles} · Cars ${rep.counts.parkedCars} | Hit: ${imp}`;
+              `3×3: Bld ${rep.counts.buildings} · Curb ${rep.counts.curbs} · Pole ${rep.counts.poles} · Cars ${rep.counts.parkedCars}${dynTxt} | Hit: ${imp}`;
           }
           if (dt.wheelSkid && dt.wheelSkid.length === 4) {
             const p = (v: number) => `${Math.round(v * 100)}%`;
@@ -1708,7 +1726,7 @@ export class DebugMenu {
 
         this.refreshers.push(syncDriveUI);
         syncDriveUI();
-        controls.prepend(driveRow, driveTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, auditBtn, auditReadoutEl);
+        controls.prepend(driveRow, driveTelemetryEl, padAudioEl, skidBarEl, clearSkidBtn, resetPropsBtn, auditBtn, auditReadoutEl);
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 
