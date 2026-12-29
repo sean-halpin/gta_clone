@@ -11,6 +11,7 @@ import { autoBalanceCurrentLighting } from './debug/autoBalancer';
 import { DebugMenu } from './debug/debugMenu';
 import { updateAnalyticNightUniforms } from './lighting/analyticNightLighting';
 import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
+import { FAA_BEACON_UNIFORMS } from './world/manhattan/ManhattanBuildingGenerator';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
 import {
   FrameStatsTracker,
@@ -335,6 +336,7 @@ function animate(now: number): void {
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
   cityStreamer.updateFade(dt);
   cityStreamer.updateFrustum(camera);
+  FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;

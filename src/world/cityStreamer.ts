@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
-import { computeEffectiveChunkRadius, spatialHash } from '../utils/spatialHash';
+import { computeEffectiveChunkRadius } from '../utils/spatialHash';
 import {
   buildGlobalInstancedBatches,
   disposeGlobalInstancedBatches,
@@ -8,6 +8,7 @@ import {
 import { CityCellBuilder } from './cityBuilder';
 import { type CityConfig, getCellSize } from './config';
 import { cellKey, diffCells, generateCell, parseCellKey, worldToCell } from './cityLayout';
+import { computeWindowLightState } from './manhattan/interiorWindows';
 
 /**
  * Streams a bounded window of procedurally generated city cells around a world position.
@@ -265,12 +266,19 @@ export class CityStreamer {
             const useSpatial = CITY_CONFIG.streaming.deterministicWindowHash;
             let changed = false;
             for (let i = 0; i < lightAttr.count; i++) {
-              // Stateless world-coordinate hash ensures windows NEVER change state on chunk load/unload.
+              // Stateless world-coordinate hash + office floor banding ensures consistent window ribbons.
               const mBase = i * 16;
-              const h = useSpatial
-                ? spatialHash(matArr[mBase + 12], matArr[mBase + 13], matArr[mBase + 14], 2)
-                : (Math.imul(i + 1, 2654435761) >>> 0) / 0x100000000;
-              const nextVal = h < ratio ? 1.0 : 0.0;
+              const nextVal = useSpatial
+                ? computeWindowLightState(
+                    matArr[mBase + 12],
+                    matArr[mBase + 13],
+                    matArr[mBase + 14],
+                    ratio,
+                    obj.name,
+                  )
+                : ((Math.imul(i + 1, 2654435761) >>> 0) / 0x100000000) < ratio
+                  ? 1.0
+                  : 0.0;
               if (lightAttr.getX(i) !== nextVal) {
                 lightAttr.setX(i, nextVal);
                 changed = true;
@@ -285,6 +293,8 @@ export class CityStreamer {
         obj.visible = showPools;
       } else if (obj.name === 'prop-lamp-cone') {
         obj.visible = CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.volumetricCones;
+      } else if (obj.name === 'prop-faa-beacon') {
+        obj.visible = CITY_CONFIG.crowns.faaBeaconsEnabled;
       } else if (obj.name === 'prop-car-contact-shadow') {
         obj.visible = showCarShadows;
       }

@@ -6,6 +6,8 @@ export interface CityRuntimeConfig {
     spireMinHeight: number;
     spireMaxHeight: number;
     zigguratProbability: number;
+    crownUplighting: number;
+    faaBeaconsEnabled: boolean;
   };
   interiors: {
     enabled: boolean;
@@ -18,6 +20,7 @@ export interface CityRuntimeConfig {
     unlitWindowBrightness: number;
     glassReflection: number;
     colorTempVariation: boolean;
+    officeFloorBanding: boolean;
   };
   fogSync: {
     enabled: boolean;
@@ -60,6 +63,7 @@ export interface CityRuntimeConfig {
     lightPoolIntensity: number;
     analyticNightLighting: boolean;
     streetLightIntensity: number;
+    avenueGlowIntensity: number;
     storefrontSpillIntensity: number;
     volumetricCones: boolean;
     volumetricConeOpacity: number;
@@ -127,6 +131,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       spireMinHeight: 8,
       spireMaxHeight: 22,
       zigguratProbability: 0.15,
+      crownUplighting: 1.1,
+      faaBeaconsEnabled: true,
     },
     interiors: {
       enabled: true,
@@ -139,6 +145,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       unlitWindowBrightness: 0.04,
       glassReflection: 0.45,
       colorTempVariation: true,
+      officeFloorBanding: true,
     },
     fogSync: {
       enabled: true,
@@ -181,6 +188,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       lightPoolIntensity: 0.55,
       analyticNightLighting: true,
       streetLightIntensity: 0.95,
+      avenueGlowIntensity: 1.5,
       storefrontSpillIntensity: 1.15,
       volumetricCones: true,
       volumetricConeOpacity: 0.14,
@@ -248,56 +256,63 @@ export interface MoodPreset {
 }
 
 export const NIGHT_PRESET = {
+  crowns: {
+    crownUplighting: 1.1,
+    faaBeaconsEnabled: true,
+  },
   interiors: {
     litRatioUpper: 0.28,
     litRatioStorefront: 0.9,
     blindClosedRatio: 0.2,
-    fresnelReflection: 0.1,
-    litWindowBrightness: 0.72,
-    unlitWindowBrightness: 0.03,
-    glassReflection: 0.1,
+    fresnelReflection: 0.42,
+    litWindowBrightness: 0.78,
+    unlitWindowBrightness: 0.04,
+    glassReflection: 0.42,
+    officeFloorBanding: true,
   },
   fogSync: {
     enabled: true,
-    fogColor: '#101826',
-    fogNear: 85,
-    fogFar: 320,
+    fogColor: '#2c5d7c',
+    fogNear: 70,
+    fogFar: 360,
   },
   lighting: {
     enabled: true,
-    sunColor: '#9ab4de',
-    sunIntensity: 0.52,
+    sunColor: '#9ec6e8',
+    sunIntensity: 0.65,
     sunAzimuth: 35,
-    sunElevation: 42,
-    hemiIntensity: 0.68,
-    hemiSkyColor: '#3b5580',
-    hemiGroundColor: '#4a3828',
-    ambientIntensity: 0.34,
-    ambientColor: '#252c38',
+    sunElevation: 38,
+    hemiIntensity: 1.05,
+    hemiSkyColor: '#4d88ad',
+    hemiGroundColor: '#7a4b22',
+    ambientIntensity: 0.55,
+    ambientColor: '#243b52',
     upperFacadeBrightness: 0.95,
-    envMapIntensity: 0.42,
-    exposure: 1.05,
+    envMapIntensity: 0.95,
+    exposure: 1.06,
   },
   streetscape: {
     lightPoolsEnabled: false,
     lightPoolIntensity: 0.55,
     analyticNightLighting: true,
-    streetLightIntensity: 0.95,
-    storefrontSpillIntensity: 1.15,
+    streetLightIntensity: 1.15,
+    avenueGlowIntensity: 1.5,
+    storefrontSpillIntensity: 1.35,
+    carsPerBlock: 6,
     headlightIntensity: 1.15,
     tireTrackContrast: 0.55,
     markingWear: 0.25,
   },
   skyDome: {
     enabled: true,
-    zenithColor: '#0d1829',
-    horizonColor: '#101826',
+    zenithColor: '#1f4e6e',
+    horizonColor: '#3b7394',
   },
   bloom: {
     enabled: true,
-    strength: 0.45,
-    threshold: 0.9,
-    radius: 0.6,
+    strength: 0.48,
+    threshold: 0.88,
+    radius: 0.62,
   },
   ultraRealism: {
     normalMaps: true,
@@ -382,6 +397,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.timeOfDay = 21.0;
+      Object.assign(c.crowns, NIGHT_PRESET.crowns);
       Object.assign(c.interiors, NIGHT_PRESET.interiors);
       Object.assign(c.fogSync, NIGHT_PRESET.fogSync);
       Object.assign(c.lighting, NIGHT_PRESET.lighting);

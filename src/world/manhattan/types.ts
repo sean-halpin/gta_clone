@@ -91,22 +91,22 @@ export const STYLE_PALETTES: Record<ArchitecturalStyle, StylePalette> = {
     glassRoughness: 0.1,
   },
   international: {
-    wall: 0x4e5966, // Curtain wall structural frame (readable steel contrast at night)
-    baseWall: 0x4a525d, // Anodized aluminum / steel base
-    trim: 0x9aa6b2, // Brushed aluminum coping
-    spandrel: 0x34414f, // Tinted glass/steel spandrel
-    mullion: 0xb7c2cd, // Crisp anodized aluminum mullions
+    wall: 0x5e6e7d, // Sleek brushed aluminum curtain-wall structural frame
+    baseWall: 0x546372, // Anodized aluminum / steel base
+    trim: 0xaab8c5, // Brushed aluminum coping
+    spandrel: 0x3b4d5e, // Reflective blue-slate glass/steel spandrel
+    mullion: 0xc2ced9, // Crisp anodized aluminum mullions (catches twilight sheen)
     glass: 0x396382, // Reflective sky-tinted floor-to-ceiling glass
     glassLit: 0xdbeeff, // Cool fluorescent office glow
     blind: 0xc5cdd4,
     awning: 0x2d3740,
     accent: 0xb8c2cc,
-    metal: 0x6b7785,
+    metal: 0x738494,
     roof: 0x495057,
     wood: 0x7d5d44,
-    wallRoughness: 0.35,
+    wallRoughness: 0.25,
     trimRoughness: 0.22,
-    metalness: 0.68,
+    metalness: 0.85,
     glassRoughness: 0.04,
   },
 };

@@ -25,12 +25,16 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.uniforms.uUpperFacadeBrightness).toBe(
       ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness,
     );
-    expect(fakeShader.uniforms.uStreetLightColor.value.getHexString()).toBe('ffe4bd');
+    expect(fakeShader.uniforms.uStreetLightColor.value.getHexString()).toBe('ffd996');
+    expect(fakeShader.uniforms.uCrownUplighting).toBe(ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting);
+    expect(fakeShader.uniforms.uAvenueGlowIntensity).toBe(
+      ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity,
+    );
     expect(fakeShader.vertexShader).toContain('vAnalyticWorldPos');
     expect(fakeShader.fragmentShader).toContain('intBase');
     expect(fakeShader.fragmentShader).toContain('exp(');
-    expect(fakeShader.fragmentShader).toContain('storeGlow');
-    expect(fakeShader.fragmentShader).toContain('twilightFill');
+    expect(fakeShader.fragmentShader).toContain('ribbonGlow');
+    expect(fakeShader.fragmentShader).toContain('crownGlow');
 
     applyMoodPreset('dusk-night');
     updateAnalyticNightUniforms();

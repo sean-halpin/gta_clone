@@ -164,23 +164,24 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 R = reflect(-V, N);
-    float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.0);
-    float effectiveFresnel = mix(uFresnelStrength, min(uFresnelStrength, 0.10), uNightFactor);
-    float reflectMix = mix(0.09, 0.025, uNightFactor) + fresnel * effectiveFresnel;
+    float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.6);
+    // Allow authentic Blue-Hour sky reflection on unlit glass (up to uFresnelStrength = 0.42).
+    float reflectMix = mix(0.09, 0.14, uNightFactor) + fresnel * uFresnelStrength;
 
-    // Urban canyon reflection gradient: sky blue above horizon, deep charcoal-navy in linear space at night
-    // (0.002-0.006 linear gamma-encodes to ~#080b12-#121722 sRGB instead of glowing slate-blue).
-    vec3 nightSky = vec3(0.003, 0.005, 0.010);
+    // Urban canyon reflection gradient: sky blue above horizon, luminous Blue-Hour teal sky (#3b7394)
+    // and warm lower-floor city-horizon bounce (#8c5828) at dusk/night so dark glass towers gleam.
+    vec3 nightSky = vec3(0.055, 0.165, 0.255);
     vec3 daySky = mix(uSkyColor, vec3(0.28, 0.50, 0.78), clamp(R.y, 0.0, 1.0));
     vec3 reflSky = mix(daySky, nightSky, uNightFactor);
     float canyonBand = smoothstep(0.0, -0.35, R.y);
-    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * mix(0.14, 0.012, uNightFactor);
+    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * mix(0.14, 0.025, uNightFactor);
     vec3 dayCanyon = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.14), canyonBand) + vec3(0.95, 0.82, 0.55) * buildingWin;
-    vec3 nightCanyon = vec3(0.002, 0.003, 0.006) + vec3(0.95, 0.82, 0.55) * buildingWin * 0.4;
+    float lowMidHeight = 1.0 - smoothstep(4.0, 42.0, vWorldPos.y);
+    vec3 nightCanyon = mix(vec3(0.018, 0.042, 0.072), vec3(0.135, 0.068, 0.022), lowMidHeight * 0.52) + vec3(0.95, 0.82, 0.55) * buildingWin * 0.5;
     vec3 reflCanyon = mix(dayCanyon, nightCanyon, uNightFactor);
-    float streetGlintMask = (1.0 - smoothstep(0.0, 14.0, vWorldPos.y)) * uNightFactor;
-    vec3 streetGlint = vec3(0.018, 0.014, 0.009) * streetGlintMask * (0.25 + fresnel * 0.75);
-    vec3 envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.18, R.y)) + streetGlint;
+    float streetGlintMask = (1.0 - smoothstep(0.0, 18.0, vWorldPos.y)) * uNightFactor;
+    vec3 streetGlint = vec3(0.032, 0.024, 0.014) * streetGlintMask * (0.3 + fresnel * 0.7);
+    vec3 envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.22, R.y)) + streetGlint;
 
     // 1. Horizontal slatted blinds drawn down from top edge.
     // Branch-light: when covered, skip room texture lookups and box raycasting entirely.
@@ -258,9 +259,9 @@ const FRAGMENT_SHADER = /* glsl */ `
       }
 
       float ao = mix(1.0, 0.52, depthFrac);
-      // Unlit windows render as deep dark charcoal-navy glass (#07090e-#0d121c sRGB) at night.
+      // Unlit windows render as sleek dark reflective Blue-Hour glass catching twilight sky & city glow.
       vec3 dayDimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 5.0, 0.0) * ao;
-      vec3 nightDarkGlass = vec3(0.002, 0.0025, 0.004) + envReflection * 0.12;
+      vec3 nightDarkGlass = vec3(0.005, 0.012, 0.022) + envReflection * 0.35;
       vec3 dimRoom = mix(dayDimRoom, nightDarkGlass, uNightFactor);
 
       // Clamp lit room RGB below 0.88 before bloom so room furniture/walls retain crisp contrast.
@@ -543,8 +544,12 @@ export class StyleWindowBatch {
     this.blindHeights.push(blindHeight);
 
     const litProbability = Math.max(0, Math.min(1, CITY_CONFIG.interiors.litRatioUpper));
-    const lightRoll = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 2) : rng();
-    this.lightStates.push(lightRoll < litProbability ? 1.0 : 0.0);
+    const lightState = useSpatial
+      ? computeWindowLightState(hp.x, hp.y, hp.z, litProbability, this.style)
+      : rng() < litProbability
+        ? 1.0
+        : 0.0;
+    this.lightStates.push(lightState);
 
     const winSeed = useSpatial ? spatialHash(hp.x, hp.y, hp.z, 3) : rng();
     this.windowSeeds.push(winSeed);
@@ -641,6 +646,41 @@ export function getWindowCenterY(style: ArchitecturalStyle): number {
 
 export function createWindowRng(seed: number): () => number {
   return createSeededRandom(seed);
+}
+
+/**
+ * Computes deterministic per-window light state (`0.0` or `1.0`).
+ * On commercial `international` and tall `art-deco` towers (when `officeFloorBanding` is enabled),
+ * correlates adjacent windows horizontally by `floorY` so ~25% of floors form authentic lit
+ * open-plan office ribbons (75–90% lit across the floor) instead of random checkerboard noise.
+ */
+export function computeWindowLightState(
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  litRatio: number,
+  styleOrMeshName: string,
+): number {
+  const ratio = Math.max(0, Math.min(1, litRatio));
+  const winHash = spatialHash(worldX, worldY, worldZ, 2);
+  const isCommercial =
+    styleOrMeshName.includes('international') ||
+    (styleOrMeshName.includes('art-deco') && worldY > 18.0);
+
+  if (CITY_CONFIG.interiors.officeFloorBanding && isCommercial && ratio > 0.02 && ratio < 0.85) {
+    const cellX = Math.floor((worldX + 19.0) / 38.0) * 38.0;
+    const cellZ = Math.floor((worldZ + 19.0) / 38.0) * 38.0;
+    const floorY = Math.round(worldY / 3.5) * 3.5;
+    const floorHash = spatialHash(cellX, floorY, cellZ, 10);
+    // ~25% active office floors when litRatio = 0.28 -> 82% lit across the floor; dark floors -> 7% scattered.
+    const activeFloorProb = Math.min(0.65, ratio * 0.92);
+    if (floorHash < activeFloorProb) {
+      return winHash < 0.82 ? 1.0 : 0.0;
+    }
+    return winHash < 0.07 ? 1.0 : 0.0;
+  }
+
+  return winHash < ratio ? 1.0 : 0.0;
 }
 
 /**

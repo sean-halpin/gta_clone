@@ -70,6 +70,8 @@ export function buildGlobalInstancedBatches(
       if (
         !includeProps &&
         name !== 'prop-lamp-pool' &&
+        name !== 'prop-faa-beacon' &&
+        name !== 'prop-traffic-lights' &&
         (name.startsWith('prop-') || name.startsWith('storefront-') || name.startsWith('rusticated-'))
       ) {
         return;

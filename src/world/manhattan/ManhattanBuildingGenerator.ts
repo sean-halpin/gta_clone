@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
+import { computeNightFactor } from '../../lighting/analyticNightLighting';
 import { SlotOccupancyTracker } from '../../debug/overlapDetector';
 import {
   type FacadePropGeometries,
@@ -259,6 +260,11 @@ const AWNING_PALETTE = [
   0x2b2e33, // Charcoal
 ] as const;
 
+export const FAA_BEACON_UNIFORMS = {
+  uTime: { value: 0.0 },
+  uNightFactor: { value: 0.0 },
+};
+
 export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
@@ -266,6 +272,8 @@ export class ManhattanBuildingGenerator {
   private readonly storefrontGeometry = new THREE.PlaneGeometry(3.32, 3.47);
   private readonly storefrontAtlasTexture: THREE.Texture;
   private readonly storefrontMaterial: THREE.ShaderMaterial;
+  private readonly faaBeaconGeometry = new THREE.SphereGeometry(0.32, 6, 4);
+  private readonly faaBeaconMaterial: THREE.ShaderMaterial;
   private readonly awningGeometry: THREE.BufferGeometry;
   private readonly awningMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -279,6 +287,30 @@ export class ManhattanBuildingGenerator {
     this.materials = materials ?? new ManhattanMaterialLibrary();
     this.storefrontAtlasTexture = createStorefrontInteriorTexture();
     this.storefrontMaterial = createStorefrontWindowMaterial(this.storefrontAtlasTexture);
+    this.faaBeaconMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: FAA_BEACON_UNIFORMS.uTime,
+        uNightFactor: FAA_BEACON_UNIFORMS.uNightFactor,
+      },
+      vertexShader: /* glsl */ `
+        varying float vPulsePhase;
+        void main() {
+          vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vPulsePhase = worldPos.x * 0.13 + worldPos.z * 0.17;
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uNightFactor;
+        varying float vPulsePhase;
+        void main() {
+          float pulse = 0.55 + 0.45 * sin(uTime * 2.4 + vPulsePhase);
+          float glow = mix(0.25, 3.6 * pulse, uNightFactor);
+          gl_FragColor = vec4(glow, glow * 0.08, glow * 0.08, 1.0);
+        }
+      `,
+    });
 
     // Solid 3D pitched wedge awning with closed side cheeks & front valance
     // (height = 0.56m, projection = 1.1m) so awnings never look paper-thin from street level.
@@ -797,6 +829,38 @@ export class ManhattanBuildingGenerator {
       }
     }
 
+    // Red FAA rooftop aviation warning beacons on tall towers (floorCount >= 22) -> 1 global draw call.
+    if (config.floorCount >= 22) {
+      const beaconMats: THREE.Matrix4[] = [];
+      const halfW = Math.max(2, topW / 2 - 0.55);
+      const halfD = Math.max(2, topD / 2 - 0.55);
+      const beaconY = roofY + 0.65;
+      beaconMats.push(
+        makeMatrix(topX - halfW, beaconY, topZ - halfD, 0),
+        makeMatrix(topX + halfW, beaconY, topZ - halfD, 0),
+        makeMatrix(topX - halfW, beaconY, topZ + halfD, 0),
+        makeMatrix(topX + halfW, beaconY, topZ + halfD, 0),
+      );
+      // Add central mast/crown tip beacon on tall Art Deco / International towers
+      beaconMats.push(makeMatrix(topX, roofY + (style === 'art-deco' ? 9.5 : 4.2), topZ, 0));
+
+      const beaconMesh = new THREE.InstancedMesh(
+        this.faaBeaconGeometry,
+        this.faaBeaconMaterial,
+        beaconMats.length,
+      );
+      beaconMesh.name = 'prop-faa-beacon';
+      beaconMesh.castShadow = false;
+      beaconMesh.receiveShadow = false;
+      for (let i = 0; i < beaconMats.length; i++) {
+        beaconMesh.setMatrixAt(i, beaconMats[i]);
+      }
+      beaconMesh.instanceMatrix.needsUpdate = true;
+      beaconMesh.computeBoundingSphere();
+      beaconMesh.frustumCulled = true;
+      group.add(beaconMesh);
+    }
+
     return group;
   }
 
@@ -817,8 +881,10 @@ export class ManhattanBuildingGenerator {
   }
 
   applyLiveConfig(): void {
-    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.65));
-    const skyCol = new THREE.Color(nightFactor > 0.5 ? '#050a14' : CITY_CONFIG.skyDome.horizonColor);
+    const nightFactor = computeNightFactor();
+    FAA_BEACON_UNIFORMS.uNightFactor.value = nightFactor;
+    this.faaBeaconMaterial.visible = CITY_CONFIG.crowns.faaBeaconsEnabled;
+    const skyCol = new THREE.Color(CITY_CONFIG.skyDome.horizonColor);
     const ambientVal = THREE.MathUtils.lerp(0.16, 0.04, nightFactor);
 
     this.storefrontMaterial.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
@@ -896,6 +962,8 @@ export class ManhattanBuildingGenerator {
     this.storefrontGeometry.dispose();
     this.storefrontMaterial.dispose();
     this.storefrontAtlasTexture.dispose();
+    this.faaBeaconGeometry.dispose();
+    this.faaBeaconMaterial.dispose();
     this.awningGeometry.dispose();
     this.awningMaterial.dispose();
     for (const assets of this.cache.values()) {

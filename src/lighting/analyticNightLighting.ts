@@ -2,28 +2,39 @@ import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
 
 /**
- * Shared live uniform block for zero-cost C1-continuous analytic Manhattan night lighting.
+ * Shared live uniform block for zero-cost C1-continuous analytic Manhattan Blue-Hour lighting.
  * All injected PBR materials reference these exact uniform objects so lighting updates
  * propagate city-wide in O(1) with zero dynamic SpotLights/PointLights.
  */
 export const ANALYTIC_NIGHT_UNIFORMS = {
   uNightFactor: { value: 0.0 },
   uStreetLightIntensity: { value: CITY_CONFIG.streetscape.streetLightIntensity },
+  uAvenueGlowIntensity: { value: CITY_CONFIG.streetscape.avenueGlowIntensity },
   uStorefrontSpillIntensity: { value: CITY_CONFIG.streetscape.storefrontSpillIntensity },
   uUpperFacadeBrightness: { value: CITY_CONFIG.lighting.upperFacadeBrightness },
+  uCrownUplighting: { value: CITY_CONFIG.crowns.crownUplighting },
   uBlockPitch: { value: 38.0 },
   uBuildingHalf: { value: 12.0 },
-  uStreetLightColor: { value: new THREE.Color('#ffe4bd') }, // Crisp 3800K warm-white NYC LED
+  uStreetLightColor: { value: new THREE.Color('#ffd996') }, // Golden-white NYC avenue river glow
   uStorefrontColor: { value: new THREE.Color('#ffd699') },
 };
+
+/**
+ * Shared nightFactor curve (`1.0` at Dusk/Night sunIntensity <= 0.67, `0.0` in daytime >= 1.05).
+ */
+export function computeNightFactor(): number {
+  return Math.max(0, Math.min(1, (1.05 - CITY_CONFIG.lighting.sunIntensity) / 0.38));
+}
 
 export interface AnalyticNightInjectOptions {
   /** Multiplier for streetlamp diffuse/specular response (default 1.0). */
   streetScale?: number;
   /** Multiplier for ground-floor storefront spill response (default 1.0). */
   storefrontScale?: number;
-  /** Enables upper-skyscraper twilight readability floor (`y > 12m`) for building facades. */
+  /** Enables upper-skyscraper twilight readability & architectural crown uplighting. */
   isBuildingFacade?: boolean;
+  /** Boosts architectural floodlighting on crown/trim/accent/spire materials. */
+  crownBoost?: number;
 }
 
 /**
@@ -34,17 +45,18 @@ export function updateAnalyticNightUniforms(): void {
     CITY_CONFIG.lighting.enabled &&
     CITY_CONFIG.streetscape.enabled &&
     CITY_CONFIG.streetscape.analyticNightLighting;
-  const nightFactor = enabled
-    ? Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.65))
-    : 0.0;
+  const nightFactor = enabled ? computeNightFactor() : 0.0;
 
   ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value = nightFactor;
   ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity.value =
     CITY_CONFIG.streetscape.streetLightIntensity;
+  ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity.value =
+    CITY_CONFIG.streetscape.avenueGlowIntensity;
   ANALYTIC_NIGHT_UNIFORMS.uStorefrontSpillIntensity.value =
     CITY_CONFIG.streetscape.storefrontSpillIntensity;
   ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness.value =
     CITY_CONFIG.lighting.upperFacadeBrightness;
+  ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting.value = CITY_CONFIG.crowns.crownUplighting;
 }
 
 const VERTEX_PARS = /* glsl */ `
@@ -73,8 +85,10 @@ const VERTEX_BODY = /* glsl */ `
 const FRAGMENT_PARS = /* glsl */ `
   uniform float uNightFactor;
   uniform float uStreetLightIntensity;
+  uniform float uAvenueGlowIntensity;
   uniform float uStorefrontSpillIntensity;
   uniform float uUpperFacadeBrightness;
+  uniform float uCrownUplighting;
   uniform float uBlockPitch;
   uniform float uBuildingHalf;
   uniform vec3 uStreetLightColor;
@@ -82,6 +96,7 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uAnalyticStreetScale;
   uniform float uAnalyticStorefrontScale;
   uniform float uAnalyticIsBuilding;
+  uniform float uAnalyticCrownBoost;
 
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
@@ -92,11 +107,12 @@ const FRAGMENT_BODY = /* glsl */ `
     vec3 anN = normalize( vAnalyticWorldNormal );
     vec3 anV = normalize( cameraPosition - vAnalyticWorldPos );
     float anSpecPow = mix( 64.0, 10.0, clamp( roughnessFactor, 0.0, 1.0 ) );
-    float anSpecScale = ( 1.0 - clamp( roughnessFactor, 0.0, 1.0 ) ) * 0.65;
+    float anSpecScale = ( 1.0 - clamp( roughnessFactor, 0.0, 1.0 ) ) * 0.72;
 
-    // 1. C1-continuous streetlamp & intersection lighting (zero mod/cell-boundary seams).
-    if ( vAnalyticWorldPos.y < 24.0 ) {
-      float anHeightFade = 1.0 - smoothstep( 10.0, 23.0, vAnalyticWorldPos.y );
+    // 1. C1-continuous golden avenue river & intersection lighting (zero mod/cell-boundary seams).
+    if ( vAnalyticWorldPos.y < 28.0 ) {
+      // Smooth exponential bounce up flanking building walls (0m..24m).
+      float anHeightFade = exp( -max( 0.0, vAnalyticWorldPos.y ) * 0.095 ) * ( 1.0 - smoothstep( 20.0, 28.0, vAnalyticWorldPos.y ) );
       float streetDiff = 0.0;
       float streetSpec = 0.0;
 
@@ -107,15 +123,14 @@ const FRAGMENT_BODY = /* glsl */ `
           vec2 intPos = ( intBase + vec2( float( ox ), float( oz ) ) + 0.5 ) * uBlockPitch;
           vec3 toInt = vec3( intPos.x - vAnalyticWorldPos.x, 6.4 - vAnalyticWorldPos.y, intPos.y - vAnalyticWorldPos.z );
           float d2 = dot( toInt, toInt );
-          float att = 0.72 * exp( -d2 * 0.0055 );
+          float att = 0.92 * exp( -d2 * 0.0052 );
           vec3 dir = toInt * inversesqrt( max( d2, 0.25 ) );
-          streetDiff += att * max( dot( anN, dir ), 0.34 );
+          streetDiff += att * max( dot( anN, dir ), 0.36 );
           streetSpec += att * pow( max( dot( anN, normalize( dir + anV ) ), 0.0 ), anSpecPow );
         }
       }
 
       // 1b. Sum nearest 3 streetlamp intervals (-1, 0, +1, spacing = 19m) along nearest avenue & cross-street.
-      // Gaussian exp(-d2 * 0.018) decays to < 0.0015 at 19m mid-block boundary -> completely seamless.
       float lampStep = uBlockPitch * 0.5;
       float aveX = ( floor( vAnalyticWorldPos.x / uBlockPitch ) + 0.5 ) * uBlockPitch;
       float stZ = ( floor( vAnalyticWorldPos.z / uBlockPitch ) + 0.5 ) * uBlockPitch;
@@ -126,54 +141,71 @@ const FRAGMENT_BODY = /* glsl */ `
         float fk = float( k );
         vec3 toAve = vec3( aveX - vAnalyticWorldPos.x, 5.6 - vAnalyticWorldPos.y, ( baseLampZ + fk * lampStep ) - vAnalyticWorldPos.z );
         float d2Ave = dot( toAve, toAve );
-        float attAve = 0.52 * exp( -d2Ave * 0.018 );
+        float attAve = 0.72 * exp( -d2Ave * 0.016 );
         vec3 dirAve = toAve * inversesqrt( max( d2Ave, 0.25 ) );
-        streetDiff += attAve * max( dot( anN, dirAve ), 0.30 );
+        streetDiff += attAve * max( dot( anN, dirAve ), 0.32 );
         streetSpec += attAve * pow( max( dot( anN, normalize( dirAve + anV ) ), 0.0 ), anSpecPow );
 
         vec3 toSt = vec3( ( baseLampX + fk * lampStep ) - vAnalyticWorldPos.x, 5.6 - vAnalyticWorldPos.y, stZ - vAnalyticWorldPos.z );
         float d2St = dot( toSt, toSt );
-        float attSt = 0.52 * exp( -d2St * 0.018 );
+        float attSt = 0.72 * exp( -d2St * 0.016 );
         vec3 dirSt = toSt * inversesqrt( max( d2St, 0.25 ) );
-        streetDiff += attSt * max( dot( anN, dirSt ), 0.30 );
+        streetDiff += attSt * max( dot( anN, dirSt ), 0.32 );
         streetSpec += attSt * pow( max( dot( anN, normalize( dirSt + anV ) ), 0.0 ), anSpecPow );
       }
 
-      // Softly compress peak intensity on asphalt so white zebra crosswalks retain rich contrast.
-      float clampedDiff = ( streetDiff / ( 1.0 + streetDiff * 0.28 ) ) * uStreetLightIntensity * uAnalyticStreetScale;
-      float clampedSpec = streetSpec * anSpecScale * uStreetLightIntensity * uAnalyticStreetScale;
+      // Continuous golden avenue centerline ribbon so streets read as rivers of light from aerial views.
+      float dAveX = vAnalyticWorldPos.x - aveX;
+      float dStZ = vAnalyticWorldPos.z - stZ;
+      float ribbonGlow = ( exp( -dAveX * dAveX * 0.022 ) + exp( -dStZ * dStZ * 0.022 ) ) * 0.42 * uAvenueGlowIntensity;
 
-      // 2. Smooth ground-floor retail storefront sidewalk spill (y = 0m..5.5m).
+      float effectiveStreet = uStreetLightIntensity * ( 0.45 + 0.55 * uAvenueGlowIntensity );
+      float clampedDiff = ( ( streetDiff + ribbonGlow ) / ( 1.0 + ( streetDiff + ribbonGlow ) * 0.26 ) ) * effectiveStreet * uAnalyticStreetScale;
+      float clampedSpec = streetSpec * anSpecScale * effectiveStreet * uAnalyticStreetScale;
+
+      // 2. Smooth ground-floor retail storefront sidewalk spill (y = 0m..5.6m).
       vec2 anCell = floor( ( vAnalyticWorldPos.xz + uBlockPitch * 0.5 ) / uBlockPitch );
       vec2 anAbs = abs( vAnalyticWorldPos.xz - anCell * uBlockPitch );
       vec2 dBox = max( anAbs - vec2( uBuildingHalf ), vec2( 0.0 ) );
       float distToFacade = length( dBox );
-      float storeMask = ( 1.0 - smoothstep( 0.0, 4.2, distToFacade ) ) * ( 1.0 - smoothstep( 3.6, 5.6, vAnalyticWorldPos.y ) );
+      float storeMask = ( 1.0 - smoothstep( 0.0, 4.4, distToFacade ) ) * ( 1.0 - smoothstep( 3.6, 5.8, vAnalyticWorldPos.y ) );
       float bayWave = 0.5 + 0.5 * sin( vAnalyticWorldPos.x * 0.55 + vAnalyticWorldPos.z * 0.43 );
       vec3 neonTint = mix( uStorefrontColor, vec3( 1.0, 0.745, 0.333 ), smoothstep( 0.4, 0.8, bayWave ) );
-      neonTint = mix( neonTint, vec3( 0.831, 0.941, 1.0 ), smoothstep( 0.88, 0.98, bayWave ) * 0.5 );
-      vec3 storeGlow = neonTint * ( storeMask * 0.36 * uStorefrontSpillIntensity * uAnalyticStorefrontScale );
+      neonTint = mix( neonTint, vec3( 0.831, 0.941, 1.0 ), smoothstep( 0.88, 0.98, bayWave ) * 0.45 );
+      vec3 storeGlow = neonTint * ( storeMask * 0.42 * uStorefrontSpillIntensity * uAnalyticStorefrontScale );
 
       vec3 analyticDiffuse = ( uStreetLightColor * clampedDiff + storeGlow ) * diffuseColor.rgb;
       vec3 analyticSpecular = uStreetLightColor * clampedSpec;
       outgoingLight += ( analyticDiffuse + analyticSpecular ) * uNightFactor * anHeightFade;
     }
 
-    // 3. Upper-skyscraper twilight readability floor (y > 10m) so tall shafts & mullions never vanish into black.
+    // 3. Upper-skyscraper Blue-Hour twilight fill & architectural crown/setback floodlighting.
     if ( uAnalyticIsBuilding > 0.5 ) {
       float upperMask = smoothstep( 8.0, 22.0, vAnalyticWorldPos.y );
       float skyFacing = 0.55 + 0.45 * max( anN.y, 0.0 );
-      vec3 twilightFill = vec3( 0.065, 0.088, 0.132 ) * diffuseColor.rgb * skyFacing;
-      float upperLift = max( 0.0, uUpperFacadeBrightness - 0.35 ) * 0.95;
+      vec3 twilightFill = vec3( 0.075, 0.135, 0.195 ) * diffuseColor.rgb * skyFacing;
+      float upperLift = max( 0.0, uUpperFacadeBrightness - 0.30 ) * 0.95;
       outgoingLight += twilightFill * upperMask * upperLift * uNightFactor;
+
+      // Architectural crown, setback & spire uplighting (Empire State / Chrysler floodlight wash).
+      if ( uCrownUplighting > 0.01 && vAnalyticWorldPos.y > 26.0 ) {
+        vec2 bCell = floor( ( vAnalyticWorldPos.xz + uBlockPitch * 0.5 ) / uBlockPitch );
+        float bHash = fract( sin( dot( bCell, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+        // 65% warm architectural gold (#ffd28a), 35% crisp architectural ice-white (#e8f2ff)
+        vec3 crownTint = bHash < 0.65 ? vec3( 1.0, 0.824, 0.541 ) : vec3( 0.910, 0.949, 1.0 );
+        float tierGrad = smoothstep( 26.0, 56.0, vAnalyticWorldPos.y ) * ( 0.45 + 0.55 * smoothstep( 0.0, 1.0, fract( vAnalyticWorldPos.y * 0.075 ) ) );
+        float upWash = ( 0.35 + 0.65 * max( 1.0 - abs( anN.y ), 0.35 ) );
+        vec3 crownGlow = crownTint * ( 0.18 + 0.82 * diffuseColor.rgb ) * ( tierGrad * upWash * 0.24 * uCrownUplighting * uAnalyticCrownBoost );
+        outgoingLight += crownGlow * uNightFactor;
+      }
     }
   }
   #include <opaque_fragment>
 `;
 
 /**
- * Injects zero-cost C1-continuous world-space analytic Manhattan street-grid lighting
- * and upper-skyscraper twilight readability into any MeshStandardMaterial via onBeforeCompile.
+ * Injects zero-cost C1-continuous world-space analytic Manhattan Blue-Hour lighting,
+ * golden avenue glow, and architectural crown uplighting into any MeshStandardMaterial.
  */
 export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial>(
   material: T,
@@ -182,12 +214,15 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const streetScale = options.streetScale ?? 1.0;
   const storefrontScale = options.storefrontScale ?? 1.0;
   const isBuildingFacade = options.isBuildingFacade ? 1.0 : 0.0;
+  const crownBoost = options.crownBoost ?? 1.0;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
     shader.uniforms.uStreetLightIntensity = ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity;
+    shader.uniforms.uAvenueGlowIntensity = ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity;
     shader.uniforms.uStorefrontSpillIntensity = ANALYTIC_NIGHT_UNIFORMS.uStorefrontSpillIntensity;
     shader.uniforms.uUpperFacadeBrightness = ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness;
+    shader.uniforms.uCrownUplighting = ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting;
     shader.uniforms.uBlockPitch = ANALYTIC_NIGHT_UNIFORMS.uBlockPitch;
     shader.uniforms.uBuildingHalf = ANALYTIC_NIGHT_UNIFORMS.uBuildingHalf;
     shader.uniforms.uStreetLightColor = ANALYTIC_NIGHT_UNIFORMS.uStreetLightColor;
@@ -195,6 +230,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uAnalyticStreetScale = { value: streetScale };
     shader.uniforms.uAnalyticStorefrontScale = { value: storefrontScale };
     shader.uniforms.uAnalyticIsBuilding = { value: isBuildingFacade };
+    shader.uniforms.uAnalyticCrownBoost = { value: crownBoost };
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
@@ -206,6 +242,6 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v2-${streetScale}-${storefrontScale}-${isBuildingFacade}`;
+    `analytic-night-v3-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}`;
   return material;
 }
