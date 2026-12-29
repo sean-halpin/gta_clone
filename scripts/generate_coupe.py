@@ -411,7 +411,7 @@ def create_materials():
 # ---------------------------------------------------------------------------
 # Mesh / BMesh creation utilities
 # ---------------------------------------------------------------------------
-def finish_object(bm, name, mat, parent=None, smooth=True, sharp_angle_deg=38.0, ensure_outward=True):
+def finish_object(bm, name, mat, parent=None, smooth=True, sharp_angle_deg=38.0, ensure_outward=True, pivot=None):
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0004)
     if ensure_outward:
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -420,6 +420,10 @@ def finish_object(bm, name, mat, parent=None, smooth=True, sharp_angle_deg=38.0,
         sharp_edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > sharp_rad]
         if sharp_edges:
             bmesh.ops.split_edges(bm, edges=sharp_edges)
+    if pivot is not None:
+        pv = Vector(pivot)
+        for v in bm.verts:
+            v.co -= pv
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
@@ -428,10 +432,35 @@ def finish_object(bm, name, mat, parent=None, smooth=True, sharp_angle_deg=38.0,
     mesh.update()
     obj = bpy.data.objects.new(name, mesh)
     obj.data.materials.append(mat)
+    if pivot is not None:
+        obj.location = pivot
     bpy.context.collection.objects.link(obj)
     if parent is not None:
         obj.parent = parent
     return obj
+
+
+def add_helical_spring(bm, p0, p1, radius=0.044, wire_r=0.0075, turns=6.5, segs_per_turn=12):
+    """Creates a real 3D coiled helical coilover spring tube between p0 and p1."""
+    v0 = Vector(p0)
+    v1 = Vector(p1)
+    axis = v1 - v0
+    length = axis.length
+    if length < 1e-4:
+        return
+    z_dir = axis.normalized()
+    ref = Vector((0.0, 1.0, 0.0)) if abs(z_dir.y) < 0.9 else Vector((1.0, 0.0, 0.0))
+    x_dir = z_dir.cross(ref).normalized()
+    y_dir = z_dir.cross(x_dir).normalized()
+    total_steps = max(8, int(turns * segs_per_turn))
+    pts = []
+    for k in range(total_steps + 1):
+        t = k / total_steps
+        ang = t * turns * 2.0 * math.pi
+        pos = v0 + z_dir * (t * length) + (x_dir * math.cos(ang) + y_dir * math.sin(ang)) * radius
+        pts.append(pos)
+    for k in range(total_steps):
+        add_cylinder_tube(bm, pts[k], pts[k + 1], wire_r, wire_r, segs=6, cap=False)
 
 
 def add_box(bm, center, size, rot_euler=None):
@@ -440,6 +469,22 @@ def add_box(bm, center, size, rot_euler=None):
         mat = mat @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
     mat = mat @ Matrix.Diagonal((size[0], size[1], size[2], 1.0))
     bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
+
+
+def add_rounded_box(bm, center, size, rot_euler=None, bevel_offset=0.018, segments=1):
+    """Creates a softly beveled/rounded box for plush automotive cushions, dash & trim."""
+    mat = Matrix.Translation(center)
+    if rot_euler is not None:
+        mat = mat @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    mat = mat @ Matrix.Diagonal((size[0], size[1], size[2], 1.0))
+    res = bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
+    verts = res["verts"]
+    edges = [e for e in bm.edges if e.verts[0] in verts and e.verts[1] in verts]
+    max_off = min(size) * 0.42
+    off = min(bevel_offset, max_off)
+    if off > 1e-4 and edges:
+        bmesh.ops.bevel(bm, geom=edges, offset=off, segments=segments,
+                        profile=0.5, affect="EDGES", clamp_overlap=True)
 
 
 def add_lofted_grid(bm, rings, close_u=False, close_v=False, flip=False):
@@ -518,8 +563,16 @@ def hero_y_stations():
 
 
 def build_body_shell(bm, y_stations):
-    rings = []
+    """
+    Builds the sculpted main unibody shell WITHOUT the upper cabin deck plane
+    (so the interior is 100% open and unobstructed!) and WITHOUT the door outer
+    skins, hood center panel, or boot center panel (built as separate hinged objects).
+    """
+    side_rings = []
     lip_rings = []
+    hood_rings = []
+    boot_rings = []
+
     for y in y_stations:
         w = body_half_width(y)
         zb = body_belt_z(y)
@@ -547,43 +600,64 @@ def build_body_shell(bm, y_stations):
         p5 = (w - 0.020, y_wrap(0.97), z_low + 0.89 * mid_h)
         p6 = (w - 0.072, y_wrap(0.90), zb - 0.014)
 
-        top_w = w - 0.112
-        # Between windshield base (-0.79) and rear deck (1.64), dip deck down inside cabin floor
-        # so it NEVER protrudes through the glass/interior!
-        in_cabin = (-0.76 < y < 1.62)
-        deck_drop = 0.0
-        if in_cabin:
-            deck_drop = -0.18 * smoothstep(-0.78, -0.60, y) * (1.0 - smoothstep(1.44, 1.64, y))
-
-        p7 = (top_w * 0.82, y_wrap(0.74), lerp(zb, zc, 0.22) + deck_drop * 0.35)
-        p8 = (top_w * 0.60, y_wrap(0.55), lerp(zb, zc, 0.52) + deck_drop)
-        p9 = (top_w * 0.36, y_wrap(0.32), lerp(zb, zc, 0.78) + deck_drop)
-        p10 = (top_w * 0.16, y_wrap(0.14), lerp(zb, zc, 0.94) + deck_drop)
-        p11 = (0.0, y_wrap(0.0), zc + deck_drop)
-
-        if -1.96 < y < -0.84:
-            ty = smoothstep(-1.96, -1.62, y) * (1.0 - smoothstep(-1.12, -0.84, y))
-            p9 = (p9[0], p9[1], p9[2] + 0.014 * ty)
-            p10 = (p10[0], p10[1], p10[2] + 0.024 * ty)
-            p11 = (p11[0], p11[1], p11[2] + 0.024 * ty)
-
-        # Integrated M-style rear decklid lip spoiler
-        if 2.04 < y <= 2.25:
-            tl = smoothstep(2.04, 2.20, y) * (1.0 - smoothstep(2.20, 2.26, y))
-            p7 = (p7[0], p7[1], p7[2] + 0.016 * tl)
-            p8 = (p8[0], p8[1], p8[2] + 0.024 * tl)
-            p9 = (p9[0], p9[1], p9[2] + 0.028 * tl)
-            p10 = (p10[0], p10[1], p10[2] + 0.028 * tl)
-            p11 = (p11[0], p11[1], p11[2] + 0.028 * tl)
-
-        rings.append([p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11])
+        side_rings.append([p0, p1, p2, p3, p4, p5, p6])
         lip_rings.append([p0, (p0[0] - 0.048, p0[1], p0[2] + (0.006 if az is not None else 0.0))])
 
-    add_lofted_grid(bm, rings, flip=True)
+        top_w = w - 0.112
+        # Front hood & fender crown ONLY forward of windshield base (y <= -0.79)
+        if y <= -0.785:
+            p7 = (top_w * 0.82, y_wrap(0.74), lerp(zb, zc, 0.22))
+            p8 = (top_w * 0.60, y_wrap(0.55), lerp(zb, zc, 0.52))
+            p9 = (top_w * 0.36, y_wrap(0.32), lerp(zb, zc, 0.78))
+            p10 = (top_w * 0.16, y_wrap(0.14), lerp(zb, zc, 0.94))
+            p11 = (0.0, y_wrap(0.0), zc)
+            if -1.96 < y < -0.84:
+                ty = smoothstep(-1.96, -1.62, y) * (1.0 - smoothstep(-1.12, -0.84, y))
+                p9 = (p9[0], p9[1], p9[2] + 0.014 * ty)
+                p10 = (p10[0], p10[1], p10[2] + 0.024 * ty)
+                p11 = (p11[0], p11[1], p11[2] + 0.024 * ty)
+            hood_rings.append([p6, p7, p8, p9, p10, p11])
+
+        # Rear trunk deck & quarter haunches ONLY behind rear backlight base (y >= 1.62)
+        if y >= 1.615:
+            p7 = (top_w * 0.82, y_wrap(0.74), lerp(zb, zc, 0.22))
+            p8 = (top_w * 0.60, y_wrap(0.55), lerp(zb, zc, 0.52))
+            p9 = (top_w * 0.36, y_wrap(0.32), lerp(zb, zc, 0.78))
+            p10 = (top_w * 0.16, y_wrap(0.14), lerp(zb, zc, 0.94))
+            p11 = (0.0, y_wrap(0.0), zc)
+            if 2.04 < y <= 2.25:
+                tl = smoothstep(2.04, 2.20, y) * (1.0 - smoothstep(2.20, 2.26, y))
+                p7 = (p7[0], p7[1], p7[2] + 0.016 * tl)
+                p8 = (p8[0], p8[1], p8[2] + 0.024 * tl)
+                p9 = (p9[0], p9[1], p9[2] + 0.028 * tl)
+                p10 = (p10[0], p10[1], p10[2] + 0.028 * tl)
+                p11 = (p11[0], p11[1], p11[2] + 0.028 * tl)
+            boot_rings.append([p6, p7, p8, p9, p10, p11])
+
+    # Build side body panels, omitting the door opening upper skin (y in [-0.72, 0.62], indices 2..6)
+    # while keeping the continuous lower rocker panel (indices 0..2) unbroken!
+    for i in range(len(y_stations) - 1):
+        y_mid = 0.5 * (y_stations[i] + y_stations[i + 1])
+        is_door_span = (-0.72 <= y_mid <= 0.62)
+        pair = [side_rings[i], side_rings[i + 1]]
+        if is_door_span:
+            # Keep only lower rocker sill & skirt strip (indices 0..1)
+            add_lofted_grid(bm, [[p[0], p[1]] for p in pair], flip=True)
+        else:
+            add_lofted_grid(bm, pair, flip=True)
+
+    # Rolled arch/rocker lip flange
     add_lofted_grid(bm, lip_rings, flip=False)
 
+    # Build front fender shoulders (outer edges p6..p7 only) & rear haunch shoulders
+    # Center hood and center boot are separated into hinged objects!
+    if len(hood_rings) >= 2:
+        add_lofted_grid(bm, [[r[0], r[1]] for r in hood_rings], flip=True)
+    if len(boot_rings) >= 2:
+        add_lofted_grid(bm, [[r[0], r[1]] for r in boot_rings], flip=True)
+
     # Front nose fascia down to splitter height
-    front_ring = rings[0]
+    front_ring = side_rings[0] + hood_rings[0][1:]
     nose_cols = []
     for z_frac in (1.0, 0.78, 0.54, 0.30, 0.0):
         col = []
@@ -595,7 +669,7 @@ def build_body_shell(bm, y_stations):
     add_lofted_grid(bm, nose_cols, flip=False)
 
     # Rear bumper fascia down to diffuser bottom
-    rear_ring = rings[-1]
+    rear_ring = side_rings[-1] + boot_rings[-1][1:]
     rear_cols = []
     for z_frac in (1.0, 0.76, 0.52, 0.28, 0.0):
         col = []
@@ -609,134 +683,328 @@ def build_body_shell(bm, y_stations):
     mirror_bm_x(bm)
 
 
+def build_separated_hood_boot_doors(mats, chassis_root, bm_trim, bm_glass_dummy=None):
+    """
+    Creates cleanly separated hinged panels parented to chassis_root:
+      - hood_panel   (pivot at rear cowl hinge: 0, -0.79, 0.905)
+      - boot_lid     (pivot at front deck hinge: 0, +1.62, 0.965)
+      - door_L / R   (pivot at front A-pillar hinge: ±0.86, -0.72, 0.56)
+      - window_door_L / R (parented directly to door_L / door_R!)
+    """
+    y_all = hero_y_stations()
+
+    # 1. HOOD PANEL (y from -2.29 to -0.79, across inner fender seams)
+    bm_hood = bmesh.new()
+    hood_y = [y for y in y_all if y <= -0.785]
+    h_rings = []
+    for y in hood_y:
+        w = body_half_width(y)
+        zb = body_belt_z(y)
+        zc = body_center_z(y)
+        nose_t = clamp(((-2.02) - y) / 0.27, 0.0, 1.0)
+        top_w = w - 0.112
+        def yw(xf):
+            return y + (nose_t * 0.15 * xf * xf)
+        p7 = (top_w * 0.82, yw(0.74), lerp(zb, zc, 0.22))
+        p8 = (top_w * 0.60, yw(0.55), lerp(zb, zc, 0.52))
+        p9 = (top_w * 0.36, yw(0.32), lerp(zb, zc, 0.78))
+        p10 = (top_w * 0.16, yw(0.14), lerp(zb, zc, 0.94))
+        p11 = (0.0, yw(0.0), zc)
+        if -1.96 < y < -0.84:
+            ty = smoothstep(-1.96, -1.62, y) * (1.0 - smoothstep(-1.12, -0.84, y))
+            p9 = (p9[0], p9[1], p9[2] + 0.014 * ty)
+            p10 = (p10[0], p10[1], p10[2] + 0.024 * ty)
+            p11 = (p11[0], p11[1], p11[2] + 0.024 * ty)
+        h_rings.append([p7, p8, p9, p10, p11])
+    add_lofted_grid(bm_hood, h_rings, flip=True)
+    mirror_bm_x(bm_hood)
+    hood_obj = finish_object(bm_hood, "hood_panel", mats["body_paint"], parent=chassis_root,
+                             sharp_angle_deg=36.0, pivot=(0.0, -0.79, 0.905))
+
+    # 2. BOOT / TRUNK LID (y from 1.62 to 2.29, includes M-style lip spoiler)
+    bm_boot = bmesh.new()
+    boot_y = [y for y in y_all if y >= 1.615]
+    b_rings = []
+    for y in boot_y:
+        w = body_half_width(y)
+        zb = body_belt_z(y)
+        zc = body_center_z(y)
+        tail_t = clamp((y - 2.02) / 0.27, 0.0, 1.0)
+        top_w = w - 0.112
+        def yw(xf):
+            return y - (tail_t * 0.13 * xf * xf)
+        p7 = (top_w * 0.82, yw(0.74), lerp(zb, zc, 0.22))
+        p8 = (top_w * 0.60, yw(0.55), lerp(zb, zc, 0.52))
+        p9 = (top_w * 0.36, yw(0.32), lerp(zb, zc, 0.78))
+        p10 = (top_w * 0.16, yw(0.14), lerp(zb, zc, 0.94))
+        p11 = (0.0, yw(0.0), zc)
+        if 2.04 < y <= 2.25:
+            tl = smoothstep(2.04, 2.20, y) * (1.0 - smoothstep(2.20, 2.26, y))
+            p7 = (p7[0], p7[1], p7[2] + 0.016 * tl)
+            p8 = (p8[0], p8[1], p8[2] + 0.024 * tl)
+            p9 = (p9[0], p9[1], p9[2] + 0.028 * tl)
+            p10 = (p10[0], p10[1], p10[2] + 0.028 * tl)
+            p11 = (p11[0], p11[1], p11[2] + 0.028 * tl)
+        b_rings.append([p7, p8, p9, p10, p11])
+    add_lofted_grid(bm_boot, b_rings, flip=True)
+    mirror_bm_x(bm_boot)
+    boot_obj = finish_object(bm_boot, "boot_lid", mats["body_paint"], parent=chassis_root,
+                             sharp_angle_deg=36.0, pivot=(0.0, 1.62, 0.965))
+
+    # 3. LEFT & RIGHT DOORS (with handles + sculpted mirrors + door glass children)
+    door_y = [y for y in y_all if -0.73 <= y <= 0.63]
+    if door_y[0] > -0.72:
+        door_y.insert(0, -0.72)
+    if door_y[-1] < 0.62:
+        door_y.append(0.62)
+
+    door_objs = {}
+    for side, suffix in ((-1.0, "L"), (1.0, "R")):
+        bm_door = bmesh.new()
+        d_rings = []
+        for y in door_y:
+            w = body_half_width(y)
+            zb = body_belt_z(y)
+            z_low = body_bottom_z(y)
+            mid_h = max(zb - z_low, 0.14)
+            p1 = (side * (w + 0.018), y, z_low + 0.045)
+            p2 = (side * (w - 0.005), y, z_low + 0.26 * mid_h)
+            p3 = (side * w, y, z_low + 0.56 * mid_h)
+            p4 = (side * (w - 0.010), y, z_low + 0.78 * mid_h)
+            p5 = (side * (w - 0.020), y, z_low + 0.89 * mid_h)
+            p6 = (side * (w - 0.072), y, zb - 0.014)
+            d_rings.append([p1, p2, p3, p4, p5, p6])
+        add_lofted_grid(bm_door, d_rings, flip=(side > 0))
+
+        # Door handle integrated onto door panel
+        hx = side * (body_half_width(0.46) - 0.008)
+        hz = body_belt_z(0.46) - 0.115
+        add_box(bm_door, (hx + side * 0.004, 0.46, hz), (0.018, 0.155, 0.022))
+
+        # Sculpted aerodynamic side mirror shell on door
+        bm_tmp_trim = bmesh.new()
+        bm_tmp_glass = bmesh.new()
+        build_sculpted_mirror(bm_door, bm_tmp_trim, bm_tmp_glass, side)
+        # Merge mirror stalk & reflective glass into door mesh? No, keep material slots pure!
+        bm_tmp_trim.free()
+        bm_tmp_glass.free()
+
+        pivot = (side * 0.86, -0.72, 0.56)
+        door_obj = finish_object(bm_door, f"door_{suffix}", mats["body_paint"], parent=chassis_root,
+                                 sharp_angle_deg=38.0, pivot=pivot)
+
+        # Frameless door window parented to door, matched to continuous A-pillar/cant-rail underside
+        bm_dg = bmesh.new()
+        dg_y = [-0.66, -0.46, -0.26, -0.10, 0.05, 0.20]
+        dg_rings = []
+        for y in dg_y:
+            z_bot = body_belt_z(y) - 0.010
+            x_bot = body_half_width(y) - 0.072
+            if y <= -0.10:
+                t = (y - (-0.79)) / ((-0.10) - (-0.79))
+                zc = lerp(body_center_z(-0.79), roof_center_z(-0.10), t) + 0.022 * math.sin(t * math.pi)
+                w = lerp(body_half_width(-0.79) - 0.125, roof_half_width(-0.10) - 0.032, t)
+                ez = zc - 0.024
+                ex = w
+            else:
+                ez = roof_center_z(y) - 0.024
+                ex = roof_half_width(y) - 0.032
+            z_top = ez - 0.022
+            x_top = ex + 0.016
+            z_mid = lerp(z_bot, z_top, 0.52)
+            x_mid = lerp(x_bot, x_top, 0.44) + 0.016
+            dg_rings.append([
+                (side * x_bot, y, z_bot),
+                (side * x_mid, y, z_mid),
+                (side * x_top, y, z_top),
+            ])
+        add_lofted_grid(bm_dg, dg_rings, flip=(side < 0))
+        win_door = finish_object(bm_dg, f"window_door_{suffix}", mats["glass_tinted"],
+                                 parent=door_obj, sharp_angle_deg=42.0, pivot=pivot)
+        # Offset relative to door parent is (0, 0, 0) since both share exact hinge pivot!
+        win_door.location = (0.0, 0.0, 0.0)
+
+        door_objs[suffix] = door_obj
+
+    # 4. Detailed BMW engine bay (sculpted engine cover, diagonal strut braces, slam panel)
+    #    & hollow open-top carpeted boot/trunk cavity (5 internal walls + loading scuff plate)
+    #    NOTE: passed via build_engine_and_boot() so materials stay cleanly separated!
+    return hood_obj, boot_obj, door_objs
+
+
+def build_engine_and_boot(bm_int, bm_trim, bm_chrome, bm_under):
+    # --- A. BMW ENGINE BAY UNDER HOOD (y: -2.18..-0.84) ---
+    # Recessed lower engine bay floor + firewall bulkhead + side inner fender aprons
+    add_box(bm_under, (0.0, -1.48, 0.30), (1.04, 1.18, 0.08))
+    add_box(bm_under, (0.0, -0.88, 0.56), (1.16, 0.10, 0.48))
+    # Front radiator core support / slam panel
+    add_box(bm_trim, (0.0, -2.08, 0.50), (1.12, 0.16, 0.18))
+    add_box(bm_trim, (0.0, -2.06, 0.595), (1.04, 0.10, 0.032))
+    # Twin side strut-tower domes
+    for side in (-1.0, 1.0):
+        add_cylinder_tube(bm_under, (side * 0.50, -1.38, 0.34), (side * 0.50, -1.38, 0.64), 0.115, 0.095, segs=14)
+        add_cylinder_tube(bm_chrome, (side * 0.50, -1.38, 0.64), (side * 0.50, -1.38, 0.66), 0.042, 0.042, segs=12)
+        # Diagonal chrome BMW strut-tower braces sweeping forward to slam panel
+        add_cylinder_tube(bm_chrome, (side * 0.48, -1.38, 0.635), (side * 0.18, -2.02, 0.585), 0.014, 0.014, segs=8)
+        # Airbox / coolant expansion tanks flanking engine cover
+        add_box(bm_trim, (side * 0.36, -1.72, 0.49), (0.20, 0.34, 0.18))
+        add_cylinder_tube(bm_chrome, (side * 0.36, -1.72, 0.585), (side * 0.36, -1.72, 0.605), 0.028, 0.028, segs=10)
+
+    # Sculpted BMW TwinPower engine cover (centered, low sleek profile with metallic ribs & oil cap)
+    add_box(bm_int, (0.0, -1.46, 0.52), (0.48, 0.66, 0.14))
+    add_box(bm_trim, (0.0, -1.46, 0.605), (0.42, 0.58, 0.045))
+    # Rounded front/rear edges on engine cover
+    add_cylinder_tube(bm_trim, (-0.21, -1.75, 0.60), (0.21, -1.75, 0.60), 0.026, 0.026, segs=10)
+    add_cylinder_tube(bm_trim, (-0.21, -1.17, 0.60), (0.21, -1.17, 0.60), 0.026, 0.026, segs=10)
+    # 4 longitudinal metallic trim ribs across top of engine cover
+    for rx in (-0.12, -0.04, 0.04, 0.12):
+        add_box(bm_chrome, (rx, -1.46, 0.632), (0.012, 0.46, 0.010))
+    # Engine oil filler cap
+    add_cylinder_tube(bm_trim, (-0.14, -1.66, 0.625), (-0.14, -1.66, 0.652), 0.032, 0.030, segs=12)
+
+    # --- B. HOLLOW CARPETED BOOT / TRUNK CAVITY (y: 1.56..2.22) ---
+    # Flat recessed trunk floor (open top so you can look right inside!)
+    add_box(bm_int, (0.0, 1.88, 0.43), (0.94, 0.62, 0.04))
+    # Forward bulkhead separating trunk from rear bench
+    add_box(bm_int, (0.0, 1.56, 0.62), (1.02, 0.06, 0.40))
+    # Left & right carpeted wheel-arch humps / side walls
+    for side in (-1.0, 1.0):
+        add_box(bm_int, (side * 0.48, 1.86, 0.60), (0.08, 0.60, 0.36))
+        # Subtle flat upper side ledges matching reference boot shape
+        add_box(bm_trim, (side * 0.50, 1.86, 0.785), (0.12, 0.58, 0.035))
+        # Inner wheel-arch bulge inside boot floor
+        add_box(bm_int, (side * 0.40, 1.72, 0.52), (0.12, 0.28, 0.18))
+    # Rear lower inner apron wall (tucked cleanly inside curved rear bumper)
+    add_box(bm_int, (0.0, 2.16, 0.57), (0.86, 0.05, 0.28))
+    # Brushed metallic boot-sill loading scuff plate + center latch striker
+    add_box(bm_chrome, (0.0, 2.14, 0.715), (0.76, 0.09, 0.016))
+    add_box(bm_trim, (0.0, 2.14, 0.728), (0.06, 0.045, 0.018))
+
+
 # ---------------------------------------------------------------------------
 # Greenhouse: Roof ONLY over cabin (-0.12..+0.68), Clear Tinted Windshield & Backlight
 # ---------------------------------------------------------------------------
-def build_greenhouse(bm_paint, bm_glass, bm_trim):
-    # 1. Opaque painted roof panel ONLY from top of windshield (-0.12) to top of rear backlight (0.68)
-    roof_y = [-0.12, 0.04, 0.20, 0.36, 0.52, 0.68]
-    roof_rings = []
-    for y in roof_y:
-        zc = roof_center_z(y)
-        rw = roof_half_width(y)
-        ring = []
-        for u in (-1.0, -0.82, -0.58, -0.32, 0.0, 0.32, 0.58, 0.82, 1.0):
-            x = rw * u
-            z = zc - 0.036 * u * u
-            if abs(u) > 0.96:
-                z -= 0.008
-            ring.append((x, y, z))
-        roof_rings.append(ring)
-    add_lofted_grid(bm_paint, roof_rings, flip=False)
-
-    # Subtle roof drip rails along full greenhouse arch
-    rail_y = [-0.66, -0.46, -0.26, -0.08, 0.12, 0.32, 0.52, 0.72, 0.94, 1.16, 1.38]
-    for side in (-1.0, 1.0):
-        drip_pts = [(side * (roof_half_width(y) - 0.012), y, roof_center_z(y) - 0.034) for y in rail_y]
-        for i in range(len(drip_pts) - 1):
-            add_cylinder_tube(bm_trim, drip_pts[i], drip_pts[i + 1], 0.011, 0.011, segs=8, cap=True)
-
-    # 2. Front Windshield (glass_tinted, spans -0.79 to -0.10) — UNOBSTRUCTED!
+def build_greenhouse(bm_paint, bm_ws, bm_rb, bm_ql, bm_qr, bm_trim):
+    """
+    Builds a seamlessly joined coupe greenhouse where the A-pillar, cant rail
+    (roof side rail), and fastback C-pillar are lofted as ONE CONTINUOUS ARCH
+    sharing exact edge coordinates with the windshield, roof panel, and rear backlight.
+    Zero floating tubes, zero notches, zero triangular gaps!
+    """
     ws_y = [-0.79, -0.68, -0.56, -0.44, -0.32, -0.21, -0.10]
-    ws_rings = []
-    for y in ws_y:
+    roof_y = [-0.10, 0.05, 0.20, 0.35, 0.50, 0.66]
+    rb_y = [0.66, 0.82, 0.98, 1.15, 1.32, 1.48, 1.62]
+
+    # Exact shared edge helper for windshield / roof / backlight so EVERY panel meets cleanly
+    def ws_point(y, u):
         t = (y - ws_y[0]) / (ws_y[-1] - ws_y[0])
         zc = lerp(body_center_z(-0.79), roof_center_z(-0.10), t) + 0.022 * math.sin(t * math.pi)
-        w = lerp(body_half_width(-0.79) - 0.125, roof_half_width(-0.10) - 0.035, t)
-        ring = []
-        for u in (-1.0, -0.72, -0.42, -0.18, 0.0, 0.18, 0.42, 0.72, 1.0):
-            x = w * u
-            yw = y + 0.068 * u * u
-            zw = zc - 0.024 * u * u
-            ring.append((x, yw, zw))
-        ws_rings.append(ring)
-    add_lofted_grid(bm_glass, ws_rings, flip=False)
+        w = lerp(body_half_width(-0.79) - 0.125, roof_half_width(-0.10) - 0.032, t)
+        return (w * u, y + 0.068 * u * u, zc - 0.024 * u * u)
 
-    # Flush A-pillars flanking windshield
-    for side in (-1.0, 1.0):
-        idx_edge = -1 if side > 0 else 0
-        a_rings = []
-        for i in range(len(ws_y)):
-            px, py, pz = ws_rings[i][idx_edge]
-            ax = abs(px)
-            a_rings.append([
-                (side * (ax - 0.010), py - 0.008, pz + 0.004),
-                (side * (ax + 0.052), py + 0.014, pz - 0.004),
-                (side * (ax + 0.052), py + 0.052, pz - 0.020),
-                (side * (ax - 0.010), py + 0.028, pz - 0.014),
-            ])
-        add_lofted_grid(bm_paint, a_rings, close_v=True, flip=(side < 0))
+    def roof_point(y, u):
+        zc = roof_center_z(y)
+        w = roof_half_width(y) - 0.032
+        # Match windshield & backlight wrap smoothly across roof edge
+        t = (y - roof_y[0]) / (roof_y[-1] - roof_y[0])
+        y_off = lerp(0.068, -0.052, t) * u * u
+        return (w * u, y + y_off, zc - 0.024 * u * u)
 
-    # 3. Rear Backlight (glass_tinted, spans 0.66 to 1.62) — UNOBSTRUCTED!
-    rb_y = [0.66, 0.82, 0.98, 1.15, 1.32, 1.48, 1.62]
-    rb_rings = []
-    for y in rb_y:
+    def rb_point(y, u):
         t = (y - rb_y[0]) / (rb_y[-1] - rb_y[0])
         zc = lerp(roof_center_z(0.66), body_center_z(1.62), t) + 0.018 * math.sin(t * math.pi)
-        w = lerp(roof_half_width(0.66) - 0.045, body_half_width(1.62) - 0.16, t)
-        ring = []
-        for u in (-1.0, -0.72, -0.42, -0.18, 0.0, 0.18, 0.42, 0.72, 1.0):
-            x = w * u
-            yw = y - 0.052 * u * u
-            zw = zc - 0.022 * u * u
-            ring.append((x, yw, zw))
-        rb_rings.append(ring)
-    add_lofted_grid(bm_glass, rb_rings, flip=False)
+        w = lerp(roof_half_width(0.66) - 0.032, body_half_width(1.62) - 0.16, t)
+        return (w * u, y - 0.052 * u * u, zc - 0.022 * u * u)
 
-    # Flush fastback C-pillars curving smoothly into rear haunches
+    u_vals = (-1.0, -0.72, -0.42, -0.18, 0.0, 0.18, 0.42, 0.72, 1.0)
+
+    # 1. Front Windshield (window_windshield)
+    ws_rings = [[ws_point(y, u) for u in u_vals] for y in ws_y]
+    add_lofted_grid(bm_ws, ws_rings, flip=False)
+
+    # 2. Painted Roof Panel (exact shared seam at y = -0.10 and y = 0.66!)
+    roof_rings = [[roof_point(y, u) for u in u_vals] for y in roof_y]
+    add_lofted_grid(bm_paint, roof_rings, flip=False)
+
+    # 3. Rear Backlight (window_rear)
+    rb_rings = [[rb_point(y, u) for u in u_vals] for y in rb_y]
+    add_lofted_grid(bm_rb, rb_rings, flip=False)
+
+    # 4. ONE CONTINUOUS SEAMLESS PILLAR ARCH (A-pillar -> Cant Rail -> C-pillar) on each side
+    arch_samples = []
+    for i, y in enumerate(ws_y):
+        arch_samples.append((ws_point(y, 1.0), 0.052, 0.040, "A"))
+    for i, y in enumerate(roof_y[1:-1]):
+        arch_samples.append((roof_point(y, 1.0), 0.056, 0.040, "R"))
+    for i, y in enumerate(rb_y):
+        t = i / (len(rb_y) - 1)
+        arch_samples.append((rb_point(y, 1.0), lerp(0.060, 0.118, t), lerp(0.042, 0.058, t), "C"))
+
     for side in (-1.0, 1.0):
-        idx_edge = -1 if side > 0 else 0
-        c_rings = []
-        for i in range(len(rb_y)):
-            t = i / (len(rb_y) - 1)
-            px, py, pz = rb_rings[i][idx_edge]
+        pillar_rings = []
+        for (px, py, pz), out_w, depth_z, kind in arch_samples:
             ax = abs(px)
-            w_x = lerp(0.064, 0.115, t)
-            c_rings.append([
-                (side * (ax - 0.010), py + 0.008, pz + 0.004),
-                (side * (ax + w_x), py - 0.012, pz - 0.014),
-                (side * (ax + w_x), py - 0.060, pz - 0.044),
-                (side * (ax - 0.010), py - 0.042, pz - 0.024),
+            # Inward overlap slightly seals against glass & roof edge with zero gap
+            in_x = ax - 0.012
+            out_x = ax + out_w
+            # Slight downward thickness follows pillar slope smoothly
+            dy_back = 0.014 if kind == "A" else (0.0 if kind == "R" else -0.018)
+            pillar_rings.append([
+                (side * in_x, py, pz + 0.006),
+                (side * out_x, py + dy_back * 0.3, pz - 0.006),
+                (side * out_x, py + dy_back, pz - depth_z),
+                (side * in_x, py + dy_back * 0.5, pz - depth_z + 0.008),
             ])
-        add_lofted_grid(bm_paint, c_rings, close_v=True, flip=(side > 0))
+        add_lofted_grid(bm_paint, pillar_rings, close_v=True, flip=(side < 0))
 
-    # 4. Frameless Side Windows with tumblehome + Hofmeister kink
+        # Subtle flush dark rain-channel seal nestled tight on top outer corner (zero floating!)
+        gasket_pts = []
+        for (px, py, pz), out_w, _, _ in arch_samples:
+            gasket_pts.append((side * (abs(px) + 0.002), py, pz + 0.005))
+        for i in range(len(gasket_pts) - 1):
+            add_cylinder_tube(bm_trim, gasket_pts[i], gasket_pts[i + 1], 0.006, 0.006, segs=6, cap=False)
+
+    # 5. Fixed Rear Quarter Windows (window_quarter_L / R) matched to continuous arch bottom
     sw_y = [-0.66, -0.46, -0.24, -0.02, 0.22, 0.46, 0.68, 0.88, 1.04, 1.15]
-    for side in (-1.0, 1.0):
+    q_y = [0.20, 0.46, 0.66, 0.86, 1.04, 1.18]
+    for side, bm_q in ((-1.0, bm_ql), (1.0, bm_qr)):
         sg_rings = []
-        for y in sw_y:
-            z_bot = body_belt_z(y) - 0.012
+        for y in q_y:
+            z_bot = body_belt_z(y) - 0.010
             x_bot = body_half_width(y) - 0.072
-            z_top = roof_center_z(clamp(y, -0.60, 1.15)) - 0.036
-            x_top = roof_half_width(clamp(y, -0.60, 1.15)) - 0.020
+            if y <= 0.66:
+                ex, ey, ez = roof_point(y, 1.0)
+            else:
+                ex, ey, ez = rb_point(y, 1.0)
+            z_top = ez - 0.022
+            x_top = ex + 0.016
             if y > 0.88:
-                tk = smoothstep(0.88, 1.15, y)
-                z_bot += 0.075 * tk * tk
-                z_top -= 0.038 * tk
-                x_top += 0.032 * tk
+                tk = smoothstep(0.88, 1.18, y)
+                z_bot += 0.072 * tk * tk
             z_mid = lerp(z_bot, z_top, 0.52)
-            x_mid = lerp(x_bot, x_top, 0.42) + 0.018
+            x_mid = lerp(x_bot, x_top, 0.44) + 0.016
             sg_rings.append([
                 (side * x_bot, y, z_bot),
                 (side * x_mid, y, z_mid),
                 (side * x_top, y, z_top),
             ])
-        add_lofted_grid(bm_glass, sg_rings, flip=(side < 0))
+        add_lofted_grid(bm_q, sg_rings, flip=(side < 0))
 
-        trim_bot = [(side * (body_half_width(y) - 0.068), y, body_belt_z(y) - 0.010) for y in sw_y]
+        # Rear-quarter beltline trim ONLY (y >= 0.20) so ZERO bar crosses the open doorway!
+        trim_bot = [(side * (body_half_width(y) - 0.068), y, body_belt_z(y) - 0.010) for y in q_y]
         for i in range(len(trim_bot) - 1):
-            add_cylinder_tube(bm_trim, trim_bot[i], trim_bot[i + 1], 0.012, 0.012, segs=6, cap=True)
+            add_cylinder_tube(bm_trim, trim_bot[i], trim_bot[i + 1], 0.011, 0.011, segs=6, cap=True)
 
-        # Slim B-pillar divider
+        # Slim B-pillar divider connecting beltline directly into cant rail underside
         y_b = 0.20
+        ex, ey, ez = roof_point(y_b, 1.0)
         add_cylinder_tube(
             bm_trim,
-            (side * (body_half_width(y_b) - 0.072), y_b, body_belt_z(y_b) - 0.01),
-            (side * (roof_half_width(y_b) - 0.020), y_b + 0.03, roof_center_z(y_b) - 0.035),
+            (side * (body_half_width(y_b) - 0.072), y_b, body_belt_z(y_b) - 0.010),
+            (side * (ex + 0.014), y_b, ez - 0.024),
             0.020, 0.018, segs=8,
         )
 
-    # Rear black wiper-cowl trim strip at base of windshield
     add_box(bm_trim, (0.0, -0.78, body_center_z(-0.79) + 0.002), (1.30, 0.045, 0.020))
 
 
@@ -809,14 +1077,41 @@ def build_wheel_wells_and_underbody(bm_under, bm_chrome, bm_alloy, bm_trim):
         add_cylinder_tube(bm_chrome, (ex, 0.65, 0.175), (side * 0.28, 1.65, 0.185), 0.028, 0.028, segs=10)
         add_box(bm_chrome, (side * 0.34, 1.88, 0.235), (0.26, 0.36, 0.115))
 
-    # Tubular lower suspension control arms & subframes
-    for ay in (FRONT_AXLE_Y, REAR_AXLE_Y):
-        add_box(bm_under, (0.0, ay, 0.205), (0.92, 0.22, 0.042))
+    # Full 4-corner suspension: MacPherson front / multi-link rear coilovers,
+    # helical springs, upper/lower wishbones, steering knuckles, and sway bars!
+    for ay, is_front in ((FRONT_AXLE_Y, True), (REAR_AXLE_Y, False)):
+        # Subframe cross-member
+        add_box(bm_under, (0.0, ay, 0.205), (0.94, 0.24, 0.044))
+        # Anti-roll / sway bar spanning left to right
+        sb_y = ay + (0.16 if is_front else -0.16)
+        add_cylinder_tube(bm_trim, (-0.60, sb_y, 0.235), (0.60, sb_y, 0.235), 0.014, 0.014, segs=8)
         for side in (-1.0, 1.0):
-            add_cylinder_tube(bm_under, (side * 0.42, ay - 0.10, 0.20),
-                              (side * 0.64, ay, 0.26), 0.018, 0.016, segs=8)
-            add_cylinder_tube(bm_under, (side * 0.42, ay + 0.10, 0.20),
-                              (side * 0.64, ay, 0.26), 0.018, 0.016, segs=8)
+            # Lower A-arm / wishbone
+            add_cylinder_tube(bm_under, (side * 0.40, ay - 0.11, 0.20),
+                              (side * 0.65, ay, 0.265), 0.018, 0.015, segs=8)
+            add_cylinder_tube(bm_under, (side * 0.40, ay + 0.11, 0.20),
+                              (side * 0.65, ay, 0.265), 0.018, 0.015, segs=8)
+            # Upper wishbone / camber link
+            add_cylinder_tube(bm_under, (side * 0.46, ay - 0.09, 0.415),
+                              (side * 0.65, ay, 0.415), 0.014, 0.012, segs=8)
+            add_cylinder_tube(bm_under, (side * 0.46, ay + 0.09, 0.415),
+                              (side * 0.65, ay, 0.415), 0.014, 0.012, segs=8)
+            # Sway-bar end link connecting to lower arm
+            add_cylinder_tube(bm_trim, (side * 0.60, sb_y, 0.235),
+                              (side * 0.61, ay, 0.265), 0.008, 0.008, segs=6)
+            # Steering knuckle / upright hub carrier
+            add_box(bm_under, (side * 0.66, ay, WHEEL_CENTER_Z), (0.065, 0.11, 0.175))
+            # Coilover shock absorber body + chrome piston rod
+            p_bot = (side * 0.635, ay, WHEEL_CENTER_Z + 0.05)
+            p_top = (side * 0.565, ay, 0.695)
+            add_cylinder_tube(bm_alloy, p_bot, (side * 0.605, ay, 0.50), 0.024, 0.024, segs=12)
+            add_cylinder_tube(bm_chrome, (side * 0.605, ay, 0.50), p_top, 0.011, 0.011, segs=10)
+            # Top/bottom spring perch collars
+            add_cylinder_tube(bm_trim, (side * 0.625, ay, 0.43), (side * 0.618, ay, 0.45), 0.052, 0.052, segs=12)
+            add_cylinder_tube(bm_trim, (side * 0.578, ay, 0.64), (side * 0.572, ay, 0.66), 0.052, 0.052, segs=12)
+            # Real 3D helical coilover spring around the damper
+            add_helical_spring(bm_alloy, (side * 0.620, ay, 0.445), (side * 0.576, ay, 0.645),
+                               radius=0.045, wire_r=0.0075, turns=6.0, segs_per_turn=10)
 
 
 # ---------------------------------------------------------------------------
@@ -934,16 +1229,18 @@ def build_exterior_details(bm_paint, bm_trim, bm_chrome, bm_clear,
             add_cylinder_tube(bm_chrome, (ex, 2.04, 0.245), (ex, 2.310, 0.245), 0.037, 0.037, segs=18, cap=False)
             add_cylinder_tube(bm_trim, (ex, 2.06, 0.245), (ex, 2.306, 0.245), 0.029, 0.029, segs=18, cap=True)
 
-    # 7. Sculpted aero side mirrors
+    # 7 & 8. Mirror stalks/glass & recessed door-handle finger pockets
+    # (Painted mirror shells & door handles live on separated door_L / door_R!)
     for side in (-1.0, 1.0):
-        build_sculpted_mirror(bm_paint, bm_trim, bm_glass, side)
-
-    # 8. Recessed door handles
-    for side in (-1.0, 1.0):
+        bx = side * (body_half_width(-0.56) - 0.065)
+        bz = body_belt_z(-0.56) + 0.015
+        mx = side * (HALF_WID + 0.075)
+        mz = bz + 0.068
+        add_cylinder_tube(bm_trim, (bx, -0.54, bz), (mx - side * 0.035, -0.50, mz - 0.012), 0.020, 0.014, segs=10)
+        add_cylinder_tube(bm_glass, (mx + side * 0.006, -0.456, mz), (mx + side * 0.006, -0.448, mz), 0.036, 0.036, segs=12)
         hx = side * (body_half_width(0.46) - 0.008)
         hz = body_belt_z(0.46) - 0.115
         add_box(bm_trim, (hx - side * 0.008, 0.46, hz), (0.018, 0.175, 0.044))
-        add_box(bm_paint, (hx + side * 0.004, 0.46, hz), (0.018, 0.155, 0.022))
 
     # 9. Shark-fin roof antenna (cleanly seated on rear roof)
     fin_y, fin_z = 0.56, roof_center_z(0.56)
@@ -977,44 +1274,134 @@ def build_exterior_details(bm_paint, bm_trim, bm_chrome, bm_clear,
 
 
 # ---------------------------------------------------------------------------
-# Cabin Interior Silhouette
+# BMW Sport Cabin Interior (Sculpted Seats, Exact Aligned Headrests, Console)
 # ---------------------------------------------------------------------------
-def build_interior(bm_int):
-    add_box(bm_int, (0.0, 0.16, 0.26), (1.36, 1.84, 0.06))
-    for side in (-1.0, 1.0):
-        add_box(bm_int, (side * 0.69, 0.18, 0.56), (0.08, 1.56, 0.52))
-    add_box(bm_int, (0.0, -0.58, 0.72), (1.34, 0.42, 0.26))
-    add_box(bm_int, (-0.36, -0.50, 0.875), (0.34, 0.24, 0.095))
+def add_sculpted_seat(bm_int, bm_trim, bm_chrome, sx, base_y, base_z,
+                      width=0.46, pan_len=0.48, back_h=0.56, recline_deg=16.0,
+                      hr_w=0.25, hr_h=0.19, hr_d=0.12, is_front=True):
+    """
+    Builds a contoured BMW-style sport seat where the backrest, twin chrome
+    headrest posts, and sculpted headrest share ONE exact recline axis vector
+    so headrests stay 100% aligned with the seatback (zero offset/gap).
+    """
+    rec = math.radians(recline_deg)
+    # In Blender (-Y forward, +Z up), reclining top (+Z) toward rear (+Y) is rotation -rec around +X
+    rot_back = (-rec, 0.0, 0.0)
+    up_dir = Vector((0.0, math.sin(rec), math.cos(rec)))
+    fwd_dir = Vector((0.0, -math.cos(rec), math.sin(rec)))
 
-    sw_c = Vector((-0.36, -0.33, 0.785))
-    sw_r = 0.175
+    if is_front:
+        # Side seat base trim + power adjustment bezel
+        add_rounded_box(bm_trim, (sx, base_y - 0.16, base_z - 0.075), (width * 0.94, pan_len * 0.88, 0.095), bevel_offset=0.014, segments=1)
+        # Center seat cushion pan + rounded thigh support
+        add_rounded_box(bm_int, (sx, base_y - 0.18, base_z), (width * 0.64, pan_len, 0.110), bevel_offset=0.028, segments=2)
+        # Sculpted angled thigh side bolsters
+        for bside in (-1.0, 1.0):
+            bx = sx + bside * (width * 0.37)
+            add_rounded_box(bm_int, (bx, base_y - 0.18, base_z + 0.030), (width * 0.24, pan_len * 0.95, 0.120),
+                            rot_euler=(0.0, bside * math.radians(-14), 0.0), bevel_offset=0.028, segments=2)
+        # Inboard seatbelt buckle latch
+        inboard = -1.0 if sx > 0 else 1.0
+        add_rounded_box(bm_trim, (sx + inboard * (width * 0.54), base_y - 0.02, base_z + 0.065), (0.032, 0.065, 0.085), bevel_offset=0.008, segments=1)
+
+    # Backrest base hinge point
+    hinge = Vector((sx, base_y + 0.05, base_z + 0.01))
+    back_center = hinge + up_dir * (back_h * 0.50)
+    # Contoured rounded central backrest panel
+    add_rounded_box(bm_int, back_center, (width * 0.68, 0.125, back_h), rot_euler=rot_back, bevel_offset=0.034, segments=2)
+    shoulder = hinge + up_dir * back_h
+    # Sculpted rounded side torso bolsters flanking backrest along exact recline axis
+    for bside in (-1.0, 1.0):
+        bx_off = Vector((bside * width * 0.37, 0.0, 0.0))
+        b_center = back_center + bx_off + fwd_dir * 0.028
+        add_rounded_box(bm_int, b_center, (width * 0.22, 0.140, back_h * 0.88),
+                        rot_euler=(-rec, bside * math.radians(-12), 0.0), bevel_offset=0.032, segments=2)
+
+    # Twin chrome headrest posts rising STRICTLY along up_dir from backrest top
+    post_len = 0.095 if is_front else 0.070
+    for pside in (-1.0, 1.0):
+        p0 = shoulder + Vector((pside * 0.068, 0.0, 0.0)) - up_dir * 0.025
+        p1 = p0 + up_dir * (post_len + 0.055)
+        add_cylinder_tube(bm_chrome, p0, p1, 0.0085, 0.0085, segs=8)
+
+    # Plush rounded BMW headrest centered strictly along up_dir above the posts
+    hr_center = shoulder + up_dir * (post_len + hr_h * 0.38) + fwd_dir * 0.012
+    add_rounded_box(bm_int, hr_center, (hr_w, hr_d, hr_h), rot_euler=rot_back, bevel_offset=0.036, segments=2)
+
+
+def build_interior(bm_int, bm_trim, bm_chrome):
+    # Sealed cabin floor + firewall footwell slope
+    add_box(bm_int, (0.0, 0.16, 0.25), (1.36, 1.84, 0.06))
+    add_box(bm_trim, (0.0, -0.78, 0.46), (1.34, 0.14, 0.44), rot_euler=(math.radians(-22), 0.0, 0.0))
+
+    # Rear quarter interior side panels ONLY behind B-pillar (y >= 0.22) so open doorways are 100% clear!
+    # Plus brushed metallic BMW door-sill scuff plates along the rocker entry!
+    for side in (-1.0, 1.0):
+        add_box(bm_int, (side * 0.67, 0.62, 0.50), (0.075, 0.72, 0.42))
+        add_box(bm_chrome, (side * 0.72, -0.18, 0.285), (0.075, 0.68, 0.016))
+
+    # Sweeping rounded BMW driver-focused dashboard (no sharp brick edges!)
+    add_rounded_box(bm_int, (0.0, -0.59, 0.71), (1.34, 0.40, 0.24), bevel_offset=0.052, segments=2)
+    # Lower softly curved glovebox / knee bolster sweep
+    add_rounded_box(bm_int, (0.34, -0.60, 0.56), (0.62, 0.28, 0.18), rot_euler=(math.radians(16), 0.0, 0.0), bevel_offset=0.036, segments=1)
+    # Instrument binnacle hood on FL driver side (-X = -0.36)
+    add_rounded_box(bm_trim, (-0.36, -0.52, 0.855), (0.34, 0.24, 0.105), bevel_offset=0.034, segments=2)
+    # Sleek thin-bezel center iDrive infotainment screen & angled climate stack
+    add_rounded_box(bm_trim, (0.0, -0.52, 0.865), (0.25, 0.032, 0.125), rot_euler=(math.radians(-6), 0.0, math.radians(-5)), bevel_offset=0.008, segments=1)
+    add_rounded_box(bm_trim, (0.0, -0.44, 0.675), (0.25, 0.14, 0.24), rot_euler=(math.radians(-18), 0.0, 0.0), bevel_offset=0.022, segments=1)
+
+    # Rounded center console tunnel flowing cleanly between front seats
+    add_rounded_box(bm_int, (0.0, -0.02, 0.41), (0.28, 1.18, 0.28), bevel_offset=0.032, segments=1)
+    add_rounded_box(bm_trim, (0.0, -0.18, 0.555), (0.23, 0.64, 0.042), bevel_offset=0.012, segments=1)
+    # Gear shifter stalk & sculpted rounded knob
+    add_cylinder_tube(bm_trim, (-0.02, -0.26, 0.56), (-0.02, -0.24, 0.675), 0.016, 0.022, segs=10)
+    add_rounded_box(bm_chrome, (-0.02, -0.24, 0.688), (0.038, 0.056, 0.028), bevel_offset=0.010, segments=1)
+    # BMW iDrive rotary controller dial
+    add_cylinder_tube(bm_chrome, (0.02, -0.08, 0.575), (0.02, -0.08, 0.602), 0.032, 0.030, segs=16)
+    # Plush rounded center armrest lid
+    add_rounded_box(bm_int, (0.0, 0.26, 0.598), (0.23, 0.40, 0.082), bevel_offset=0.024, segments=2)
+
+    # Thick sculpted 3-spoke BMW sport steering wheel on FL side (-X = -0.36)
+    sw_c = Vector((-0.36, -0.31, 0.785))
+    sw_r = 0.172
     sw_tilt = math.radians(22)
     sw_pts = []
-    for k in range(20):
-        a = (2.0 * math.pi * k) / 20.0
+    for k in range(24):
+        a = (2.0 * math.pi * k) / 24.0
         sw_pts.append((
             sw_c.x + math.cos(a) * sw_r,
             sw_c.y - math.sin(a) * sw_r * math.sin(sw_tilt),
             sw_c.z + math.sin(a) * sw_r * math.cos(sw_tilt),
         ))
-    for k in range(20):
-        add_cylinder_tube(bm_int, sw_pts[k], sw_pts[(k + 1) % 20], 0.017, 0.017, segs=8, cap=False)
-    add_cylinder_tube(bm_int, sw_c, (sw_c.x, sw_c.y - 0.18, sw_c.z - 0.05), 0.036, 0.044, segs=10)
+    for k in range(24):
+        add_cylinder_tube(bm_trim, sw_pts[k], sw_pts[(k + 1) % 24], 0.019, 0.019, segs=8, cap=False)
+    add_cylinder_tube(bm_trim, sw_c, (sw_c.x, sw_c.y - 0.18, sw_c.z - 0.05), 0.042, 0.048, segs=12)
+    add_cylinder_tube(bm_chrome, sw_c + Vector((0.0, 0.012, 0.0)), sw_c + Vector((0.0, 0.020, 0.0)), 0.026, 0.026, segs=12)
     for ang in (0.0, math.pi, -math.pi * 0.5):
         sp = (sw_c.x + math.cos(ang) * sw_r,
               sw_c.y - math.sin(ang) * sw_r * math.sin(sw_tilt),
               sw_c.z + math.sin(ang) * sw_r * math.cos(sw_tilt))
-        add_cylinder_tube(bm_int, sw_c, sp, 0.013, 0.013, segs=6)
+        add_cylinder_tube(bm_chrome, sw_c, sp, 0.014, 0.012, segs=6)
 
-    add_box(bm_int, (0.0, -0.02, 0.44), (0.28, 1.18, 0.34))
+    # Interior rear-view mirror suspended from upper windshield header
+    add_cylinder_tube(bm_trim, (0.0, -0.18, 1.29), (0.0, -0.18, 1.225), 0.012, 0.010, segs=6)
+    add_rounded_box(bm_trim, (0.0, -0.18, 1.215), (0.21, 0.045, 0.068), bevel_offset=0.014, segments=1)
+
+    # Front sculpted BMW sport bucket seats (exact recline-aligned headrests!)
     for side in (-1.0, 1.0):
-        sx = side * 0.36
-        add_box(bm_int, (sx, 0.06, 0.40), (0.48, 0.46, 0.14))
-        add_box(bm_int, (sx, 0.30, 0.68), (0.46, 0.14, 0.52), rot_euler=(math.radians(16), 0.0, 0.0))
-        add_box(bm_int, (sx, 0.39, 1.00), (0.24, 0.11, 0.19), rot_euler=(math.radians(10), 0.0, 0.0))
-    add_box(bm_int, (0.0, 0.88, 0.44), (1.22, 0.44, 0.16))
-    add_box(bm_int, (0.0, 1.12, 0.72), (1.20, 0.16, 0.48), rot_euler=(math.radians(20), 0.0, 0.0))
-    add_box(bm_int, (0.0, 1.38, 0.90), (1.26, 0.42, 0.06))
+        add_sculpted_seat(bm_int, bm_trim, bm_chrome, sx=side * 0.36,
+                          base_y=0.22, base_z=0.39, width=0.47, pan_len=0.49,
+                          back_h=0.56, recline_deg=17.0, hr_w=0.25, hr_h=0.19, hr_d=0.12, is_front=True)
+
+    # Rear bench seat cushion + two contoured rear backrests with exact aligned headrests
+    add_box(bm_int, (0.0, 0.88, 0.40), (1.22, 0.44, 0.15))
+    add_cylinder_tube(bm_int, (-0.60, 0.66, 0.415), (0.60, 0.66, 0.415), 0.065, 0.065, segs=10)
+    for side in (-1.0, 1.0):
+        add_sculpted_seat(bm_int, bm_trim, bm_chrome, sx=side * 0.34,
+                          base_y=1.08, base_z=0.45, width=0.52, pan_len=0.40,
+                          back_h=0.46, recline_deg=20.0, hr_w=0.23, hr_h=0.15, hr_d=0.10, is_front=False)
+    # Rear parcel shelf meeting rear backlight base cleanly
+    add_box(bm_int, (0.0, 1.40, 0.90), (1.22, 0.44, 0.06))
 
 
 # ---------------------------------------------------------------------------
@@ -1026,7 +1413,7 @@ def build_hero_wheel_and_caliper(mats):
     bm_rotor = bmesh.new()
     bm_chrome = bmesh.new()
 
-    segs = 48
+    segs = 40
     hw = TYRE_WIDTH * 0.5
     tyre_profile = [
         (-hw + 0.012, RIM_RADIUS),
@@ -1152,7 +1539,10 @@ def build_hero_vehicle(mats):
     bpy.context.collection.objects.link(chassis_root)
 
     bm_paint = bmesh.new()
-    bm_glass = bmesh.new()
+    bm_ws = bmesh.new()
+    bm_rb = bmesh.new()
+    bm_ql = bmesh.new()
+    bm_qr = bmesh.new()
     bm_clear = bmesh.new()
     bm_int = bmesh.new()
     bm_trim = bmesh.new()
@@ -1165,14 +1555,19 @@ def build_hero_vehicle(mats):
     bm_tl_rr = bmesh.new()
 
     build_body_shell(bm_paint, hero_y_stations())
-    build_greenhouse(bm_paint, bm_glass, bm_trim)
+    build_separated_hood_boot_doors(mats, chassis_root, bm_trim)
+    build_engine_and_boot(bm_int, bm_trim, bm_chrome, bm_under)
+    build_greenhouse(bm_paint, bm_ws, bm_rb, bm_ql, bm_qr, bm_trim)
     build_wheel_wells_and_underbody(bm_under, bm_chrome, bm_alloy, bm_trim)
     build_exterior_details(bm_paint, bm_trim, bm_chrome, bm_clear,
-                           bm_hl_fl, bm_hl_fr, bm_tl_rl, bm_tl_rr, bm_glass)
-    build_interior(bm_int)
+                           bm_hl_fl, bm_hl_fr, bm_tl_rl, bm_tl_rr, bm_ws)
+    build_interior(bm_int, bm_trim, bm_chrome)
 
     finish_object(bm_paint, "chassis_body_paint", mats["body_paint"], parent=chassis_root, sharp_angle_deg=36.0)
-    finish_object(bm_glass, "chassis_glass_tinted", mats["glass_tinted"], parent=chassis_root, sharp_angle_deg=42.0)
+    finish_object(bm_ws, "window_windshield", mats["glass_tinted"], parent=chassis_root, sharp_angle_deg=42.0)
+    finish_object(bm_rb, "window_rear", mats["glass_tinted"], parent=chassis_root, sharp_angle_deg=42.0)
+    finish_object(bm_ql, "window_quarter_L", mats["glass_tinted"], parent=chassis_root, sharp_angle_deg=42.0)
+    finish_object(bm_qr, "window_quarter_R", mats["glass_tinted"], parent=chassis_root, sharp_angle_deg=42.0)
     finish_object(bm_clear, "chassis_glass_clear_lens", mats["glass_clear_lens"], parent=chassis_root, sharp_angle_deg=45.0)
     finish_object(bm_int, "chassis_interior_dark", mats["interior_dark"], parent=chassis_root, sharp_angle_deg=45.0)
     finish_object(bm_trim, "chassis_dark_trim", mats["dark_trim"], parent=chassis_root, sharp_angle_deg=45.0)
@@ -1466,14 +1861,38 @@ def render_previews(wheel_obj, cal_obj):
         ("06_top_ortho.png", (0.0, 0.0, 7.5), (0.0, 0.0, 0.0), True, 9.0, 50.0, "Y"),
         ("07_underbody.png", (2.6, -2.8, -2.5), (0.0, 0.0, 0.25), False, 5.0, 38.0, "Y"),
         ("08_detail_closeup.png", (2.15, -2.45, 0.85), (0.55, -1.42, 0.56), False, 2.0, 52.0, "Y"),
+        ("09_open_panels_susp.png", (3.6, -3.6, 1.85), (0.0, -0.10, 0.65), False, 5.4, 42.0, "Y"),
+        ("10_interior_closeup.png", (1.35, -0.05, 0.92), (-0.12, -0.08, 0.62), False, 2.0, 26.0, "Y"),
+        ("11_engine_bay.png", (0.0, -2.95, 1.85), (0.0, -1.45, 0.52), False, 2.0, 38.0, "Y"),
+        ("12_boot_space.png", (0.0, 3.35, 1.55), (0.0, 1.82, 0.56), False, 2.0, 38.0, "Y"),
     ]
 
     ground = studio_objs[0]
     for fname, loc, target, ortho, oscale, lens, up in views:
         ground.hide_render = (fname == "07_underbody.png")
+        # Temporarily open hood, boot, and doors ONLY for 09_open_panels_susp.png!
+        opened = []
+        if fname in ("09_open_panels_susp.png", "10_interior_closeup.png", "11_engine_bay.png", "12_boot_space.png"):
+            for n, rot in (("hood_panel", (math.radians(-48), 0.0, 0.0)),
+                           ("boot_lid", (math.radians(52), 0.0, 0.0)),
+                           ("door_R", (0.0, 0.0, math.radians(-68 if fname == "10_interior_closeup.png" else -58))),
+                           ("door_L", (0.0, 0.0, math.radians(58)))):
+                obj = bpy.data.objects.get(n)
+                if obj:
+                    opened.append((obj, tuple(obj.rotation_euler)))
+                    obj.rotation_euler = rot
+            # Hide front-right preview wheel on shot 09 so coilover, spring, wishbones & caliper are clearly visible!
+            for wc in preview_copies:
+                if abs(wc.location.x - TRACK_HALF) < 0.05 and abs(wc.location.y - FRONT_AXLE_Y) < 0.05:
+                    if wc.name.startswith("wheel_spin"):
+                        wc.hide_render = True
         aim_camera(cam_obj, loc, target, ortho=ortho, ortho_scale=oscale, lens=lens, up_axis=up)
         scene.render.filepath = os.path.join(PREVIEW_DIR, fname)
         bpy.ops.render.render(write_still=True)
+        for obj, orig in opened:
+            obj.rotation_euler = orig
+        for wc in preview_copies:
+            wc.hide_render = False
 
     wheel_obj.hide_render = False
     cal_obj.hide_render = False
@@ -1490,7 +1909,7 @@ def main():
     mats = create_materials()
 
     chassis_root, wheel_obj, cal_obj, anchors = build_hero_vehicle(mats)
-    chassis_meshes = [o for o in chassis_root.children if o.type == "MESH"]
+    chassis_meshes = [o for o in chassis_root.children_recursive if o.type == "MESH"]
     hero_export_objs = [chassis_root] + chassis_meshes + [wheel_obj, cal_obj] + list(anchors.values())
 
     hero_glb_path = os.path.join(OUTPUT_DIR, "sports_coupe_hero.glb")
