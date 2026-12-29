@@ -496,7 +496,13 @@ export function buildGlobalInstancedBatches(
       (bucket.hasWindowAttrs || bucket.hasChunkFadeAttr) &&
       bucket.fadeRanges.some((r) => (cellFades?.get(r.key) ?? 1) < 0.999);
 
-    if (useQuadrants && totalTris >= QUADRANT_MIN_TRIS && !hasTransitioningFade && count >= 16) {
+    if (
+      useQuadrants &&
+      totalTris >= QUADRANT_MIN_TRIS &&
+      !hasTransitioningFade &&
+      count >= 16 &&
+      bucket.name !== 'prop-parked-car-coupe'
+    ) {
       const quads: number[][] = [[], [], [], []];
       for (let i = 0; i < count; i++) {
         const el = bucket.matrices[i].elements;

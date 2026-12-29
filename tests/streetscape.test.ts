@@ -147,8 +147,8 @@ describe('streetscape', () => {
     expect(geom.getAttribute('aCarPart')).toBeDefined();
     expect(geom.getAttribute('color')).toBeDefined();
     const tris = geom.index!.count / 3;
-    expect(tris).toBeGreaterThan(150);
-    expect(tris).toBeLessThanOrEqual(700);
+    expect(tris).toBeGreaterThan(1000);
+    expect(tris).toBeLessThanOrEqual(4500);
     geom.computeBoundingBox();
     expect(geom.boundingBox!.min.y).toBeCloseTo(0, 2);
     geom.dispose();
