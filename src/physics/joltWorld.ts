@@ -908,6 +908,15 @@ export class JoltPhysicsWorld {
     }
   }
 
+  /** Sets forward (+Z) cruise speed while preserving live vertical velocity (for 200+ km/h bench). */
+  setForwardCruiseSpeed(speedKmh: number): void {
+    const v = this.carBody.GetLinearVelocity();
+    const targetZ = speedKmh / 3.6;
+    this.scratchVec.Set(v.GetX() * 0.25, v.GetY(), targetZ);
+    this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
+    this.bodyInterface.ActivateBody(this.carBodyId);
+  }
+
   /** Applies a scaled directional impact impulse to the player chassis in car-local space (zero allocs). */
   applyLocalImpulse(
     dirX: number,

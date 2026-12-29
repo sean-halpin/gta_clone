@@ -1,0 +1,243 @@
+{
+  "asset": "sports_coupe_gta4",
+  "blender_version": "5.3.1",
+  "coordinate_system": {
+    "source_blender": "-Y forward, +Z up, X symmetric",
+    "exported_gltf": "+Z forward, +Y up, X symmetric, tyres touch Y = 0",
+    "left_side_x": "negative X (FL/RL at X = -0.78, steering wheel LHD at X = -0.36)"
+  },
+  "target_dimensions_m": {
+    "length": 4.62,
+    "width": 1.86,
+    "height": 1.38,
+    "wheelbase": 2.76,
+    "track_width": 1.56,
+    "tyre_radius": 0.34,
+    "tyre_width": 0.25,
+    "rim_diameter": 0.48,
+    "ground_clearance": 0.165
+  },
+  "hero": {
+    "file": "output/sports_coupe_hero.glb",
+    "total_vertices": 13136,
+    "total_triangles": 11858,
+    "bounds_gltf_m": {
+      "min": [
+        -1.077,
+        0.0,
+        -2.3241
+      ],
+      "max": [
+        1.077,
+        1.4394,
+        2.3198
+      ],
+      "size": [
+        2.154,
+        1.4394,
+        4.6439
+      ]
+    },
+    "nodes": [
+      "chassis_root",
+      "wheel_spin_template",
+      "brake_caliper_template",
+      "wheel_anchor_FL",
+      "wheel_anchor_FR",
+      "wheel_anchor_RL",
+      "wheel_anchor_RR"
+    ],
+    "meshes": [
+      {
+        "name": "chassis_alloy_rim",
+        "vertices": 24,
+        "triangles": 12,
+        "materials": [
+          "alloy_rim"
+        ]
+      },
+      {
+        "name": "chassis_body_paint",
+        "vertices": 2542,
+        "triangles": 3608,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
+        "name": "chassis_chrome_metal",
+        "vertices": 656,
+        "triangles": 512,
+        "materials": [
+          "chrome_metal"
+        ]
+      },
+      {
+        "name": "chassis_dark_trim",
+        "vertices": 2866,
+        "triangles": 2064,
+        "materials": [
+          "dark_trim"
+        ]
+      },
+      {
+        "name": "chassis_glass_clear_lens",
+        "vertices": 96,
+        "triangles": 48,
+        "materials": [
+          "glass_clear_lens"
+        ]
+      },
+      {
+        "name": "chassis_glass_tinted",
+        "vertices": 282,
+        "triangles": 352,
+        "materials": [
+          "glass_tinted"
+        ]
+      },
+      {
+        "name": "chassis_headlight_FL",
+        "vertices": 1056,
+        "triangles": 568,
+        "materials": [
+          "headlight_FL"
+        ]
+      },
+      {
+        "name": "chassis_headlight_FR",
+        "vertices": 1056,
+        "triangles": 568,
+        "materials": [
+          "headlight_FR"
+        ]
+      },
+      {
+        "name": "chassis_interior_dark",
+        "vertices": 950,
+        "triangles": 592,
+        "materials": [
+          "interior_dark"
+        ]
+      },
+      {
+        "name": "chassis_taillight_RL",
+        "vertices": 72,
+        "triangles": 36,
+        "materials": [
+          "taillight_RL"
+        ]
+      },
+      {
+        "name": "chassis_taillight_RR",
+        "vertices": 72,
+        "triangles": 36,
+        "materials": [
+          "taillight_RR"
+        ]
+      },
+      {
+        "name": "chassis_underbody_matte",
+        "vertices": 1012,
+        "triangles": 850,
+        "materials": [
+          "underbody_matte"
+        ]
+      },
+      {
+        "name": "wheel_spin_template",
+        "vertices": 2364,
+        "triangles": 2532,
+        "materials": [
+          "tyre_rubber",
+          "alloy_rim",
+          "brake_rotor",
+          "chrome_metal"
+        ]
+      },
+      {
+        "name": "brake_caliper_template",
+        "vertices": 88,
+        "triangles": 80,
+        "materials": [
+          "brake_caliper"
+        ]
+      }
+    ]
+  },
+  "lod": {
+    "file": "output/sports_coupe_lod.glb",
+    "total_vertices": 1652,
+    "total_triangles": 1628,
+    "bounds_gltf_m": {
+      "min": [
+        -1.065,
+        0.0,
+        -2.31
+      ],
+      "max": [
+        1.065,
+        1.3837,
+        2.31
+      ],
+      "size": [
+        2.13,
+        1.3837,
+        4.62
+      ]
+    },
+    "materials": [
+      "body_paint",
+      "glass_tinted",
+      "dark_trim",
+      "chrome_metal",
+      "underbody_matte",
+      "headlight_FL",
+      "headlight_FR",
+      "taillight_RL",
+      "taillight_RR",
+      "tyre_rubber",
+      "alloy_rim"
+    ]
+  },
+  "wheel_anchors_gltf": {
+    "wheel_anchor_FL": [
+      -0.78,
+      0.34,
+      1.38
+    ],
+    "wheel_anchor_FR": [
+      0.78,
+      0.34,
+      1.38
+    ],
+    "wheel_anchor_RL": [
+      -0.78,
+      0.34,
+      -1.38
+    ],
+    "wheel_anchor_RR": [
+      0.78,
+      0.34,
+      -1.38
+    ]
+  },
+  "materials": [
+    "alloy_rim",
+    "body_paint",
+    "brake_caliper",
+    "brake_rotor",
+    "chrome_metal",
+    "dark_trim",
+    "glass_clear_lens",
+    "glass_tinted",
+    "headlight_FL",
+    "headlight_FR",
+    "interior_dark",
+    "taillight_RL",
+    "taillight_RR",
+    "tyre_rubber",
+    "underbody_matte"
+  ],
+  "allowed_materials_match": true
+}

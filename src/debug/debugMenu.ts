@@ -2444,7 +2444,7 @@ export class DebugMenu {
             const rep = await this.callbacks.onRun200KmhBench?.();
             if (rep) {
               benchOut.textContent =
-                `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | worst ${rep.worstFrameMs.toFixed(1)}ms | >9.5ms: ${rep.framesOver95Ms} | Shd:${rep.shadowRebakeCount}`;
+                `${rep.avgFps.toFixed(0)} FPS | 1% low ${rep.onePctLowFps.toFixed(0)} | p99 ${rep.p99FrameMs.toFixed(2)}ms | worst ${rep.worstFrameMs.toFixed(1)}ms | >9.5ms: ${rep.framesOver95Ms} | ${rep.avgSpeedKmh.toFixed(0)} km/h | Shd:${rep.shadowRebakeCount}`;
               const rows = rep.offsetBreakdown
                 .map(
                   (b) =>

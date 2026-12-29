@@ -204,6 +204,10 @@ export class DriveModeController {
     return roadCenterX;
   }
 
+  setForwardCruiseSpeed(speedKmh: number): void {
+    this.jolt?.setForwardCruiseSpeed(speedKmh);
+  }
+
   getTelemetry() {
     return this.jolt?.telemetry ?? null;
   }

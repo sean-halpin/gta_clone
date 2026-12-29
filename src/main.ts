@@ -433,10 +433,11 @@ async function run200KmhBenchmark(): Promise<IntersectionBenchReport | null> {
     await driveController.enter();
   }
   const roadCenterX = driveController.snapToAvenueCenterline();
+  driveController.setForwardCruiseSpeed(205);
   const pos = driveController.getCarPosition();
   const c = worldToCell(pos.x, pos.z, config);
   benchProfiler.start(roadCenterX, cellKey(c.cx, c.cz), 12);
-  console.log('[200KMH BENCH] Starting 12-intersection avenue run at x =', roadCenterX);
+  console.log('[200KMH BENCH] Starting 12-intersection avenue run at 205 km/h, x =', roadCenterX);
   return new Promise((resolve) => {
     benchResolve = resolve;
   });
@@ -898,6 +899,9 @@ function animate(now: number): void {
   if (benchProfiler.active && driveController.isActive()) {
     const bp = driveController.getCarPosition();
     const spd = driveController.getTelemetry()?.speedKmh ?? 0;
+    if (spd < 200) {
+      driveController.setForwardCruiseSpeed(205);
+    }
     driveController.setAutopilotInput(
       computeAutopilotInput(bp.x, driveController.getCarYaw(), spd, benchProfiler.roadCenterX),
     );
@@ -1067,6 +1071,7 @@ function animate(now: number): void {
       uploadedBufferBytes: 0,
       drawCalls: sceneRenderStats.calls,
       triangles: sceneRenderStats.triangles,
+      speedKmh: driveController.getTelemetry()?.speedKmh ?? 0,
       shadowRebaked: shadowWillBake,
       chunkBoundaryCrossed: crossed,
     });

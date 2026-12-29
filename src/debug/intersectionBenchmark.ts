@@ -15,6 +15,7 @@ export interface BenchFrameSample {
   uploadedBufferBytes: number;
   drawCalls: number;
   triangles: number;
+  speedKmh?: number;
   shadowRebaked: boolean;
   chunkBoundaryCrossed: boolean;
 }
@@ -42,6 +43,8 @@ export interface IntersectionBenchReport {
   worstFrameMs: number;
   framesOver95Ms: number;
   avgCpuWorkMs: number;
+  avgSpeedKmh: number;
+  minSpeedKmh: number;
   maxJoltStreamMs: number;
   maxBatcherMs: number;
   shadowRebakeCount: number;
@@ -92,6 +95,7 @@ export class IntersectionBenchmarkProfiler {
   private readonly uploadedBytes = new Float32Array(BENCH_RING_CAPACITY);
   private readonly drawCalls = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly triangles = new Uint32Array(BENCH_RING_CAPACITY);
+  private readonly speeds = new Float32Array(BENCH_RING_CAPACITY);
   private readonly shadowRebaked = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly crossed = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly crossingIndices: number[] = [];
@@ -145,6 +149,7 @@ export class IntersectionBenchmarkProfiler {
     this.uploadedBytes[i] = sample.uploadedBufferBytes;
     this.drawCalls[i] = sample.drawCalls;
     this.triangles[i] = sample.triangles;
+    this.speeds[i] = sample.speedKmh ?? 0;
     this.shadowRebaked[i] = sample.shadowRebaked ? 1 : 0;
     this.crossed[i] = sample.chunkBoundaryCrossed ? 1 : 0;
     if (sample.chunkBoundaryCrossed) {
@@ -167,6 +172,8 @@ export class IntersectionBenchmarkProfiler {
         worstFrameMs: 0,
         framesOver95Ms: 0,
         avgCpuWorkMs: 0,
+        avgSpeedKmh: 0,
+        minSpeedKmh: 0,
         maxJoltStreamMs: 0,
         maxBatcherMs: 0,
         shadowRebakeCount: 0,
@@ -177,6 +184,8 @@ export class IntersectionBenchmarkProfiler {
     const sorted = Array.from(this.rafDelta.subarray(0, n)).sort((a, b) => a - b);
     let sumRaf = 0;
     let sumCpu = 0;
+    let sumSpd = 0;
+    let minSpd = Infinity;
     let framesOver95Ms = 0;
     let maxJoltStreamMs = 0;
     let maxBatcherMs = 0;
@@ -186,6 +195,9 @@ export class IntersectionBenchmarkProfiler {
       const r = this.rafDelta[i];
       sumRaf += r;
       sumCpu += this.cpuWork[i];
+      const sp = this.speeds[i];
+      sumSpd += sp;
+      if (sp < minSpd) minSpd = sp;
       if (r > 9.5) framesOver95Ms += 1;
       if (this.joltStream[i] > maxJoltStreamMs) maxJoltStreamMs = this.joltStream[i];
       if (this.cityBatcher[i] > maxBatcherMs) maxBatcherMs = this.cityBatcher[i];
@@ -245,6 +257,8 @@ export class IntersectionBenchmarkProfiler {
       worstFrameMs,
       framesOver95Ms,
       avgCpuWorkMs: sumCpu / n,
+      avgSpeedKmh: sumSpd / n,
+      minSpeedKmh: Number.isFinite(minSpd) ? minSpd : 0,
       maxJoltStreamMs,
       maxBatcherMs,
       shadowRebakeCount,
