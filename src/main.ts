@@ -21,6 +21,7 @@ import {
   summarizeFlybyFrameSamples,
   type FlybyFrameSample,
   type FlybySpikeAuditReport,
+  type PassRenderStats,
 } from './debug/perfProfiler';
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG } from './world/config';
@@ -316,6 +317,65 @@ const runOverlapCheck = () => {
   return detectOverlappingGeometry(firstCell, { logWarnings: true });
 };
 
+const syncWireframeMode = () => {
+  const wf = CITY_CONFIG.diagnostics.wireframeMode;
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if ('wireframe' in m) {
+        (m as THREE.MeshStandardMaterial).wireframe = wf;
+      }
+    }
+  });
+};
+
+const measurePassStats = (): PassRenderStats => {
+  const stats: PassRenderStats = {
+    shadow: { calls: 0, triangles: 0 },
+    opaqueCity: { calls: 0, triangles: 0 },
+    impostorsAndGround: { calls: 0, triangles: 0 },
+    sky: { calls: 0, triangles: 0 },
+    bloomPost: { calls: 0, triangles: 0 },
+  };
+  let shadowCasters = 0;
+  let shadowTris = 0;
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+    const idx = obj.geometry.index
+      ? obj.geometry.index.count
+      : obj.geometry.getAttribute('position')?.count ?? 0;
+    const trisPer = Math.floor(idx / 3);
+    const count = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+    const tris = trisPer * count;
+    if (obj.castShadow) {
+      shadowCasters += 1;
+      shadowTris += tris;
+    }
+    const name = obj.name || '';
+    if (name === 'horizon-impostor-ring' || name === 'infinite-ground') {
+      stats.impostorsAndGround.calls += 1;
+      stats.impostorsAndGround.triangles += tris;
+    } else if (name === 'sky-dome' || name === 'sky-flare') {
+      stats.sky.calls += 1;
+      stats.sky.triangles += tris;
+    } else {
+      stats.opaqueCity.calls += 1;
+      stats.opaqueCity.triangles += tris;
+    }
+  });
+  stats.shadow.calls = CITY_CONFIG.lighting.shadowsEnabled ? shadowCasters : 0;
+  stats.shadow.triangles = CITY_CONFIG.lighting.shadowsEnabled ? shadowTris : 0;
+  if (useBloom()) {
+    // Bright pass + 5 horizontal/vertical blur pairs + composite + OutputPass = 13 fullscreen quads (26 tris).
+    stats.bloomPost.calls = 13;
+    stats.bloomPost.triangles = 26;
+  }
+  return stats;
+};
+
+const runSceneAudit = () => auditScenePerformance(scene, renderer, sceneRenderStats, measurePassStats());
+
 const countShadowCasters = (): number => {
   let count = 0;
   scene.traverse((obj) => {
@@ -359,8 +419,10 @@ const debugMenu = new DebugMenu({
     if (section === 'materials' && (key === 'anisotropyCap' || key === 'load-json' || key === '*')) {
       refreshTextureAnisotropy();
     }
+    if (section === 'diagnostics' && key === 'wireframeMode') syncWireframeMode();
     if (key === 'load-json' || key === '*') {
       applyCameraNear();
+      syncWireframeMode();
     }
     if (
       key === 'horizonRadius' ||
@@ -432,7 +494,7 @@ const debugMenu = new DebugMenu({
       skyLutTiming: environment.sky?.lutTimer.measurement,
     };
   },
-  onRunSceneAudit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
+  onRunSceneAudit: runSceneAudit,
   onRunFpsAudit: (onProgress) =>
     runFeatureFpsAudit({
       applyLive: () => {
@@ -653,7 +715,7 @@ if (import.meta.env.DEV) {
       realCells: [...cityStreamer.getActiveCellKeys()],
     }),
     getConfig: () => JSON.parse(serializeCityConfig()),
-    audit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
+    audit: runSceneAudit,
   };
 }
 

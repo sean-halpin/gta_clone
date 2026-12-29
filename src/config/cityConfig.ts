@@ -161,6 +161,7 @@ export interface CityRuntimeConfig {
   diagnostics: {
     unifiedCorners: boolean;
     seamCalibrationMode: boolean;
+    wireframeMode: boolean;
   };
   flyby: {
     durationSeconds: number;
@@ -189,6 +190,7 @@ export interface CityRuntimeConfig {
     outerDetailRadius: number;
     outerDetailPadding: number;
     frustumCullChunks: boolean;
+    quadrantCullingEnabled: boolean;
     ditherFadeEnabled: boolean;
     chunkShellDitherEnabled: boolean;
     chunkFadeDuration: number;
@@ -401,6 +403,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     diagnostics: {
       unifiedCorners: true,
       seamCalibrationMode: false,
+      wireframeMode: false,
     },
     flyby: {
       durationSeconds: 32,
@@ -429,6 +432,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       outerDetailRadius: 175,
       outerDetailPadding: 60,
       frustumCullChunks: true,
+      quadrantCullingEnabled: true,
       ditherFadeEnabled: true,
       chunkShellDitherEnabled: true,
       chunkFadeDuration: 2.0,
