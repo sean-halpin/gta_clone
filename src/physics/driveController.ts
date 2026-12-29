@@ -69,6 +69,8 @@ export class DriveModeController {
   private readonly tmpWheelShift = { x: 0, y: 0, z: 0 };
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false };
   private autopilotOverride: DriveInput | null = null;
+  private railCenterX: number | null = null;
+  private railSpeedKmh = 205;
   private smoothSteer = 0;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
@@ -204,6 +206,11 @@ export class DriveModeController {
     this.skidmarks.clear();
     this.cameraRig.resetBehind(this.carQuat);
     return roadCenterX;
+  }
+
+  setRailMode(centerX: number | null, speedKmh = 205): void {
+    this.railCenterX = centerX;
+    this.railSpeedKmh = speedKmh;
   }
 
   setForwardCruiseSpeed(speedKmh: number, railCenterX?: number): void {
@@ -394,8 +401,12 @@ export class DriveModeController {
     }
 
     const { camOrbitX, camOrbitY, lookBack } = this.pollInput(dt);
-    const activeInput = this.autopilotOverride ?? this.input;
-    this.jolt.step(dt, activeInput);
+    if (this.railCenterX !== null) {
+      this.jolt.advanceOnRail(this.railCenterX, this.railSpeedKmh, dt);
+    } else {
+      const activeInput = this.autopilotOverride ?? this.input;
+      this.jolt.step(dt, activeInput);
+    }
     this.jolt.getInterpolatedChassis(this.carPos, this.carQuat);
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);

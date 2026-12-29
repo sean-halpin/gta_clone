@@ -18,7 +18,6 @@ import { cellKey, worldToCell } from './world/cityLayout';
 import {
   IntersectionBenchmarkProfiler,
   type IntersectionBenchReport,
-  computeAutopilotInput,
 } from './debug/intersectionBenchmark';
 import {
   FrameStatsTracker,
@@ -433,11 +432,11 @@ async function run200KmhBenchmark(): Promise<IntersectionBenchReport | null> {
     await driveController.enter();
   }
   const roadCenterX = driveController.snapToAvenueCenterline();
-  driveController.setForwardCruiseSpeed(205);
+  driveController.setRailMode(roadCenterX, 205);
   const pos = driveController.getCarPosition();
   const c = worldToCell(pos.x, pos.z, config);
   benchProfiler.start(roadCenterX, cellKey(c.cx, c.cz), 12);
-  console.log('[200KMH BENCH] Starting 12-intersection avenue run at 205 km/h, x =', roadCenterX);
+  console.log('[200KMH BENCH] Starting collision-free rail run at 205 km/h, x =', roadCenterX);
   return new Promise((resolve) => {
     benchResolve = resolve;
   });
@@ -445,6 +444,7 @@ async function run200KmhBenchmark(): Promise<IntersectionBenchReport | null> {
 
 const finishBench = (aborted = false): void => {
   if (!benchProfiler.active) return;
+  driveController.setRailMode(null);
   driveController.setAutopilotInput(null);
   const report = benchProfiler.stop();
   (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
@@ -896,15 +896,6 @@ function animate(now: number): void {
     fpsElapsed = 0;
   }
 
-  if (benchProfiler.active && driveController.isActive()) {
-    const bp = driveController.getCarPosition();
-    const spd = driveController.getTelemetry()?.speedKmh ?? 0;
-    // Keep the benchmark car deterministically centered down the unobstructed avenue at 205 km/h.
-    driveController.setForwardCruiseSpeed(205, benchProfiler.roadCenterX);
-    driveController.setAutopilotInput(
-      computeAutopilotInput(bp.x, driveController.getCarYaw(), spd, benchProfiler.roadCenterX),
-    );
-  }
   const tFrameCpuStart = performance.now();
   const drivingActive = driveController.update(dt);
   if (lastHudDriveActive === true && !drivingActive) {

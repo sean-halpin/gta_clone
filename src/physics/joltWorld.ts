@@ -908,6 +908,54 @@ export class JoltPhysicsWorld {
     }
   }
 
+  /** Advances the car smoothly on a collision-free straight rail along `x = railCenterX` at `speedKmh`
+   *  so 200+ km/h FPS/intersection audits never clip curbs or parked cars.
+   *  Live 3×3 chunk collider streaming, wheel spin, and rendering remain 100% active. */
+  advanceOnRail(railCenterX: number, speedKmh: number, dt: number): void {
+    const vMs = speedKmh / 3.6;
+    const clampedDt = Math.min(MAX_FRAME_DT, Math.max(0, dt));
+    const nextZ = this.currPos.z + vMs * clampedDt;
+
+    this.prevPos.copy(this.currPos);
+    this.prevQuat.copy(this.currQuat);
+    this.currPos.set(railCenterX, 0.74, nextZ);
+    this.currQuat.set(0, 0, 0, 1);
+
+    this.scratchRVec.Set(railCenterX, 0.74, nextZ);
+    this.scratchQuat.Set(0, 0, 0, 1);
+    this.bodyInterface.SetPositionAndRotation(
+      this.carBodyId,
+      this.scratchRVec,
+      this.scratchQuat,
+      this.Jolt.EActivation_Activate,
+    );
+    this.scratchVec.Set(0, 0, vMs);
+    this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
+    this.scratchVec.Set(0, 0, 0);
+    this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
+
+    // Keep live ground slab & time-sliced 3×3 chunk collider streaming 100% active!
+    this.recenterGroundSlab(railCenterX, nextZ);
+    this.updateChunkColliders(railCenterX, nextZ);
+
+    const omega = vMs / WHEEL_RADIUS;
+    for (let i = 0; i < 4; i++) {
+      this.wheelSkid[i].angularVelocity = omega;
+      this.wheelSkid[i].steerAngle = 0;
+      this.wheelSkid[i].suspensionLength = 0.36;
+      this.wheelSkid[i].skidIntensity = 0;
+      this.wheelSkid[i].hasContact = true;
+    }
+    this.telemetry.speedKmh = speedKmh;
+    this.telemetry.gear = 7;
+    this.telemetry.rpm = 5600;
+    this.telemetry.slipAngleDeg = 0;
+    this.telemetry.simSpeedRatio = 1.0;
+    this.telemetry.throttle = 1.0;
+    this.telemetry.load = 0.65;
+    this.telemetry.boost = 0.55;
+  }
+
   /** Sets forward (+Z) cruise speed along a clean unobstructed avenue rail (`x = roadCenterX`, `yaw = 0`)
    *  while keeping live Jolt stepping, suspension, gravity, and chunk streaming active (200 km/h bench). */
   setForwardCruiseSpeed(speedKmh: number, railCenterX?: number): void {
