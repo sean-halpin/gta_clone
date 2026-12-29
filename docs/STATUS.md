@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-29
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 23 files / 95 tests passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 24 files / 99 tests passed, `npm run typecheck`: clean, `npm run build`: clean)
 - **Real/impostor seam:** Shared room key, palette, pane dimensions, emission cap, and crown uplight; Diagnostics includes frozen raw Seam Calibration Mode. Dusk/Night ambient lift `0.14` and open-glass area `0.52` were calibrated against the same tower at the 320m handoff. See `docs/EXPERIMENTS.md`.
 
 ## What Exists

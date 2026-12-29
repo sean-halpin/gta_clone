@@ -241,6 +241,9 @@ export interface CityRuntimeConfig {
     cameraOrbitSensitivity: number;
     cameraDriftAlign: number;
     cameraDynamicFovMax: number;
+    cameraMaxTurnDegPerSec: number;
+    cameraSpinDecouple: number;
+    cameraReverseAutoFlip: boolean;
     invertCameraY: boolean;
   };
   softBody: {
@@ -581,6 +584,9 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       cameraOrbitSensitivity: 2.6,
       cameraDriftAlign: 0.65,
       cameraDynamicFovMax: 59,
+      cameraMaxTurnDegPerSec: 130,
+      cameraSpinDecouple: 0.85,
+      cameraReverseAutoFlip: false,
       invertCameraY: false,
     },
     softBody: {

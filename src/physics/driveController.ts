@@ -551,6 +551,7 @@ export class DriveModeController {
       carPos: this.carPos,
       carQuat: this.carQuat,
       carVel: this.carVel,
+      carAngVelY: this.jolt.getCarAngVelY(),
       speedKmh: this.jolt.telemetry.speedKmh,
       isReversing: this.jolt.telemetry.isReversing,
       orbitX: camOrbitX,

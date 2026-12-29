@@ -1668,6 +1668,10 @@ export class JoltPhysicsWorld {
     return out.copy(this.tmpVel);
   }
 
+  getCarAngVelY(): number {
+    return this.carBody ? this.carBody.GetAngularVelocity().GetY() : 0;
+  }
+
   /** Copies interpolated chassis world position & quaternion into caller-provided objects. */
   getInterpolatedChassis(outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
     const alpha = THREE.MathUtils.clamp(this.accumulator / FIXED_DT, 0, 1);
