@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
+import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from './atmosphere';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
 import { BAYER_4X4_GLSL, CHUNK_FADE_GLSL } from '../utils/spatialHash';
 
@@ -210,6 +211,8 @@ const FRAGMENT_PARS = /* glsl */ `
   varying float vAnalyticFogDepth;
   ${BAYER_4X4_GLSL}
   ${SHARED_HEIGHT_FOG_GLSL}
+  ${ATMOSPHERE_FOG_GLSL}
+  ${CITY_CLOUD_SHADOW_GLSL}
 `;
 
 const HEIGHT_FOG_FRAGMENT = /* glsl */ `
@@ -222,7 +225,9 @@ const HEIGHT_FOG_FRAGMENT = /* glsl */ `
       uAnMaxMidFogOpacity,
       uAnHorizonRadius
     );
-    gl_FragColor.rgb = mix( gl_FragColor.rgb, uAnFogColor, anFogFactor );
+    if ( anFogFactor > 0.001 ) {
+      gl_FragColor.rgb = mix( gl_FragColor.rgb, atmosphericFogColor( vAnalyticWorldPos, uAnFogColor ), anFogFactor );
+    }
   }
 `;
 
@@ -396,6 +401,9 @@ const DIR_SHADOW_FEATHERED = /* glsl */ `
 const PATCHED_LIGHTS_FRAGMENT_BEGIN = THREE.ShaderChunk.lights_fragment_begin.replace(
   DIR_SHADOW_ORIG,
   DIR_SHADOW_FEATHERED,
+).replace(
+  'getDirectionalLightInfo( directionalLight, directLight );',
+  'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= cityCloudLight( vAnalyticWorldPos );',
 );
 
 /**
@@ -429,7 +437,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${FRAGMENT_BODY_CORE}`;
 
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS);
+    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS);
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
     shader.uniforms.uStreetLightIntensity = ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity;
     shader.uniforms.uAvenueGlowIntensity = ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity;
@@ -466,11 +474,12 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
       .replace('#include <common>', `#include <common>\n${fragmentPars}`)
       .replace('#include <lights_fragment_begin>', PATCHED_LIGHTS_FRAGMENT_BEGIN)
       .replace('#include <opaque_fragment>', fragmentBody)
-      .replace('#include <fog_fragment>', HEIGHT_FOG_FRAGMENT);
+      .replace('#include <tonemapping_fragment>', `${HEIGHT_FOG_FRAGMENT}\n#include <tonemapping_fragment>`)
+      .replace('#include <fog_fragment>', '');
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v10-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}-${chunkFade}`;
+    `analytic-night-v11-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}-${chunkFade}`;
   return material;
 }
 

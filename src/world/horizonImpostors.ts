@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { CITY_CONFIG } from '../config/cityConfig';
+import { CITY_CONFIG, getSunAngles } from '../config/cityConfig';
 import {
   ANALYTIC_NIGHT_UNIFORMS,
   SHARED_HEIGHT_FOG_GLSL,
 } from '../lighting/analyticNightLighting';
 import { generateCell } from './cityLayout';
 import { type CityConfig, getCellSize } from './config';
+import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { HorizonShadowMap } from './horizonShadowMap';
 import {
@@ -143,6 +144,8 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
 
   ${SHARED_HEIGHT_FOG_GLSL}
   ${HORIZON_SHADOW_GLSL}
+  ${ATMOSPHERE_FOG_GLSL}
+  ${CITY_CLOUD_SHADOW_GLSL}
 
   float hash31(vec3 p) {
     return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
@@ -233,7 +236,7 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     // 2. Lean PBR-matched scene lighting (sun + hemisphere + ambient, Lambertian / PI, vertex AO)
     float ndl = max(dot(shadedN, L), 0.0);
     vec3 hemi = mix(uHemiGroundColor, uHemiSkyColor, shadedN.y * 0.5 + 0.5);
-    float macroShadow = ndl > 0.0 ? sampleMacroShadow(vWorldPos, N) : 1.0;
+    float macroShadow = ndl > 0.0 ? sampleMacroShadow(vWorldPos, N) * cityCloudLight(vWorldPos) : 1.0;
     vec3 directDiff = uSunColor * (uSunIntensity * ndl * macroShadow / 3.14159265);
     vec3 indirectDiff = (hemi * uHemiIntensity + uAmbientColor * uAmbientIntensity) / 3.14159265;
     float lightScale = uImpostorLightScale * vAo;
@@ -373,9 +376,6 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     }
 
     gl_FragColor = vec4(col, 1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-
     // Exact shared per-fragment custom height-attenuated fog (identical to MeshStandardMaterial walls)
     // + 220m outer horizon feather blended into the exact sky-dome gradient behind each rooftop.
     if (uImpostorFogEnabled > 0.5) {
@@ -388,16 +388,22 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
           uMaxMidFogOpacity,
           uHorizonRadius
         );
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor, fogFactor);
+        if (fogFactor > 0.001) {
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, atmosphericFogColor(vWorldPos, uFogColor), fogFactor);
+        }
       }
       float outerFade = 1.0 - smoothstep(max(200.0, uHorizonRadius - 220.0), uHorizonRadius, camDist);
       if (outerFade < 0.999) {
         vec3 rayDir = normalize(vWorldPos - cameraPosition);
         float skyH = clamp(rayDir.y, 0.0, 1.0);
-        vec3 skyAtRay = mix(uFogColor, uSkyZenithColor, pow(skyH, 0.55));
+        vec3 skyAtRay = uDirectionalFog > 0.5
+          ? texture2D(uSkyView, skyUv(rayDir, 108.0)).rgb
+          : mix(uFogColor, uSkyZenithColor, pow(skyH, 0.55));
         gl_FragColor.rgb = mix(skyAtRay, gl_FragColor.rgb, outerFade);
       }
     }
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -495,6 +501,7 @@ export class HorizonImpostorManager {
       toneMapped: true,
       uniforms: {
         ...HORIZON_SHADOW_UNIFORMS,
+        ...ATMOSPHERE_UNIFORMS,
         uCrownMood: { value: 0 },
         uShaderLodDistance: { value: CITY_CONFIG.horizon.shaderLodDistance },
         uShaderRooftops: { value: CITY_CONFIG.horizon.shaderRooftopsEnabled ? 1 : 0 },
@@ -849,8 +856,9 @@ export class HorizonImpostorManager {
     u.uLitRatioUpper.value = CITY_CONFIG.interiors.litRatioUpper;
     u.uOfficeFloorBanding.value = CITY_CONFIG.interiors.officeFloorBanding ? 1.0 : 0.0;
 
-    const az = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunAzimuth);
-    const el = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunElevation);
+    const angles = getSunAngles();
+    const az = THREE.MathUtils.degToRad(angles.sunAzimuth);
+    const el = THREE.MathUtils.degToRad(angles.sunElevation);
     u.uSunDir.value.set(
       Math.cos(el) * Math.sin(az),
       Math.sin(el),

@@ -8,6 +8,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Backlog
 
+- [ ] Bring the measured sky and cloud GPU cost below 0.45ms and verify 120 FPS during movement.
+
 - [ ] Add street markings, sidewalks, and crosswalks between blocks.
 - [ ] Add collision detection when moving to ground-level gameplay.
 - [ ] Add player/vehicle movement and follow camera.
@@ -18,6 +20,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 - _None currently._
 
 ## Done
+
+- [x] Add a cached atmospheric sky, directional city fog, celestial lighting and flare, time-sliced clouds, and weather controls.
 
 - [x] Update chunk fades by contiguous instance ranges and bound deferred GPU uploads during the horizon handoff.
 

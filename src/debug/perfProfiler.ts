@@ -6,6 +6,8 @@ import {
   createDefaultCityConfig,
 } from '../config/cityConfig';
 
+import type { SkyMeasurement } from '../scene/skyTiming';
+
 export const DRAW_CALL_BUDGET = 150;
 export const FRAME_TIME_BUDGET_MS = 8.33; // 120 FPS
 export const BENCHMARK_FLUSH_FRAMES = 2;
@@ -25,6 +27,9 @@ export interface TelemetrySnapshot {
   visibleChunks?: number;
   totalChunks?: number;
   horizonShadowSweepMs?: number;
+  skyTiming?: SkyMeasurement;
+  skyLutTiming?: SkyMeasurement;
+  cloudTiming?: SkyMeasurement;
 }
 
 /**
@@ -248,6 +253,10 @@ const AUDIT_FEATURES: AuditFeatureToggle[] = [
   { label: 'Impostor Detail', requiresRebuild: false, set: (c, v) => {
     c.horizon.impostorShaderDetail = v;
     c.horizon.shaderRooftopsEnabled = v;
+  } },
+  { label: 'Atmospheric Sky & Clouds', requiresRebuild: false, set: (c, v) => {
+    c.skyDome.enabled = v;
+    c.skyDome.cloudCoverage = v ? 0.61 : 0;
   } },
   { label: 'Selective Bloom', requiresRebuild: false, set: (c, v) => { c.bloom.enabled = v; } },
 ];

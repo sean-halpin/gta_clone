@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Atmospheric sky, cloud slices, and directional fog
+
+- Chrome rendered all four mood presets and exercised the cloud mode and time-slice controls. Instrumenting WebGL2 `readPixels` recorded zero calls. The six calibration keyframes measured `p10` luminance of `0.053–0.181` and `0.00%` clipping.
+- Reduced high-cloud repetition by layering tileable noise in the startup atlas. In the cloud march, sampled weather along two points of each ray, jittered the 12 steps, and stopped when density had extinguished the ray. Double buffering kept strip boundaries out of the visible sky.
+- On Metal/Chrome at `1280×720`, the final per-preset sky query snapshots ranged from `0.30–1.92ms`. Golden Hour and Overcast Rainy cloud slices sampled `1.06ms` and `3.89ms`, respectively. Timer samples varied between frames and in an isolated scene. The `0.45ms/frame` GPU target and hitch-free `120 FPS` remain unmet.
+- The full-scene mesh audit measured `150` draws and `1.52M` triangles. Sky LUT and PMREM updates are scheduled separately from detailed chunk uploads. Cold resource preparation happens at startup, and the remaining cached LUT submissions measured up to `0.20ms` CPU in the final preset check.
+
 ### 2026-12-29 — Chunk handoff buffer ranges
 
 - Indexed the contiguous fade ranges when building each instance batch. During playback only transitioning chunks write values, and each attribute holds one bounded pending upload range while culled.

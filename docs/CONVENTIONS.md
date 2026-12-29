@@ -28,6 +28,9 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 
 - Keep flyby cubic control points inside their street corridors and use separate camera aim keyframes for side-facing shots. Check the interpolated route against generated building bounds.
 
+- Blend directional atmosphere and fog in scene-linear space before output tone mapping. Keep directional texture coordinates and the horizon texel-center mapping shared between producers and receivers.
+- Query GPU sky and cloud timings asynchronously and report unavailable samples as such. CPU submission and GPU execution times describe different costs.
+
 ## Testing
 
 - Write unit tests for simulation, math, collision, and state transitions.

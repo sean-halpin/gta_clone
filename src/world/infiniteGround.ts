@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
-import { ANALYTIC_NIGHT_UNIFORMS } from '../lighting/analyticNightLighting';
+import { ANALYTIC_NIGHT_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../lighting/analyticNightLighting';
 import { type CityConfig, getCellSize } from './config';
+import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 
 const GROUND_SIZE = 5000;
@@ -38,6 +39,9 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
   varying float vFogDepth;
 
   ${HORIZON_SHADOW_GLSL}
+  ${ATMOSPHERE_FOG_GLSL}
+  ${CITY_CLOUD_SHADOW_GLSL}
+  ${SHARED_HEIGHT_FOG_GLSL}
 
   void main() {
     float halfPitch = uBlockPitch * 0.5;
@@ -84,7 +88,7 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
 
     // Day/twilight lighting + continuous golden Manhattan avenue river glow at night.
     float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
-    vec3 dayLight = uHemiSkyColor * 0.65 + uSunColor * (0.75 * macroShadow);
+    vec3 dayLight = uHemiSkyColor * 0.65 + uSunColor * (0.75 * macroShadow * cityCloudLight(vWorldPos));
     vec3 nightBase = uHemiSkyColor * 0.28 + vec3(0.05, 0.07, 0.10);
     vec3 lit = albedo * mix(dayLight, nightBase, uNightFactor);
 
@@ -102,17 +106,18 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     // Synchronized height-aware atmospheric haze + 220m outer horizon fade.
     float camDist = length(vWorldPos - cameraPosition);
     float outerFade = 1.0 - smoothstep(max(200.0, uHorizonRadius - 220.0), uHorizonRadius, camDist);
+    float fogFactor = 1.0 - outerFade;
     if (uHeightFogEnabled > 0.5) {
-      float rawFog = 1.0 - exp(-vFogDepth * uFogDensity);
-      float horizonBlend = smoothstep(uHorizonRadius * 0.78, uHorizonRadius * 0.98, vFogDepth);
-      float fogCap = mix(uMaxMidFogOpacity, 0.98, horizonBlend);
-      float fogFactor = max(min(rawFog, fogCap), 1.0 - outerFade);
-      lit = mix(lit, uFogColor, clamp(fogFactor, 0.0, 1.0));
-    } else {
-      lit = mix(uFogColor, lit, outerFade);
+      fogFactor = max(fogFactor, computeSharedHeightFogFactor(vWorldPos, vFogDepth,
+        uFogDensity, uHeightFogFalloff, uMaxMidFogOpacity, uHorizonRadius));
+    }
+    if (fogFactor > 0.001) {
+      lit = mix(lit, atmosphericFogColor(vWorldPos, uFogColor), fogFactor);
     }
 
     gl_FragColor = vec4(lit, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -140,6 +145,7 @@ export class InfiniteGroundPlane {
       polygonOffsetUnits: 2,
       uniforms: {
         ...HORIZON_SHADOW_UNIFORMS,
+        ...ATMOSPHERE_UNIFORMS,
         uBlockPitch: { value: this.cellSize },
         uSidewalkHalf: { value: sidewalkHalf },
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,

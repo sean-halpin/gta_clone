@@ -19,6 +19,9 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 
 - **Unbounded fade upload ranges for culled batches.** Reuse one pending range per attribute so repeated offscreen fades accumulate coverage within the existing range.
 
+- Publishing partially updated volumetric clouds creates visible strip seams. Render into the staging direction buffer and swap only after the final strip.
+- Baking the reflection map during a chunk upload or shadow-height sweep compounds frame spikes. Wait for a quiet frame and a completed weather snapshot.
+
 ## Dead Ends / Rejected Approaches
 
 - **Coplanar `Z = 0` back faces in modular facade parts.** Relief elements (Art Deco crown fins, gold trim bands, dentils, spandrel bars) that share `Z = 0` with a parapet/wall back face Z-fight badly when viewed from rooftops. Either place trim strictly in front of the wall plane (`z >= wallDepth`) or make vertical fins slightly thicker than the wall on both sides (`z < 0` to `z > wallDepth`).

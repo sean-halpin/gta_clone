@@ -1,6 +1,8 @@
 export const SHADOW_HALF_EXTENT = 95;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
 
+export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
+
 export interface CityRuntimeConfig {
   crowns: {
     enabled: boolean;
@@ -89,6 +91,31 @@ export interface CityRuntimeConfig {
     enabled: boolean;
     zenithColor: string;
     horizonColor: string;
+    cloudMode: CloudMode;
+    cirrusCoverage: number;
+    cirrusSpeed: number;
+    cloudCoverage: number;
+    cloudDensity: number;
+    cloudErosion: number;
+    cloudBase: number;
+    cloudThickness: number;
+    windSpeed: number;
+    stormAbsorption: number;
+    sheetLightning: boolean;
+    lightningFrequency: number;
+    sunOverride: boolean;
+    sunElevation: number;
+    sunAzimuth: number;
+    turbidity: number;
+    mieScale: number;
+    moonPhase: number;
+    starIntensity: number;
+    cityGlowIntensity: number;
+    lensFlareEnabled: boolean;
+    lensFlareIntensity: number;
+    directionalFog: boolean;
+    cloudShadowStrength: number;
+    cloudSliceDivisor: '8' | '16' | '32';
   };
   bloom: {
     enabled: boolean;
@@ -260,6 +287,31 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       enabled: true,
       zenithColor: '#4a7fb5',
       horizonColor: '#87b8de',
+      cloudMode: 'light-high',
+      cirrusCoverage: 0.31,
+      cirrusSpeed: 12,
+      cloudCoverage: 0,
+      cloudDensity: 0.72,
+      cloudErosion: 0.48,
+      cloudBase: 2600,
+      cloudThickness: 2200,
+      windSpeed: 18,
+      stormAbsorption: 1,
+      sheetLightning: false,
+      lightningFrequency: 3,
+      sunOverride: false,
+      sunElevation: 32,
+      sunAzimuth: 35,
+      turbidity: 2.1,
+      mieScale: 1,
+      moonPhase: 0.57,
+      starIntensity: 0.7,
+      cityGlowIntensity: 0.7,
+      lensFlareEnabled: true,
+      lensFlareIntensity: 0.42,
+      directionalFog: true,
+      cloudShadowStrength: 0.49,
+      cloudSliceDivisor: '16',
     },
     bloom: {
       enabled: true,
@@ -417,6 +469,21 @@ export const NIGHT_PRESET = {
   },
 } as const;
 
+const CLOUD_MODES = {
+  none: { cirrusCoverage: 0, cloudCoverage: 0, cloudDensity: 0.72, cloudBase: 2600, cloudThickness: 2200, stormAbsorption: 1 },
+  'light-high': { cirrusCoverage: 0.31, cloudCoverage: 0, cloudDensity: 0.72, cloudBase: 2600, cloudThickness: 2200, stormAbsorption: 1 },
+  'thick-fluffy': { cirrusCoverage: 0.17, cloudCoverage: 0.61, cloudDensity: 0.93, cloudBase: 2200, cloudThickness: 2400, stormAbsorption: 1 },
+  'dark-stormy': { cirrusCoverage: 0.18, cloudCoverage: 0.91, cloudDensity: 1.15, cloudBase: 950, cloudThickness: 2600, stormAbsorption: 2.6 },
+} satisfies Record<CloudMode, Partial<CityRuntimeConfig['skyDome']>>;
+
+export function applyCloudMode(mode: CloudMode, config: CityRuntimeConfig = CITY_CONFIG): void {
+  Object.assign(config.skyDome, CLOUD_MODES[mode], { cloudMode: mode });
+}
+
+export function getSunAngles(config: CityRuntimeConfig = CITY_CONFIG): Pick<CityRuntimeConfig['lighting'], 'sunAzimuth' | 'sunElevation'> {
+  return config.skyDome.sunOverride ? config.skyDome : config.lighting;
+}
+
 export const MOOD_PRESETS: readonly MoodPreset[] = [
   {
     id: 'crisp-morning',
@@ -424,6 +491,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.timeOfDay = 10.5;
+      applyCloudMode('light-high', c);
       c.lighting.sunColor = '#fff2dc';
       c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 32;
@@ -460,6 +528,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.timeOfDay = 17.5;
+      applyCloudMode('thick-fluffy', c);
       c.lighting.sunColor = '#ffaa5e';
       c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 14;
@@ -492,6 +561,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.timeOfDay = 21.0;
+      applyCloudMode('light-high', c);
       Object.assign(c.crowns, NIGHT_PRESET.crowns);
       Object.assign(c.interiors, NIGHT_PRESET.interiors);
       Object.assign(c.fogSync, NIGHT_PRESET.fogSync);
@@ -508,6 +578,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.timeOfDay = 13.5;
+      applyCloudMode('dark-stormy', c);
       c.lighting.sunColor = '#d8e2eb';
       c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 48;

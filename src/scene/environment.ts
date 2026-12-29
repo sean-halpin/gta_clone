@@ -1,12 +1,17 @@
 import * as THREE from 'three';
-import { CITY_CONFIG, MAX_SHADOW_FADE_END, SHADOW_HALF_EXTENT } from '../config/cityConfig';
+import { CITY_CONFIG, getSunAngles, MAX_SHADOW_FADE_END, SHADOW_HALF_EXTENT } from '../config/cityConfig';
 import { SHADOW_FADE_UNIFORMS } from '../lighting/analyticNightLighting';
 import { type CityConfig, getCellSize } from '../world/config';
+import { AtmosphericSky } from './atmosphericSky';
+import type { FarSunOcclusion } from './skyFlare';
 
 export interface EnvironmentController {
   sunLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
   ambientLight: THREE.AmbientLight;
+  readonly sky: AtmosphericSky | undefined;
+  updateSky: (camera: THREE.PerspectiveCamera, dt: number, time: number, quietFrame: boolean,
+    farOccluded?: FarSunOcclusion) => void;
   /**
    * Keeps the tight shadow frustum centered on the player, snapped to prevent shimmering.
    * Returns true if the light target actually moved (so the caller can trigger shadowMap.needsUpdate).
@@ -25,60 +30,6 @@ const SHADOW_TEXEL_SIZE = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
 // Snap to exact integer multiples of shadow-map texels so moving across chunks never shimmers shadows.
 const SHADOW_SNAP_METERS = Math.round(16.0 / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
 
-function createSkyEnvironmentScene(
-  zenithHex: string,
-  horizonHex: string,
-  groundHex: string,
-  sunHex: string,
-  sunGlowStrength: number,
-): THREE.Scene {
-  const envScene = new THREE.Scene();
-
-  const domeGeometry = new THREE.SphereGeometry(40, 24, 16);
-  const domeMaterial = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      uZenith: { value: new THREE.Color(zenithHex) },
-      uHorizon: { value: new THREE.Color(horizonHex) },
-      uGround: { value: new THREE.Color(groundHex) },
-      uSun: { value: new THREE.Color(sunHex) },
-      uSunGlow: { value: sunGlowStrength },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uZenith;
-      uniform vec3 uHorizon;
-      uniform vec3 uGround;
-      uniform vec3 uSun;
-      uniform float uSunGlow;
-      varying vec3 vDir;
-      void main() {
-        float h = vDir.y;
-        vec3 sky = h >= 0.0
-          ? mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.55))
-          : mix(uHorizon * 0.45, uGround, pow(clamp(-h, 0.0, 1.0), 0.45));
-
-        vec3 sunDir = normalize(vec3(0.49, 0.53, 0.69));
-        float sunGlow = pow(max(dot(normalize(vDir), sunDir), 0.0), 48.0);
-        sky += uSun * sunGlow * uSunGlow;
-
-        gl_FragColor = vec4(sky, 1.0);
-      }
-    `,
-  });
-
-  const dome = new THREE.Mesh(domeGeometry, domeMaterial);
-  envScene.add(dome);
-  return envScene;
-}
-
 export function setupEnvironment(
   scene: THREE.Scene,
   config: CityConfig,
@@ -91,40 +42,7 @@ export function setupEnvironment(
   const maxViewDistance = config.viewRadius * cellSize;
   scene.fog = new THREE.Fog(skyColor, maxViewDistance * 0.45, maxViewDistance * 0.98);
 
-  // 0. Lightweight vertical gradient sky dome enclosing the 2.2 km far-horizon impostor ring.
-  const skyDomeGeom = new THREE.SphereGeometry(2650, 24, 16);
-  const skyDomeMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      uZenithColor: { value: new THREE.Color(CITY_CONFIG.skyDome.zenithColor) },
-      uHorizonColor: { value: new THREE.Color(CITY_CONFIG.fogSync.fogColor) },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldDir;
-      void main() {
-        vWorldDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uZenithColor;
-      uniform vec3 uHorizonColor;
-      varying vec3 vWorldDir;
-      void main() {
-        float h = clamp(vWorldDir.y, 0.0, 1.0);
-        float blend = pow(h, 0.55);
-        vec3 col = mix(uHorizonColor, uZenithColor, blend);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
-  const skyDomeMesh = new THREE.Mesh(skyDomeGeom, skyDomeMat);
-  skyDomeMesh.name = 'sky-dome';
-  skyDomeMesh.frustumCulled = false;
-  skyDomeMesh.visible = CITY_CONFIG.skyDome.enabled;
-  scene.add(skyDomeMesh);
+  let sky = renderer ? new AtmosphericSky(renderer, scene, config) : undefined;
 
   // 1. Hemisphere sky/ground bounce + subtle twilight canyon AmbientLight floor.
   const hemiLight = new THREE.HemisphereLight(0x87b8de, 0x2b2927, 0.8);
@@ -160,59 +78,14 @@ export function setupEnvironment(
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // 3. Procedural environment reflection map baked via PMREMGenerator (re-baked on sky color changes).
-  let envRenderTarget: THREE.WebGLRenderTarget | null = null;
-  let lastEnvKey = '';
-
-  const bakeEnvironment = (targetRenderer: THREE.WebGLRenderer): void => {
-    const key = `${CITY_CONFIG.skyDome.zenithColor}|${CITY_CONFIG.skyDome.horizonColor}|${CITY_CONFIG.lighting.hemiGroundColor}|${CITY_CONFIG.lighting.sunColor}`;
-    if (key === lastEnvKey && envRenderTarget) {
-      return;
-    }
-    lastEnvKey = key;
-
-    const pmrem = new THREE.PMREMGenerator(targetRenderer);
-    pmrem.compileEquirectangularShader();
-    const sunGlow = Math.min(0.7, CITY_CONFIG.lighting.sunIntensity * 0.25);
-    const envScene = createSkyEnvironmentScene(
-      CITY_CONFIG.skyDome.zenithColor,
-      CITY_CONFIG.skyDome.horizonColor,
-      CITY_CONFIG.lighting.hemiGroundColor,
-      CITY_CONFIG.lighting.sunColor,
-      sunGlow,
-    );
-    const nextRT = pmrem.fromScene(envScene, 0.04);
-    if (envRenderTarget) {
-      envRenderTarget.dispose();
-    }
-    envRenderTarget = nextRT;
-    scene.environment = envRenderTarget.texture;
-    scene.environmentIntensity = CITY_CONFIG.lighting.envMapIntensity;
-
-    envScene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
-    pmrem.dispose();
-  };
-
-  if (renderer) {
-    bakeEnvironment(renderer);
-  }
-
   let lastSnapX = 0;
   let lastSnapZ = 0;
   SHADOW_FADE_UNIFORMS.uShadowCenter.value.set(0, 0, 0);
 
   const updateSunVector = () => {
-    const az = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunAzimuth);
-    const el = THREE.MathUtils.degToRad(CITY_CONFIG.lighting.sunElevation);
+    const angles = getSunAngles();
+    const az = THREE.MathUtils.degToRad(angles.sunAzimuth);
+    const el = THREE.MathUtils.degToRad(angles.sunElevation);
     sunOffset.set(
       Math.cos(el) * Math.sin(az) * SUN_DISTANCE,
       Math.sin(el) * SUN_DISTANCE,
@@ -227,9 +100,8 @@ export function setupEnvironment(
     );
     scene.background = horizonCol;
 
-    skyDomeMesh.visible = CITY_CONFIG.skyDome.enabled;
-    skyDomeMat.uniforms.uZenithColor.value.set(CITY_CONFIG.skyDome.zenithColor);
-    skyDomeMat.uniforms.uHorizonColor.value.copy(horizonCol);
+    if (!sky && targetRenderer) sky = new AtmosphericSky(targetRenderer, scene, config);
+    sky?.applyConfig();
 
     if (CITY_CONFIG.fogSync.enabled) {
       if (scene.fog instanceof THREE.Fog) {
@@ -259,6 +131,7 @@ export function setupEnvironment(
     hemiLight.intensity = l.hemiIntensity;
     ambientLight.color.set(l.ambientColor);
     ambientLight.intensity = l.ambientIntensity;
+    const shadowToggleChanged = sunLight.castShadow !== l.shadowsEnabled;
     sunLight.castShadow = l.shadowsEnabled;
     const fadeEnd = THREE.MathUtils.clamp(
       Number.isFinite(l.shadowFadeEnd) ? l.shadowFadeEnd : MAX_SHADOW_FADE_END,
@@ -274,16 +147,17 @@ export function setupEnvironment(
     scene.environmentIntensity = l.envMapIntensity;
 
     updateSunVector();
+    const sunDirectionChanged = sunLight.position.x !== lastSnapX + sunOffset.x ||
+      sunLight.position.y !== sunOffset.y || sunLight.position.z !== lastSnapZ + sunOffset.z;
     sunLight.position.set(lastSnapX + sunOffset.x, sunOffset.y, lastSnapZ + sunOffset.z);
     sunLight.target.position.set(lastSnapX, 0, lastSnapZ);
     sunLight.target.updateMatrixWorld();
 
     if (targetRenderer) {
-      bakeEnvironment(targetRenderer);
       targetRenderer.toneMappingExposure = l.exposure;
       targetRenderer.shadowMap.enabled = l.shadowsEnabled;
       targetRenderer.shadowMap.autoUpdate = l.shadowAutoUpdate;
-      targetRenderer.shadowMap.needsUpdate = true;
+      if (shadowToggleChanged || sunDirectionChanged) targetRenderer.shadowMap.needsUpdate = true;
       targetRenderer.setPixelRatio(Math.min(window.devicePixelRatio, l.pixelRatioCap));
     }
   };
@@ -302,7 +176,6 @@ export function setupEnvironment(
     sunLight.target.updateMatrixWorld();
     // The shadow camera's optical axis crosses the ground at this snapped target.
     SHADOW_FADE_UNIFORMS.uShadowCenter.value.copy(sunLight.target.position);
-    skyDomeMesh.position.set(snapX, 0, snapZ);
     return true;
   };
 
@@ -312,15 +185,11 @@ export function setupEnvironment(
     ambientLight,
     updateShadowTarget,
     applyLiveConfig,
-    dispose: () => {
-      skyDomeGeom.dispose();
-      skyDomeMat.dispose();
-      scene.remove(skyDomeMesh);
-      if (envRenderTarget) {
-        envRenderTarget.dispose();
-        envRenderTarget = null;
-      }
-      scene.environment = null;
+    get sky() { return sky; },
+    updateSky: (camera, dt, time, quietFrame, farOccluded) => {
+      const flash = sky?.update(camera, dt, time, quietFrame, farOccluded) ?? 0;
+      ambientLight.intensity = CITY_CONFIG.lighting.ambientIntensity + flash * 0.18;
     },
+    dispose: () => sky?.dispose(),
   };
 }

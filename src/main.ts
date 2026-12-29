@@ -178,7 +178,10 @@ const debugMenu = new DebugMenu({
     if (key === 'timeOfDay') {
       applyTimeOfDay(CITY_CONFIG.lighting.timeOfDay);
     }
-    if (section === 'horizon') {
+    if (section === 'skyDome') {
+      environment.applyLiveConfig();
+      updateAnalyticNightUniforms();
+    } else if (section === 'horizon') {
       updateAnalyticNightUniforms();
     } else {
       environment.applyLiveConfig(renderer);
@@ -200,12 +203,16 @@ const debugMenu = new DebugMenu({
       ) || rebuiltSinceRender;
     }
     syncBloomConfig();
+    if (key.startsWith('preset:') || key === 'cloudMode' || key === 'timeOfDay' || key === 'load-json' || key === '*') {
+      environment.sky?.requestReflections();
+    }
     if (
       key.startsWith('preset:') ||
       key === 'load-json' ||
       key === 'timeOfDay' ||
       key === 'sunAzimuth' ||
       key === 'sunElevation' ||
+      key === 'sunOverride' ||
       key === 'shadowsEnabled'
     ) {
       renderer.shadowMap.needsUpdate = true;
@@ -242,6 +249,9 @@ const debugMenu = new DebugMenu({
       visibleChunks: chunkStats.visible,
       totalChunks: chunkStats.total,
       horizonShadowSweepMs: horizonImpostors.shadowHeightMap.lastSweepMs,
+      skyTiming: environment.sky?.skyTimer.measurement,
+      cloudTiming: environment.sky?.cloudTimer.measurement,
+      skyLutTiming: environment.sky?.lutTimer.measurement,
     };
   },
   onRunSceneAudit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
@@ -304,6 +314,7 @@ if (import.meta.env.DEV) {
     setTimeOfDay: (hour: number) => {
       applyTimeOfDay(hour);
       environment.applyLiveConfig(renderer);
+      environment.sky?.requestReflections();
       cityStreamer.applyLiveConfig();
       infiniteGround.applyLiveConfig();
       horizonImpostors.applyLiveConfig();
@@ -313,6 +324,7 @@ if (import.meta.env.DEV) {
     applyPreset: (id: MoodPresetId) => {
       applyMoodPreset(id);
       environment.applyLiveConfig(renderer);
+      environment.sky?.requestReflections();
       cityStreamer.applyLiveConfig();
       infiniteGround.applyLiveConfig();
       horizonImpostors.applyLiveConfig();
@@ -339,6 +351,11 @@ if (import.meta.env.DEV) {
         },
         steps,
       }),
+    skyTiming: () => ({
+      sky: environment.sky?.skyTimer.measurement,
+      cloud: environment.sky?.cloudTimer.measurement,
+      lut: environment.sky?.lutTimer.measurement,
+    }),
     getConfig: () => JSON.parse(serializeCityConfig()),
     audit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
   };
@@ -414,8 +431,14 @@ function animate(now: number): void {
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;
   }
-  horizonImpostors.shadowHeightMap.update(camera.position.x, camera.position.z,
-    !chunksChanged && !fadeFinished && !rebuiltSinceRender);
+  const shadowHeights = horizonImpostors.shadowHeightMap;
+  const shadowWasUpdating = shadowHeights.updating;
+  const quietFrame = !chunksChanged && !fadeFinished && !rebuiltSinceRender;
+  shadowHeights.update(camera.position.x, camera.position.z, quietFrame);
+  environment.updateSky(camera, dt, now * 0.001,
+    quietFrame && !shadowWasUpdating && !shadowHeights.updating &&
+      (!renderer.shadowMap.enabled || !CITY_CONFIG.lighting.enabled || !renderer.shadowMap.needsUpdate),
+    shadowHeights.blocksFarSun);
   rebuiltSinceRender = false;
 
   renderer.info.reset();

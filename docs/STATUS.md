@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-29
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 51 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 53 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
@@ -29,7 +29,10 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - On-demand `PCFShadowMap` (`autoUpdate = false`, updates only on load/chunk change/snapped light move) + `ACESFilmicToneMapping` (`exposure: 1.05`) + DPR cap `1.5`.
   - Low-angle warm `DirectionalLight` (`0xfff2dc`, intensity `2.5`, 2048×2048 shadow map, tight `±95m` frustum snapped to `16m`, `bias: -0.0005`, `normalBias: 0.02`) + cool/warm `HemisphereLight` (`0x87b8de` / `0x2b2927`, intensity `0.8`).
   - Real buildings and detailed ground blend directional shadows into the horizon shadow-height map over `60–90m` in world XZ from the snapped light target, with projected frustum feathering for tall facades. Lighting controls tune the fade range and Streaming controls tune the chunk dissolve duration.
-  - Procedural sky-dome gradient baked via `PMREMGenerator` into `scene.environment` with `envMapIntensity` (`0.6–1.0`) across building materials.
+  - The far-depth sky draws after the opaque skyline. A reusable `192 × 108` half-float Sky-View LUT holds Rayleigh, Mie, and ozone scattering and supplies the directional horizon fog for real geometry, impostors, and infinite ground.
+  - The sky adds an HDR sun, phased moon, stars, amber city glow, and a single additive instanced flare. Flare occlusion uses nearby building envelopes and the CPU-resident horizon shadow heights.
+  - Curved cirrus and a double-buffered `512 × 512` low-cloud raymarch support No Clouds, Light High, Thick Fluffy, and Dark Stormy. The sky updates one strip per frame, publishes complete cloud snapshots, and skips volumetrics at zero coverage. The city shares the weather map for drifting shadows.
+  - PMREM captures the same sky and clouds on a quiet frame after weather or time-of-day selection. The Atmospheric Sky & Weather drawer exposes blending, celestial, cloud, slice, and shadow controls along with CPU and asynchronous GPU timings.
   - `castShadow = true` restricted to primary building massing (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire).
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
@@ -45,6 +48,8 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 - Tests, typecheck, and build all pass.
 
 ## Known Issues
+
+- The atmospheric sky exceeds its `0.45ms` target in some views. The final Chrome storm sample measured `0.82ms` in the sky pass and `3.89ms` for one cloud slice.
 
 - Detailed chunk streaming still spikes during fast movement. The horizon flight measured up to `40.30ms` in the detailed streamer and exceeded the scene draw and triangle budgets during chunk transitions.
 

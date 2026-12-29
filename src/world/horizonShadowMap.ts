@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CITY_CONFIG } from '../config/cityConfig';
+import { CITY_CONFIG, getSunAngles } from '../config/cityConfig';
 import { HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { type CityConfig } from './config';
 import type { HorizonShadowJob, HorizonShadowResult, ShadowHeightResolution } from './horizonShadowSweep';
@@ -28,6 +28,29 @@ export class HorizonShadowMap {
   private failed = false;
 
   constructor(private readonly city: CityConfig) {}
+
+  /** Checks the map beyond the near flare occlusion boxes, using the CPU-resident texels. */
+  blocksFarSun = (position: THREE.Vector3, direction: THREE.Vector3): boolean => {
+    const { uShadowHeightMap, uShadowHeightDomain, uMaxHeight } = HORIZON_SHADOW_UNIFORMS;
+    const texture = uShadowHeightMap.value;
+    if (!texture || !CITY_CONFIG.lighting.shadowsEnabled) return false;
+    const horiz = Math.hypot(direction.x, direction.z);
+    const distance = 152 / Math.max(0.01, horiz);
+    const height = position.y + distance * direction.y;
+    if (height >= uMaxHeight.value) return false;
+    const domain = uShadowHeightDomain.value;
+    const u = (position.x + distance * direction.x - domain.x) * domain.z;
+    const v = (position.z + distance * direction.z - domain.y) * domain.z;
+    if (u < 0 || u >= 1 || v < 0 || v >= 1) return false;
+    const { data, width } = texture.image;
+    const elev = data[Math.floor(v * width) * width + Math.floor(u * width)] * uMaxHeight.value / 255;
+    return elev > height + 2;
+  };
+
+  get updating(): boolean {
+    return CITY_CONFIG.horizon.shadowHeightMapEnabled && CITY_CONFIG.lighting.enabled &&
+      CITY_CONFIG.lighting.shadowsEnabled && (this.busy || this.pending !== undefined);
+  }
 
   update(worldX: number, worldZ: number, canPublish: boolean): void {
     const { horizon, lighting, crowns } = CITY_CONFIG;
@@ -62,8 +85,7 @@ export class HorizonShadowMap {
     const stride = Math.max(1, Math.round(SNAP_METERS / texelSize)) * texelSize;
     const minX = Math.round(worldX / stride) * stride - halfSpan;
     const minZ = Math.round(worldZ / stride) * stride - halfSpan;
-    const azimuth = lighting.sunAzimuth;
-    const elevation = lighting.sunElevation;
+    const { sunAzimuth: azimuth, sunElevation: elevation } = getSunAngles();
     const previous = this.lastRequest;
     const lastCrown = previous?.crownSettings;
     const sameLayout = previous?.resolution === resolution && previous.minX === minX &&

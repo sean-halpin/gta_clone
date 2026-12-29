@@ -1,5 +1,7 @@
 import {
   CITY_CONFIG,
+  applyCloudMode,
+  type CloudMode,
   MAX_SHADOW_FADE_END,
   type CityConfigSection,
   MOOD_PRESETS,
@@ -190,11 +192,45 @@ const SECTIONS: SectionDef[] = [
   },
   {
     id: 'skyDome',
-    title: 'Gradient Sky Dome',
+    title: 'Atmospheric Sky & Weather',
     toggleKey: 'enabled',
     controls: [
       { kind: 'color', key: 'zenithColor', label: 'Zenith Color' },
       { kind: 'color', key: 'horizonColor', label: 'Horizon Color' },
+      { kind: 'select', key: 'cloudMode', label: 'Cloud Mode', options: [
+        { value: 'none', label: 'No Clouds' },
+        { value: 'light-high', label: 'Light High' },
+        { value: 'thick-fluffy', label: 'Thick Fluffy' },
+        { value: 'dark-stormy', label: 'Dark Stormy' },
+      ] },
+      { kind: 'range', key: 'cirrusCoverage', label: 'Cirrus Coverage', min: 0, max: 1, step: 0.01 },
+      { kind: 'range', key: 'cirrusSpeed', label: 'Cirrus Drift (m/s)', min: 0, max: 55, step: 1 },
+      { kind: 'range', key: 'cloudCoverage', label: 'Volumetric Coverage', min: 0, max: 1, step: 0.01 },
+      { kind: 'range', key: 'cloudDensity', label: 'Cloud Density', min: 0.15, max: 2, step: 0.02 },
+      { kind: 'range', key: 'cloudErosion', label: 'Worley Erosion', min: 0, max: 1, step: 0.02 },
+      { kind: 'range', key: 'cloudBase', label: 'Cloud Base (m)', min: 400, max: 6000, step: 50 },
+      { kind: 'range', key: 'cloudThickness', label: 'Cloud Thickness (m)', min: 400, max: 4500, step: 50 },
+      { kind: 'range', key: 'windSpeed', label: 'Wind (m/s)', min: 0, max: 70, step: 1 },
+      { kind: 'range', key: 'stormAbsorption', label: 'Storm Absorption', min: 0.5, max: 4, step: 0.05 },
+      { kind: 'bool', key: 'sheetLightning', label: 'Sheet Lightning' },
+      { kind: 'range', key: 'lightningFrequency', label: 'Lightning Flashes / Min', min: 0, max: 14, step: 0.5 },
+      { kind: 'bool', key: 'sunOverride', label: 'Override Solar Direction' },
+      { kind: 'range', key: 'sunElevation', label: 'Solar Override Elevation (°)', min: 1, max: 89, step: 1 },
+      { kind: 'range', key: 'sunAzimuth', label: 'Solar Override Azimuth (°)', min: 0, max: 360, step: 1 },
+      { kind: 'range', key: 'turbidity', label: 'Turbidity', min: 1, max: 10, step: 0.1 },
+      { kind: 'range', key: 'mieScale', label: 'Mie Scale', min: 0, max: 3, step: 0.05 },
+      { kind: 'range', key: 'moonPhase', label: 'Moon Phase', min: 0, max: 1, step: 0.01 },
+      { kind: 'range', key: 'starIntensity', label: 'Stars', min: 0, max: 2, step: 0.02 },
+      { kind: 'range', key: 'cityGlowIntensity', label: 'Metropolitan Night Glow', min: 0, max: 2, step: 0.02 },
+      { kind: 'bool', key: 'lensFlareEnabled', label: 'Lens Flare' },
+      { kind: 'range', key: 'lensFlareIntensity', label: 'Lens Flare Intensity', min: 0, max: 1, step: 0.02 },
+      { kind: 'bool', key: 'directionalFog', label: 'Directional Horizon Fog' },
+      { kind: 'range', key: 'cloudShadowStrength', label: 'City Cloud Shadows', min: 0, max: 1, step: 0.02 },
+      { kind: 'select', key: 'cloudSliceDivisor', label: 'Cloud Slice Divisor', options: [
+        { value: '8', label: '8 slices' },
+        { value: '16', label: '16 slices' },
+        { value: '32', label: '32 slices' },
+      ] },
     ],
   },
   {
@@ -720,13 +756,23 @@ export class DebugMenu {
       ? ''
       : `<div>Shadow Sweep: <strong>${t.horizonShadowSweepMs.toFixed(2)} ms</strong></div>`;
 
+    const skyLine = this.formatSkyTimings(t);
     this.telemetryEl.innerHTML =
       `<div>FPS: <span class="${fpsClass}">${t.fps}</span> (${t.avgMs.toFixed(1)}ms)</div>` +
       `<div>Calls: <span class="${callClass}">${t.drawCalls}</span></div>` +
       `<div>Tris: <strong>${formatTriangles(t.triangles)}</strong></div>` +
       `<div>Geo/Tex: ${t.geometries}/${t.textures}</div>` +
-      chunksLine + sweepLine +
+      chunksLine + sweepLine + skyLine +
       `<div style="grid-column:span ${t.totalChunks !== undefined ? 1 : 2}">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>`;
+  }
+
+  private formatSkyTimings(t: TelemetrySnapshot): string {
+    return [ ['Sky', t.skyTiming], ['Cloud Slice', t.cloudTiming], ['Sky LUT', t.skyLutTiming] ]
+      .map(([label, sample]) => {
+        if (typeof sample !== 'object' || !sample || (sample.cpuMs === 0 && sample.gpuMs === undefined)) return '';
+        const gpu = sample.gpuMs === undefined ? 'GPU timer unavailable' : `GPU ${sample.gpuMs.toFixed(2)} ms`;
+        return `<div>${label} <strong>CPU ${sample.cpuMs.toFixed(2)} ms · ${gpu}</strong></div>`;
+      }).join('');
   }
 
   private runTimedRebuild(): void {
@@ -1050,6 +1096,10 @@ export class DebugMenu {
           select.value = String(sectionObj[ctrl.key]);
           select.addEventListener('change', () => {
             sectionObj[ctrl.key] = select.value;
+            if (section.id === 'skyDome' && ctrl.key === 'cloudMode') {
+              applyCloudMode(select.value as CloudMode);
+              for (const refresh of this.refreshers) refresh();
+            }
             this.applyChange(section.id, ctrl.key, ctrl.requiresRebuild);
           });
           this.refreshers.push(() => {
@@ -1178,6 +1228,7 @@ export class DebugMenu {
             const sweepLabel = sweepMs === undefined ? '' : ` · Last horizon sweep ${sweepMs.toFixed(2)}ms`;
             auditOutput.innerHTML =
               `<div class="dd-status">Baseline: ${report.baseline.fps} FPS (${report.baseline.avgMs}ms, ${report.baseline.calls} calls, stall ${report.baseline.stallMs}ms)${sweepLabel}</div>` +
+              this.formatSkyTimings(this.callbacks.getTelemetry()) +
               `<table class="dd-audit-table"><thead><tr><th>Feature</th><th>Δms</th><th>ΔFPS</th><th>ΔCalls</th><th>Stall</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
           } finally {
             fpsAuditBtn.disabled = false;
