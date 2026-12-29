@@ -645,23 +645,30 @@ export class JoltPhysicsWorld {
     this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z, true);
   }
 
-  /** Gets or creates a cached immutable cylinder shape (zero per-intersection WASM allocations). */
+  /** Gets or creates a cached immutable cylinder shape (pinned with AddRef for zero UAF). */
   private getCachedCylinderShape(radius: number, halfH: number): JoltNS.Shape {
-    const k = `cyl:${radius.toFixed(3)}:${halfH.toFixed(3)}`;
+    const r = Number.isFinite(radius) && radius > 0.01 ? radius : 0.1;
+    const h = Number.isFinite(halfH) && halfH > 0.01 ? halfH : 0.5;
+    const k = `cyl:${r.toFixed(3)}:${h.toFixed(3)}`;
     let s = this.shapeCache.get(k);
     if (!s) {
-      s = new this.Jolt.CylinderShape(halfH, radius, Math.min(0.02, radius * 0.25));
+      s = new this.Jolt.CylinderShape(h, r, Math.min(0.02, r * 0.25));
+      s.AddRef(); // Pin refcount >= 1 so destroying bodies never frees the cached WASM Shape!
       this.shapeCache.set(k, s);
     }
     return s;
   }
 
-  /** Gets or creates a cached immutable box shape (zero per-intersection WASM allocations). */
+  /** Gets or creates a cached immutable box shape (pinned with AddRef for zero UAF). */
   private getCachedBoxShape(hx: number, hy: number, hz: number): JoltNS.Shape {
-    const k = `box:${hx.toFixed(3)}:${hy.toFixed(3)}:${hz.toFixed(3)}`;
+    const x = Number.isFinite(hx) && hx > 0.01 ? hx : 0.1;
+    const y = Number.isFinite(hy) && hy > 0.01 ? hy : 0.1;
+    const z = Number.isFinite(hz) && hz > 0.01 ? hz : 0.1;
+    const k = `box:${x.toFixed(3)}:${y.toFixed(3)}:${z.toFixed(3)}`;
     let s = this.shapeCache.get(k);
     if (!s) {
-      s = new this.Jolt.BoxShape(new this.Jolt.Vec3(hx, hy, hz));
+      s = new this.Jolt.BoxShape(new this.Jolt.Vec3(x, y, z));
+      s.AddRef(); // Pin refcount >= 1 so destroying bodies never frees the cached WASM Shape!
       this.shapeCache.set(k, s);
     }
     return s;
@@ -1523,6 +1530,9 @@ export class JoltPhysicsWorld {
     this.chunks.clear();
     this.pendingAddKeys.length = 0;
     this.pendingRemoveKeys.length = 0;
+    for (const s of this.shapeCache.values()) {
+      s.Release();
+    }
     this.shapeCache.clear();
     this.dynamicParkedCars.length = 0;
     this.lastCenterKey = '';
@@ -1564,6 +1574,9 @@ export class JoltPhysicsWorld {
     this.chunks.clear();
     this.pendingAddKeys.length = 0;
     this.pendingRemoveKeys.length = 0;
+    for (const s of this.shapeCache.values()) {
+      s.Release();
+    }
     this.shapeCache.clear();
     this.dynamicParkedCars.length = 0;
     this.breakableByBodyIdx.clear();
