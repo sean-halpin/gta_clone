@@ -130,9 +130,10 @@ export async function autoBalanceCurrentLighting(
   for (let i = 0; i < steps; i++) {
     applyLive();
     renderFrame();
-    await nextFrame();
+    // Sample synchronously right after renderFrame() before the WebGL drawing buffer clears.
     stats = sampleCanvasHistogram(canvas);
     iterations = i + 1;
+    await nextFrame();
 
     let adjusted = false;
 

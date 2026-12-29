@@ -5,7 +5,7 @@ import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CinematicFlybyController } from './camera/cinematicFlyby';
-import { CITY_CONFIG } from './config/cityConfig';
+import { CITY_CONFIG, type MoodPresetId, applyMoodPreset, serializeCityConfig } from './config/cityConfig';
 import { FlyCameraController } from './controls/flyCamera';
 import { autoBalanceCurrentLighting } from './debug/autoBalancer';
 import { DebugMenu } from './debug/debugMenu';
@@ -231,9 +231,49 @@ const debugMenu = new DebugMenu({
 });
 debugMenuRef = debugMenu;
 
-// Expose dev-mode overlap detector helper for console diagnostics.
+// Expose dev-mode overlap detector & lighting calibration hooks for diagnostics/scripts.
 if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).checkBuildingOverlaps = runOverlapCheck;
+  const devWin = window as unknown as Record<string, unknown>;
+  devWin.checkBuildingOverlaps = runOverlapCheck;
+  devWin.__calibration = {
+    setCamera: (x: number, y: number, z: number, lx: number, ly: number, lz: number) => {
+      camera.position.set(x, y, z);
+      camera.lookAt(lx, ly, lz);
+    },
+    setTimeOfDay: (hour: number) => {
+      applyTimeOfDay(hour);
+      environment.applyLiveConfig(renderer);
+      cityStreamer.applyLiveConfig();
+      syncBloomConfig();
+      renderer.shadowMap.needsUpdate = true;
+    },
+    applyPreset: (id: MoodPresetId) => {
+      applyMoodPreset(id);
+      environment.applyLiveConfig(renderer);
+      cityStreamer.applyLiveConfig();
+      syncBloomConfig();
+      renderer.shadowMap.needsUpdate = true;
+    },
+    autoBalance: (steps = 15) =>
+      autoBalanceCurrentLighting({
+        canvas: renderer.domElement,
+        applyLive: () => {
+          environment.applyLiveConfig(renderer);
+          cityStreamer.applyLiveConfig();
+          syncBloomConfig();
+        },
+        renderFrame: () => {
+          renderer.info.reset();
+          if (CITY_CONFIG.bloom.enabled) {
+            composer.render();
+          } else {
+            renderer.render(scene, camera);
+          }
+        },
+        steps,
+      }),
+    getConfig: () => JSON.parse(serializeCityConfig()),
+  };
 }
 
 function handleResize(): void {

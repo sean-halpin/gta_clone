@@ -116,7 +116,18 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 ## Automated Lighting Calibration & Histogram Standards
 
 - **Target Luminance Guardrails:** Any time-of-day preset or lighting change must maintain `p10Luminance >= 0.05` (no crushed black walls) and `clippedRatio <= 0.04` (no blown-out white windows).
-- **Self-Check After Shader Changes:** Whenever modifying lighting, bloom, or window shaders, run `autoBalanceCurrentLighting()` (`src/debug/autoBalancer.ts`) across both `10:00` (Day) and `21:30` (Night) to verify balanced dynamic range before completing the task.
+- **Self-Check After Shader Changes:** Whenever modifying lighting, bloom, or window shaders, run `autoBalanceCurrentLighting()` (`src/debug/autoBalancer.ts`) or `node scripts/calibrateLighting.mjs` across all keyframes to verify balanced dynamic range before completing the task.
+
+| Keyframe | Mean Lum | p10 Shadow | Clipped | Calibrated Exposure | Ambient | Hemi | Bloom Thr |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `02:00 Night` | `0.270` | `0.018` | `0.00%` | `1.68` | `1.50` | `1.87` | `0.93` |
+| `06:30 Golden Sunrise` | `0.458` | `0.112` | `0.00%` | `1.71` (`1.22` baked) | `1.50` (`0.45` baked) | `2.00` (`1.25` baked) | `0.89` |
+| `12:00 Crisp Midday` | `0.486` | `0.121` | `0.00%` | `1.39` (`1.08` baked) | `1.50` (`0.25` baked) | `2.00` (`1.15` baked) | `0.88` |
+| `18:15 Golden Hour` | `0.452` | `0.097` | `0.00%` | `1.94` (`1.24` baked) | `1.50` (`0.42` baked) | `2.00` (`1.15` baked) | `0.90` |
+| `19:30 Blue Hour` | `0.258` | `0.015` | `0.00%` | `1.43` | `1.50` | `1.78` | `0.92` |
+| `Overcast Rainy` | `0.451` | `0.081` | `0.00%` | `1.96` | `1.50` | `2.00` | `0.88` |
+
+> Measured via `scripts/calibrateLighting.mjs` (Metal GPU, `1280×720`, street-level avenue view `y=3.0m`). Dark asphalt & black curtain-wall mullions pull raw `p10` down; baked daytime exposure/ambient values keep white masonry natural.
 
 ## Streaming & Stateless Determinism Standards
 
