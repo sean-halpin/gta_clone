@@ -88,6 +88,12 @@ export interface CityRuntimeConfig {
     startAltitude: number;
     streetAltitude: number;
     bankIntensity: number;
+    aspectPreset: 'reels-9-16' | 'landscape-16-9';
+    reelsWidth: number;
+    reelsHeight: number;
+    reelsFov: number;
+    recordFps: number;
+    videoBitrateMbps: number;
   };
 }
 
@@ -184,6 +190,12 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       startAltitude: 115,
       streetAltitude: 2.6,
       bankIntensity: 0.5,
+      aspectPreset: 'reels-9-16',
+      reelsWidth: 1080,
+      reelsHeight: 1920,
+      reelsFov: 68,
+      recordFps: 60,
+      videoBitrateMbps: 16,
     },
   };
 }

@@ -49,5 +49,11 @@ describe('cinematicFlyby', () => {
     expect(parsed.flyby.durationSeconds).toBe(18);
     expect(parsed.flyby.startAltitude).toBe(115);
     expect(parsed.flyby.streetAltitude).toBe(2.6);
+    expect(parsed.flyby.aspectPreset).toBe('reels-9-16');
+    expect(parsed.flyby.reelsWidth).toBe(1080);
+    expect(parsed.flyby.reelsHeight).toBe(1920);
+    expect(parsed.flyby.reelsFov).toBe(68);
+    expect(parsed.flyby.recordFps).toBe(60);
+    expect(parsed.flyby.videoBitrateMbps).toBe(16);
   });
 });

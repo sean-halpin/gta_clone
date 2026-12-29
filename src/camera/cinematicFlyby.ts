@@ -4,6 +4,8 @@ import { type CityConfig, getCellSize } from '../world/config';
 
 export interface FlybyCallbacks {
   onStateChange?: (state: { active: boolean; recording: boolean }) => void;
+  onResizeForRecording?: (width: number, height: number, pixelRatio: number) => void;
+  onRestoreViewport?: () => void;
 }
 
 const MAX_BANK_RAD = 0.04;
@@ -79,6 +81,12 @@ export class CinematicFlybyController {
 
   private savedPos = new THREE.Vector3();
   private savedQuat = new THREE.Quaternion();
+  private savedViewport: {
+    aspect: number;
+    fov: number;
+    pixelRatio: number;
+    canvasCssText: string;
+  } | null = null;
 
   // Pre-allocated scratch vectors (zero per-frame GC stalls).
   private readonly posScratch = new THREE.Vector3();
@@ -113,6 +121,10 @@ export class CinematicFlybyController {
 
   isRecording(): boolean {
     return this.recording;
+  }
+
+  isViewportOverridden(): boolean {
+    return this.savedViewport !== null;
   }
 
   start(withRecording = false): void {
@@ -162,6 +174,7 @@ export class CinematicFlybyController {
 
     this.camera.position.copy(this.savedPos);
     this.camera.quaternion.copy(this.savedQuat);
+    this.restoreViewport();
     this.callbacks.onStateChange?.({ active: false, recording: false });
   }
 
@@ -218,6 +231,68 @@ export class CinematicFlybyController {
     this.removeRecPill();
   }
 
+  private applyReelsViewport(): { width: number; height: number } {
+    const cfg = CITY_CONFIG.flyby;
+    const width = Math.max(2, Math.round(cfg.reelsWidth));
+    const height = Math.max(2, Math.round(cfg.reelsHeight));
+    const canvas = this.renderer.domElement;
+
+    this.savedViewport = {
+      aspect: this.camera.aspect,
+      fov: this.camera.fov,
+      pixelRatio: typeof this.renderer.getPixelRatio === 'function' ? this.renderer.getPixelRatio() : 1,
+      canvasCssText: canvas.style?.cssText ?? '',
+    };
+
+    if (typeof this.renderer.setPixelRatio === 'function') {
+      this.renderer.setPixelRatio(1);
+    }
+    if (typeof this.renderer.setSize === 'function') {
+      this.renderer.setSize(width, height, false);
+    }
+    this.callbacks.onResizeForRecording?.(width, height, 1);
+
+    this.camera.aspect = width / height;
+    this.camera.fov = cfg.reelsFov;
+    this.camera.updateProjectionMatrix();
+
+    if (canvas.style) {
+      canvas.style.display = 'block';
+      canvas.style.maxHeight = '92vh';
+      canvas.style.height = '92vh';
+      canvas.style.width = 'auto';
+      canvas.style.aspectRatio = '9 / 16';
+      canvas.style.margin = '4vh auto';
+      canvas.style.boxShadow = '0 0 40px rgba(0,0,0,0.8)';
+    }
+
+    return { width, height };
+  }
+
+  private restoreViewport(): void {
+    if (!this.savedViewport) return;
+    const snap = this.savedViewport;
+    this.savedViewport = null;
+
+    const canvas = this.renderer.domElement;
+    if (canvas.style) {
+      canvas.style.cssText = snap.canvasCssText;
+    }
+
+    this.camera.aspect = snap.aspect;
+    this.camera.fov = snap.fov;
+    this.camera.updateProjectionMatrix();
+
+    if (typeof this.renderer.setPixelRatio === 'function') {
+      this.renderer.setPixelRatio(snap.pixelRatio);
+    }
+    if (this.callbacks.onRestoreViewport) {
+      this.callbacks.onRestoreViewport();
+    } else if (typeof window !== 'undefined' && typeof this.renderer.setSize === 'function') {
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+  }
+
   private beginRecording(): void {
     const canvas = this.renderer.domElement;
     if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
@@ -225,16 +300,28 @@ export class CinematicFlybyController {
       return;
     }
 
+    const cfg = CITY_CONFIG.flyby;
+    const isReels = cfg.aspectPreset === 'reels-9-16';
+    const dims = isReels ? this.applyReelsViewport() : null;
+
     const { mimeType, extension } = pickSupportedMimeType();
     this.recordExtension = extension;
     this.recordedChunks = [];
 
     try {
-      const stream = canvas.captureStream(60);
+      const fps = Math.max(15, Math.min(60, Math.round(cfg.recordFps)));
+      const bitrate = Math.max(1_000_000, Math.round(cfg.videoBitrateMbps * 1_000_000));
+      const stream = canvas.captureStream(fps);
       const recorder = new MediaRecorder(stream, {
         mimeType,
-        videoBitsPerSecond: 14_000_000,
+        videoBitsPerSecond: bitrate,
       });
+
+      const preset = getActiveMoodPresetId();
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const filename = dims
+        ? `manhattan-reel-${dims.width}x${dims.height}-${preset}-${timestamp}.${this.recordExtension}`
+        : `manhattan-flyby-${preset}-${timestamp}.${this.recordExtension}`;
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
@@ -248,7 +335,7 @@ export class CinematicFlybyController {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `manhattan-flyby-${getActiveMoodPresetId()}.${this.recordExtension}`;
+        a.download = filename;
         a.click();
         URL.revokeObjectURL(url);
         this.recordedChunks = [];
@@ -262,6 +349,7 @@ export class CinematicFlybyController {
     } catch (err) {
       console.warn('[CinematicFlyby] Failed to start MediaRecorder:', err);
       this.recording = false;
+      this.restoreViewport();
     }
   }
 
@@ -272,6 +360,7 @@ export class CinematicFlybyController {
       this.mediaRecorder.stop();
     }
     this.mediaRecorder = null;
+    this.restoreViewport();
   }
 
   private showRecPill(): void {

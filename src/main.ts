@@ -106,6 +106,15 @@ const flyby = new CinematicFlybyController(camera, renderer, config, {
     }
     debugMenuRef?.setHiddenForRecording(recording);
   },
+  onResizeForRecording: (width, height, pixelRatio) => {
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(width, height, false);
+    composer.setSize(width, height);
+    bloomPass.resolution.set(width, height);
+  },
+  onRestoreViewport: () => {
+    handleResize();
+  },
 });
 
 const onFlybyKey = (event: KeyboardEvent) => {
@@ -202,6 +211,7 @@ if (import.meta.env.DEV) {
 }
 
 function handleResize(): void {
+  if (flyby.isViewportOverridden()) return;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);

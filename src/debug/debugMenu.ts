@@ -52,7 +52,15 @@ interface ColorControlDef {
   requiresRebuild?: boolean;
 }
 
-type ControlDef = RangeControlDef | BoolControlDef | ColorControlDef;
+interface SelectControlDef {
+  kind: 'select';
+  key: string;
+  label: string;
+  options: Array<{ value: string; label: string }>;
+  requiresRebuild?: boolean;
+}
+
+type ControlDef = RangeControlDef | BoolControlDef | ColorControlDef | SelectControlDef;
 
 interface SectionDef {
   id: CityConfigSection;
@@ -192,6 +200,18 @@ const SECTIONS: SectionDef[] = [
     title: 'Cinematic Flyby & Recording',
     toggleKey: 'durationSeconds',
     controls: [
+      {
+        kind: 'select',
+        key: 'aspectPreset',
+        label: 'Format',
+        options: [
+          { value: 'reels-9-16', label: 'Instagram Reels (9:16 1080×1920)' },
+          { value: 'landscape-16-9', label: 'Landscape (16:9)' },
+        ],
+      },
+      { kind: 'range', key: 'reelsFov', label: 'Reels FOV (°)', min: 45, max: 95, step: 1 },
+      { kind: 'range', key: 'recordFps', label: 'Record FPS', min: 30, max: 60, step: 15 },
+      { kind: 'range', key: 'videoBitrateMbps', label: 'Bitrate (Mbps)', min: 6, max: 30, step: 1 },
       { kind: 'range', key: 'durationSeconds', label: 'Duration (s)', min: 8, max: 40, step: 1 },
       { kind: 'range', key: 'startAltitude', label: 'Start Altitude (m)', min: 60, max: 160, step: 2 },
       { kind: 'range', key: 'streetAltitude', label: 'Street Altitude (m)', min: 1.8, max: 6.0, step: 0.2 },
@@ -918,6 +938,35 @@ export class DebugMenu {
           });
 
           row.appendChild(picker);
+          controls.appendChild(row);
+          trackedRows.push({ el: row, label: ctrl.label });
+        } else if (ctrl.kind === 'select') {
+          const row = document.createElement('div');
+          row.className = 'dd-row';
+
+          const lbl = document.createElement('span');
+          lbl.className = 'dd-label';
+          lbl.textContent = ctrl.label;
+
+          const select = document.createElement('select');
+          select.className = 'dd-search';
+          select.style.marginTop = '3px';
+          for (const opt of ctrl.options) {
+            const optEl = document.createElement('option');
+            optEl.value = opt.value;
+            optEl.textContent = opt.label;
+            select.appendChild(optEl);
+          }
+          select.value = String(sectionObj[ctrl.key]);
+          select.addEventListener('change', () => {
+            sectionObj[ctrl.key] = select.value;
+            this.applyChange(section.id, ctrl.key, ctrl.requiresRebuild);
+          });
+          this.refreshers.push(() => {
+            select.value = String(sectionObj[ctrl.key]);
+          });
+
+          row.append(lbl, select);
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
         }

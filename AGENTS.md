@@ -109,6 +109,8 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 - **Collision-Free Avenue Splines:** Flyby camera waypoints (`src/camera/cinematicFlyby.ts`) must always compute coordinates along verified avenue/street centerlines so the camera never clips through building volumes during canyon dives.
 - **Clean Canvas Recording:** Video capture must record `renderer.domElement.captureStream(60)` directly via `MediaRecorder` (never DOM screen-capture prompts) and hide HTML/CSS HUD overlays outside the `<canvas>` so exported footage is clean.
+- **Native Reels `9:16` Capture (`1080 × 1920`, `pixelRatio = 1`):** Reels video export must set exact `1080 × 1920` canvas dimensions with `pixelRatio = 1` and `reelsFov` (`~68°`) during capture, and always restore original viewport size, pixel ratio, and camera FOV cleanly upon completion or abort.
+- **Composer & Bloom Resize Parity:** Whenever resizing the renderer for Reels recording, simultaneously resize `EffectComposer` and `UnrealBloomPass` so post-processing bloom stays aligned with the `9:16` frame.
 - **Zero Per-Frame Allocations:** Pre-allocate `THREE.Vector3` scratch objects inside `CinematicFlybyController.update(dt)` so spline evaluation creates zero garbage-collection stalls during video recording.
 
 ## Documentation Index
