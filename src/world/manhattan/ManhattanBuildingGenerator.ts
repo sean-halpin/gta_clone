@@ -405,7 +405,7 @@ export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
   private readonly unitBoxGeometry = createShadedCoreBoxGeometry();
-  private readonly storefrontGeometry = new THREE.PlaneGeometry(3.32, 3.47);
+  private readonly storefrontGeometry = new THREE.PlaneGeometry(WINDOW_BLUEPRINT.storefront.width, WINDOW_BLUEPRINT.storefront.height);
   private readonly storefrontAtlasTexture: THREE.Texture;
   private readonly storefrontMaterial: THREE.ShaderMaterial;
   private readonly faaBeaconGeometry = new THREE.SphereGeometry(0.32, 6, 4);

@@ -984,7 +984,7 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uStyleId: { value: 3.0 },
       uTrimColor: { value: new THREE.Color(0x4a433a) },
       uJambColor: { value: new THREE.Color(0x4a433a) },
-      uWindowSize: { value: new THREE.Vector2(3.32, 3.47) },
+      uWindowSize: { value: new THREE.Vector2(WINDOW_BLUEPRINT.storefront.width, WINDOW_BLUEPRINT.storefront.height) },
       uWindowRecessDepth: { value: 0.0 },
       uMullionBevelStrength: { value: 0.0 },
       uBlindParallaxOffset: { value: 0.0 },

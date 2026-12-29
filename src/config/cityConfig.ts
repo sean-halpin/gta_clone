@@ -504,7 +504,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorGlassSpecular: 0.35,
       impostorBevelStrength: 0.45,
       impostorVertexAoIntensity: 1.0,
-      openGlassArea: 0.55,
+      openGlassArea: 0.52,
       envAmbientLiftColor: '#8aa4c2',
       envAmbientLiftIntensity: 0.1,
       shadowHeightMapEnabled: true,
@@ -739,7 +739,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       Object.assign(c.bloom, NIGHT_PRESET.bloom);
       Object.assign(c.ultraRealism, NIGHT_PRESET.ultraRealism);
       c.horizon.envAmbientLiftColor = '#c4a682';
-      c.horizon.envAmbientLiftIntensity = 0.18;
+      c.horizon.envAmbientLiftIntensity = 0.14;
       c.horizon.shadowHeightStrength = 0.72;
       c.horizon.fogStart = 190;
       c.horizon.fogDensity = 0.00085;
