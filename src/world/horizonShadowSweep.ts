@@ -2,6 +2,7 @@ import { type CityRuntimeConfig } from '../config/cityConfig';
 import { MAX_SHADOW_HEIGHT } from '../lighting/horizonShadow';
 import { generateCell } from './cityLayout';
 import { type CityConfig, getCellSize } from './config';
+import { type SkylineZoningSettings } from './skylineZoning';
 import {
   computeRooftopSilhouetteBoxes,
   computeTierLayout,
@@ -19,6 +20,7 @@ export interface HorizonShadowJob {
   azimuth: number;
   elevation: number;
   crownSettings: CityRuntimeConfig['crowns'];
+  zoningSettings?: SkylineZoningSettings;
   city: CityConfig;
 }
 
@@ -50,7 +52,8 @@ export function rasterizeHorizonHeights(output: Float32Array, job: HorizonShadow
   const lastZ = Math.floor((minZ + size * texelSize) / pitch + 0.5);
   for (let cz = Math.floor(minZ / pitch - 0.5); cz <= lastZ; cz++) {
     for (let cx = Math.floor(minX / pitch - 0.5); cx <= lastX; cx++) {
-      const { building, centerX, centerZ } = generateCell(cx, cz, city);
+      const { building, centerX, centerZ, isPark } = generateCell(cx, cz, city, job.zoningSettings);
+      if (isPark) continue;
       const layout = computeTierLayout(building);
       // The podium uses the full lot footprint, including under a narrow first shaft tier.
       rasterBox(centerX, centerZ, building.widthBays * METRIC.bayWidth,

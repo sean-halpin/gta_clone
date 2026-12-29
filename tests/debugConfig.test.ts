@@ -28,9 +28,14 @@ describe('CITY_CONFIG', () => {
     expect(defaults.bloom.threshold).toBeGreaterThanOrEqual(0.85);
     expect(defaults.horizon.horizonImpostorsEnabled).toBe(true);
     expect(defaults.horizon.horizonRadius).toBe(2000);
-    expect(defaults.horizon.fogDensity).toBe(0.0018);
-    expect(defaults.horizon.heightFogFalloff).toBe(0.65);
-    expect(defaults.horizon.maxMidFogOpacity).toBe(0.82);
+    expect(defaults.horizon.fogStart).toBe(240);
+    expect(defaults.horizon.fogDensity).toBe(0.00065);
+    expect(defaults.horizon.heightFogFalloff).toBe(0.78);
+    expect(defaults.horizon.maxMidFogOpacity).toBe(0.62);
+    expect(defaults.horizon.outerHorizonFadeStart).toBe(1400);
+    expect(defaults.horizon.outerHorizonFadeEnd).toBe(2000);
+    expect(defaults.zoning.enabled).toBe(true);
+    expect(defaults.zoning.parkDensity).toBe(0.1);
   });
 
   it('serializes cleanly to formatted JSON and notifies subscribers on change', () => {
@@ -46,7 +51,7 @@ describe('CITY_CONFIG', () => {
     expect(parsed.lighting.sunIntensity).toBe(3.2);
 
     resetCityConfig();
-    expect(CITY_CONFIG.lighting.sunIntensity).toBe(2.5);
+    expect(CITY_CONFIG.lighting.sunIntensity).toBe(3.6);
     unsub();
   });
 
@@ -101,13 +106,23 @@ describe('CITY_CONFIG', () => {
     expect(parsed.lighting.sunColor).toBe('#9ec6e8');
 
     applyMoodPreset('crisp-morning');
-    expect(CITY_CONFIG.lighting.sunElevation).toBe(32);
-    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.05);
-    expect(CITY_CONFIG.lighting.exposure).toBe(1.05);
+    expect(CITY_CONFIG.lighting.sunElevation).toBe(28);
+    expect(CITY_CONFIG.lighting.sunIntensity).toBe(3.6);
+    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.03);
+    expect(CITY_CONFIG.lighting.exposure).toBe(1.02);
+    expect(CITY_CONFIG.horizon.fogStart).toBe(240);
+    expect(CITY_CONFIG.horizon.fogDensity).toBe(0.00065);
     expect(CITY_CONFIG.bloom.strength).toBe(0.35);
+
+    applyMoodPreset('golden-hour');
+    expect(CITY_CONFIG.lighting.sunElevation).toBe(22);
+    expect(CITY_CONFIG.horizon.fogStart).toBe(160);
+    expect(CITY_CONFIG.horizon.fogDensity).toBe(0.00095);
 
     applyMoodPreset('overcast-rainy');
     expect(CITY_CONFIG.ultraRealism.asphaltWetness).toBe(0.85);
+    expect(CITY_CONFIG.horizon.fogStart).toBe(40);
+    expect(CITY_CONFIG.horizon.fogDensity).toBe(0.0019);
 
     resetCityConfig();
   });

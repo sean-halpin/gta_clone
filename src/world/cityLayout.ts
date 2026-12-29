@@ -1,3 +1,4 @@
+import { CITY_CONFIG } from '../config/cityConfig';
 import { type CityConfig, getCellSize } from './config';
 import {
   ARCHITECTURAL_STYLES,
@@ -5,6 +6,7 @@ import {
   METRIC,
 } from './manhattan/types';
 import { hashCell } from './rng';
+import { computeZonedFloorCount, isParkBlock, type SkylineZoningSettings } from './skylineZoning';
 
 export interface CellCoord {
   cx: number;
@@ -18,6 +20,7 @@ export interface CityCellData {
   centerX: number;
   centerZ: number;
   cellSize: number;
+  isPark: boolean;
   building: ManhattanBuildingConfig;
 }
 
@@ -43,7 +46,12 @@ export function worldToCell(x: number, z: number, config: CityConfig): CellCoord
   };
 }
 
-export function generateCell(cx: number, cz: number, config: CityConfig): CityCellData {
+export function generateCell(
+  cx: number,
+  cz: number,
+  config: CityConfig,
+  zoning: SkylineZoningSettings = CITY_CONFIG.zoning,
+): CityCellData {
   const cellSize = getCellSize(config);
   const centerX = cx * cellSize;
   const centerZ = cz * cellSize;
@@ -53,16 +61,9 @@ export function generateCell(cx: number, cz: number, config: CityConfig): CityCe
   const setbackSample = hashCell(config.seed, cx, cz, 3);
   const seedSample = hashCell(config.seed, cx, cz, 4);
 
+  const isPark = isParkBlock(cx, cz, config, zoning);
   const style = ARCHITECTURAL_STYLES[Math.floor(styleSample * ARCHITECTURAL_STYLES.length) % ARCHITECTURAL_STYLES.length];
-  // Realistic skyline hierarchy: most blocks are mid-rise (6–20 floors),
-  // with occasional landmark towers rising 28–34 floors.
-  const floorCount =
-    floorSample < 0.8
-      ? config.minFloors + Math.floor((floorSample / 0.8) * Math.min(15, config.maxFloors - config.minFloors + 1))
-      : Math.min(
-          config.maxFloors,
-          28 + Math.floor(((floorSample - 0.8) / 0.2) * Math.max(1, config.maxFloors - 27)),
-        );
+  const floorCount = computeZonedFloorCount(floorSample, cx, cz, config, zoning);
 
   // Ensure the three hero styles all appear right near spawn for immediate inspection.
   const resolvedStyle =
@@ -95,6 +96,7 @@ export function generateCell(cx: number, cz: number, config: CityConfig): CityCe
     centerX,
     centerZ,
     cellSize,
+    isPark,
     building: {
       widthBays: baseBays,
       depthBays: baseBays,

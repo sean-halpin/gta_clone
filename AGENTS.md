@@ -128,7 +128,9 @@ Real 3D buildings and horizon impostors must stay in sync. Update both render pa
 - Share the building blueprint for footprints, tier and podium heights, crowns, spires, bulkheads, and rooftop footprints.
 - Share masonry, spandrel, and trim colors, `floorHeight`, `bayWidth`, exact window width and height ratios, and the face-indexed `(buildingSeed, floorIndex, bayIndex)` room key. Keep hashing and occupancy thresholds identical in both shaders.
 - Sync window palettes, emissive intensity and peak HDR limits, selective bloom thresholds, open-glass attenuation, crown flags and intensity, and street-canyon/podium bounce.
-- Sync PCF-to-macro shadows, parapet and HVAC shadows, cloud shadows, vertex and analytic AO, `uEnvAmbientLift`, sun and hemisphere lighting, directional elevation fog, and the scene-linear to ACES pipeline.
+- Sync PCF-to-macro shadows, parapet and HVAC shadows, cloud shadows, vertex and analytic AO, `uEnvAmbientLift`, sun/hemisphere contrast multipliers (`sunContrastScale`, `ambientFillScale`, `shadowDarkness`), decoupled 2-stage aerial fog (`fogStart`, `fogDensity`, `heightFogFalloff`, `maxMidFogOpacity`, `outerHorizonFadeStart → outerHorizonFadeEnd`), and the scene-linear to ACES pipeline.
+- Drive height zoning, hero-tower uplift, and park/plaza block cutouts from `src/world/skylineZoning.ts` so `cityLayout.ts`, `cityBuilder.ts`, `horizonImpostors.ts`, `horizonShadowSweep.ts`, and `infiniteGround.ts` stay aligned.
+- Sync rooftop weathering/clutter density (`rooftopWeathering`, `rooftopClutterDensity`), glass Fresnel reflectivity and per-pane normal warp (`paneWarpStrength`), and close-up masonry weathering (`masonryWeathering`) via `CITY_CONFIG` and `src/debug/debugMenu.ts`.
 - When building, lighting, or shader code changes, run **Seam Calibration Mode** under **Crisp Morning**, **Golden Hour**, **Dusk / Night**, and **Overcast Rainy**. Inspect neighbors or compare the same facade across the frozen handoff. Check silhouettes, room occupancy, color and luminance in the raw view, then restore fog and bloom and check the transition again.
 
 ## Atmospheric Sky and Weather

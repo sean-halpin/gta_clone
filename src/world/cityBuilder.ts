@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
-import { computeNightFactor } from '../lighting/analyticNightLighting';
+import { computeNightFactor, injectAnalyticNightLighting } from '../lighting/analyticNightLighting';
 import { type CityConfig } from './config';
 import type { CityCellData } from './cityLayout';
 import {
@@ -32,6 +32,23 @@ export class CityCellBuilder {
   private readonly windowAssets = new Map<ArchitecturalStyle, SharedWindowStyleAssets>();
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpWorldHashPos = new THREE.Vector3();
+  private readonly parkDummy = new THREE.Object3D();
+  private readonly parkGeoms: {
+    lawn: THREE.BoxGeometry;
+    pathX: THREE.BoxGeometry;
+    pathZ: THREE.BoxGeometry;
+    wallH: THREE.BoxGeometry;
+    wallV: THREE.BoxGeometry;
+    trunk: THREE.CylinderGeometry;
+    canopy: THREE.DodecahedronGeometry;
+  };
+  private readonly parkMats: {
+    lawn: THREE.MeshStandardMaterial;
+    path: THREE.MeshStandardMaterial;
+    wall: THREE.MeshStandardMaterial;
+    trunk: THREE.MeshStandardMaterial;
+    canopy: THREE.MeshStandardMaterial;
+  };
 
   constructor(config: CityConfig) {
     this.streetscape = new StreetscapeLibrary(config);
@@ -40,6 +57,132 @@ export class CityCellBuilder {
     for (const style of ARCHITECTURAL_STYLES) {
       this.windowAssets.set(style, createSharedWindowStyleAssets(style));
     }
+
+    const pad = Math.max(12, config.buildingSize - 1.2);
+    this.parkGeoms = {
+      lawn: new THREE.BoxGeometry(pad, 0.14, pad),
+      pathX: new THREE.BoxGeometry(pad, 0.18, 3.0),
+      pathZ: new THREE.BoxGeometry(3.0, 0.18, pad),
+      wallH: new THREE.BoxGeometry(pad * 0.42, 0.55, 0.45),
+      wallV: new THREE.BoxGeometry(0.45, 0.55, pad * 0.42),
+      trunk: new THREE.CylinderGeometry(0.18, 0.28, 2.8, 6),
+      canopy: new THREE.DodecahedronGeometry(2.35, 1),
+    };
+    this.parkMats = {
+      lawn: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
+        color: 0x456639, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.45,
+      }), { streetScale: 0.45, storefrontScale: 0.0 }),
+      path: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
+        color: 0x808388, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.45,
+      }), { streetScale: 0.5, storefrontScale: 0.0 }),
+      wall: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
+        color: 0x6c6e72, roughness: 0.88, metalness: 0.04, envMapIntensity: 0.5,
+      }), { streetScale: 0.55, storefrontScale: 0.0 }),
+      trunk: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
+        color: 0x4a3829, roughness: 0.95, metalness: 0.0,
+      }), { streetScale: 0.35, storefrontScale: 0.0 }),
+      canopy: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
+        color: 0x3b6332, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.4,
+      }), { streetScale: 0.35, storefrontScale: 0.0 }),
+    };
+  }
+
+  private buildParkBlock(seed: number, buildingSize: number): THREE.Group {
+    const park = new THREE.Group();
+    park.name = 'park-plaza';
+    const d = this.parkDummy;
+    const addSingle = (name: string, geom: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+      const m = new THREE.InstancedMesh(geom, mat, 1);
+      m.name = name;
+      m.castShadow = false;
+      m.receiveShadow = true;
+      d.position.set(x, y, z);
+      d.rotation.set(0, 0, 0);
+      d.scale.set(1, 1, 1);
+      d.updateMatrix();
+      m.setMatrixAt(0, d.matrix);
+      m.computeBoundingSphere();
+      park.add(m);
+    };
+
+    const half = Math.max(6, (buildingSize - 1.2) * 0.5);
+    addSingle('park-lawn', this.parkGeoms.lawn, this.parkMats.lawn, 0, 0.07, 0);
+    addSingle('park-path-x', this.parkGeoms.pathX, this.parkMats.path, 0, 0.09, 0);
+    addSingle('park-path-z', this.parkGeoms.pathZ, this.parkMats.path, 0, 0.09, 0);
+
+    // Low perimeter stone planter walls leaving open walkway entrances at the center.
+    const wallMesh = new THREE.InstancedMesh(this.parkGeoms.wallH, this.parkMats.wall, 4);
+    wallMesh.name = 'park-wall-h';
+    wallMesh.castShadow = false;
+    wallMesh.receiveShadow = true;
+    const wallOffset = half * 0.58;
+    [
+      [-wallOffset, -half + 0.25], [wallOffset, -half + 0.25],
+      [-wallOffset, half - 0.25], [wallOffset, half - 0.25],
+    ].forEach(([wx, wz], i) => {
+      d.position.set(wx, 0.275, wz);
+      d.rotation.set(0, 0, 0);
+      d.scale.set(1, 1, 1);
+      d.updateMatrix();
+      wallMesh.setMatrixAt(i, d.matrix);
+    });
+    wallMesh.computeBoundingSphere();
+    park.add(wallMesh);
+
+    const wallVMesh = new THREE.InstancedMesh(this.parkGeoms.wallV, this.parkMats.wall, 4);
+    wallVMesh.name = 'park-wall-v';
+    wallVMesh.castShadow = false;
+    wallVMesh.receiveShadow = true;
+    [
+      [-half + 0.25, -wallOffset], [-half + 0.25, wallOffset],
+      [half - 0.25, -wallOffset], [half - 0.25, wallOffset],
+    ].forEach(([wx, wz], i) => {
+      d.position.set(wx, 0.275, wz);
+      d.rotation.set(0, 0, 0);
+      d.scale.set(1, 1, 1);
+      d.updateMatrix();
+      wallVMesh.setMatrixAt(i, d.matrix);
+    });
+    wallVMesh.computeBoundingSphere();
+    park.add(wallVMesh);
+
+    // Four quadrant park trees with deterministic slight jitter & scale variety.
+    const rng = createWindowRng(seed ^ 0x4f1bbcdc);
+    const trunkMesh = new THREE.InstancedMesh(this.parkGeoms.trunk, this.parkMats.trunk, 4);
+    const canopyMesh = new THREE.InstancedMesh(this.parkGeoms.canopy, this.parkMats.canopy, 8);
+    trunkMesh.name = 'park-tree-trunk';
+    canopyMesh.name = 'park-tree-canopy';
+    trunkMesh.castShadow = false;
+    trunkMesh.receiveShadow = true;
+    canopyMesh.castShadow = false;
+    canopyMesh.receiveShadow = true;
+    const q = half * 0.56;
+    const spots: [number, number][] = [[-q, -q], [q, -q], [-q, q], [q, q]];
+    spots.forEach(([sx, sz], i) => {
+      const tx = sx + (rng() - 0.5) * 1.4;
+      const tz = sz + (rng() - 0.5) * 1.4;
+      const s = 0.85 + rng() * 0.35;
+      d.position.set(tx, 1.4 * s, tz);
+      d.rotation.set(0, rng() * Math.PI * 2, 0);
+      d.scale.set(s, s, s);
+      d.updateMatrix();
+      trunkMesh.setMatrixAt(i, d.matrix);
+
+      d.position.set(tx, 3.6 * s, tz);
+      d.scale.set(s, s * 0.9, s);
+      d.updateMatrix();
+      canopyMesh.setMatrixAt(i * 2, d.matrix);
+
+      d.position.set(tx + (rng() - 0.5) * 1.1, 4.35 * s, tz + (rng() - 0.5) * 1.1);
+      d.scale.set(s * 0.72, s * 0.68, s * 0.72);
+      d.updateMatrix();
+      canopyMesh.setMatrixAt(i * 2 + 1, d.matrix);
+    });
+    trunkMesh.computeBoundingSphere();
+    canopyMesh.computeBoundingSphere();
+    park.add(trunkMesh, canopyMesh);
+
+    return park;
   }
 
   build(cell: CityCellData): THREE.Group {
@@ -51,8 +194,14 @@ export class CityCellBuilder {
     const streetGroup = this.streetscape.buildCellStreetscape(cell.building.seed);
     group.add(streetGroup);
 
-    // 2. Building shell seated cleanly on top of the raised sidewalk.
+    // 2. Building shell OR low-rise park/plaza seated cleanly on top of the raised sidewalk.
     const sidewalkH = CITY_CONFIG.streetscape.sidewalkHeight;
+    if (cell.isPark) {
+      const park = this.buildParkBlock(cell.building.seed, cell.building.widthBays * 4);
+      park.position.y = sidewalkH;
+      group.add(park);
+      return group;
+    }
     const windows: WindowPlacement[] = [];
     const building = this.buildingGenerator.generate(cell.building, windows);
     building.position.y = sidewalkH;
@@ -117,6 +266,9 @@ export class CityCellBuilder {
       assets.material.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
       assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.glassReflection;
       assets.material.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
+      if (assets.material.uniforms.uPaneWarpStrength) {
+        assets.material.uniforms.uPaneWarpStrength.value = CITY_CONFIG.interiors.paneWarpStrength;
+      }
       assets.material.uniforms.uNightFactor.value = nightFactor;
       assets.material.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
       assets.material.uniforms.uDitherFadeEnabled.value = CITY_CONFIG.streaming.ditherFadeEnabled
@@ -146,5 +298,7 @@ export class CityCellBuilder {
       disposeSharedWindowStyleAssets(assets);
     }
     this.windowAssets.clear();
+    for (const geom of Object.values(this.parkGeoms)) geom.dispose();
+    for (const mat of Object.values(this.parkMats)) mat.dispose();
   }
 }

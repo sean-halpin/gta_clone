@@ -37,6 +37,12 @@ Keep footprints, tier and podium heights, crowns, spires, bulkheads, rooftop foo
 
 Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** pass in **Crisp Morning**, **Golden Hour**, **Dusk / Night**, and **Overcast Rainy**. Check the raw comparison with the stream frozen, then restore fog and bloom and verify the handoff in the normal view.
 
+## Decoupled Fog, Macro Zoning & Material Breakup
+
+- Use the 2-stage `computeSharedHeightFogFactor()` in every scene shader (real walls, parallax windows, impostors, and `infiniteGround.ts`): foreground clear zone (`max(0, fogDepth - fogStart)`) + street-hugging aerial haze (`fogDensity`, `heightFogFalloff`, `maxMidFogOpacity`), combined with a dedicated outer horizon ramp (`outerHorizonFadeStart → outerHorizonFadeEnd`).
+- Drive building height envelopes, standout hero towers, and park/plaza block cutouts exclusively from `src/world/skylineZoning.ts` so `cityLayout.ts`, `cityBuilder.ts`, `horizonImpostors.ts`, `horizonShadowSweep.ts`, and `infiniteGround.ts` stay aligned.
+- Keep rooftop weathering/clutter density (`rooftopWeathering`, `rooftopClutterDensity`), lighting contrast multipliers (`sunContrastScale`, `ambientFillScale`, `shadowDarkness`), per-pane optical warp (`paneWarpStrength`), and close-up masonry weathering (`masonryWeathering`) backed by `CITY_CONFIG` and exposed in `src/debug/debugMenu.ts`.
+
 ## Testing
 
 - Write unit tests for simulation, math, collision, and state transitions.

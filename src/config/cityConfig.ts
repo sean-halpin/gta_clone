@@ -25,6 +25,7 @@ export interface CityRuntimeConfig {
     windowEmissiveScale: number;
     unlitWindowBrightness: number;
     glassReflection: number;
+    paneWarpStrength: number;
     colorTempVariation: boolean;
     officeFloorBanding: boolean;
     windowRecessDepth: number;
@@ -44,17 +45,20 @@ export interface CityRuntimeConfig {
     autoCycleSpeed: number;
     sunColor: string;
     sunIntensity: number;
+    sunContrastScale: number;
     sunAzimuth: number;
     sunElevation: number;
     hemiIntensity: number;
     hemiSkyColor: string;
     hemiGroundColor: string;
     ambientIntensity: number;
+    ambientFillScale: number;
     ambientColor: string;
     upperFacadeBrightness: number;
     envMapIntensity: number;
     exposure: number;
     shadowsEnabled: boolean;
+    shadowDarkness: number;
     shadowAutoUpdate: boolean;
     shadowFadeStart: number;
     shadowFadeEnd: number;
@@ -66,6 +70,14 @@ export interface CityRuntimeConfig {
     bakedVertexAO: boolean;
     groundGrimeHeight: number;
     groundGrimeDarkness: number;
+    masonryWeathering: number;
+  };
+  zoning: {
+    enabled: boolean;
+    zoningHeightContrast: number;
+    heroTowerProbability: number;
+    heroTowerMultiplier: number;
+    parkDensity: number;
   };
   streetscape: {
     enabled: boolean;
@@ -187,15 +199,20 @@ export interface CityRuntimeConfig {
     shadowHeightHandoff: boolean;
     shaderRooftopsEnabled: boolean;
     parapetShadowStrength: number;
+    rooftopWeathering: number;
+    rooftopClutterDensity: number;
     roofEquipmentEnabled: boolean;
     crownUplightIntensity: number;
     floorBandWeight: number;
     nightPodiumBounce: number;
     farBloomAttenuation: number;
     shaderLodDistance: number;
+    fogStart: number;
     fogDensity: number;
     heightFogFalloff: number;
     maxMidFogOpacity: number;
+    outerHorizonFadeStart: number;
+    outerHorizonFadeEnd: number;
   };
 }
 
@@ -219,11 +236,12 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       litRatioUpper: 0.35,
       litRatioStorefront: 0.9,
       blindClosedRatio: 0.2,
-      fresnelReflection: 0.45,
+      fresnelReflection: 0.58,
       litWindowBrightness: 0.75,
       windowEmissiveScale: 1,
       unlitWindowBrightness: 0.04,
-      glassReflection: 0.45,
+      glassReflection: 0.58,
+      paneWarpStrength: 0.018,
       colorTempVariation: true,
       officeFloorBanding: true,
       windowRecessDepth: 0.18,
@@ -241,19 +259,22 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       enabled: true,
       timeOfDay: 10.5,
       autoCycleSpeed: 0,
-      sunColor: '#fff2dc',
-      sunIntensity: 2.5,
+      sunColor: '#fff0d1',
+      sunIntensity: 3.6,
+      sunContrastScale: 1.0,
       sunAzimuth: 35,
-      sunElevation: 32,
-      hemiIntensity: 0.8,
-      hemiSkyColor: '#87b8de',
-      hemiGroundColor: '#2b2927',
-      ambientIntensity: 0.05,
-      ambientColor: '#ffffff',
+      sunElevation: 28,
+      hemiIntensity: 0.44,
+      hemiSkyColor: '#6fa4d8',
+      hemiGroundColor: '#23201e',
+      ambientIntensity: 0.03,
+      ambientFillScale: 1.0,
+      ambientColor: '#dce8f5',
       upperFacadeBrightness: 0.95,
-      envMapIntensity: 0.85,
-      exposure: 1.05,
+      envMapIntensity: 0.58,
+      exposure: 1.02,
       shadowsEnabled: true,
+      shadowDarkness: 1.0,
       shadowAutoUpdate: false,
       shadowFadeStart: 60,
       shadowFadeEnd: 90,
@@ -265,6 +286,14 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       bakedVertexAO: true,
       groundGrimeHeight: 3.5,
       groundGrimeDarkness: 0.55,
+      masonryWeathering: 0.55,
+    },
+    zoning: {
+      enabled: true,
+      zoningHeightContrast: 0.72,
+      heroTowerProbability: 0.1,
+      heroTowerMultiplier: 1.65,
+      parkDensity: 0.1,
     },
     streetscape: {
       enabled: true,
@@ -377,24 +406,29 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorBevelStrength: 0.45,
       impostorVertexAoIntensity: 1.0,
       openGlassArea: 0.55,
-      envAmbientLiftColor: '#c4a682',
-      envAmbientLiftIntensity: 0.18,
+      envAmbientLiftColor: '#8aa4c2',
+      envAmbientLiftIntensity: 0.1,
       shadowHeightMapEnabled: true,
       shadowHeightResolution: '256',
       shadowHeightSoftness: 5,
-      shadowHeightStrength: 0.72,
+      shadowHeightStrength: 0.85,
       shadowHeightHandoff: true,
       shaderRooftopsEnabled: true,
       parapetShadowStrength: 0.65,
+      rooftopWeathering: 0.7,
+      rooftopClutterDensity: 0.75,
       roofEquipmentEnabled: true,
       crownUplightIntensity: 1,
       floorBandWeight: 1,
       nightPodiumBounce: 0.36,
       farBloomAttenuation: 0.35,
       shaderLodDistance: 800,
-      fogDensity: 0.0018,
-      heightFogFalloff: 0.65,
-      maxMidFogOpacity: 0.82,
+      fogStart: 240,
+      fogDensity: 0.00065,
+      heightFogFalloff: 0.78,
+      maxMidFogOpacity: 0.62,
+      outerHorizonFadeStart: 1400,
+      outerHorizonFadeEnd: 2000,
     },
   };
 }
@@ -498,26 +532,35 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     apply: (c) => {
       c.lighting.timeOfDay = 10.5;
       applyCloudMode('light-high', c);
-      c.lighting.sunColor = '#fff2dc';
+      c.lighting.sunColor = '#fff0d1';
       c.lighting.sunAzimuth = 35;
-      c.lighting.sunElevation = 32;
-      c.lighting.sunIntensity = 2.5;
-      c.lighting.hemiIntensity = 0.8;
-      c.lighting.hemiSkyColor = '#87b8de';
-      c.lighting.hemiGroundColor = '#2b2927';
-      c.lighting.ambientIntensity = 0.05;
-      c.lighting.ambientColor = '#ffffff';
-      c.lighting.envMapIntensity = 0.85;
-      c.lighting.exposure = 1.05;
+      c.lighting.sunElevation = 28;
+      c.lighting.sunIntensity = 3.6;
+      c.lighting.hemiIntensity = 0.44;
+      c.lighting.hemiSkyColor = '#6fa4d8';
+      c.lighting.hemiGroundColor = '#23201e';
+      c.lighting.ambientIntensity = 0.03;
+      c.lighting.ambientColor = '#dce8f5';
+      c.lighting.envMapIntensity = 0.58;
+      c.lighting.exposure = 1.02;
       c.skyDome.zenithColor = '#4a7fb5';
       c.skyDome.horizonColor = '#87b8de';
       c.fogSync.fogColor = '#87b8de';
-      c.fogSync.fogNear = 80;
-      c.fogSync.fogFar = 380;
+      c.fogSync.fogNear = 240;
+      c.fogSync.fogFar = 950;
+      c.horizon.envAmbientLiftColor = '#8aa4c2';
+      c.horizon.envAmbientLiftIntensity = 0.1;
+      c.horizon.shadowHeightStrength = 0.85;
+      c.horizon.fogStart = 240;
+      c.horizon.fogDensity = 0.00065;
+      c.horizon.heightFogFalloff = 0.78;
+      c.horizon.maxMidFogOpacity = 0.62;
+      c.horizon.outerHorizonFadeStart = 1400;
+      c.horizon.outerHorizonFadeEnd = 2000;
       c.interiors.litRatioUpper = 0.35;
       c.interiors.litRatioStorefront = 0.85;
-      c.interiors.fresnelReflection = 0.45;
-      c.interiors.glassReflection = 0.45;
+      c.interiors.fresnelReflection = 0.58;
+      c.interiors.glassReflection = 0.58;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.65;
@@ -535,22 +578,33 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     apply: (c) => {
       c.lighting.timeOfDay = 17.5;
       applyCloudMode('thick-fluffy', c);
-      c.lighting.sunColor = '#ffaa5e';
+      c.lighting.sunColor = '#ffaa54';
       c.lighting.sunAzimuth = 35;
-      c.lighting.sunElevation = 14;
-      c.lighting.sunIntensity = 3.0;
-      c.lighting.hemiIntensity = 0.55;
-      c.lighting.hemiSkyColor = '#d99b72';
-      c.lighting.hemiGroundColor = '#261f1d';
-      c.lighting.ambientIntensity = 0.05;
-      c.lighting.ambientColor = '#fff0df';
-      c.lighting.envMapIntensity = 0.7;
-      c.lighting.exposure = 1.08;
+      c.lighting.sunElevation = 22;
+      c.lighting.sunIntensity = 4.1;
+      c.lighting.hemiIntensity = 0.34;
+      c.lighting.hemiSkyColor = '#6a82ad';
+      c.lighting.hemiGroundColor = '#241b16';
+      c.lighting.ambientIntensity = 0.03;
+      c.lighting.ambientColor = '#d8dce8';
+      c.lighting.envMapIntensity = 0.52;
+      c.lighting.exposure = 1.05;
       c.skyDome.zenithColor = '#3f5f8c';
       c.skyDome.horizonColor = '#d9a077';
       c.fogSync.fogColor = '#d9a077';
-      c.fogSync.fogNear = 80;
-      c.fogSync.fogFar = 380;
+      c.fogSync.fogNear = 160;
+      c.fogSync.fogFar = 850;
+      c.horizon.envAmbientLiftColor = '#8c8396';
+      c.horizon.envAmbientLiftIntensity = 0.1;
+      c.horizon.shadowHeightStrength = 0.86;
+      c.horizon.fogStart = 160;
+      c.horizon.fogDensity = 0.00095;
+      c.horizon.heightFogFalloff = 0.72;
+      c.horizon.maxMidFogOpacity = 0.7;
+      c.horizon.outerHorizonFadeStart = 1350;
+      c.horizon.outerHorizonFadeEnd = 2000;
+      c.interiors.fresnelReflection = 0.56;
+      c.interiors.glassReflection = 0.56;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.78;
@@ -576,6 +630,15 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       Object.assign(c.skyDome, NIGHT_PRESET.skyDome);
       Object.assign(c.bloom, NIGHT_PRESET.bloom);
       Object.assign(c.ultraRealism, NIGHT_PRESET.ultraRealism);
+      c.horizon.envAmbientLiftColor = '#c4a682';
+      c.horizon.envAmbientLiftIntensity = 0.18;
+      c.horizon.shadowHeightStrength = 0.72;
+      c.horizon.fogStart = 190;
+      c.horizon.fogDensity = 0.00085;
+      c.horizon.heightFogFalloff = 0.74;
+      c.horizon.maxMidFogOpacity = 0.68;
+      c.horizon.outerHorizonFadeStart = 1400;
+      c.horizon.outerHorizonFadeEnd = 2000;
     },
   },
   {
@@ -588,19 +651,30 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.lighting.sunColor = '#d8e2eb';
       c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 48;
-      c.lighting.sunIntensity = 1.1;
-      c.lighting.hemiIntensity = 0.65;
+      c.lighting.sunIntensity = 1.05;
+      c.lighting.hemiIntensity = 0.62;
       c.lighting.hemiSkyColor = '#6e7b85';
       c.lighting.hemiGroundColor = '#222528';
       c.lighting.ambientIntensity = 0.05;
       c.lighting.ambientColor = '#cfd8e0';
-      c.lighting.envMapIntensity = 0.6;
+      c.lighting.envMapIntensity = 0.55;
       c.lighting.exposure = 0.98;
       c.skyDome.zenithColor = '#54606b';
       c.skyDome.horizonColor = '#6e7b85';
       c.fogSync.fogColor = '#6e7b85';
-      c.fogSync.fogNear = 80;
-      c.fogSync.fogFar = 380;
+      c.fogSync.fogNear = 40;
+      c.fogSync.fogFar = 520;
+      c.horizon.envAmbientLiftColor = '#7a8794';
+      c.horizon.envAmbientLiftIntensity = 0.12;
+      c.horizon.shadowHeightStrength = 0.55;
+      c.horizon.fogStart = 40;
+      c.horizon.fogDensity = 0.0019;
+      c.horizon.heightFogFalloff = 0.45;
+      c.horizon.maxMidFogOpacity = 0.85;
+      c.horizon.outerHorizonFadeStart = 1200;
+      c.horizon.outerHorizonFadeEnd = 1900;
+      c.interiors.fresnelReflection = 0.52;
+      c.interiors.glassReflection = 0.52;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.85;

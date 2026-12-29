@@ -21,10 +21,15 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uAnalyticalMasonryRelief: { value: CITY_CONFIG.streaming.analyticalMasonryRelief ? 1.0 : 0.0 },
   uVertexGeoMorphEnabled: { value: CITY_CONFIG.streaming.vertexGeoMorphEnabled ? 1.0 : 0.0 },
   uFogColor: { value: new THREE.Color(CITY_CONFIG.fogSync.fogColor) },
+  uFogStart: { value: CITY_CONFIG.horizon.fogStart },
   uFogDensity: { value: CITY_CONFIG.horizon.fogDensity },
   uHeightFogFalloff: { value: CITY_CONFIG.horizon.heightFogFalloff },
   uMaxMidFogOpacity: { value: CITY_CONFIG.horizon.maxMidFogOpacity },
   uHorizonRadius: { value: CITY_CONFIG.horizon.horizonRadius },
+  uOuterHorizonFadeStart: { value: CITY_CONFIG.horizon.outerHorizonFadeStart },
+  uOuterHorizonFadeEnd: { value: CITY_CONFIG.horizon.outerHorizonFadeEnd },
+  uMasonryWeathering: { value: CITY_CONFIG.materials.masonryWeathering },
+  uRooftopWeathering: { value: CITY_CONFIG.horizon.rooftopWeathering },
   uHeightFogEnabled: { value: CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0 },
   uSeamCalibration: { value: CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0 },
   uBlockPitch: { value: 38.0 },
@@ -102,10 +107,17 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uFogColor.value.set(
     CITY_CONFIG.fogSync.enabled ? CITY_CONFIG.fogSync.fogColor : CITY_CONFIG.skyDome.horizonColor,
   );
+  ANALYTIC_NIGHT_UNIFORMS.uFogStart.value = Math.max(0, CITY_CONFIG.horizon.fogStart);
   ANALYTIC_NIGHT_UNIFORMS.uFogDensity.value = CITY_CONFIG.horizon.fogDensity;
   ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff.value = CITY_CONFIG.horizon.heightFogFalloff;
   ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity.value = CITY_CONFIG.horizon.maxMidFogOpacity;
   ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius.value = CITY_CONFIG.horizon.horizonRadius;
+  const outerStart = Math.max(100, CITY_CONFIG.horizon.outerHorizonFadeStart);
+  const outerEnd = Math.max(outerStart + 50, CITY_CONFIG.horizon.outerHorizonFadeEnd);
+  ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart.value = outerStart;
+  ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd.value = outerEnd;
+  ANALYTIC_NIGHT_UNIFORMS.uMasonryWeathering.value = CITY_CONFIG.materials.masonryWeathering;
+  ANALYTIC_NIGHT_UNIFORMS.uRooftopWeathering.value = CITY_CONFIG.horizon.rooftopWeathering;
   ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled.value = CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
   ANALYTIC_NIGHT_UNIFORMS.uSeamCalibration.value = CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0;
 }
@@ -160,16 +172,20 @@ export const SHARED_HEIGHT_FOG_GLSL = /* glsl */ `
   float computeSharedHeightFogFactor(
     vec3 worldPos,
     float fogDepth,
+    float fogStart,
     float fogDensity,
     float heightFogFalloff,
     float maxMidFogOpacity,
-    float horizonRadius
+    float outerFadeStart,
+    float outerFadeEnd
   ) {
+    // Stage 1: Foreground clear zone (fog = 0 up to fogStart) + thinner street-hugging aerial haze.
+    float hazeDist = max( 0.0, fogDepth - fogStart );
     float hd = mix( 1.0, 1.0 - heightFogFalloff, clamp( worldPos.y / 140.0, 0.0, 1.0 ) );
-    float rawFog = 1.0 - exp( -fogDepth * fogDensity * hd );
-    float horizBlend = smoothstep( horizonRadius * 0.78, horizonRadius * 0.98, fogDepth );
-    float fogCap = mix( maxMidFogOpacity, 0.97, horizBlend );
-    return min( rawFog, fogCap );
+    float aerialHaze = min( 1.0 - exp( -hazeDist * fogDensity * hd ), maxMidFogOpacity );
+    // Stage 2: Dedicated outer horizon ramp blending cleanly into the Sky-View LUT edge.
+    float outerRamp = smoothstep( outerFadeStart, max( outerFadeStart + 1.0, outerFadeEnd ), fogDepth );
+    return max( aerialHaze, outerRamp );
   }
 `;
 
@@ -185,10 +201,15 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uSmoothDetailDither;
   uniform float uAnalyticalMasonryRelief;
   uniform vec3 uAnFogColor;
+  uniform float uAnFogStart;
   uniform float uAnFogDensity;
   uniform float uAnHeightFogFalloff;
   uniform float uAnMaxMidFogOpacity;
   uniform float uAnHorizonRadius;
+  uniform float uAnOuterHorizonFadeStart;
+  uniform float uAnOuterHorizonFadeEnd;
+  uniform float uMasonryWeathering;
+  uniform float uRooftopWeathering;
   uniform float uAnHeightFogEnabled;
   uniform float uBlockPitch;
   uniform float uBuildingHalf;
@@ -221,10 +242,12 @@ const HEIGHT_FOG_FRAGMENT = /* glsl */ `
     float anFogFactor = computeSharedHeightFogFactor(
       vAnalyticWorldPos,
       vAnalyticFogDepth,
+      uAnFogStart,
       uAnFogDensity,
       uAnHeightFogFalloff,
       uAnMaxMidFogOpacity,
-      uAnHorizonRadius
+      uAnOuterHorizonFadeStart,
+      uAnOuterHorizonFadeEnd
     );
     if ( anFogFactor > 0.001 ) {
       gl_FragColor.rgb = mix( gl_FragColor.rgb, atmosphericFogColor( vAnalyticWorldPos, uAnFogColor ), anFogFactor );
@@ -261,16 +284,39 @@ const DISTANCE_FADE_FRAGMENT_DISCARD = /* glsl */ `
 `;
 
 const FRAGMENT_BODY_CORE = /* glsl */ `
-  // Analytical world-space masonry bay relief (zero-triangle horizontal pier V-grooves, sills & lintels).
-  if ( uAnalyticIsBuilding > 0.5 && uAnalyticalMasonryRelief > 0.5 && abs( vAnalyticWorldNormal.y ) < 0.5 ) {
-    float anCourse = fract( vAnalyticWorldPos.y / 0.7 );
-    float anGroove = 1.0 - smoothstep( 0.0, 0.09, anCourse );
-    float anBevelTop = smoothstep( 0.09, 0.16, anCourse ) * ( 1.0 - smoothstep( 0.16, 0.28, anCourse ) );
-    float anFloorFrac = fract( max( 0.0, vAnalyticWorldPos.y - 5.15 ) / 3.5 );
-    float anSillBand = smoothstep( 0.19, 0.23, anFloorFrac ) * ( 1.0 - smoothstep( 0.24, 0.29, anFloorFrac ) );
-    float anLintelShadow = smoothstep( 0.84, 0.88, anFloorFrac ) * ( 1.0 - smoothstep( 0.89, 0.94, anFloorFrac ) );
-    float anReliefAO = 1.0 - anGroove * 0.16 - anLintelShadow * 0.14 + anBevelTop * 0.05 + anSillBand * 0.07;
-    outgoingLight *= anReliefAO;
+  // Analytical world-space masonry bay relief & close-up weathering (zero extra texture lookups).
+  if ( uAnalyticIsBuilding > 0.5 ) {
+    float anCamWDist = length( vAnalyticWorldPos - cameraPosition );
+    float anWeatherNear = 1.0 - smoothstep( 180.0, 320.0, anCamWDist );
+    if ( uMasonryWeathering > 0.001 && anWeatherNear > 0.001 ) {
+      float anIsTop = smoothstep( 0.55, 0.85, vAnalyticWorldNormal.y );
+      float anMacro = sin( vAnalyticWorldPos.x * 0.14 + vAnalyticWorldPos.z * 0.09 ) * 0.5
+                    + sin( vAnalyticWorldPos.y * 0.17 - vAnalyticWorldPos.x * 0.07 ) * 0.5;
+      float anStreak = sin( vAnalyticWorldPos.x * 0.62 + vAnalyticWorldPos.z * 0.54 ) * 0.5 + 0.5;
+      // Subtle grime below horizontal ledges/cornices and soft rainwater mottling across stone bays.
+      float anUnderLedge = smoothstep( -0.1, -0.5, vAnalyticWorldNormal.y ) * 0.22;
+      float anFloorBand = 1.0 - smoothstep( 0.0, 0.24, fract( max( 0.0, vAnalyticWorldPos.y - 5.15 ) / 14.0 ) );
+      float anWallGrime = clamp( ( anMacro * 0.08 + anStreak * anFloorBand * 0.11 + anUnderLedge ) * uMasonryWeathering, -0.10, 0.28 );
+      // Top-face rooftop weathering: gravel/tar-seam patches & parapet drainage darkening.
+      float anTar = sin( vAnalyticWorldPos.x * 0.31 ) * cos( vAnalyticWorldPos.z * 0.29 );
+      float anTarSeam = 1.0 - smoothstep( 0.0, 0.06, abs( fract( vAnalyticWorldPos.x / 6.0 ) - 0.5 ) );
+      float anRoofCellX = abs( vAnalyticWorldPos.x - floor( ( vAnalyticWorldPos.x + uBlockPitch * 0.5 ) / uBlockPitch ) * uBlockPitch );
+      float anRoofCellZ = abs( vAnalyticWorldPos.z - floor( ( vAnalyticWorldPos.z + uBlockPitch * 0.5 ) / uBlockPitch ) * uBlockPitch );
+      float anParapetRing = smoothstep( 8.2, 11.8, max( anRoofCellX, anRoofCellZ ) );
+      float anRoofGrime = clamp( ( anTar * 0.16 + anTarSeam * 0.14 + anParapetRing * 0.30 ) * uRooftopWeathering, -0.14, 0.42 );
+      float anWeather = mix( anWallGrime, anRoofGrime, anIsTop ) * anWeatherNear;
+      outgoingLight *= ( 1.0 - anWeather );
+    }
+    if ( uAnalyticalMasonryRelief > 0.5 && abs( vAnalyticWorldNormal.y ) < 0.5 ) {
+      float anCourse = fract( vAnalyticWorldPos.y / 0.7 );
+      float anGroove = 1.0 - smoothstep( 0.0, 0.09, anCourse );
+      float anBevelTop = smoothstep( 0.09, 0.16, anCourse ) * ( 1.0 - smoothstep( 0.16, 0.28, anCourse ) );
+      float anFloorFrac = fract( max( 0.0, vAnalyticWorldPos.y - 5.15 ) / 3.5 );
+      float anSillBand = smoothstep( 0.19, 0.23, anFloorFrac ) * ( 1.0 - smoothstep( 0.24, 0.29, anFloorFrac ) );
+      float anLintelShadow = smoothstep( 0.84, 0.88, anFloorFrac ) * ( 1.0 - smoothstep( 0.89, 0.94, anFloorFrac ) );
+      float anReliefAO = 1.0 - anGroove * 0.16 - anLintelShadow * 0.14 + anBevelTop * 0.05 + anSillBand * 0.07;
+      outgoingLight *= anReliefAO;
+    }
   }
   if ( uNightFactor > 0.01 ) {
     vec3 anN = normalize( vAnalyticWorldNormal );
@@ -459,10 +505,15 @@ ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}`;
     shader.uniforms.uAnalyticalMasonryRelief = ANALYTIC_NIGHT_UNIFORMS.uAnalyticalMasonryRelief;
     shader.uniforms.uVertexGeoMorphEnabled = ANALYTIC_NIGHT_UNIFORMS.uVertexGeoMorphEnabled;
     shader.uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+    shader.uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
     shader.uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
     shader.uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
     shader.uniforms.uAnMaxMidFogOpacity = ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity;
     shader.uniforms.uAnHorizonRadius = ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius;
+    shader.uniforms.uAnOuterHorizonFadeStart = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart;
+    shader.uniforms.uAnOuterHorizonFadeEnd = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd;
+    shader.uniforms.uMasonryWeathering = ANALYTIC_NIGHT_UNIFORMS.uMasonryWeathering;
+    shader.uniforms.uRooftopWeathering = ANALYTIC_NIGHT_UNIFORMS.uRooftopWeathering;
     shader.uniforms.uAnHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
     shader.uniforms.uBlockPitch = ANALYTIC_NIGHT_UNIFORMS.uBlockPitch;
     shader.uniforms.uBuildingHalf = ANALYTIC_NIGHT_UNIFORMS.uBuildingHalf;
@@ -487,7 +538,7 @@ ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}`;
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v12-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${vertexMorph}-${chunkFade}`;
+    `analytic-night-v13-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${vertexMorph}-${chunkFade}`;
   return material;
 }
 

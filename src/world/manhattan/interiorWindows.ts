@@ -125,6 +125,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform float uFresnelStrength;
   uniform float uGlassWarping;
+  uniform float uPaneWarpStrength;
   uniform float uNightFactor;
   uniform float uUnlitBrightness;
   uniform float uDitherFadeEnabled;
@@ -138,10 +139,13 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uBlindParallaxOffset;
   uniform float uMullionShadowStrength;
   uniform vec3 uAnFogColor;
+  uniform float uAnFogStart;
   uniform float uAnFogDensity;
   uniform float uAnHeightFogFalloff;
   uniform float uAnMaxMidFogOpacity;
   uniform float uAnHorizonRadius;
+  uniform float uAnOuterHorizonFadeStart;
+  uniform float uAnOuterHorizonFadeEnd;
   uniform float uAnHeightFogEnabled;
 
   varying vec2 vUv;
@@ -252,8 +256,8 @@ const FRAGMENT_SHADER = /* glsl */ `
       vec3 nightReveal = uJambColor * (0.14 + 0.14 * max(revealN.y, 0.0)) * cornerAO;
       vec3 revealCol = mix(dayReveal, nightReveal, uNightFactor);
       if (uAnHeightFogEnabled > 0.5) {
-        float fogFactor = computeSharedHeightFogFactor(vWorldPos, vWindowFogDepth, uAnFogDensity,
-          uAnHeightFogFalloff, uAnMaxMidFogOpacity, uAnHorizonRadius);
+        float fogFactor = computeSharedHeightFogFactor(vWorldPos, vWindowFogDepth, uAnFogStart, uAnFogDensity,
+          uAnHeightFogFalloff, uAnMaxMidFogOpacity, uAnOuterHorizonFadeStart, uAnOuterHorizonFadeEnd);
         if (fogFactor > 0.001) {
           revealCol = mix(revealCol, atmosphericFogColor(vWorldPos, uAnFogColor), fogFactor);
         }
@@ -266,14 +270,15 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     vec2 clampedGlassUv = clamp(glassUv, 0.001, 0.999);
 
-    // Single-sheet half-wave pillow glass bowing (amplitude <= 0.015, zero wavy zebra swirls).
+    // Single-sheet half-wave pillow bowing + tiny deterministic per-pane glazing tilt (~1–2°).
     float paneSign = vPaneSeed * 2.0 - 1.0;
     float bowAmp = min(uGlassWarping, 0.015) * paneSign;
     vec2 pillowGrad = vec2(
       cos(clampedGlassUv.x * 3.14159265) * sin(clampedGlassUv.y * 3.14159265),
       sin(clampedGlassUv.x * 3.14159265) * cos(clampedGlassUv.y * 3.14159265)
     );
-    vec3 N = normalize(wNorm + wRight * (pillowGrad.x * bowAmp) + wUp * (pillowGrad.y * bowAmp));
+    vec2 paneTilt = (vec2(fract(vWindowSeed * 17.31), fract(vWindowSeed * 31.73)) * 2.0 - 1.0) * uPaneWarpStrength;
+    vec3 N = normalize(wNorm + wRight * (pillowGrad.x * bowAmp + paneTilt.x) + wUp * (pillowGrad.y * bowAmp + paneTilt.y));
 
     vec3 R = reflect(-V, N);
     float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.6);
@@ -390,8 +395,8 @@ const FRAGMENT_SHADER = /* glsl */ `
     }
 
     if (uAnHeightFogEnabled > 0.5) {
-      float fogFactor = computeSharedHeightFogFactor(vWorldPos, vWindowFogDepth, uAnFogDensity,
-        uAnHeightFogFalloff, uAnMaxMidFogOpacity, uAnHorizonRadius);
+      float fogFactor = computeSharedHeightFogFactor(vWorldPos, vWindowFogDepth, uAnFogStart, uAnFogDensity,
+        uAnHeightFogFalloff, uAnMaxMidFogOpacity, uAnOuterHorizonFadeStart, uAnOuterHorizonFadeEnd);
       if (fogFactor > 0.001) {
         surfaceColor = mix(surfaceColor, atmosphericFogColor(vWorldPos, uAnFogColor), fogFactor);
       }
@@ -578,6 +583,7 @@ export function createInteriorWindowMaterial(
       uSkyColor: { value: new THREE.Color(visuals.skyColor) },
       uFresnelStrength: { value: visuals.fresnelStrength },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
+      uPaneWarpStrength: { value: CITY_CONFIG.interiors.paneWarpStrength },
       uNightFactor: { value: 0.0 },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
@@ -607,10 +613,13 @@ export function createInteriorWindowMaterial(
   Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
+  uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
   uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
   uniforms.uAnMaxMidFogOpacity = ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity;
   uniforms.uAnHorizonRadius = ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius;
+  uniforms.uAnOuterHorizonFadeStart = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart;
+  uniforms.uAnOuterHorizonFadeEnd = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd;
   uniforms.uAnHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
 
   return new THREE.ShaderMaterial({
@@ -966,6 +975,7 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uSkyColor: { value: new THREE.Color(0x87ceeb) },
       uFresnelStrength: { value: 0.3 },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
+      uPaneWarpStrength: { value: CITY_CONFIG.interiors.paneWarpStrength },
       uNightFactor: { value: 0.0 },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
@@ -985,10 +995,13 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
   Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
+  uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
   uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
   uniforms.uAnMaxMidFogOpacity = ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity;
   uniforms.uAnHorizonRadius = ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius;
+  uniforms.uAnOuterHorizonFadeStart = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart;
+  uniforms.uAnOuterHorizonFadeEnd = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd;
   uniforms.uAnHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
 
   return new THREE.ShaderMaterial({

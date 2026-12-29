@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Art direction: contrast, decoupled fog, zoning, rooftops, and weathering
+
+- **Goal / Hypothesis:** Fix flat daytime lighting, overly thick midground fog, tabletop skyline uniformity, clean CG rooftops, and uniform masonry/glass while preserving real-vs-impostor parity and 120 FPS invariants.
+- **Approach:** Raised sunlit key-to-fill contrast (`sunContrastScale`, `ambientFillScale`, `shadowDarkness`, oblique `28°`/`22°` sun angles); split `SHARED_HEIGHT_FOG_GLSL` into `fogStart` clear zone + street-hugging aerial haze + dedicated `outerHorizonFadeStart → outerHorizonFadeEnd` ramp across all 4 presets; added deterministic ~560m macro zoning (`src/world/skylineZoning.ts`) with hero towers and park/plaza blocks synced across `cityBuilder.ts`, `horizonImpostors.ts`, `horizonShadowSweep.ts`, and `infiniteGround.ts`; added synced rooftop gravel/parapet weathering + denser HVAC/skylight silhouettes; added per-pane glazing tilt (`paneWarpStrength`) and world-space masonry weathering (`masonryWeathering`); wired all 14 new controls into `src/debug/debugMenu.ts`.
+- **Result:** `tsc --noEmit`, `vitest run` (16 files, 57 tests including new `tests/skylineZoning.test.ts`), and `vite build` pass. Headless Chromium verified all 14 UI labels, zero console/GLSL/page errors, and all 4 presets in both normal and Seam Calibration modes. Visual inspection confirmed strong sunlit vs. cool shadow separation, crisp midground clarity with smooth outer horizon fade, stepped organic skyline peaks, weathered rooftops, and cohesive handoff. Steady-state sampling measured `16.64ms` avg / `17.5ms` p95 (`60 Hz` vsync), `156` draw calls, and `1.52M` triangles (`horizon-impostor-ring`: `13,124` instances, `157,488` tris, 1 draw).
+- **Decision:** Keep.
+
 ### 2026-12-29 — Real-vs-impostor lighting calibration and Seam Calibration Mode
 
 - **Goal / Hypothesis:** Eliminate luminance, color-temperature, bloom, and crown-uplight jumps between real 3D buildings and `HorizonImpostorManager` impostors across the 320m handoff while preserving 100% opaque Early-Z impostors and shared fog.

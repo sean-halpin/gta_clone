@@ -103,6 +103,8 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform float uShaderLodDistance;
   uniform float uShaderRooftops;
   uniform float uParapetShadowStrength;
+  uniform float uRooftopWeathering;
+  uniform float uRooftopClutterDensity;
   uniform float uRoofEquipment;
   uniform float uSharedPodiumBounce;
   uniform float uFarBloomAttenuation;
@@ -122,9 +124,12 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSkyHorizonColor;
   uniform float uEnvMapIntensity;
   uniform vec3 uFogColor;
+  uniform float uFogStart;
   uniform float uFogDensity;
   uniform float uHeightFogFalloff;
   uniform float uMaxMidFogOpacity;
+  uniform float uOuterHorizonFadeStart;
+  uniform float uOuterHorizonFadeEnd;
   uniform float uHorizonRadius;
   uniform float uHeightFogEnabled;
   uniform float uImpostorFogEnabled;
@@ -181,28 +186,41 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     vec2 sunPerMeter = lightDir.xz / max(lightDir.y, 0.25);
     float roofShadow = 1.0 - rectMask(p + sunPerMeter * 0.95, inner, aa);
 
-    vec3 roofColor = mix(vTrimColor * 0.65 + vMasonryColor * 0.35, membrane, interior);
-    if (uRoofEquipment > 0.5 && min(roofSize.x, roofSize.y) >= 8.0) {
-      // Four fixed slots keep the unit layout stable for a given footprint and building seed.
-      int unitCount = 2 + int(floor(hash31(vec3(seed, 8.0, 4.0)) * 3.0));
-      for (int i = 0; i < 4; i++) {
+    // Procedural tar-seam gravel breakup & parapet grime/drainage ring (synced with real roofs).
+    float tarPatch = sin(vWorldPos.x * 0.31) * cos(vWorldPos.z * 0.29);
+    float tarSeam = 1.0 - smoothstep(0.0, 0.06, abs(fract(vWorldPos.x / 6.0) - 0.5));
+    vec2 edgeFrac = abs(p) / max(inner, vec2(0.25));
+    float grimeRing = smoothstep(0.68, 1.0, max(edgeFrac.x, edgeFrac.y));
+    float weatherDark = clamp((tarPatch * 0.16 + tarSeam * 0.14 + grimeRing * 0.30) * uRooftopWeathering, -0.14, 0.42);
+    vec3 weatheredMembrane = membrane * (1.0 - weatherDark);
+
+    vec3 roofColor = mix(vTrimColor * 0.65 + vMasonryColor * 0.35, weatheredMembrane, interior);
+    if (uRoofEquipment > 0.5 && min(roofSize.x, roofSize.y) >= 8.0 && uRooftopClutterDensity > 0.05) {
+      // Elevated central penthouse + grouped HVAC chiller banks, duct strips, and skylights.
+      int unitCount = clamp(int(round((2.0 + hash31(vec3(seed, 8.0, 4.0)) * 3.0) * uRooftopClutterDensity)), 1, 6);
+      for (int i = 0; i < 6; i++) {
         if (i >= unitCount) break;
         float slot = float(i);
         float variant = hash31(vec3(seed, slot, 52.0));
-        vec2 quadrant = vec2(mod(slot, 2.0), floor(slot * 0.5)) * 2.0 - 1.0;
-        vec2 center = quadrant * inner * (0.32 + variant * 0.25);
-        vec2 halfSize = min(inner * 0.24, mix(vec2(0.6, 0.45), vec2(1.9, 1.25), variant));
-        float unitHeight = mix(0.7, 2.7, variant);
+        float angle = slot * 2.094 + seed * 6.283185;
+        vec2 center = i == 0 ? vec2(0.0) : vec2(cos(angle), sin(angle)) * inner * (0.34 + variant * 0.26);
+        vec2 halfSize = i == 0
+          ? min(inner * 0.28, vec2(2.4, 2.0))
+          : min(inner * 0.24, mix(vec2(0.75, 0.5), vec2(2.0, 1.2), variant));
+        float unitHeight = i == 0 ? mix(2.2, 3.6, seed) : mix(0.8, 2.3, variant);
         float unit = rectMask(p - center, halfSize, aa);
         roofShadow = max(roofShadow, roofUnitShadow(p - center, sunPerMeter * unitHeight,
           halfSize) * (1.0 - unit));
-        vec3 equipmentColor = mix(vec3(0.18, 0.22, 0.26), vMasonryColor * 0.75, variant);
+        // Subtle skylight glass tint on one secondary slot for storytelling variety.
+        vec3 equipmentColor = i == 2
+          ? mix(vec3(0.16, 0.26, 0.34), vec3(0.32, 0.42, 0.52), 1.0 - uNightFactor)
+          : mix(vec3(0.18, 0.22, 0.26), vMasonryColor * 0.72, variant);
         roofColor = mix(roofColor, equipmentColor, unit * interior);
       }
     }
 
     vec3 detailedRoof = roofColor * (hemiLight + sunLight * (1.0 - interior * roofShadow * uParapetShadowStrength));
-    return mix(membrane * (hemiLight + sunLight), detailedRoof, detail);
+    return mix(weatheredMembrane * (hemiLight + sunLight), detailedRoof, detail);
   }
 
   void main() {
@@ -354,23 +372,24 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     }
 
     gl_FragColor = vec4(col, 1.0);
-    // Exact shared per-fragment custom height-attenuated fog (identical to MeshStandardMaterial walls)
-    // + 220m outer horizon feather blended into the exact sky-dome gradient behind each rooftop.
+    // Decoupled aerial perspective fog + dedicated outer horizon ramp blending into the Sky-View LUT edge.
     if (uImpostorFogEnabled > 0.5) {
       if (uHeightFogEnabled > 0.5) {
         float fogFactor = computeSharedHeightFogFactor(
           vWorldPos,
           vFogDepth,
+          uFogStart,
           uFogDensity,
           uHeightFogFalloff,
           uMaxMidFogOpacity,
-          uHorizonRadius
+          uOuterHorizonFadeStart,
+          uOuterHorizonFadeEnd
         );
         if (fogFactor > 0.001) {
           gl_FragColor.rgb = mix(gl_FragColor.rgb, atmosphericFogColor(vWorldPos, uFogColor), fogFactor);
         }
       }
-      float outerFade = 1.0 - smoothstep(max(200.0, uHorizonRadius - 220.0), uHorizonRadius, camDist);
+      float outerFade = 1.0 - smoothstep(uOuterHorizonFadeStart, max(uOuterHorizonFadeStart + 1.0, uOuterHorizonFadeEnd), vFogDepth);
       if (outerFade < 0.999) {
         vec3 rayDir = normalize(vWorldPos - cameraPosition);
         float skyH = clamp(rayDir.y, 0.0, 1.0);
@@ -493,6 +512,8 @@ export class HorizonImpostorManager {
         uShaderLodDistance: { value: CITY_CONFIG.horizon.shaderLodDistance },
         uShaderRooftops: { value: CITY_CONFIG.horizon.shaderRooftopsEnabled ? 1 : 0 },
         uParapetShadowStrength: { value: CITY_CONFIG.horizon.parapetShadowStrength },
+        uRooftopWeathering: ANALYTIC_NIGHT_UNIFORMS.uRooftopWeathering,
+        uRooftopClutterDensity: { value: CITY_CONFIG.horizon.rooftopClutterDensity },
         uRoofEquipment: { value: CITY_CONFIG.horizon.roofEquipmentEnabled ? 1 : 0 },
         uFarBloomAttenuation: { value: CITY_CONFIG.horizon.farBloomAttenuation },
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
@@ -515,9 +536,12 @@ export class HorizonImpostorManager {
         uSkyHorizonColor: { value: new THREE.Color(CITY_CONFIG.skyDome.horizonColor) },
         uEnvMapIntensity: { value: CITY_CONFIG.lighting.envMapIntensity },
         uFogColor: ANALYTIC_NIGHT_UNIFORMS.uFogColor,
+        uFogStart: ANALYTIC_NIGHT_UNIFORMS.uFogStart,
         uFogDensity: ANALYTIC_NIGHT_UNIFORMS.uFogDensity,
         uHeightFogFalloff: ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff,
         uMaxMidFogOpacity: ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity,
+        uOuterHorizonFadeStart: ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart,
+        uOuterHorizonFadeEnd: ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd,
         uHorizonRadius: ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius,
         uHeightFogEnabled: ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled,
       },
@@ -664,6 +688,7 @@ export class HorizonImpostorManager {
         const visibleByte = activeChunkKeys.has(key) ? 0 : 255;
 
         const cell = generateCell(cx, cz, this.config);
+        if (cell.isPark) continue;
         const layout = computeTierLayout(cell.building);
         const palette = STYLE_PALETTES[cell.building.style];
         const sId = styleToId(cell.building.style);
@@ -817,13 +842,14 @@ export class HorizonImpostorManager {
     u.uShaderLodDistance.value = CITY_CONFIG.horizon.shaderLodDistance;
     u.uShaderRooftops.value = CITY_CONFIG.horizon.shaderRooftopsEnabled ? 1 : 0;
     u.uParapetShadowStrength.value = CITY_CONFIG.horizon.parapetShadowStrength;
+    u.uRooftopClutterDensity.value = CITY_CONFIG.horizon.rooftopClutterDensity;
     u.uRoofEquipment.value = CITY_CONFIG.horizon.roofEquipmentEnabled ? 1 : 0;
     u.uFarBloomAttenuation.value = CITY_CONFIG.horizon.farBloomAttenuation;
     this.envTint.set(CITY_CONFIG.horizon.envAmbientLiftColor)
       .lerp(u.uHemiSkyColor.value.set(CITY_CONFIG.lighting.hemiSkyColor),
         (1 - ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value) * 0.65);
     u.uEnvAmbientLift.value.set(this.envTint.r, this.envTint.g, this.envTint.b,
-      CITY_CONFIG.horizon.envAmbientLiftIntensity * CITY_CONFIG.lighting.envMapIntensity);
+      CITY_CONFIG.horizon.envAmbientLiftIntensity * CITY_CONFIG.lighting.envMapIntensity * CITY_CONFIG.lighting.ambientFillScale);
     u.uOpenGlassArea.value = CITY_CONFIG.horizon.openGlassArea;
     u.uSidewalkY.value = CITY_CONFIG.streetscape.sidewalkHeight;
 
@@ -844,15 +870,15 @@ export class HorizonImpostorManager {
       Math.cos(el) * Math.cos(az),
     );
     u.uSunColor.value.set(CITY_CONFIG.lighting.sunColor);
-    u.uSunIntensity.value = CITY_CONFIG.lighting.sunIntensity;
+    u.uSunIntensity.value = CITY_CONFIG.lighting.sunIntensity * CITY_CONFIG.lighting.sunContrastScale;
     u.uHemiSkyColor.value.set(CITY_CONFIG.lighting.hemiSkyColor);
     u.uHemiGroundColor.value.set(CITY_CONFIG.lighting.hemiGroundColor);
-    u.uHemiIntensity.value = CITY_CONFIG.lighting.hemiIntensity;
+    u.uHemiIntensity.value = CITY_CONFIG.lighting.hemiIntensity * CITY_CONFIG.lighting.ambientFillScale;
     u.uAmbientColor.value.set(CITY_CONFIG.lighting.ambientColor);
-    u.uAmbientIntensity.value = CITY_CONFIG.lighting.ambientIntensity;
+    u.uAmbientIntensity.value = CITY_CONFIG.lighting.ambientIntensity * CITY_CONFIG.lighting.ambientFillScale;
     u.uSkyZenithColor.value.set(CITY_CONFIG.skyDome.zenithColor);
     u.uSkyHorizonColor.value.set(CITY_CONFIG.skyDome.horizonColor);
-    u.uEnvMapIntensity.value = CITY_CONFIG.lighting.envMapIntensity;
+    u.uEnvMapIntensity.value = CITY_CONFIG.lighting.envMapIntensity * CITY_CONFIG.lighting.ambientFillScale;
   }
 
   dispose(): void {

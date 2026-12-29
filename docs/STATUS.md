@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-29
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 53 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 57 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
@@ -16,6 +16,9 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - `horizonImpostors.ts` & `infiniteGround.ts` — 1-draw-call 100% opaque Early-Z far-horizon skyscraper impostor ring (`renderOrder = 10`, zero `discard`, vertex-shader `aVisibility` hiding, normalized `Uint8Array` linear blueprint colors, `vec4` `aLayoutMetrics`, vertex-shader `vAo`, axis-aligned analytic bevels, Schlick Fresnel + Blinn-Phong glass glint, `fwidth()`-filtered hashed blinds/night lights, `<tonemapping_fragment>` + `<colorspace_fragment>` + exact shared `computeSharedHeightFogFactor()` + sky-dome-matched `220m` outer horizon feather) paired with a 2-triangle infinite procedural avenue ground plane.
   - A worker rasterizes the same deterministic tiers and crowns into a single-channel shadow-height texture and sweeps along the sun direction. The default `256²` map covers about `4.5km` square and recenters every `~250m`. Real PCF receivers, impostors, and infinite ground share one lookup; the `60–90m` PCF feather blends into that lookup. Publication and the coarse impostor matrix repack are scheduled separately from detailed batch rebuilds.
   - The real and impostor shaders share facade-room keys, occupancy, pane dimensions, palettes, emissive limits, and ornamental crown lighting. The impostor adds calibrated open-glass attenuation and an analytic PMREM ambient lift. **Seam Calibration Mode** in Diagnostics freezes chunks and bypasses fog, bloom, and ACES for a direct lighting comparison.
+  - Decoupled aerial perspective fog (`fogStart` clear zone + thinner street-hugging haze + dedicated `outerHorizonFadeStart → outerHorizonFadeEnd` ramp) runs identically across real buildings, parallax windows, impostors, and `infiniteGround.ts`.
+  - `src/world/skylineZoning.ts` provides a deterministic ~560m macro density field, hero-tower uplift, and park/plaza block cutouts shared by `cityLayout.ts`, `cityBuilder.ts`, `horizonImpostors.ts`, `horizonShadowSweep.ts`, and `infiniteGround.ts`.
+  - Rooftops combine gravel/tar-seam weathering, parapet grime rings, and denser instanced/procedural HVAC/penthouse/skylight clutter synced between real roofs and impostors. Close-up real facades add world-space masonry weathering and `±1–2°` per-pane glass normal warp.
   - Metric parapets and seeded rooftop equipment cast procedural roof shadows. Office floor bands, warm podium bounce, and HDR crown/window accents share the existing fog and selective bloom pipeline. The final `100m` before the `800m` shader LOD threshold blends into a cheaper facade and roof shader. The Horizon debug section exposes map resolution, softness, strength, handoff, roof effects, lighting, and the LOD threshold. The FPS audit displays the last height sweep time.
 - **Procedural Manhattan Modular Facade Generator (`src/world/manhattan/`):**
   - `types.ts` — Metric constants (`4.0m` bay, `5.0m` base, `3.5m` shaft), style palettes, `createSeededRandom`.

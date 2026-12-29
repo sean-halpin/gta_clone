@@ -125,14 +125,15 @@ export function setupEnvironment(
     hemiLight.visible = l.enabled;
     ambientLight.visible = l.enabled;
     sunLight.color.set(l.sunColor);
-    sunLight.intensity = l.sunIntensity;
+    sunLight.intensity = l.sunIntensity * l.sunContrastScale;
     hemiLight.color.set(l.hemiSkyColor);
     hemiLight.groundColor.set(l.hemiGroundColor);
-    hemiLight.intensity = l.hemiIntensity;
+    hemiLight.intensity = l.hemiIntensity * l.ambientFillScale;
     ambientLight.color.set(l.ambientColor);
-    ambientLight.intensity = l.ambientIntensity;
+    ambientLight.intensity = l.ambientIntensity * l.ambientFillScale;
     const shadowToggleChanged = sunLight.castShadow !== l.shadowsEnabled;
     sunLight.castShadow = l.shadowsEnabled;
+    sunLight.shadow.intensity = THREE.MathUtils.clamp(l.shadowDarkness, 0, 1);
     const fadeEnd = THREE.MathUtils.clamp(
       Number.isFinite(l.shadowFadeEnd) ? l.shadowFadeEnd : MAX_SHADOW_FADE_END,
       1,
@@ -144,7 +145,7 @@ export function setupEnvironment(
       0,
       fadeEnd - 1,
     );
-    scene.environmentIntensity = l.envMapIntensity;
+    scene.environmentIntensity = l.envMapIntensity * l.ambientFillScale;
 
     updateSunVector();
     const sunDirectionChanged = sunLight.position.x !== lastSnapX + sunOffset.x ||
@@ -188,7 +189,7 @@ export function setupEnvironment(
     get sky() { return sky; },
     updateSky: (camera, dt, time, quietFrame, farOccluded) => {
       const flash = sky?.update(camera, dt, time, quietFrame, farOccluded) ?? 0;
-      ambientLight.intensity = CITY_CONFIG.lighting.ambientIntensity + flash * 0.18;
+      ambientLight.intensity = CITY_CONFIG.lighting.ambientIntensity * CITY_CONFIG.lighting.ambientFillScale + flash * 0.18;
     },
     dispose: () => sky?.dispose(),
   };

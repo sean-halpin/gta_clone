@@ -982,11 +982,19 @@ export class ManhattanBuildingGenerator {
 
       if (topW >= 16 && topD >= 16) {
         // Place HVAC on the opposite corner from the water tower so they never overlap.
+        const hvacMats: THREE.Matrix4[] = [];
         const hvacX = topX - cornerSignX * (topW / 2 - 3.5);
         const hvacZ = topZ - cornerSignZ * (topD / 2 - 3.5);
-        addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
-          makeMatrix(hvacX, roofY, hvacZ, rand() * Math.PI * 0.5),
-        ], false, true);
+        hvacMats.push(makeMatrix(hvacX, roofY, hvacZ, rand() * Math.PI * 0.5));
+        // Add extra grouped HVAC chiller/duct units proportional to rooftopClutterDensity & roof area.
+        const clutter = CITY_CONFIG.horizon.rooftopClutterDensity;
+        if (clutter > 0.35 && topW >= 20 && topD >= 20) {
+          hvacMats.push(makeMatrix(topX + cornerSignX * (topW / 2 - 3.5), roofY, topZ - cornerSignZ * (topD / 2 - 3.5), 0));
+        }
+        if (clutter > 0.7 && topW >= 20 && topD >= 20 && rand() < 0.75) {
+          hvacMats.push(makeMatrix(topX - cornerSignX * (topW / 2 - 3.5), roofY, topZ + cornerSignZ * (topD / 2 - 3.5), Math.PI * 0.5));
+        }
+        addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, hvacMats, false, true);
       }
 
       if (style === 'international' && crownRand() < 0.3) {

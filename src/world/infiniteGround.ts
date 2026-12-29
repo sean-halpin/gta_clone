@@ -27,14 +27,21 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
   uniform float uStreetLightIntensity;
   uniform float uAvenueGlowIntensity;
   uniform vec3 uSunColor;
+  uniform float uSunIntensity;
   uniform vec3 uHemiSkyColor;
+  uniform float uHemiIntensity;
   uniform vec3 uFogColor;
+  uniform float uFogStart;
   uniform float uFogDensity;
   uniform float uHeightFogFalloff;
   uniform float uMaxMidFogOpacity;
+  uniform float uOuterHorizonFadeStart;
+  uniform float uOuterHorizonFadeEnd;
   uniform float uHorizonRadius;
   uniform float uHeightFogEnabled;
   uniform float uSeamCalibration;
+  uniform float uParkDensity;
+  uniform float uWorldSeed;
 
   varying vec3 vWorldPos;
   varying float vFogDepth;
@@ -43,6 +50,15 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
   ${ATMOSPHERE_FOG_GLSL}
   ${CITY_CLOUD_SHADOW_GLSL}
   ${SHARED_HEIGHT_FOG_GLSL}
+
+  float gHash(vec2 p, float ch) {
+    float h = sin(dot(p + vec2(ch * 13.7, uWorldSeed * 0.013), vec2(127.1, 311.7))) * 43758.5453;
+    return fract(h);
+  }
+  float gIsPark(vec2 cell) {
+    if (uParkDensity <= 0.001 || (abs(cell.x) <= 1.0 && abs(cell.y) <= 1.0)) return 0.0;
+    return step(gHash(cell, 97.0), uParkDensity);
+  }
 
   void main() {
     float halfPitch = uBlockPitch * 0.5;
@@ -56,10 +72,15 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float inPadZ = 1.0 - smoothstep(uSidewalkHalf - fw.y, uSidewalkHalf + fw.y, absL.y);
     float isSidewalk = inPadX * inPadZ;
 
-    // Dark charcoal damp asphalt (#1d2126) & weathered grey concrete sidewalk (#6e737a).
+    // Dark charcoal damp asphalt (#1d2126), weathered grey concrete sidewalk (#6e737a), & park lawn pads.
     vec3 asphaltCol = vec3(0.028, 0.033, 0.042);
     vec3 sidewalkCol = vec3(0.18, 0.195, 0.215);
-    vec3 albedo = mix(asphaltCol, sidewalkCol, isSidewalk);
+    float inLawn = (1.0 - smoothstep(uSidewalkHalf - 2.6 - fw.x, uSidewalkHalf - 2.6 + fw.x, absL.x))
+                 * (1.0 - smoothstep(uSidewalkHalf - 2.6 - fw.y, uSidewalkHalf - 2.6 + fw.y, absL.y))
+                 * gIsPark(cell);
+    vec3 parkLawn = mix(vec3(0.09, 0.16, 0.07), vec3(0.12, 0.20, 0.085), 0.5 + 0.5 * sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.19));
+    vec3 padCol = mix(sidewalkCol, parkLawn, inLawn);
+    vec3 albedo = mix(asphaltCol, padCol, isSidewalk);
 
     // fwidth()-antialiased double-yellow centerlines (stop cleanly before crosswalks/intersections).
     float distCenterX = abs(absL.x - halfPitch);
@@ -89,8 +110,8 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
 
     // Day/twilight lighting + continuous golden Manhattan avenue river glow at night.
     float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
-    vec3 dayLight = uHemiSkyColor * 0.65 + uSunColor * (0.75 * macroShadow * cityCloudLight(vWorldPos));
-    vec3 nightBase = uHemiSkyColor * 0.28 + vec3(0.05, 0.07, 0.10);
+    vec3 dayLight = uHemiSkyColor * (0.72 * uHemiIntensity) + uSunColor * (0.34 * uSunIntensity * macroShadow * cityCloudLight(vWorldPos));
+    vec3 nightBase = uHemiSkyColor * (0.28 * uHemiIntensity) + vec3(0.05, 0.07, 0.10);
     vec3 lit = albedo * mix(dayLight, nightBase, uNightFactor);
 
     if (uNightFactor > 0.01) {
@@ -104,13 +125,13 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
       lit += goldenStreet * (albedo * 1.4 + vec3(0.045, 0.036, 0.022)) * glow * uNightFactor;
     }
 
-    // Synchronized height-aware atmospheric haze + 220m outer horizon fade.
-    float camDist = length(vWorldPos - cameraPosition);
-    float outerFade = 1.0 - smoothstep(max(200.0, uHorizonRadius - 220.0), uHorizonRadius, camDist);
-    float fogFactor = (1.0 - outerFade) * (1.0 - uSeamCalibration);
+    // Decoupled aerial perspective haze + dedicated outer horizon ramp.
+    float outerRamp = smoothstep(uOuterHorizonFadeStart, max(uOuterHorizonFadeStart + 1.0, uOuterHorizonFadeEnd), vFogDepth);
+    float fogFactor = outerRamp * (1.0 - uSeamCalibration);
     if (uHeightFogEnabled > 0.5) {
       fogFactor = max(fogFactor, computeSharedHeightFogFactor(vWorldPos, vFogDepth,
-        uFogDensity, uHeightFogFalloff, uMaxMidFogOpacity, uHorizonRadius));
+        uFogStart, uFogDensity, uHeightFogFalloff, uMaxMidFogOpacity,
+        uOuterHorizonFadeStart, uOuterHorizonFadeEnd));
     }
     if (fogFactor > 0.001) {
       lit = mix(lit, atmosphericFogColor(vWorldPos, uFogColor), fogFactor);
@@ -153,14 +174,21 @@ export class InfiniteGroundPlane {
         uStreetLightIntensity: ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity,
         uAvenueGlowIntensity: ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity,
         uSunColor: { value: new THREE.Color(CITY_CONFIG.lighting.sunColor) },
+        uSunIntensity: { value: CITY_CONFIG.lighting.sunIntensity * CITY_CONFIG.lighting.sunContrastScale },
         uHemiSkyColor: { value: new THREE.Color(CITY_CONFIG.lighting.hemiSkyColor) },
+        uHemiIntensity: { value: CITY_CONFIG.lighting.hemiIntensity * CITY_CONFIG.lighting.ambientFillScale },
         uFogColor: ANALYTIC_NIGHT_UNIFORMS.uFogColor,
+        uFogStart: ANALYTIC_NIGHT_UNIFORMS.uFogStart,
         uFogDensity: ANALYTIC_NIGHT_UNIFORMS.uFogDensity,
         uHeightFogFalloff: ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff,
         uMaxMidFogOpacity: ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity,
+        uOuterHorizonFadeStart: ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart,
+        uOuterHorizonFadeEnd: ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd,
         uHorizonRadius: ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius,
         uHeightFogEnabled: ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled,
         uSeamCalibration: ANALYTIC_NIGHT_UNIFORMS.uSeamCalibration,
+        uParkDensity: { value: CITY_CONFIG.zoning.enabled ? CITY_CONFIG.zoning.parkDensity : 0 },
+        uWorldSeed: { value: config.seed },
       },
       vertexShader: GROUND_VERTEX_SHADER,
       fragmentShader: GROUND_FRAGMENT_SHADER,
@@ -185,7 +213,10 @@ export class InfiniteGroundPlane {
   applyLiveConfig(): void {
     this.mesh.visible = CITY_CONFIG.horizon.infiniteGroundEnabled;
     this.material.uniforms.uSunColor.value.set(CITY_CONFIG.lighting.sunColor);
+    this.material.uniforms.uSunIntensity.value = CITY_CONFIG.lighting.sunIntensity * CITY_CONFIG.lighting.sunContrastScale;
     this.material.uniforms.uHemiSkyColor.value.set(CITY_CONFIG.lighting.hemiSkyColor);
+    this.material.uniforms.uHemiIntensity.value = CITY_CONFIG.lighting.hemiIntensity * CITY_CONFIG.lighting.ambientFillScale;
+    this.material.uniforms.uParkDensity.value = CITY_CONFIG.zoning.enabled ? CITY_CONFIG.zoning.parkDensity : 0;
   }
 
   dispose(): void {

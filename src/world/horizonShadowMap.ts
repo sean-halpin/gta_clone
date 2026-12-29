@@ -53,13 +53,14 @@ export class HorizonShadowMap {
   }
 
   update(worldX: number, worldZ: number, canPublish: boolean): void {
-    const { horizon, lighting, crowns } = CITY_CONFIG;
+    const { horizon, lighting, crowns, zoning } = CITY_CONFIG;
     const uniforms = HORIZON_SHADOW_UNIFORMS;
     const enabled = !this.failed && horizon.shadowHeightMapEnabled && lighting.enabled && lighting.shadowsEnabled;
     uniforms.uShadowSoftness.value = Math.max(0.1, horizon.shadowHeightSoftness);
     uniforms.uMacroShadowHandoff.value = horizon.shadowHeightHandoff ? 1 : 0;
+    const effectiveMacroStrength = THREE.MathUtils.clamp(horizon.shadowHeightStrength * lighting.shadowDarkness, 0, 1);
     uniforms.uMacroShadowStrength.value = enabled && uniforms.uShadowHeightMap.value
-      ? THREE.MathUtils.clamp(horizon.shadowHeightStrength, 0, 1) : 0;
+      ? effectiveMacroStrength : 0;
     if (!enabled || !canPublish || typeof Worker === 'undefined') return;
 
     if (this.pending) {
@@ -71,7 +72,7 @@ export class HorizonShadowMap {
       uniforms.uShadowHeightMap.value = texture;
       uniforms.uShadowHeightDomain.value.set(job.minX, job.minZ,
         1 / (job.texelSize * job.resolution), job.texelSize);
-      uniforms.uMacroShadowStrength.value = THREE.MathUtils.clamp(horizon.shadowHeightStrength, 0, 1);
+      uniforms.uMacroShadowStrength.value = effectiveMacroStrength;
       this.output[job.resolution] = pixels;
       this.lastSweepMs = sweepMs;
       this.pending = undefined;
@@ -88,14 +89,19 @@ export class HorizonShadowMap {
     const { sunAzimuth: azimuth, sunElevation: elevation } = getSunAngles();
     const previous = this.lastRequest;
     const lastCrown = previous?.crownSettings;
+    const lastZoning = previous?.zoningSettings;
     const sameLayout = previous?.resolution === resolution && previous.minX === minX &&
       previous.minZ === minZ && previous.texelSize === texelSize &&
       lastCrown?.enabled === crowns.enabled && lastCrown.spireMinFloors === crowns.spireMinFloors &&
       lastCrown.spireProbability === crowns.spireProbability && lastCrown.spireMinHeight === crowns.spireMinHeight &&
-      lastCrown.spireMaxHeight === crowns.spireMaxHeight && lastCrown.zigguratProbability === crowns.zigguratProbability;
+      lastCrown.spireMaxHeight === crowns.spireMaxHeight && lastCrown.zigguratProbability === crowns.zigguratProbability &&
+      lastZoning?.enabled === zoning.enabled && lastZoning.zoningHeightContrast === zoning.zoningHeightContrast &&
+      lastZoning?.heroTowerProbability === zoning.heroTowerProbability &&
+      lastZoning?.heroTowerMultiplier === zoning.heroTowerMultiplier &&
+      lastZoning?.parkDensity === zoning.parkDensity;
     if (sameLayout && previous.azimuth === azimuth && previous.elevation === elevation) return;
     const layoutKey = sameLayout ? previous.layoutKey :
-      `${resolution},${minX},${minZ},${texelSize},${crowns.enabled},${crowns.spireMinFloors},${crowns.spireProbability},${crowns.spireMinHeight},${crowns.spireMaxHeight},${crowns.zigguratProbability}`;
+      `${resolution},${minX},${minZ},${texelSize},${crowns.enabled},${crowns.spireMinFloors},${crowns.spireProbability},${crowns.spireMinHeight},${crowns.spireMaxHeight},${crowns.zigguratProbability},${zoning.enabled},${zoning.zoningHeightContrast},${zoning.heroTowerProbability},${zoning.heroTowerMultiplier},${zoning.parkDensity}`;
 
     if (!this.worker) {
       this.worker = new Worker(new URL('./horizonShadow.worker.ts', import.meta.url), { type: 'module' });
@@ -112,7 +118,7 @@ export class HorizonShadowMap {
     }
 
     const job: HorizonShadowJob = { resolution, minX, minZ, texelSize, azimuth, elevation,
-      layoutKey, crownSettings: { ...crowns }, city: this.city };
+      layoutKey, crownSettings: { ...crowns }, zoningSettings: { ...zoning }, city: this.city };
     const pixels = this.output[resolution];
     this.lastRequest = job;
     this.busy = true;
