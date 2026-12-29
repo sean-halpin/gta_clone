@@ -108,7 +108,7 @@ export class CityCellBuilder {
   }
 
   applyLiveConfig(): void {
-    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.75));
+    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.65));
     const skyCol = new THREE.Color(nightFactor > 0.5 ? '#050a14' : CITY_CONFIG.skyDome.horizonColor);
     const ambientVal = THREE.MathUtils.lerp(0.14, 0.03, nightFactor);
 

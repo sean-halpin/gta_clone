@@ -752,7 +752,7 @@ export class StreetscapeLibrary {
         metalness: 0.08,
         envMapIntensity: 0.85,
       }),
-      { streetScale: 1.15, storefrontScale: 0.85 },
+      { streetScale: 0.92, storefrontScale: 0.78 },
     );
 
     // Non-emissive lit road paint so markings darken naturally at night and brighten under analytic streetlights.
@@ -1321,7 +1321,7 @@ export class StreetscapeLibrary {
 
   applyLiveConfig(): void {
     updateAnalyticNightUniforms();
-    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.75));
+    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.65));
     this.lightPoolMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.lightPoolIntensity;
     this.lightPoolMaterial.uniforms.uNightFactor.value = nightFactor;
     this.lightPoolMaterial.uniforms.uDistantOnly.value = CITY_CONFIG.streetscape.analyticNightLighting

@@ -91,10 +91,10 @@ export const STYLE_PALETTES: Record<ArchitecturalStyle, StylePalette> = {
     glassRoughness: 0.1,
   },
   international: {
-    wall: 0x3e4a56, // Curtain wall structural frame
-    baseWall: 0x2d353e, // Dark anodized aluminum / steel base
+    wall: 0x4e5966, // Curtain wall structural frame (readable steel contrast at night)
+    baseWall: 0x4a525d, // Anodized aluminum / steel base
     trim: 0x9aa6b2, // Brushed aluminum coping
-    spandrel: 0x1e2c3a, // Dark tinted glass spandrel
+    spandrel: 0x34414f, // Tinted glass/steel spandrel
     mullion: 0xb7c2cd, // Crisp anodized aluminum mullions
     glass: 0x396382, // Reflective sky-tinted floor-to-ceiling glass
     glassLit: 0xdbeeff, // Cool fluorescent office glow

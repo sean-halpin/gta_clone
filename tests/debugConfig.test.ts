@@ -55,14 +55,15 @@ describe('CITY_CONFIG', () => {
 
     applyMoodPreset('dusk-night');
     expect(CITY_CONFIG.lighting.sunColor).toBe(NIGHT_PRESET.lighting.sunColor);
-    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.4);
+    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.52);
     expect(CITY_CONFIG.lighting.sunElevation).toBe(42);
-    expect(CITY_CONFIG.lighting.hemiIntensity).toBe(0.55);
-    expect(CITY_CONFIG.lighting.hemiSkyColor).toBe('#2b3e5e');
+    expect(CITY_CONFIG.lighting.hemiIntensity).toBe(0.68);
+    expect(CITY_CONFIG.lighting.hemiSkyColor).toBe('#3b5580');
     expect(CITY_CONFIG.lighting.hemiGroundColor).toBe('#4a3828');
-    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.32);
-    expect(CITY_CONFIG.lighting.ambientColor).toBe('#222730');
-    expect(CITY_CONFIG.lighting.envMapIntensity).toBe(0.35);
+    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.34);
+    expect(CITY_CONFIG.lighting.ambientColor).toBe('#252c38');
+    expect(CITY_CONFIG.lighting.upperFacadeBrightness).toBe(0.95);
+    expect(CITY_CONFIG.lighting.envMapIntensity).toBe(0.42);
     expect(CITY_CONFIG.lighting.exposure).toBe(1.05);
     expect(CITY_CONFIG.fogSync.fogNear).toBe(85);
     expect(CITY_CONFIG.fogSync.fogFar).toBe(320);
@@ -73,7 +74,7 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.interiors.glassReflection).toBe(0.1);
     expect(CITY_CONFIG.streetscape.lightPoolsEnabled).toBe(false);
     expect(CITY_CONFIG.streetscape.analyticNightLighting).toBe(true);
-    expect(CITY_CONFIG.streetscape.streetLightIntensity).toBe(1.35);
+    expect(CITY_CONFIG.streetscape.streetLightIntensity).toBe(0.95);
     expect(CITY_CONFIG.streetscape.storefrontSpillIntensity).toBe(1.15);
     expect(CITY_CONFIG.streetscape.headlightIntensity).toBe(1.15);
     expect(CITY_CONFIG.bloom.strength).toBe(0.45);
@@ -82,7 +83,7 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.ultraRealism.glassWarping).toBe(0.038);
 
     const parsed = JSON.parse(serializeCityConfig());
-    expect(parsed.lighting.sunColor).toBe('#8faad4');
+    expect(parsed.lighting.sunColor).toBe('#9ab4de');
 
     applyMoodPreset('crisp-morning');
     expect(CITY_CONFIG.lighting.sunElevation).toBe(32);

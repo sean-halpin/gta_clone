@@ -92,6 +92,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'color', key: 'hemiGroundColor', label: 'Hemi Ground Color' },
       { kind: 'range', key: 'ambientIntensity', label: 'Ambient Fill', min: 0, max: 1.5, step: 0.02 },
       { kind: 'color', key: 'ambientColor', label: 'Ambient Color' },
+      { kind: 'range', key: 'upperFacadeBrightness', label: 'Upper Facade Brightness', min: 0.4, max: 1.4, step: 0.02 },
       { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 1.5, step: 0.02 },
       { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.4, max: 2.0, step: 0.02 },
       { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },

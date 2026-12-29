@@ -38,6 +38,7 @@ export interface CityRuntimeConfig {
     hemiGroundColor: string;
     ambientIntensity: number;
     ambientColor: string;
+    upperFacadeBrightness: number;
     envMapIntensity: number;
     exposure: number;
     shadowsEnabled: boolean;
@@ -158,6 +159,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       hemiGroundColor: '#2b2927',
       ambientIntensity: 0.05,
       ambientColor: '#ffffff',
+      upperFacadeBrightness: 0.95,
       envMapIntensity: 0.85,
       exposure: 1.05,
       shadowsEnabled: true,
@@ -178,7 +180,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       lightPoolsEnabled: false,
       lightPoolIntensity: 0.55,
       analyticNightLighting: true,
-      streetLightIntensity: 1.35,
+      streetLightIntensity: 0.95,
       storefrontSpillIntensity: 1.15,
       volumetricCones: true,
       volumetricConeOpacity: 0.14,
@@ -263,23 +265,24 @@ export const NIGHT_PRESET = {
   },
   lighting: {
     enabled: true,
-    sunColor: '#8faad4',
-    sunIntensity: 0.4,
+    sunColor: '#9ab4de',
+    sunIntensity: 0.52,
     sunAzimuth: 35,
     sunElevation: 42,
-    hemiIntensity: 0.55,
-    hemiSkyColor: '#2b3e5e',
+    hemiIntensity: 0.68,
+    hemiSkyColor: '#3b5580',
     hemiGroundColor: '#4a3828',
-    ambientIntensity: 0.32,
-    ambientColor: '#222730',
-    envMapIntensity: 0.35,
+    ambientIntensity: 0.34,
+    ambientColor: '#252c38',
+    upperFacadeBrightness: 0.95,
+    envMapIntensity: 0.42,
     exposure: 1.05,
   },
   streetscape: {
     lightPoolsEnabled: false,
     lightPoolIntensity: 0.55,
     analyticNightLighting: true,
-    streetLightIntensity: 1.35,
+    streetLightIntensity: 0.95,
     storefrontSpillIntensity: 1.15,
     headlightIntensity: 1.15,
     tireTrackContrast: 0.55,
@@ -287,7 +290,7 @@ export const NIGHT_PRESET = {
   },
   skyDome: {
     enabled: true,
-    zenithColor: '#09101d',
+    zenithColor: '#0d1829',
     horizonColor: '#101826',
   },
   bloom: {
