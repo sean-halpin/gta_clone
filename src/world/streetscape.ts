@@ -110,17 +110,20 @@ function createAsphaltMaps(): {
       const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
+        // Lift weathered asphalt from obsidian (#25282b) to mid-dark charcoal-slate (#44484d)
+        // with slightly lighter polished tire-wear lane tracks and darker gutter edges.
         const trackA = Math.exp(-Math.pow((u - 0.25) / 0.08, 2));
         const trackB = Math.exp(-Math.pow((u - 0.75) / 0.08, 2));
-        const wear = (trackA + trackB) * 5.0;
+        const polish = (trackA + trackB) * 10.0;
+        const gutter = (Math.exp(-Math.pow(u / 0.06, 2)) + Math.exp(-Math.pow((1 - u) / 0.06, 2))) * 10.0;
         const damp =
           Math.max(0, Math.sin(u * Math.PI * 2 + 0.6) * Math.sin(v * Math.PI * 2 - 0.4));
-        const speck = (rand() - 0.5) * 9.0;
-        const base = Math.max(24, Math.min(46, Math.round(37 + speck - wear - damp * 4.5)));
+        const speck = (rand() - 0.5) * 10.0;
+        const base = Math.max(46, Math.min(92, Math.round(68 + speck + polish - gutter - damp * 5.0)));
         const idx = (y * size + x) * 4;
         data[idx] = base;
         data[idx + 1] = base + 3;
-        data[idx + 2] = base + 6;
+        data[idx + 2] = base + 7;
         data[idx + 3] = 255;
       }
     }
@@ -1043,17 +1046,18 @@ export class StreetscapeLibrary {
     this.carBodyMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.32,
-        metalness: 0.48,
+        roughness: 0.28,
+        metalness: 0.56,
+        envMapIntensity: 1.35,
       }),
       { streetScale: 1.1, storefrontScale: 1.0, distanceFade: true },
     );
     this.carGlassMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
         color: 0x0d1117,
-        roughness: 0.15,
-        metalness: 0.85,
-        envMapIntensity: 0.9,
+        roughness: 0.12,
+        metalness: 0.88,
+        envMapIntensity: 1.45,
       }),
       { streetScale: 1.0, storefrontScale: 0.8, distanceFade: true },
     );
@@ -1360,12 +1364,14 @@ export class StreetscapeLibrary {
       this.foliageMaterial.alphaToCoverage = nextAlphaToCoverage;
       if (alphaTestModeChanged) this.foliageMaterial.needsUpdate = true;
     }
+    this.roadMaterial.color.setScalar(CITY_CONFIG.streetscape.asphaltAlbedoScale);
+    this.sidewalkMaterial.color.setScalar(CITY_CONFIG.streetscape.sidewalkAlbedoScale);
     this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
     const env = CITY_CONFIG.lighting.envMapIntensity;
     this.roadMaterial.envMapIntensity = env * (0.75 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35);
     this.sidewalkMaterial.envMapIntensity = env * 0.22; // Keep sidewalks neutral grey, never dyed blue at night.
-    this.carBodyMaterial.envMapIntensity = env;
-    this.carGlassMaterial.envMapIntensity = env * 1.15;
+    this.carBodyMaterial.envMapIntensity = env * 1.35;
+    this.carGlassMaterial.envMapIntensity = env * 1.45;
     this.carLightsMaterial.color.setScalar(Math.max(1.0, CITY_CONFIG.streetscape.headlightIntensity));
   }
 

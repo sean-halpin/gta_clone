@@ -224,6 +224,13 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'headlightIntensity', label: 'Headlight Intensity', min: 0.5, max: 4.0, step: 0.1 },
       { kind: 'range', key: 'tireTrackContrast', label: 'Tire Track Contrast', min: 0, max: 1, step: 0.05, requiresRebuild: true },
       { kind: 'range', key: 'markingWear', label: 'Marking Wear', min: 0, max: 1, step: 0.05, requiresRebuild: true },
+      { kind: 'range', key: 'canyonBounceIntensity', label: 'Canyon Bounce Fill', min: 0, max: 1.5, step: 0.02 },
+      { kind: 'color', key: 'canyonBounceColor', label: 'Canyon Bounce Tint' },
+      { kind: 'range', key: 'asphaltAlbedoScale', label: 'Asphalt Albedo Scale', min: 0.5, max: 2.0, step: 0.05 },
+      { kind: 'range', key: 'sidewalkAlbedoScale', label: 'Sidewalk Albedo Scale', min: 0.5, max: 1.6, step: 0.05 },
+      { kind: 'range', key: 'roadGrimeStrength', label: 'Tire-Wear / Road Grime', min: 0, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'ambientShadowFloor', label: 'Shadow Floor (Ambient Only)', min: 0, max: 0.3, step: 0.01 },
+      { kind: 'range', key: 'storefrontSidewalkSpill', label: 'Storefront Sidewalk Spill', min: 0, max: 1.5, step: 0.05 },
     ],
   },
   {

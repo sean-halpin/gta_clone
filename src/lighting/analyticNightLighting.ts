@@ -41,6 +41,11 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uBuildingHalf: { value: 12.0 },
   uStreetLightColor: { value: new THREE.Color('#ffd996') }, // Golden-white NYC avenue river glow
   uStorefrontColor: { value: new THREE.Color('#ffd699') },
+  uCanyonBounceIntensity: { value: CITY_CONFIG.streetscape.canyonBounceIntensity },
+  uCanyonBounceColor: { value: new THREE.Color(CITY_CONFIG.streetscape.canyonBounceColor) },
+  uRoadGrimeStrength: { value: CITY_CONFIG.streetscape.roadGrimeStrength },
+  uAmbientShadowFloor: { value: CITY_CONFIG.streetscape.ambientShadowFloor },
+  uStorefrontSidewalkSpill: { value: CITY_CONFIG.streetscape.storefrontSidewalkSpill },
 };
 
 export const SHADOW_FADE_UNIFORMS = {
@@ -110,6 +115,17 @@ export function updateAnalyticNightUniforms(): void {
     (0.45 + 0.55 * CITY_CONFIG.streetscape.avenueGlowIntensity);
   ANALYTIC_NIGHT_UNIFORMS.uStorefrontSpillIntensity.value =
     CITY_CONFIG.streetscape.storefrontSpillIntensity;
+  ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceIntensity.value =
+    CITY_CONFIG.streetscape.canyonBounceIntensity;
+  ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceColor.value.set(
+    CITY_CONFIG.streetscape.canyonBounceColor,
+  );
+  ANALYTIC_NIGHT_UNIFORMS.uRoadGrimeStrength.value =
+    CITY_CONFIG.streetscape.roadGrimeStrength;
+  ANALYTIC_NIGHT_UNIFORMS.uAmbientShadowFloor.value =
+    CITY_CONFIG.streetscape.ambientShadowFloor;
+  ANALYTIC_NIGHT_UNIFORMS.uStorefrontSidewalkSpill.value =
+    CITY_CONFIG.streetscape.storefrontSidewalkSpill;
   ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness.value =
     CITY_CONFIG.lighting.upperFacadeBrightness;
   ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear.value = CITY_CONFIG.streaming.detailFadeNear;
@@ -257,6 +273,11 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uBuildingHalf;
   uniform vec3 uStreetLightColor;
   uniform vec3 uStorefrontColor;
+  uniform float uCanyonBounceIntensity;
+  uniform vec3 uCanyonBounceColor;
+  uniform float uRoadGrimeStrength;
+  uniform float uAmbientShadowFloor;
+  uniform float uStorefrontSidewalkSpill;
   uniform float uAnalyticStreetScale;
   uniform float uAnalyticStorefrontScale;
   uniform float uAnalyticEffectiveStreet;
@@ -508,6 +529,43 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
       outgoingLight += twilightFill * upperMask * upperLift * uNightFactor;
     }
   }
+  // 0. Canyon-aware bounce fill, world-space road grime/tire-wear, ambient-only shadow floor,
+  //    and Golden Hour / Dusk storefront sidewalk spill (keeps sunlit rooftops crisp).
+  if ( vAnalyticWorldPos.y < 28.0 ) {
+    float anCanyonMask = 1.0 - smoothstep( 2.0, 26.0, vAnalyticWorldPos.y );
+    // Cheap world-space macro grime + tire-wear lane breakup on horizontal roadways.
+    if ( uRoadGrimeStrength > 0.001 && vAnalyticWorldPos.y < 0.06 && vAnalyticWorldNormal.y > 0.8 ) {
+      float anRoadAve = abs( vAnalyticWorldPos.x - ( floor( vAnalyticWorldPos.x / uBlockPitch ) + 0.5 ) * uBlockPitch );
+      float anRoadSt  = abs( vAnalyticWorldPos.z - ( floor( vAnalyticWorldPos.z / uBlockPitch ) + 0.5 ) * uBlockPitch );
+      float anT1 = ( anRoadAve - 3.0 ) / 1.4;
+      float anT2 = ( anRoadAve + 3.0 ) / 1.4;
+      float anT3 = ( anRoadSt  - 3.0 ) / 1.4;
+      float anT4 = ( anRoadSt  + 3.0 ) / 1.4;
+      float anTrackX = exp( -( anT1 * anT1 ) ) + exp( -( anT2 * anT2 ) );
+      float anTrackZ = exp( -( anT3 * anT3 ) ) + exp( -( anT4 * anT4 ) );
+      float anGutter = smoothstep( 4.8, 7.0, min( anRoadAve, anRoadSt ) );
+      float anMacro = sin( vAnalyticWorldPos.x * 0.08 + vAnalyticWorldPos.z * 0.06 ) * 0.08;
+      float anRoadMod = 1.0 + clamp( ( ( anTrackX + anTrackZ ) * 0.14 - anGutter * 0.18 + anMacro ) * uRoadGrimeStrength, -0.24, 0.24 );
+      outgoingLight *= anRoadMod;
+    }
+    if ( uCanyonBounceIntensity > 0.001 ) {
+      float anUpBias = 0.65 + 0.35 * max( vAnalyticWorldNormal.y, 0.0 );
+      outgoingLight += diffuseColor.rgb * uCanyonBounceColor * ( uCanyonBounceIntensity * anCanyonMask * anUpBias * 0.42 );
+    }
+    if ( uAmbientShadowFloor > 0.001 ) {
+      outgoingLight = max( outgoingLight, diffuseColor.rgb * ( uAmbientShadowFloor * anCanyonMask ) );
+    }
+    // Distance-clamped warm storefront sidewalk spill active at Golden Hour & Dusk (zero dynamic point lights).
+    if ( uStorefrontSidewalkSpill > 0.01 && vAnalyticWorldPos.y < 5.2 ) {
+      vec2 anSpCell = floor( ( vAnalyticWorldPos.xz + uBlockPitch * 0.5 ) / uBlockPitch );
+      vec2 anSpAbs = abs( vAnalyticWorldPos.xz - anSpCell * uBlockPitch );
+      vec2 anSpBox = max( anSpAbs - vec2( uBuildingHalf ), vec2( 0.0 ) );
+      float anSpDist = length( anSpBox );
+      float anSpMask = ( 1.0 - smoothstep( 0.0, 3.6, anSpDist ) ) * ( 1.0 - smoothstep( 1.2, 5.2, vAnalyticWorldPos.y ) );
+      float anSpGate = smoothstep( 0.15, 0.9, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 + uNightFactor * 0.8 );
+      outgoingLight += uStorefrontColor * diffuseColor.rgb * ( anSpMask * anSpGate * uStorefrontSidewalkSpill * 0.28 );
+    }
+  }
   #include <opaque_fragment>
 `;
 
@@ -633,6 +691,11 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
     shader.uniforms.uBuildingHalf = ANALYTIC_NIGHT_UNIFORMS.uBuildingHalf;
     shader.uniforms.uStreetLightColor = ANALYTIC_NIGHT_UNIFORMS.uStreetLightColor;
     shader.uniforms.uStorefrontColor = ANALYTIC_NIGHT_UNIFORMS.uStorefrontColor;
+    shader.uniforms.uCanyonBounceIntensity = ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceIntensity;
+    shader.uniforms.uCanyonBounceColor = ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceColor;
+    shader.uniforms.uRoadGrimeStrength = ANALYTIC_NIGHT_UNIFORMS.uRoadGrimeStrength;
+    shader.uniforms.uAmbientShadowFloor = ANALYTIC_NIGHT_UNIFORMS.uAmbientShadowFloor;
+    shader.uniforms.uStorefrontSidewalkSpill = ANALYTIC_NIGHT_UNIFORMS.uStorefrontSidewalkSpill;
     shader.uniforms.uAnalyticStreetScale = { value: streetScale };
     shader.uniforms.uAnalyticStorefrontScale = { value: storefrontScale };
     shader.uniforms.uAnalyticEffectiveStreet = ANALYTIC_NIGHT_UNIFORMS.uAnalyticEffectiveStreet;

@@ -102,6 +102,13 @@ export interface CityRuntimeConfig {
     headlightIntensity: number;
     tireTrackContrast: number;
     markingWear: number;
+    canyonBounceIntensity: number;
+    canyonBounceColor: string;
+    asphaltAlbedoScale: number;
+    sidewalkAlbedoScale: number;
+    roadGrimeStrength: number;
+    ambientShadowFloor: number;
+    storefrontSidewalkSpill: number;
   };
   trees: {
     canopyScale: number;
@@ -344,6 +351,13 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       headlightIntensity: 1.15,
       tireTrackContrast: 0.55,
       markingWear: 0.25,
+      canyonBounceIntensity: 0.42,
+      canyonBounceColor: '#8fb6d9',
+      asphaltAlbedoScale: 1.0,
+      sidewalkAlbedoScale: 1.0,
+      roadGrimeStrength: 0.55,
+      ambientShadowFloor: 0.11,
+      storefrontSidewalkSpill: 0.35,
     },
     trees: {
       canopyScale: 1.0,
@@ -614,6 +628,10 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.65;
+      c.streetscape.canyonBounceIntensity = 0.42;
+      c.streetscape.canyonBounceColor = '#8fb6d9';
+      c.streetscape.ambientShadowFloor = 0.11;
+      c.streetscape.storefrontSidewalkSpill = 0.12;
       c.ultraRealism.asphaltWetness = 0.45;
       c.ultraRealism.glassWarping = 0.025;
       c.bloom.strength = 0.35;
@@ -657,6 +675,10 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.78;
+      c.streetscape.canyonBounceIntensity = 0.48;
+      c.streetscape.canyonBounceColor = '#f2c58a';
+      c.streetscape.ambientShadowFloor = 0.11;
+      c.streetscape.storefrontSidewalkSpill = 0.58;
       c.ultraRealism.asphaltWetness = 0.52;
       c.ultraRealism.glassWarping = 0.025;
       c.bloom.strength = 0.48;
@@ -676,6 +698,10 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       Object.assign(c.fogSync, NIGHT_PRESET.fogSync);
       Object.assign(c.lighting, NIGHT_PRESET.lighting);
       Object.assign(c.streetscape, NIGHT_PRESET.streetscape);
+      c.streetscape.canyonBounceIntensity = 0.34;
+      c.streetscape.canyonBounceColor = '#c99c62';
+      c.streetscape.ambientShadowFloor = 0.09;
+      c.streetscape.storefrontSidewalkSpill = 0.82;
       Object.assign(c.skyDome, NIGHT_PRESET.skyDome);
       Object.assign(c.bloom, NIGHT_PRESET.bloom);
       Object.assign(c.ultraRealism, NIGHT_PRESET.ultraRealism);
@@ -726,6 +752,10 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.85;
+      c.streetscape.canyonBounceIntensity = 0.46;
+      c.streetscape.canyonBounceColor = '#9aa5b3';
+      c.streetscape.ambientShadowFloor = 0.13;
+      c.streetscape.storefrontSidewalkSpill = 0.25;
       c.ultraRealism.asphaltWetness = 0.85;
       c.ultraRealism.glassWarping = 0.025;
       c.bloom.strength = 0.38;

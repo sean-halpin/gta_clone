@@ -28,6 +28,9 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
   uniform float uNightFactor;
   uniform float uStreetLightIntensity;
   uniform float uAvenueGlowIntensity;
+  uniform float uCanyonBounceIntensity;
+  uniform vec3 uCanyonBounceColor;
+  uniform float uAmbientShadowFloor;
   uniform vec3 uDayHemiLight;
   uniform vec3 uDaySunLight;
   uniform vec3 uNightBaseLight;
@@ -109,10 +112,16 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     albedo = mix(albedo, vec3(0.55, 0.36, 0.04), yellowMask * 0.85);
     albedo = mix(albedo, vec3(0.45, 0.48, 0.52), whiteMask * 0.72);
 
-    // Day/twilight lighting + continuous golden Manhattan avenue river glow at night.
+    // Day/twilight lighting + canyon bounce/shadow floor + continuous golden Manhattan avenue glow at night.
     float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
     vec3 dayLight = uDayHemiLight + uDaySunLight * (macroShadow * cityCloudLight(vWorldPos));
     vec3 lit = albedo * mix(dayLight, uNightBaseLight, uNightFactor);
+    if (uCanyonBounceIntensity > 0.001) {
+      lit += albedo * uCanyonBounceColor * (uCanyonBounceIntensity * 0.42);
+    }
+    if (uAmbientShadowFloor > 0.001) {
+      lit = max(lit, albedo * uAmbientShadowFloor);
+    }
 
     if (uNightFactor > 0.01) {
       float dAve = absL.x - halfPitch;
@@ -182,6 +191,9 @@ export class InfiniteGroundPlane {
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
         uStreetLightIntensity: ANALYTIC_NIGHT_UNIFORMS.uStreetLightIntensity,
         uAvenueGlowIntensity: ANALYTIC_NIGHT_UNIFORMS.uAvenueGlowIntensity,
+        uCanyonBounceIntensity: ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceIntensity,
+        uCanyonBounceColor: ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceColor,
+        uAmbientShadowFloor: ANALYTIC_NIGHT_UNIFORMS.uAmbientShadowFloor,
         uDayHemiLight: { value: new THREE.Vector3() },
         uDaySunLight: { value: new THREE.Vector3() },
         uNightBaseLight: { value: new THREE.Vector3() },
