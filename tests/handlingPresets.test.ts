@@ -46,6 +46,35 @@ describe('Multi-Game Handling Presets', () => {
     expect(getHandlingPreset('track_gt3')?.aeroDownforceScale).toBeGreaterThan(0.5);
   });
 
+  it('keeps planted presets rear-biased while preserving loose drift / brake-to-drift identities', () => {
+    const sim = getHandlingPreset('m_sport_sim')!;
+    expect(sim.frontGrip).toBeCloseTo(1.04, 2);
+    expect(sim.rearGrip).toBeCloseTo(1.22, 2);
+    expect(sim.rearGrip).toBeGreaterThan(sim.frontGrip);
+    expect(sim.tagline).toContain('52:48');
+
+    for (const id of ['gta5', 'gta4', 'track_gt3', 'nfs'] as const) {
+      const p = getHandlingPreset(id)!;
+      expect(p.rearGrip).toBeGreaterThan(p.frontGrip);
+    }
+    const drift = getHandlingPreset('drift')!;
+    expect(drift.rearGrip).toBeLessThan(drift.frontGrip);
+    expect(drift.stabilityMode).toBe('dsc-off');
+    const nfs = getHandlingPreset('nfs')!;
+    expect(nfs.brakeToDriftAssist).toBe(true);
+
+    // applyHandlingPreset encodes front/rear grips so custom sliders recover exact values.
+    for (const id of ['m_sport_sim', 'gta5', 'gta4', 'nfs', 'drift', 'track_gt3'] as const) {
+      applyHandlingPreset(id);
+      const p = getHandlingPreset(id)!;
+      expect(CITY_CONFIG.driving.tireGripScale * 1.08).toBeCloseTo(p.frontGrip, 5);
+      expect(CITY_CONFIG.driving.tireGripScale * CITY_CONFIG.driving.rearGripScale).toBeCloseTo(
+        p.rearGrip,
+        5,
+      );
+    }
+  });
+
   it('applies every preset cleanly to CITY_CONFIG.driving', () => {
     for (const p of HANDLING_PRESETS) {
       applyHandlingPreset(p.id);

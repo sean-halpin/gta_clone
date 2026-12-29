@@ -44,6 +44,7 @@ export class FlyCameraController {
 
   private yaw = 0.35;
   private pitch = -0.18;
+  private inputEnabled = true;
   private hasFocus = true;
   private hasLastPointer = false;
   private lastPointerX = 0;
@@ -87,6 +88,20 @@ export class FlyCameraController {
 
   isFocused(): boolean {
     return this.hasFocus || document.pointerLockElement === this.domElement;
+  }
+
+  /** Suspends fly-cam input/pointer-lock while Drive Mode owns mouse drag/look. */
+  setInputEnabled(enabled: boolean): void {
+    if (this.inputEnabled === enabled) return;
+    this.inputEnabled = enabled;
+    if (!enabled) {
+      this.keys.clear();
+      this.hasLastPointer = false;
+      this.velocity.set(0, 0, 0);
+      if (document.pointerLockElement === this.domElement && document.exitPointerLock) {
+        document.exitPointerLock();
+      }
+    }
   }
 
   update(dt: number): void {
@@ -202,6 +217,7 @@ export class FlyCameraController {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.inputEnabled) return;
     if (event.code === 'Escape') {
       this.hasFocus = false;
       this.hasLastPointer = false;
@@ -224,6 +240,7 @@ export class FlyCameraController {
   };
 
   private readonly onCanvasClick = (): void => {
+    if (!this.inputEnabled) return;
     this.hasFocus = true;
     this.hasLastPointer = false;
     this.tryRequestPointerLock();
@@ -248,6 +265,7 @@ export class FlyCameraController {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    if (!this.inputEnabled) return;
     if (document.pointerLockElement === this.domElement) {
       this.rotateBy(event.movementX, event.movementY);
       return;

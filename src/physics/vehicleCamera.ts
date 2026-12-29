@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG, type DriveCameraView } from '../config/cityConfig';
+import { DriverViewController, type DriverLookState } from '../camera/driverView';
 
 const MIN_PITCH = THREE.MathUtils.degToRad(-3);
 const MAX_PITCH = THREE.MathUtils.degToRad(55);
@@ -13,33 +14,6 @@ export function wrapAngle(rad: number): number {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
-}
-
-/**
- * Analytic critically damped 2nd-order spring (zeta = 1.0, zero overshoot, framerate-independent).
- * Caps output velocity to `±maxVel` so even 180° snaps resolve smoothly.
- */
-function dampSpringCapped(
-  current: number,
-  target: number,
-  vel: number,
-  omega: number,
-  dt: number,
-  maxVel: number,
-): [number, number] {
-  if (omega <= 0.001) return [current, 0];
-  const exp = Math.exp(-omega * dt);
-  const diff = current - target;
-  const temp = (vel + omega * diff) * dt;
-  let newVel = (vel - omega * temp) * exp;
-  newVel = Math.max(-maxVel, Math.min(maxVel, newVel));
-  let newVal = target + (diff + temp) * exp;
-  // Also enforce exact per-frame slew cap so large dt never exceeds maxVel
-  const maxStep = maxVel * dt;
-  const step = newVal - current;
-  if (step > maxStep) newVal = current + maxStep;
-  else if (step < -maxStep) newVal = current - maxStep;
-  return [newVal, newVel];
 }
 
 export interface VehicleCameraInputs {
@@ -58,6 +32,10 @@ export interface VehicleCameraInputs {
   shakePhase: number;
   buildingSize: number;
   cellSize: number;
+  /** CarGroup-local driver eye (GLB eye + meshOffsetY); required for Driver View. */
+  driverEyeLocal?: THREE.Vector3;
+  /** Chase/free-cam near plane restored when leaving Driver View. */
+  baseNear?: number;
 }
 
 /**
@@ -83,6 +61,42 @@ export class VehicleCameraRig {
   private prevSpeedMs = 0;
   private cinematicTime = 0;
   private lookAheadBlend = 1;
+  private readonly driverView = new DriverViewController();
+  private readonly defaultDriverEyeLocal = new THREE.Vector3(-0.36, 0.306, -0.27);
+  private lastView: DriveCameraView | null = null;
+  private springOutValue = 0;
+  private springOutVelocity = 0;
+
+  /**
+   * Analytic critically damped 2nd-order spring (zeta = 1.0, zero overshoot, framerate-independent).
+   * Caps output velocity to `±maxVel` so even 180° snaps resolve smoothly; writes to scratch fields.
+   */
+  private dampSpringCapped(
+    current: number,
+    target: number,
+    vel: number,
+    omega: number,
+    dt: number,
+    maxVel: number,
+  ): void {
+    if (omega <= 0.001) {
+      this.springOutValue = current;
+      this.springOutVelocity = 0;
+      return;
+    }
+    const exp = Math.exp(-omega * dt);
+    const diff = current - target;
+    const temp = (vel + omega * diff) * dt;
+    let newVel = (vel - omega * temp) * exp;
+    newVel = Math.max(-maxVel, Math.min(maxVel, newVel));
+    let newVal = target + (diff + temp) * exp;
+    const maxStep = maxVel * dt;
+    const step = newVal - current;
+    if (step > maxStep) newVal = current + maxStep;
+    else if (step < -maxStep) newVal = current - maxStep;
+    this.springOutValue = newVal;
+    this.springOutVelocity = newVel;
+  }
 
   // Spin-out & reverse hysteresis state
   private spinSettleTimer = 0;
@@ -108,6 +122,15 @@ export class VehicleCameraRig {
     return this.yawVel;
   }
 
+  /** Cockpit look diagnostics (zero allocation). */
+  getDriverLookState(): DriverLookState {
+    return this.driverView.getLookState();
+  }
+
+  addDriverMouseLook(dxPixels: number, dyPixels: number): void {
+    this.driverView.addMouseLook(dxPixels, dyPixels);
+  }
+
   resetBehind(carQuat: THREE.Quaternion): void {
     this.fwd.set(0, 0, 1).applyQuaternion(carQuat);
     const yaw = Math.atan2(this.fwd.x, this.fwd.z);
@@ -125,11 +148,41 @@ export class VehicleCameraRig {
     this.reverseTimer = 0;
     this.committedTurnSign = 0;
     this.pivotInitialized = false;
+    this.lastView = null;
+    this.driverView.reset();
   }
 
   update(camera: THREE.PerspectiveCamera, inp: VehicleCameraInputs): void {
     const dt = Math.min(0.08, Math.max(0.0001, inp.dt));
     const cfg = CITY_CONFIG.driving;
+
+    if (this.lastView !== inp.view) {
+      if (inp.view === 'driver') this.driverView.reset();
+      this.lastView = inp.view;
+    }
+
+    // Cockpit mode: tightly-mounted LHD driver camera with free-look, auto-recenter and
+    // near-plane tightening; all other views restore the configured chase near plane.
+    if (inp.view === 'driver') {
+      const eyeLocal = inp.driverEyeLocal ?? this.defaultDriverEyeLocal;
+      this.driverView.update(
+        camera,
+        dt,
+        inp.carPos,
+        inp.carQuat,
+        inp.carVel,
+        inp.isReversing,
+        inp.orbitX,
+        inp.orbitY,
+        inp.lookBack,
+        eyeLocal,
+      );
+      return;
+    }
+    if (inp.baseNear !== undefined && Math.abs(camera.near - inp.baseNear) > 1e-4) {
+      camera.near = inp.baseNear;
+      camera.updateProjectionMatrix();
+    }
 
     this.fwd.set(0, 0, 1).applyQuaternion(inp.carQuat);
     const carYaw = Math.atan2(this.fwd.x, this.fwd.z);
@@ -250,11 +303,11 @@ export class VehicleCameraRig {
       if (canRecenter) {
         this.recenterRamp = Math.min(1, this.recenterRamp + dt / 0.35);
         const omega = cfg.cameraSpringSpeed * this.recenterRamp;
-        const [newYaw, newYv] = dampSpringCapped(0, rawErr, this.yawVel, omega, dt, maxTurnRad);
-        this.worldYaw = wrapAngle(this.worldYaw + newYaw);
-        this.yawVel = newYv;
+        this.dampSpringCapped(0, rawErr, this.yawVel, omega, dt, maxTurnRad);
+        this.worldYaw = wrapAngle(this.worldYaw + this.springOutValue);
+        this.yawVel = this.springOutVelocity;
 
-        const [newPitch, newPv] = dampSpringCapped(
+        this.dampSpringCapped(
           this.worldPitch,
           DEFAULT_PITCH,
           this.pitchVel,
@@ -262,8 +315,8 @@ export class VehicleCameraRig {
           dt,
           maxTurnRad * 0.75,
         );
-        this.worldPitch = THREE.MathUtils.clamp(newPitch, MIN_PITCH, MAX_PITCH);
-        this.pitchVel = newPv;
+        this.worldPitch = THREE.MathUtils.clamp(this.springOutValue, MIN_PITCH, MAX_PITCH);
+        this.pitchVel = this.springOutVelocity;
         const laTarget = vForward > 1.5 && spinDecouple < 0.4 ? 1 : 0;
         this.lookAheadBlend += (laTarget - this.lookAheadBlend) * (1 - Math.exp(-dt * 4.0));
       } else {

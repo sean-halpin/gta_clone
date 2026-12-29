@@ -51,6 +51,9 @@ const BMW_DIFF_RATIO = 3.15;
 const WHEEL_RADIUS = PLAYER_WHEEL_RADIUS;
 const WHEEL_WIDTH = PLAYER_WHEEL_WIDTH;
 const WHEEL_POSITIONS = PLAYER_WHEEL_POSITIONS;
+// Front-biased anti-roll bars transfer cornering roll load to the front axle for a planted rear.
+const FRONT_ARB_BASE_STIFFNESS = 2700;
+const REAR_ARB_BASE_STIFFNESS = 1800;
 
 export interface WheelSkidTelemetry {
   hasContact: boolean;
@@ -327,21 +330,22 @@ interface ChunkColliderRecord {
  * `z ±2.31m`, `width 1.86m`) and the `-0.833m` visual mesh offset inside `carGroup`.
  */
 const PLAYER_HULL_VERTICES: ReadonlyArray<[number, number, number]> = [
-  // Lower floor / skid clearance (y_visual = 0.17 -> -0.663 body-local)
-  [-0.88, -0.663, -1.68], [ 0.88, -0.663, -1.68],
-  [-0.88, -0.663,  1.68], [ 0.88, -0.663,  1.68],
+  // Lower floor / skid clearance (y_visual = 0.17 -> -0.663 body-local), widened to enclose the
+  // +0.5 tyre-width stance (tyre outer faces at ±1.03m) so body impacts register before wheel casts.
+  [-1.00, -0.663, -1.68], [ 1.00, -0.663, -1.68],
+  [-1.00, -0.663,  1.68], [ 1.00, -0.663,  1.68],
   // Tapered nose & rear overhang lower corners (y_visual = 0.30 -> -0.533)
-  [-0.76, -0.533,  2.30], [ 0.76, -0.533,  2.30],
-  [-0.80, -0.533, -2.30], [ 0.80, -0.533, -2.30],
-  // Beltline / flared fenders (y_visual = 0.88 -> +0.047)
-  [-0.93,  0.047, -1.85], [ 0.93,  0.047, -1.85],
-  [-0.91,  0.047,  1.90], [ 0.91,  0.047,  1.90],
+  [-0.82, -0.533,  2.30], [ 0.82, -0.533,  2.30],
+  [-0.84, -0.533, -2.30], [ 0.84, -0.533, -2.30],
+  // Beltline / widened fender envelope (y_visual = 0.88 -> +0.047)
+  [-1.06,  0.047, -1.85], [ 1.06,  0.047, -1.85],
+  [-1.04,  0.047,  1.90], [ 1.04,  0.047,  1.90],
   // Tapered greenhouse roof (y_visual = 1.44 -> +0.607)
   [-0.68,  0.607, -0.82], [ 0.68,  0.607, -0.82],
   [-0.68,  0.607,  0.40], [ 0.68,  0.607,  0.40],
 ];
-const PLAYER_HULL_MIN: [number, number, number] = [-0.93, -0.663, -2.30];
-const PLAYER_HULL_MAX: [number, number, number] = [0.93, 0.607, 2.30];
+const PLAYER_HULL_MIN: [number, number, number] = [-1.06, -0.663, -2.30];
+const PLAYER_HULL_MAX: [number, number, number] = [1.06, 0.607, 2.30];
 const PLAYER_HULL_SIZE: [number, number, number] = [
   PLAYER_HULL_MAX[0] - PLAYER_HULL_MIN[0],
   PLAYER_HULL_MAX[1] - PLAYER_HULL_MIN[1],
@@ -588,7 +592,8 @@ export class JoltPhysicsWorld {
     }
     hullSettings.mMaxConvexRadius = 0.04;
     const comShapeSettings = new Jolt.OffsetCenterOfMassShapeSettings(
-      new Jolt.Vec3(0, -0.22, 0.02), // CoM ~0.55 m above road, ~50:50 weight distribution
+      // Subtle forward CoM (+Z 0.055m on 2.76m wheelbase) gives ~52:48 F/R weight distribution.
+      new Jolt.Vec3(0, -0.22, 0.055),
       hullSettings,
     );
     const carShapeResult = comShapeSettings.Create();
@@ -679,18 +684,18 @@ export class JoltPhysicsWorld {
       wheelsArr.push_back(w);
     }
 
-    // Softer anti-roll bars (~3–5° visible body roll during hard cornering).
+    // Front-biased anti-roll bars transfer roll load forward for a planted rear axle.
     const arbArr = vehicleSettings.mAntiRollBars;
     arbArr.clear();
     const frontArb = new Jolt.VehicleAntiRollBar();
     frontArb.mLeftWheel = 0;
     frontArb.mRightWheel = 1;
-    frontArb.mStiffness = 2400 * CITY_CONFIG.driving.antiRollStiffness;
+    frontArb.mStiffness = FRONT_ARB_BASE_STIFFNESS * CITY_CONFIG.driving.antiRollStiffness;
     arbArr.push_back(frontArb);
     const rearArb = new Jolt.VehicleAntiRollBar();
     rearArb.mLeftWheel = 2;
     rearArb.mRightWheel = 3;
-    rearArb.mStiffness = 2100 * CITY_CONFIG.driving.antiRollStiffness;
+    rearArb.mStiffness = REAR_ARB_BASE_STIFFNESS * CITY_CONFIG.driving.antiRollStiffness;
     arbArr.push_back(rearArb);
 
     vehicleSettings.mController = controllerSettings;
@@ -719,7 +724,9 @@ export class JoltPhysicsWorld {
       const outRes = Jolt.wrapPointer(outResultPtr, Jolt.TireMaxImpulseCallbackResult);
       const longSlipNorm = Math.min(1.0, Math.abs(inLongitudinalSlip));
       const k = cfg.combinedSlipCoupling;
-      let latScale = Math.sqrt(Math.max(0.08, 1.0 - k * longSlipNorm * longSlipNorm));
+      // Linear slip-coupling keeps gentle cornering planted (near-zero slip) while letting
+      // deliberate wheelspin throttle-oversteer shed rear lateral grip progressively.
+      let latScale = Math.sqrt(Math.max(0.08, 1.0 - k * longSlipNorm));
       const isRear = inWheelIndex === 2 || inWheelIndex === 3;
       if (isRear && this.currentHandbrake > 0.2) {
         latScale *= cfg.handbrakeRearGripMult;
@@ -910,15 +917,17 @@ export class JoltPhysicsWorld {
       diffs.at(0).mLimitedSlipRatio = preset?.limitedSlipRatio ?? 1.65;
     }
 
-    const baseGrip = 1.15 * cfg.tireGripScale;
+    // Single source of truth for both presets and custom sliders:
+    // applyHandlingPreset stores tireGripScale = frontGrip / 1.08 and
+    // rearGripScale = rearGrip / tireGripScale, so effective grips recover exactly.
+    const frontGrip = 1.12 * 1.08 * cfg.tireGripScale;
+    const rearGrip = 1.12 * cfg.tireGripScale * cfg.rearGripScale;
     const maxSteerRad = THREE.MathUtils.degToRad(preset?.maxSteerDeg ?? 36);
     const brakeScale = preset?.brakeScale ?? 1.0;
 
     for (let i = 0; i < 4; i++) {
       const isRear = i === 2 || i === 3;
-      const grip = preset
-        ? (isRear ? preset.rearGrip : preset.frontGrip) * 1.12
-        : isRear ? baseGrip * cfg.rearGripScale : baseGrip * 1.10;
+      const grip = isRear ? rearGrip : frontGrip;
       const freq = preset
         ? (isRear ? preset.suspensionFreqRear : preset.suspensionFreqFront)
         : cfg.suspensionFrequency;
@@ -928,26 +937,26 @@ export class JoltPhysicsWorld {
       ws.mMaxSteerAngle = isRear ? 0 : maxSteerRad;
       ws.mMaxBrakeTorque = (isRear ? 1800 : 3800) * brakeScale;
       ws.mMaxHandBrakeTorque = isRear ? this.activeHandbrakeTorque : 0;
-      // Longitudinal curve: progressive launch & burnout transition
+      // Longitudinal curve: progressive launch, power-oversteer stays possible on rear.
       const lf = ws.mLongitudinalFriction;
       lf.Clear();
       lf.AddPoint(0.0, 0.0);
-      lf.AddPoint(0.07, isRear ? grip * 0.96 : grip * 1.04);
-      lf.AddPoint(0.28, isRear ? grip * 0.86 : grip * 0.95);
-      lf.AddPoint(1.0, isRear ? grip * 0.72 : grip * 0.84);
-      // Lateral curve: front bites sharper than rear for authentic RWD turn-in & catchable oversteer
+      lf.AddPoint(0.07, isRear ? grip * 0.98 : grip * 1.04);
+      lf.AddPoint(0.28, isRear ? grip * 0.84 : grip * 0.95);
+      lf.AddPoint(1.0, isRear ? grip * 0.62 : grip * 0.84);
+      // Lateral curve: smooth high-slip plateau/falloff; planted presets keep rear > front.
       const lat = ws.mLateralFriction;
       lat.Clear();
       lat.AddPoint(0.0, 0.0);
-      lat.AddPoint(7.0, isRear ? grip * 0.98 : grip * 1.06);
-      lat.AddPoint(18.0, isRear ? grip * 0.78 : grip * 0.88);
-      lat.AddPoint(30.0, isRear ? grip * 0.70 : grip * 0.78);
+      lat.AddPoint(7.0, isRear ? grip * 1.00 : grip * 1.04);
+      lat.AddPoint(18.0, isRear ? grip * 0.95 : grip * 0.90);
+      lat.AddPoint(30.0, isRear ? grip * 0.88 : grip * 0.80);
     }
 
     const arbs = this.vehicleConstraint.GetAntiRollBars();
     if (arbs.size() >= 2) {
-      arbs.at(0).mStiffness = 2400 * cfg.antiRollStiffness;
-      arbs.at(1).mStiffness = 2100 * cfg.antiRollStiffness;
+      arbs.at(0).mStiffness = FRONT_ARB_BASE_STIFFNESS * cfg.antiRollStiffness;
+      arbs.at(1).mStiffness = REAR_ARB_BASE_STIFFNESS * cfg.antiRollStiffness;
     }
   }
 

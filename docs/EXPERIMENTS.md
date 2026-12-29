@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-30 — Driver View, cabin backing, planted handling & widened stance
+
+- **Goal / Hypothesis:** Make cockpit view solid/readable, add a full Driver camera, stop high-speed MDM tail-out on gentle lane changes, and widen the wheel stance by half a tyre width without violating `Programs <= 50` or soft-body/collider contracts.
+- **Approach:** Reused the existing merged `sport-coupe-v3` opaque material by splitting `body_paint` into outward/inward/backing triangle groups (inward mapped to matte `INTERIOR`; trim/chrome/interior get reversed `INTERIOR` backing) and lowered `glass_tinted` alpha to `0.32`. Added `src/camera/driverView.ts` with clamped mouse/stick look, R3 look-back, `0.065m` near plane, head-shock damping and a pause-aware critically damped auto-recenter; wired `C`/`B`/`-`/Camera Mode and suspended FlyCamera while driving. Rebalanced Jolt friction curves (rear > front for planted presets, linear combined-slip coupling, front 2700/rear 1800 ARBs, CoM `+0.055m`), and moved all wheel hardpoints/visual hubs/soft-body cache to `±0.905m` with hull fender envelope `±1.06m`.
+- **Result (clean-ground Jolt sim, 150 km/h 5s weave, gamepad raw 0.50/0.75):** baseline M-Sport slip `4.4°` gentle / `13.2°` aggressive (no spin; prior `1.18` rear grip spun at `33.4°`), GTA V `8.8°`, GTA IV `7.7°`, Track `8.3°`, NFS `12.8°`, Drift `89.1°` loose; low-speed full-throttle steer slides `~61°`, handbrake `~88°`. Live Chrome: Driver View loads at eye `(-0.36, 1.139, -0.27)` mesh-local, `near 0.065`, `fov 62`, `Programs 46` (<=50); mouse drag registered `53.6°` yaw and auto-recentered smoothly to `0°` after `1.4s` while driving; side/cockpit captures show solid dark headliner/pillars, clear outward glass, and visibly widened outward rims/calipers on both sides. Full suite `27 files / 118 tests` (our changes), typecheck, build pass.
+- **Decision:** Keep. Deterministic throttled GTA IV suspension stiffness was raised (`1.6Hz`, damping `0.66`, ARB `0.9`) to stop soft-roll saturation while keeping slow/boaty steering/brake character.
+
 ### 2026-12-29 — Player hero GLB integration & shader-program budget
 
 - **Goal / Hypothesis:** Replace the player-only procedural coupe with `public/assets/cars/sports_coupe_hero.glb` while keeping parked coupes untouched, binding all 15 GLB slots without exceeding `50` compiled programs.

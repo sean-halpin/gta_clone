@@ -25,14 +25,14 @@ import {
 } from '../vehicle/playerCarSpec';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
-import { VehicleCameraRig } from './vehicleCamera';
+import { VehicleCameraRig, type VehicleCameraInputs } from './vehicleCamera';
 
 export interface PropTransformSink {
   updateDynamicProp(propUid: string, matrix: THREE.Matrix4): boolean;
   resetDisplacedProps(): void;
 }
 
-const CAMERA_CYCLE: readonly DriveCameraView[] = ['close-chase', 'far-chase', 'hood', 'cinematic'];
+const CAMERA_CYCLE: readonly DriveCameraView[] = ['close-chase', 'far-chase', 'driver', 'hood', 'cinematic'];
 const STABILITY_CYCLE: readonly StabilityMode[] = ['dsc-on', 'mdm', 'dsc-off'];
 
 export class DriveModeController {
@@ -64,6 +64,28 @@ export class DriveModeController {
   private readonly missingUidLogged = new Set<string>();
   private camShakeAmp = 0;
   private camShakePhase = 0;
+  private lastNonDriverView: DriveCameraView = 'close-chase';
+  private mouseDragActive = false;
+  private lastMouseX = 0;
+  private lastMouseY = 0;
+  private readonly driverEyeLocal = new THREE.Vector3(-0.36, 0.306, -0.27);
+  private readonly cameraInputs: VehicleCameraInputs = {
+    dt: 0,
+    view: 'close-chase',
+    carPos: new THREE.Vector3(),
+    carQuat: new THREE.Quaternion(),
+    carVel: new THREE.Vector3(),
+    speedKmh: 0,
+    isReversing: false,
+    orbitX: 0,
+    orbitY: 0,
+    lookBack: false,
+    shakeAmp: 0,
+    shakePhase: 0,
+    buildingSize: 24,
+    cellSize: 38,
+    baseNear: 0.5,
+  };
   private readonly config: CityConfig;
   private readonly cellSize: number;
   private readonly gamepad = new GamepadDriveInput();
@@ -86,12 +108,17 @@ export class DriveModeController {
   private readonly heroWhiteColor = new THREE.Color(1, 1, 1);
   private readonly wheelPose: WheelPoseSample = { x: 0, y: 0, z: 0, toe: 0, camber: 0, wobble: 0 };
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false, steerDevice: 'keyboard' };
+  private readonly polledCamera = { camOrbitX: 0, camOrbitY: 0, lookBack: false };
   private autopilotOverride: DriveInput | null = null;
   private railCenterX: number | null = null;
   private railSpeedKmh = 205;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
+  private readonly onPointerDown: (e: PointerEvent) => void;
+  private readonly onPointerMove: (e: PointerEvent) => void;
+  private readonly onPointerUp: (e: PointerEvent) => void;
+  private readonly onWindowBlur: () => void;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -161,8 +188,40 @@ export class DriveModeController {
     this.onKeyUp = (e: KeyboardEvent) => {
       this.keys.delete(e.code);
     };
+    this.onPointerDown = (e: PointerEvent) => {
+      if (!this.active || e.button !== 0 || CITY_CONFIG.driving.cameraView !== 'driver') return;
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName !== 'CANVAS') return;
+      this.mouseDragActive = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+    };
+    this.onPointerMove = (e: PointerEvent) => {
+      if (!this.mouseDragActive) return;
+      if (!this.active || CITY_CONFIG.driving.cameraView !== 'driver') {
+        this.mouseDragActive = false;
+        return;
+      }
+      const dx = e.clientX - this.lastMouseX;
+      const dy = e.clientY - this.lastMouseY;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+      if (dx !== 0 || dy !== 0) this.cameraRig.addDriverMouseLook(dx, dy);
+    };
+    this.onPointerUp = () => {
+      this.mouseDragActive = false;
+    };
+    this.onWindowBlur = () => {
+      this.mouseDragActive = false;
+      this.keys.clear();
+    };
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('blur', this.onWindowBlur);
   }
 
   private clearHeroVisuals(): void {
@@ -190,6 +249,7 @@ export class DriveModeController {
     const model = this.heroModel;
     const meshOffsetY = model.metrics.meshOffsetY;
     this.meshOffsetAbs = -meshOffsetY;
+    this.driverEyeLocal.fromArray(model.metrics.driverEyeLocal);
 
     this.carMesh = this.makeHeroOpaqueMesh(model.chassis, model.source === 'glb' ? 'player-hero-coupe' : 'player-bmw-coupe');
     this.carMesh.castShadow = true;
@@ -276,6 +336,20 @@ export class DriveModeController {
     return this.heroModel.source === 'glb';
   }
 
+  getCameraDebugInfo() {
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const look = this.cameraRig.getDriverLookState();
+    return {
+      view: CITY_CONFIG.driving.cameraView,
+      near: this.camera.near,
+      fov: this.camera.fov,
+      position: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      forward: [dir.x, dir.y, dir.z],
+      driverLook: look,
+    };
+  }
+
   /** Read-only diagnostics used by live verification and tests (zero per-frame work). */
   getHeroSceneDebugInfo() {
     const uniforms = getSportCoupeLightUniforms(this.carMat);
@@ -329,7 +403,29 @@ export class DriveModeController {
 
   cycleCamera(): void {
     const idx = CAMERA_CYCLE.indexOf(CITY_CONFIG.driving.cameraView);
-    CITY_CONFIG.driving.cameraView = CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length];
+    const next = CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length];
+    if (next !== 'driver') this.lastNonDriverView = next;
+    CITY_CONFIG.driving.cameraView = next;
+    this.mouseDragActive = false;
+  }
+
+  /** C-key toggle between Chase (last non-driver view) and Driver cockpit. */
+  toggleDriverView(): void {
+    if (CITY_CONFIG.driving.cameraView === 'driver') {
+      CITY_CONFIG.driving.cameraView = this.lastNonDriverView;
+    } else {
+      this.lastNonDriverView = CITY_CONFIG.driving.cameraView;
+      CITY_CONFIG.driving.cameraView = 'driver';
+    }
+    this.mouseDragActive = false;
+  }
+
+  isDriverView(): boolean {
+    return CITY_CONFIG.driving.cameraView === 'driver';
+  }
+
+  private getChaseNear(): number {
+    return Math.max(0.1, Math.min(1.0, CITY_CONFIG.lighting.cameraNear));
   }
 
   cycleStability(): void {
@@ -454,6 +550,7 @@ export class DriveModeController {
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
     this.updateHeroLightUniforms(0);
+    this.mouseDragActive = false;
     this.cameraRig.resetBehind(this.carQuat);
     this.audio.setDriveActive(true);
     void this.audio.ensureStarted();
@@ -462,6 +559,7 @@ export class DriveModeController {
   exit(): void {
     if (!this.active) return;
     this.active = false;
+    this.mouseDragActive = false;
     CITY_CONFIG.driving.enabled = false;
     this.audio.setDriveActive(false);
     this.carGroup.visible = false;
@@ -471,6 +569,7 @@ export class DriveModeController {
     this.camera.position.copy(this.savedPos);
     this.camera.quaternion.copy(this.savedQuat);
     this.camera.fov = this.savedFov;
+    this.camera.near = this.getChaseNear();
     this.camera.updateProjectionMatrix();
   }
 
@@ -563,7 +662,10 @@ export class DriveModeController {
       this.jolt.telemetry.hornActive = gp.horn || kbHorn;
     }
 
-    return { camOrbitX: gp.camOrbitX, camOrbitY: gp.camOrbitY, lookBack: gp.lookBack };
+    this.polledCamera.camOrbitX = gp.camOrbitX;
+    this.polledCamera.camOrbitY = gp.camOrbitY;
+    this.polledCamera.lookBack = gp.lookBack;
+    return this.polledCamera;
   }
 
   /** Steps Jolt physics, syncs visual coupe & AudioWorklet, and drives GTA V chase/orbit camera. */
@@ -732,23 +834,25 @@ export class DriveModeController {
     }
 
     this.jolt.getCarVelocity(this.carVel);
-    this.cameraRig.update(this.camera, {
-      dt,
-      view: CITY_CONFIG.driving.cameraView,
-      carPos: this.carPos,
-      carQuat: this.carQuat,
-      carVel: this.carVel,
-      carAngVelY: this.jolt.getCarAngVelY(),
-      speedKmh: this.jolt.telemetry.speedKmh,
-      isReversing: this.jolt.telemetry.isReversing,
-      orbitX: camOrbitX,
-      orbitY: camOrbitY,
-      lookBack,
-      shakeAmp: this.camShakeAmp,
-      shakePhase: this.camShakePhase,
-      buildingSize: this.config.buildingSize,
-      cellSize: this.cellSize,
-    });
+    const ci = this.cameraInputs;
+    ci.dt = dt;
+    ci.view = CITY_CONFIG.driving.cameraView;
+    ci.carPos.copy(this.carPos);
+    ci.carQuat.copy(this.carQuat);
+    ci.carVel.copy(this.carVel);
+    ci.carAngVelY = this.jolt.getCarAngVelY();
+    ci.speedKmh = this.jolt.telemetry.speedKmh;
+    ci.isReversing = this.jolt.telemetry.isReversing;
+    ci.orbitX = camOrbitX;
+    ci.orbitY = camOrbitY;
+    ci.lookBack = lookBack;
+    ci.shakeAmp = this.camShakeAmp;
+    ci.shakePhase = this.camShakePhase;
+    ci.buildingSize = this.config.buildingSize;
+    ci.cellSize = this.cellSize;
+    ci.driverEyeLocal = this.driverEyeLocal;
+    ci.baseNear = this.getChaseNear();
+    this.cameraRig.update(this.camera, ci);
 
     return true;
   }
@@ -757,6 +861,11 @@ export class DriveModeController {
     this.disposed = true;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('blur', this.onWindowBlur);
     this.audio.dispose();
     this.skidmarks.dispose();
     this.softBody?.dispose();

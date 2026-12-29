@@ -7,6 +7,7 @@ import {
   PLAYER_REST_SUSPENSION_LENGTH,
   PLAYER_WHEEL_HARDPOINT_Y,
   PLAYER_WHEEL_SPECS,
+  computePlayerDriverEyeMeshLocal,
   type HeroWheelSlot,
 } from './playerCarSpec';
 
@@ -43,10 +44,15 @@ export interface HeroModelMetrics {
   bounds: { min: [number, number, number]; max: [number, number, number] };
   chassisBounds: { min: [number, number, number]; max: [number, number, number] };
   rawAnchors: Record<string, [number, number, number]>;
+  /** Effective widened track anchors used by Jolt, visual hubs and soft-body queries. */
   wheelAnchors: Record<HeroWheelSlot, [number, number, number]>;
   wheelRadius: number;
   wheelWidth: number;
   meshOffsetY: number;
+  /** GLB mesh-space LHD driver eye point (before `meshOffsetY`). */
+  driverEyeMeshLocal: [number, number, number];
+  /** CarGroup-local driver eye point (includes `meshOffsetY`). */
+  driverEyeLocal: [number, number, number];
   hierarchy: Array<{ depth: number; name: string; type: string }>;
   materialSlots: string[];
   materialMapping: Record<string, HeroMaterialSlotMapping>;
@@ -86,11 +92,18 @@ const WHEEL_SLOT_TO_PART: Record<string, number> = {
 };
 
 const GLB_GLASS_RGBA: Record<'glass_tinted' | 'glass_clear_lens', [number, number, number, number]> = {
-  // Subtle dark-blue tint revealing the modeled cabin interior.
-  glass_tinted: [0.06, 0.08, 0.1, 0.56],
+  // Light blue-grey tint: readable cabin silhouettes outside, crisp outward visibility in cockpit.
+  glass_tinted: [0.05, 0.07, 0.1, 0.32],
   // Clear headlight/taillight outer lenses over the emitters.
   glass_clear_lens: [0.86, 0.93, 1.0, 0.16],
 };
+
+// GLB interior shells: for body paint, split triangles whose outward normal already faces the
+// cabin (closed pillar tubes) to the shared matte INTERIOR part ID and add reversed dark
+// backing copies for single-sided outer shells (roof/door skins/hood/trunk cowl). Other
+// cabin-visible trim gets reversed dark backing copies. Zero extra materials or programs.
+const INTERIOR_BACKING_SLOTS = new Set(['dark_trim', 'chrome_metal', 'interior_dark']);
+const CABIN_CENTER = new THREE.Vector3(0, 0.85, -0.2);
 
 const FALLBACK_RAW_SLOT_MAP: Record<HeroMaterialSlotName, HeroMaterialSlotMapping> = {
   body_paint: { material: 'sport-coupe-v3', partId: SPORT_COUPE_PART.PAINT },
@@ -225,6 +238,80 @@ function ensureIndex(geom: THREE.BufferGeometry): void {
   geom.setIndex(new THREE.BufferAttribute(indices, 1));
 }
 
+/** Reverse-wound, inward-normal clone for cabin-visible inner faces (FrontSide-safe). */
+function createInteriorBackingGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geom = src.clone();
+  ensureIndex(geom);
+  const norm = geom.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (norm) {
+    for (let i = 0; i < norm.count; i++) {
+      norm.setXYZ(i, -norm.getX(i), -norm.getY(i), -norm.getZ(i));
+    }
+    norm.needsUpdate = true;
+  }
+  const idx = geom.index!;
+  const arr = idx.array as Uint16Array | Uint32Array;
+  for (let i = 0; i + 2 < arr.length; i += 3) {
+    const tmp = arr[i + 1];
+    arr[i + 1] = arr[i + 2];
+    arr[i + 2] = tmp;
+  }
+  idx.needsUpdate = true;
+  return geom;
+}
+
+/**
+ * Splits a closed/single-sided body-paint shell into:
+ *  - outer: original outward-facing blue triangles,
+ *  - inward: triangles whose outward normal already faces the cabin (pillar/door tube inner sides),
+ *  - backing: reverse-wound dark copies of the outward-facing triangles for roof/door-skin interiors.
+ */
+function splitBodyPaintForInterior(src: THREE.BufferGeometry): {
+  outer: THREE.BufferGeometry;
+  inward: THREE.BufferGeometry;
+  backing: THREE.BufferGeometry;
+} {
+  ensureIndex(src);
+  const pos = src.getAttribute('position') as THREE.BufferAttribute;
+  const norm = src.getAttribute('normal') as THREE.BufferAttribute;
+  const srcIdx = src.index!.array as Uint16Array | Uint32Array;
+  const outerIdx: number[] = [];
+  const inwardIdx: number[] = [];
+  const backingIdx: number[] = [];
+  const n = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const toCabin = new THREE.Vector3();
+  const triCount = Math.floor(srcIdx.length / 3);
+  for (let t = 0; t < triCount; t++) {
+    const a = srcIdx[t * 3];
+    const b = srcIdx[t * 3 + 1];
+    const d = srcIdx[t * 3 + 2];
+    n.set(norm.getX(a) + norm.getX(b) + norm.getX(d), norm.getY(a) + norm.getY(b) + norm.getY(d), norm.getZ(a) + norm.getZ(b) + norm.getZ(d));
+    if (n.lengthSq() < 1e-8) continue;
+    n.normalize();
+    c.set(
+      (pos.getX(a) + pos.getX(b) + pos.getX(d)) / 3,
+      (pos.getY(a) + pos.getY(b) + pos.getY(d)) / 3,
+      (pos.getZ(a) + pos.getZ(b) + pos.getZ(d)) / 3,
+    );
+    toCabin.subVectors(CABIN_CENTER, c);
+    const facingCabin = n.dot(toCabin) > toCabin.length() * 0.15;
+    if (facingCabin) {
+      inwardIdx.push(a, b, d);
+    } else {
+      outerIdx.push(a, b, d);
+      backingIdx.push(a, d, b);
+    }
+  }
+  const outer = src.clone();
+  outer.setIndex(new THREE.BufferAttribute(new Uint32Array(outerIdx), 1));
+  const inward = src.clone();
+  inward.setIndex(new THREE.BufferAttribute(new Uint32Array(inwardIdx), 1));
+  const backing = createInteriorBackingGeometry(src);
+  backing.setIndex(new THREE.BufferAttribute(new Uint32Array(backingIdx), 1));
+  return { outer, inward, backing };
+}
+
 function resolveChassisSlotMapping(
   slotName: string,
   centerX: number,
@@ -337,7 +424,7 @@ export function createFallbackHeroCarModel(): LoadedHeroCarModel {
     const slot = slots[i];
     const spec = specBySlot.get(slot)!;
     owned.push(wd.spin, wd.caliper);
-    // Keep hub anchors aligned with the reconciled Jolt hardpoints (spec.x ± 0.78, ± 1.38)
+    // Keep hub anchors aligned with the reconciled widened Jolt hardpoints (spec.x ± 0.905, ± 1.38)
     // while preserving the procedural split geometry's original 0.335m radius and chassis offset.
     const anchor = new THREE.Vector3(spec.x, 0.335, spec.z);
     wheels[slot] = {
@@ -354,6 +441,8 @@ export function createFallbackHeroCarModel(): LoadedHeroCarModel {
   }
 
   const { bounds, chassisBounds } = computeModelBounds(split.chassis, null, wheels);
+  const meshOffsetY = -0.735;
+  const driverEyeMeshLocal = computePlayerDriverEyeMeshLocal(bounds.max[1]);
   const metrics: HeroModelMetrics = {
     source: 'fallback',
     forwardAxis: '+Z',
@@ -364,7 +453,13 @@ export function createFallbackHeroCarModel(): LoadedHeroCarModel {
     wheelRadius: 0.335,
     wheelWidth: 0.25,
     // Old procedural coupe chassis geometry expects the original -0.735m vertical mesh offset.
-    meshOffsetY: -0.735,
+    meshOffsetY,
+    driverEyeMeshLocal,
+    driverEyeLocal: [
+      driverEyeMeshLocal[0],
+      driverEyeMeshLocal[1] + meshOffsetY,
+      driverEyeMeshLocal[2],
+    ],
     hierarchy: [
       { depth: 0, name: 'procedural_fallback', type: 'Group' },
       { depth: 1, name: 'chassis_root', type: 'Mesh' },
@@ -435,10 +530,25 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
     }
     materialMapping[slotName] = resolved.mapping;
     if (resolved.isGlass) {
-      const rgba = GLB_GLASS_RGBA[slotName as 'glass_tinted' | 'glass_clear_lens'] ?? [0.08, 0.1, 0.12, 0.5];
+      const rgba = GLB_GLASS_RGBA[slotName as 'glass_tinted' | 'glass_clear_lens'] ?? [0.08, 0.1, 0.12, 0.32];
       glassParts.push({ geom, partId: SPORT_COUPE_PART.GLASS, glassRgba: rgba });
     } else {
-      opaqueParts.push({ geom, partId: resolved.mapping.partId ?? SPORT_COUPE_PART.PAINT });
+      const partId = resolved.mapping.partId ?? SPORT_COUPE_PART.PAINT;
+      if (slotName === 'body_paint') {
+        const split = splitBodyPaintForInterior(geom);
+        opaqueParts.push({ geom: split.outer, partId: SPORT_COUPE_PART.PAINT });
+        opaqueParts.push({ geom: split.inward, partId: SPORT_COUPE_PART.INTERIOR });
+        opaqueParts.push({ geom: split.backing, partId: SPORT_COUPE_PART.INTERIOR });
+        geom.dispose();
+      } else {
+        opaqueParts.push({ geom, partId });
+        if (INTERIOR_BACKING_SLOTS.has(slotName)) {
+          opaqueParts.push({
+            geom: createInteriorBackingGeometry(geom),
+            partId: SPORT_COUPE_PART.INTERIOR,
+          });
+        }
+      }
     }
   });
 
@@ -496,7 +606,8 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
   const wheelAnchors = {} as Record<HeroWheelSlot, [number, number, number]>;
   for (const spec of PLAYER_WHEEL_SPECS) {
     const raw = rawAnchors[spec.glbAnchorName];
-    const anchor = new THREE.Vector3(raw[0], raw[1], raw[2]);
+    // Keep raw GLB anchors for audit; apply the outward +0.5 tyre-width stance to effective anchors.
+    const anchor = new THREE.Vector3(spec.x, raw[1], raw[2]);
     wheels[spec.slot] = {
       slot: spec.slot,
       anchor,
@@ -513,6 +624,8 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
   const hierarchy = collectHierarchy(root);
   const firstAnchor = PLAYER_WHEEL_SPECS[0];
   const firstAnchorY = rawAnchors[firstAnchor.glbAnchorName]?.[1] ?? firstAnchor.glbAnchorY;
+  const meshOffsetY = computeMeshOffsetY(firstAnchorY);
+  const driverEyeMeshLocal = computePlayerDriverEyeMeshLocal(bounds.max[1]);
   // Ensure every documented GLB material slot has an explicit mapping entry.
   for (const slot of HERO_MATERIAL_SLOTS) {
     if (!materialMapping[slot]) {
@@ -533,7 +646,13 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
     wheelAnchors,
     wheelRadius,
     wheelWidth,
-    meshOffsetY: computeMeshOffsetY(firstAnchorY),
+    meshOffsetY,
+    driverEyeMeshLocal,
+    driverEyeLocal: [
+      driverEyeMeshLocal[0],
+      driverEyeMeshLocal[1] + meshOffsetY,
+      driverEyeMeshLocal[2],
+    ],
     hierarchy,
     materialSlots: orderedSlots,
     materialMapping,

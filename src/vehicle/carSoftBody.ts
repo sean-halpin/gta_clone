@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
+import { PLAYER_WHEEL_REST_CENTERS } from './playerCarSpec';
 
 const NX = 3; // width: left, center, right
 const NY = 3; // height: sill, beltline, roof
@@ -110,12 +111,10 @@ const CORNER_NODE_FR = nodeIndex(0, 1, 4); // -X, beltline, +Z front
 const CORNER_NODE_RL = nodeIndex(2, 1, 0); // +X, beltline, -Z rear
 const CORNER_NODE_RR = nodeIndex(0, 1, 0); // -X, beltline, -Z rear
 
-const WHEEL_CENTERS: ReadonlyArray<[number, number, number]> = [
-  [-0.78, 0.34,  1.38],
-  [ 0.78, 0.34,  1.38],
-  [-0.78, 0.34, -1.38],
-  [ 0.78, 0.34, -1.38],
-];
+// Pristine widened wheel centres (shared with Jolt/visual hardpoints; ±0.905m).
+export const SOFT_BODY_WHEEL_REST_CENTERS: ReadonlyArray<readonly [number, number, number]> =
+  PLAYER_WHEEL_REST_CENTERS;
+const WHEEL_CENTERS: ReadonlyArray<readonly [number, number, number]> = SOFT_BODY_WHEEL_REST_CENTERS;
 
 function nodeIndex(ix: number, iy: number, iz: number): number {
   return (iz * NY + iy) * NX + ix;

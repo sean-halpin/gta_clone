@@ -12,7 +12,10 @@ import {
   PLAYER_WHEEL_RADIUS,
   PLAYER_WHEEL_WIDTH,
   PLAYER_WHEEL_SPECS,
+  PLAYER_WHEEL_TRACK_HALF,
+  PLAYER_WHEEL_WIDEN_OFFSET,
   PLAYER_REST_WHEEL_CENTER_LOCAL_Y,
+  computePlayerDriverEyeMeshLocal,
 } from '../src/vehicle/playerCarSpec';
 import {
   SPORT_COUPE_PART,
@@ -94,15 +97,22 @@ describe('Hero sport coupe GLB player vehicle', () => {
     glass.dispose();
   });
 
-  it('reconciles Jolt wheel settings with hero anchors and satisfies wheel radius/width constants', () => {
+  it('reconciles Jolt wheel settings with widened hero anchors and radius/width constants', () => {
     expect(PLAYER_WHEEL_RADIUS).toBeCloseTo(0.34, 4);
     expect(PLAYER_WHEEL_WIDTH).toBeCloseTo(0.25, 4);
+    expect(PLAYER_WHEEL_WIDEN_OFFSET).toBeCloseTo(0.125, 5);
+    expect(PLAYER_WHEEL_TRACK_HALF).toBeCloseTo(0.905, 5);
     expect(PLAYER_WHEEL_POSITIONS).toEqual([
-      [-0.78, -0.02, 1.38, true],
-      [0.78, -0.02, 1.38, true],
-      [-0.78, -0.02, -1.38, false],
-      [0.78, -0.02, -1.38, false],
+      [-0.905, -0.02, 1.38, true],
+      [0.905, -0.02, 1.38, true],
+      [-0.905, -0.02, -1.38, false],
+      [0.905, -0.02, -1.38, false],
     ]);
+    // Driver eye derived from GLB steering/seat/roofline layout (LHD X=-0.36).
+    const eye = computePlayerDriverEyeMeshLocal(1.4394);
+    expect(eye[0]).toBeCloseTo(-0.36, 5);
+    expect(eye[1]).toBeCloseTo(1.1394, 4);
+    expect(eye[2]).toBeCloseTo(-0.27, 5);
   });
 
   it('falls back to the procedural player coupe in Node/headless environments and disposes cleanly', async () => {
@@ -111,10 +121,10 @@ describe('Hero sport coupe GLB player vehicle', () => {
     expect(model.glass).toBeNull();
     expect(model.metrics.materialSlots).toEqual([...HERO_MATERIAL_SLOTS]);
     expect(Object.keys(model.wheels).sort()).toEqual(['FL', 'FR', 'RL', 'RR']);
-    expect(model.wheels.FR.anchor.toArray()).toEqual([-0.78, 0.335, 1.38]);
-    expect(model.wheels.FL.anchor.toArray()).toEqual([0.78, 0.335, 1.38]);
-    expect(model.wheels.RR.anchor.toArray()).toEqual([-0.78, 0.335, -1.38]);
-    expect(model.wheels.RL.anchor.toArray()).toEqual([0.78, 0.335, -1.38]);
+    expect(model.wheels.FR.anchor.toArray()).toEqual([-0.905, 0.335, 1.38]);
+    expect(model.wheels.FL.anchor.toArray()).toEqual([0.905, 0.335, 1.38]);
+    expect(model.wheels.RR.anchor.toArray()).toEqual([-0.905, 0.335, -1.38]);
+    expect(model.wheels.RL.anchor.toArray()).toEqual([0.905, 0.335, -1.38]);
     expect(model.metrics.meshOffsetY).toBeCloseTo(-0.735, 4);
     for (const slot of ['FR', 'FL', 'RR', 'RL'] as const) {
       expect(model.wheels[slot].spin.getAttribute('aCarPart')).toBeDefined();
@@ -156,10 +166,10 @@ describe('Hero sport coupe GLB player vehicle', () => {
           wheelRadius: 0.34,
           meshOffsetY: -0.833,
           wheelAnchors: {
-            FR: [-0.78, 0.34, 1.38],
-            FL: [0.78, 0.34, 1.38],
-            RR: [-0.78, 0.34, -1.38],
-            RL: [0.78, 0.34, -1.38],
+            FR: [-0.905, 0.34, 1.38],
+            FL: [0.905, 0.34, 1.38],
+            RR: [-0.905, 0.34, -1.38],
+            RL: [0.905, 0.34, -1.38],
           },
         },
         dispose(): void {
@@ -213,6 +223,7 @@ describe('Hero sport coupe GLB player vehicle', () => {
         expect(spinWrap.rotation.y).toBeCloseTo(spec.mirrored ? Math.PI : 0, 5);
         expect(caliperWrap.rotation.y).toBeCloseTo(spec.mirrored ? Math.PI : 0, 5);
         expect(hub.position.x).toBeCloseTo(spec.x, 4);
+        expect(Math.abs(hub.position.x)).toBeCloseTo(0.905, 4);
         expect(hub.position.z).toBeCloseTo(spec.z, 4);
 
         spin.rotation.x = spinTheta;

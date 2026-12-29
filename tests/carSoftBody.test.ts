@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   CarSoftBody,
   SOFT_BODY_NODE_COUNT,
+  SOFT_BODY_WHEEL_REST_CENTERS,
   computeDirectionalImpactRay,
   type TestImpactFace,
 } from '../src/vehicle/carSoftBody';
@@ -118,6 +119,30 @@ describe('CarSoftBody (45-node elasto-plastic cage)', () => {
     for (let i = 0; i < restored.length; i++) {
       expect(restored[i]).toBe(restCopy[i]);
     }
+    geom.dispose();
+  });
+
+  it('keeps widened wheel rest centers and restores zero wheel pose after Repair Car', () => {
+    expect(SOFT_BODY_WHEEL_REST_CENTERS.map((c) => c[0])).toEqual([-0.905, 0.905, -0.905, 0.905]);
+    const geom = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
+    const soft = new CarSoftBody(geom, -0.833);
+    const pose = { x: 0, y: 0, z: 0, toe: 0, camber: 0, wobble: 0 };
+    const [wx, wy, wz] = SOFT_BODY_WHEEL_REST_CENTERS[0];
+    soft.sampleWheelPose(wx, wz, pose);
+    expect(pose.x).toBe(0);
+    expect(pose.y).toBe(0);
+    expect(pose.z).toBe(0);
+
+    soft.injectImpact(wx, wy, wz, 1.0, 0.0, 0.0, 120);
+    for (let i = 0; i < 150; i++) soft.step(1 / 60);
+    soft.sampleWheelPose(wx, wz, pose);
+    expect(Math.hypot(pose.x, pose.y, pose.z)).toBeGreaterThan(0.001);
+
+    soft.repair();
+    soft.sampleWheelPose(wx, wz, pose);
+    expect(pose.x).toBe(0);
+    expect(pose.y).toBe(0);
+    expect(pose.z).toBe(0);
     geom.dispose();
   });
 

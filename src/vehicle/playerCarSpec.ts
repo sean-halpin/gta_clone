@@ -12,6 +12,12 @@ export type HeroWheelSlot = 'FR' | 'FL' | 'RR' | 'RL';
 
 export const PLAYER_WHEEL_RADIUS = 0.34;
 export const PLAYER_WHEEL_WIDTH = 0.25;
+/** Aggressive stance: shift every wheel outward by half a tyre width (`0.125m`). */
+export const PLAYER_WHEEL_WIDEN_OFFSET = PLAYER_WHEEL_WIDTH * 0.5;
+/** Base GLB wheel-centre half track before stance widening (`wheel_anchor_*` X = ±0.78m). */
+export const PLAYER_WHEEL_BASE_TRACK_HALF = 0.78;
+/** Widened hardpoint half track (Jolt, visual hubs, soft-body wheel guards). */
+export const PLAYER_WHEEL_TRACK_HALF = PLAYER_WHEEL_BASE_TRACK_HALF + PLAYER_WHEEL_WIDEN_OFFSET;
 export const PLAYER_WHEEL_HARDPOINT_Y = -0.02;
 /** Measured Jolt spring equilibrium suspension length (body mass vs. spring frequency/damping). */
 export const PLAYER_REST_SUSPENSION_LENGTH = 0.473;
@@ -34,11 +40,13 @@ export interface PlayerWheelSpec {
   mirrored: boolean;
 }
 
+// Outward widening: GLB FL/RL sit at -X and FR/RR at +X, so both sides move
+// away from the centreline by +halfTyreWidth (`±0.905m` from ±0.78m).
 export const PLAYER_WHEEL_SPECS: readonly PlayerWheelSpec[] = [
   {
     slot: 'FR',
     glbAnchorName: 'wheel_anchor_FL',
-    x: -0.78,
+    x: -PLAYER_WHEEL_TRACK_HALF,
     z: 1.38,
     glbAnchorY: 0.34,
     steered: true,
@@ -48,7 +56,7 @@ export const PLAYER_WHEEL_SPECS: readonly PlayerWheelSpec[] = [
   {
     slot: 'FL',
     glbAnchorName: 'wheel_anchor_FR',
-    x: 0.78,
+    x: PLAYER_WHEEL_TRACK_HALF,
     z: 1.38,
     glbAnchorY: 0.34,
     steered: true,
@@ -58,7 +66,7 @@ export const PLAYER_WHEEL_SPECS: readonly PlayerWheelSpec[] = [
   {
     slot: 'RR',
     glbAnchorName: 'wheel_anchor_RL',
-    x: -0.78,
+    x: -PLAYER_WHEEL_TRACK_HALF,
     z: -1.38,
     glbAnchorY: 0.34,
     steered: false,
@@ -68,7 +76,7 @@ export const PLAYER_WHEEL_SPECS: readonly PlayerWheelSpec[] = [
   {
     slot: 'RL',
     glbAnchorName: 'wheel_anchor_RR',
-    x: 0.78,
+    x: PLAYER_WHEEL_TRACK_HALF,
     z: -1.38,
     glbAnchorY: 0.34,
     steered: false,
@@ -76,6 +84,28 @@ export const PLAYER_WHEEL_SPECS: readonly PlayerWheelSpec[] = [
     mirrored: false,
   },
 ] as const;
+
+/** Pristine widened wheel-centre cache (used by soft-body guards and repair parity tests). */
+export const PLAYER_WHEEL_REST_CENTERS: ReadonlyArray<readonly [number, number, number]> =
+  PLAYER_WHEEL_SPECS.map((spec) => [spec.x, spec.glbAnchorY, spec.z] as const);
+
+// Driver eye anchors derived from the GLB cabin layout (`output/car_spec.json` +
+// `scripts/generate_coupe.py`): LHD steering wheel centre at (-0.36, 0.785, 0.31)m,
+// roofline max Y = 1.4394m, seat/headrest around Z = -0.48m.
+export const PLAYER_DRIVER_STEERING_X = -0.36;
+export const PLAYER_DRIVER_STEERING_Y = 0.785;
+export const PLAYER_DRIVER_STEERING_Z = 0.31;
+export const PLAYER_DRIVER_ROOF_HEADROOM = 0.30;
+export const PLAYER_DRIVER_EYE_TO_WHEEL = 0.58;
+
+/** Eye point in GLB mesh ground-space before applying the `meshOffsetY` carGroup offset. */
+export function computePlayerDriverEyeMeshLocal(roofY: number): [number, number, number] {
+  return [
+    PLAYER_DRIVER_STEERING_X,
+    roofY - PLAYER_DRIVER_ROOF_HEADROOM,
+    PLAYER_DRIVER_STEERING_Z - PLAYER_DRIVER_EYE_TO_WHEEL,
+  ];
+}
 
 /** Jolt `WheelSettingsWV` tuples in wheel-index order [FR, FL, RR, RL]. */
 export const PLAYER_WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> =

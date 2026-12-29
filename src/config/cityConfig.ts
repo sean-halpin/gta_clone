@@ -10,7 +10,7 @@ export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
 export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
 
 export type StabilityMode = 'dsc-on' | 'mdm' | 'dsc-off';
-export type DriveCameraView = 'close-chase' | 'far-chase' | 'hood' | 'cinematic';
+export type DriveCameraView = 'close-chase' | 'far-chase' | 'driver' | 'hood' | 'cinematic';
 export type SoftnessPresetId = 'stiff' | 'realistic' | 'soft' | 'tin-can' | 'custom';
 export type StrikeProfileId = 'pole' | 'car' | 'wall';
 
@@ -250,6 +250,11 @@ export interface CityRuntimeConfig {
     cameraSpinDecouple: number;
     cameraReverseAutoFlip: boolean;
     invertCameraY: boolean;
+    driverFov: number;
+    driverNear: number;
+    driverLookYawLimitDeg: number;
+    driverLookPitchMinDeg: number;
+    driverLookPitchMaxDeg: number;
   };
   softBody: {
     enabled: boolean;
@@ -558,9 +563,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       handlingPreset: 'm_sport_sim',
       stabilityMode: 'mdm',
       cameraView: 'close-chase',
-      tireGripScale: 1.05,
-      suspensionFrequency: 2.0,
-      suspensionDamping: 0.62,
+      // Mirrors BMW M-Sport (Sim): 1.04 F / 1.22 R staggered grip.
+      tireGripScale: 1.04 / 1.08,
+      suspensionFrequency: 1.9,
+      suspensionDamping: 0.60,
       antiRollStiffness: 1.0,
       engineTorqueScale: 1.0,
       steerGamma: 1.85,
@@ -578,7 +584,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       colliderShowContacts: false,
       handbrakeRearGripMult: 0.26,
       combinedSlipCoupling: 0.78,
-      rearGripScale: 0.94,
+      rearGripScale: 1.22 / (1.04 / 1.08),
       skidmarksEnabled: true,
       skidmarksOpacity: 0.72,
       breakablePropsEnabled: true,
@@ -588,7 +594,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       showHud: true,
       headlightsOn: false,
       digitalTriggerRampMs: 220,
-      stickDeadzone: 0.09,
+      stickDeadzone: 0.10,
       cameraAutoCenterDelay: 1.4,
       cameraSpringSpeed: 5.5,
       cameraOrbitSensitivity: 2.6,
@@ -598,6 +604,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       cameraSpinDecouple: 0.85,
       cameraReverseAutoFlip: false,
       invertCameraY: false,
+      driverFov: 62,
+      driverNear: 0.065,
+      driverLookYawLimitDeg: 120,
+      driverLookPitchMinDeg: -25,
+      driverLookPitchMaxDeg: 35,
     },
     softBody: {
       enabled: true,
