@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { CITY_CONFIG, type DriveCameraView, type StabilityMode } from '../config/cityConfig';
 import { type CityConfig, getCellSize } from '../world/config';
 import {
-  createSportCoupeGeometry,
   createSportCoupeGeometrySplit,
   createSportCoupeMaterial,
   SPORT_COUPE_PALETTE,
@@ -13,6 +12,11 @@ import { VehicleContactShadowSystem } from '../effects/contactShadows';
 import { SkidmarkSystem } from '../effects/skidmarks';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
+
+export interface PropTransformSink {
+  updateDynamicProp(propUid: string, matrix: THREE.Matrix4): boolean;
+  resetDisplacedProps(): void;
+}
 
 const CAMERA_CYCLE: readonly DriveCameraView[] = ['close-chase', 'far-chase', 'hood', 'cinematic'];
 const STABILITY_CYCLE: readonly StabilityMode[] = ['dsc-on', 'mdm', 'dsc-off'];
@@ -27,21 +31,15 @@ export class DriveModeController {
   private readonly wheelSpinAngle = [0, 0, 0, 0];
   private readonly carMat: THREE.MeshStandardMaterial;
   private readonly contactShadows: VehicleContactShadowSystem;
-  private readonly brokenLampMesh: THREE.InstancedMesh;
-  private readonly brokenHydrantMesh: THREE.InstancedMesh;
-  private readonly movedCarMesh: THREE.InstancedMesh;
-  private readonly brokenLampGeom: THREE.CylinderGeometry;
-  private readonly brokenHydrantGeom: THREE.CylinderGeometry;
-  private readonly movedCarGeom: THREE.BufferGeometry;
-  private readonly brokenLampMat: THREE.MeshStandardMaterial;
-  private readonly brokenHydrantMat: THREE.MeshStandardMaterial;
+  private readonly propSink?: PropTransformSink;
   private readonly tmpDynPos = new THREE.Vector3();
   private readonly tmpDynQuat = new THREE.Quaternion();
   private readonly tmpDynMat = new THREE.Matrix4();
   private readonly tmpDynScale = new THREE.Vector3(1, 1, 1);
-  private readonly tmpColor = new THREE.Color();
+  private readonly tmpLocalOff = new THREE.Vector3();
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly pendingImpacts: ImpactEvent[] = [];
+  private readonly missingUidLogged = new Set<string>();
   private camShakeAmp = 0;
   private camShakePhase = 0;
   private readonly config: CityConfig;
@@ -83,9 +81,15 @@ export class DriveModeController {
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
 
-  constructor(private readonly scene: THREE.Scene, private readonly camera: THREE.PerspectiveCamera, config: CityConfig) {
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.PerspectiveCamera,
+    config: CityConfig,
+    propSink?: PropTransformSink,
+  ) {
     this.config = config;
     this.cellSize = getCellSize(config);
+    this.propSink = propSink;
 
     // Reuse our single PS3-era BMW coupe material (+0 shader programs!) with split 2-node wheels.
     this.carSplit = createSportCoupeGeometrySplit();
@@ -134,28 +138,6 @@ export class DriveModeController {
     this.debugCollidersGroup.visible = false;
     this.scene.add(this.carGroup, this.debugCollidersGroup);
     this.skidmarks = new SkidmarkSystem(this.scene);
-
-    // Tiny pooled dynamic InstancedMesh batches for knocked poles, hydrants & moved parked BMWs (+0 shader programs).
-    this.brokenLampGeom = new THREE.CylinderGeometry(0.085, 0.11, 5.0, 8);
-    this.brokenLampMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.45, metalness: 0.72 });
-    this.brokenLampMesh = new THREE.InstancedMesh(this.brokenLampGeom, this.brokenLampMat, 16);
-    this.brokenLampMesh.name = 'dynamic-broken-lamps';
-    this.brokenLampMesh.count = 0;
-    this.brokenLampMesh.frustumCulled = false;
-
-    this.brokenHydrantGeom = new THREE.CylinderGeometry(0.14, 0.16, 0.84, 8);
-    this.brokenHydrantMat = new THREE.MeshStandardMaterial({ color: 0xc22a2a, roughness: 0.4, metalness: 0.35 });
-    this.brokenHydrantMesh = new THREE.InstancedMesh(this.brokenHydrantGeom, this.brokenHydrantMat, 12);
-    this.brokenHydrantMesh.name = 'dynamic-broken-hydrants';
-    this.brokenHydrantMesh.count = 0;
-    this.brokenHydrantMesh.frustumCulled = false;
-
-    this.movedCarGeom = createSportCoupeGeometry();
-    this.movedCarMesh = new THREE.InstancedMesh(this.movedCarGeom, this.carMat, 16);
-    this.movedCarMesh.name = 'dynamic-parked-cars';
-    this.movedCarMesh.count = 0;
-    this.movedCarMesh.frustumCulled = false;
-    this.scene.add(this.brokenLampMesh, this.brokenHydrantMesh, this.movedCarMesh);
 
     this.onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -234,9 +216,8 @@ export class DriveModeController {
 
   resetStreetProps(): void {
     this.jolt?.resetDynamicProps();
-    this.brokenLampMesh.count = 0;
-    this.brokenHydrantMesh.count = 0;
-    this.movedCarMesh.count = 0;
+    this.missingUidLogged.clear();
+    this.propSink?.resetDisplacedProps();
   }
 
   getDynamicCounts() {
@@ -409,27 +390,31 @@ export class DriveModeController {
       }
     }
 
-    // Sync pooled dynamic broken lamp posts & hydrants directly from Jolt.
-    let nLamps = 0;
-    for (let i = 0; i < this.jolt.brokenLamps.length && i < 16; i++) {
-      this.jolt.getBodyWorldTransform(this.jolt.brokenLamps[i].id, this.tmpDynPos, this.tmpDynQuat);
-      this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
-      this.brokenLampMesh.setMatrixAt(nLamps++, this.tmpDynMat);
-    }
-    if (nLamps !== this.brokenLampMesh.count || nLamps > 0) {
-      this.brokenLampMesh.count = nLamps;
-      this.brokenLampMesh.instanceMatrix.needsUpdate = true;
-    }
+    // Single-owner in-place sync: move the EXACT original InstancedMesh slot(s) directly from Jolt.
+    if (this.propSink) {
+      for (let i = 0; i < this.jolt.brokenLamps.length; i++) {
+        const lp = this.jolt.brokenLamps[i];
+        this.jolt.getBodyWorldTransform(lp.id, this.tmpDynPos, this.tmpDynQuat);
+        this.tmpLocalOff.set(0, -lp.halfH, 0).applyQuaternion(this.tmpDynQuat);
+        this.tmpDynPos.add(this.tmpLocalOff);
+        this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
+        if (!this.propSink.updateDynamicProp(lp.propUid, this.tmpDynMat) && !this.missingUidLogged.has(lp.propUid)) {
+          this.missingUidLogged.add(lp.propUid);
+          console.error('[SingleOwnerProp] Missing static slot for broken lampPost:', lp.propUid);
+        }
+      }
 
-    let nHyd = 0;
-    for (let i = 0; i < this.jolt.brokenHydrants.length && i < 12; i++) {
-      this.jolt.getBodyWorldTransform(this.jolt.brokenHydrants[i].id, this.tmpDynPos, this.tmpDynQuat);
-      this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
-      this.brokenHydrantMesh.setMatrixAt(nHyd++, this.tmpDynMat);
-    }
-    if (nHyd !== this.brokenHydrantMesh.count || nHyd > 0) {
-      this.brokenHydrantMesh.count = nHyd;
-      this.brokenHydrantMesh.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < this.jolt.brokenHydrants.length; i++) {
+        const h = this.jolt.brokenHydrants[i];
+        this.jolt.getBodyWorldTransform(h.id, this.tmpDynPos, this.tmpDynQuat);
+        this.tmpLocalOff.set(0, -h.halfH, 0).applyQuaternion(this.tmpDynQuat);
+        this.tmpDynPos.add(this.tmpLocalOff);
+        this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
+        if (!this.propSink.updateDynamicProp(h.propUid, this.tmpDynMat) && !this.missingUidLogged.has(h.propUid)) {
+          this.missingUidLogged.add(h.propUid);
+          console.error('[SingleOwnerProp] Missing static slot for broken hydrant:', h.propUid);
+        }
+      }
     }
 
     // Sync decoupled ground-projected player shadow (lowest grounded wheel Y or road 0.0).
@@ -445,11 +430,9 @@ export class DriveModeController {
     const baseShadowOp = CITY_CONFIG.ultraRealism.carContactShadows ? 0.58 : 0.0;
     this.contactShadows.updatePlayer(baseShadowOp > 0, this.carPos, this.carQuat, playerGroundY, baseShadowOp);
 
-    // Sync moved/displaced parked BMWs from Jolt + their ground-projected shadows.
-    // Once a parked car wakes & moves, KEEP its dynamic pool slot visible even after it sleeps again!
+    // Sync moved/displaced parked BMWs in place + decoupled ground-projected shadows.
     this.contactShadows.beginParkedFrame(baseShadowOp);
-    let nCars = 0;
-    for (let i = 0; i < this.jolt.dynamicParkedCars.length && nCars < 16; i++) {
+    for (let i = 0; i < this.jolt.dynamicParkedCars.length; i++) {
       const pc = this.jolt.dynamicParkedCars[i];
       const isAwake = this.jolt.isBodyActive(pc.id);
       if (isAwake || pc.moved) {
@@ -465,19 +448,18 @@ export class DriveModeController {
         }
         if (!pc.moved) continue;
         this.contactShadows.pushParked(this.tmpDynPos, this.tmpDynQuat, 0);
-        this.tmpDynPos.y -= 0.68; // Coupe geometry bottom rests at local y=0
-        this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
-        this.movedCarMesh.setMatrixAt(nCars, this.tmpDynMat);
-        this.movedCarMesh.setColorAt(nCars, this.tmpColor.setHex(pc.colorHex));
-        nCars++;
+        if (this.propSink) {
+          this.tmpLocalOff.set(0, -0.68, 0).applyQuaternion(this.tmpDynQuat);
+          this.tmpDynPos.add(this.tmpLocalOff);
+          this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
+          if (!this.propSink.updateDynamicProp(pc.propUid, this.tmpDynMat) && !this.missingUidLogged.has(pc.propUid)) {
+            this.missingUidLogged.add(pc.propUid);
+            console.error('[SingleOwnerProp] Missing static slot for moved parkedCar:', pc.propUid);
+          }
+        }
       }
     }
     this.contactShadows.endParkedFrame();
-    if (nCars > 0 || this.movedCarMesh.count !== 0) {
-      this.movedCarMesh.count = nCars;
-      this.movedCarMesh.instanceMatrix.needsUpdate = true;
-      if (this.movedCarMesh.instanceColor) this.movedCarMesh.instanceColor.needsUpdate = true;
-    }
 
     this.skidmarks.update(
       this.jolt.wheelSkid,
@@ -587,12 +569,7 @@ export class DriveModeController {
     this.contactShadows.dispose();
     this.jolt?.dispose();
     this.jolt = null;
-    this.scene.remove(this.carGroup, this.debugCollidersGroup, this.brokenLampMesh, this.brokenHydrantMesh, this.movedCarMesh);
-    this.brokenLampGeom.dispose();
-    this.brokenLampMat.dispose();
-    this.brokenHydrantGeom.dispose();
-    this.brokenHydrantMat.dispose();
-    this.movedCarGeom.dispose();
+    this.scene.remove(this.carGroup, this.debugCollidersGroup);
     this.carSplit.chassis.dispose();
     for (const wd of this.carSplit.wheels) {
       wd.spin.dispose();

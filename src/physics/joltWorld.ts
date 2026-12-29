@@ -113,6 +113,7 @@ export interface ImpactEvent {
 
 export interface DynamicPropRecord {
   id: JoltNS.BodyID;
+  propUid: string;
   kind: BreakablePropKind;
   colorHex?: number;
   radius: number;
@@ -122,6 +123,7 @@ export interface DynamicPropRecord {
 export interface DynamicParkedCarRecord {
   id: JoltNS.BodyID;
   chunkKey: string;
+  propUid: string;
   colorHex: number;
   moved: boolean;
   lastX: number;
@@ -789,6 +791,7 @@ export class JoltPhysicsWorld {
     cz: number,
     rotY: number,
     colorHex: number,
+    propUid: string,
   ): void {
     const { Jolt } = this;
     const drag = CITY_CONFIG.driving.parkedCarDrag;
@@ -822,7 +825,7 @@ export class JoltPhysicsWorld {
 
     rec.bodyIds.push(id);
     rec.bodies.push({ id, category: 'parkedCar', kind: 'box', hx: 0.92, hy: 0.62, hz: 2.31 });
-    const pRec: DynamicParkedCarRecord = { id, chunkKey: rec.key, colorHex, moved: false, lastX: cx, lastY: cy, lastZ: cz };
+    const pRec: DynamicParkedCarRecord = { id, chunkKey: rec.key, propUid, colorHex, moved: false, lastX: cx, lastY: cy, lastZ: cz };
     this.dynamicParkedCars.push(pRec);
     this.parkedCarByBodyIdx.set(id.GetIndex(), pRec);
   }
@@ -861,7 +864,7 @@ export class JoltPhysicsWorld {
     const props = computeCellStreetProps(cell.building.seed, sidewalkExtent);
     for (let i = 0; i < props.lamps.length; i++) {
       const lp = props.lamps[i];
-      const propKey = `${cell.key}:lamp:${i}`;
+      const propKey = `${cell.building.seed}:lamp:${i}`;
       if (this.brokenPropIds.has(propKey)) continue;
       const id = this.addStaticCylinder(rec, 'pole', bx + lp.x, sy + 2.5, bz + lp.z, 0.10, 2.5);
       this.breakableByBodyIdx.set(id.GetIndex(), {
@@ -882,7 +885,7 @@ export class JoltPhysicsWorld {
     }
     for (let i = 0; i < props.hydrants.length; i++) {
       const h = props.hydrants[i];
-      const propKey = `${cell.key}:hydrant:${i}`;
+      const propKey = `${cell.building.seed}:hydrant:${i}`;
       if (this.brokenPropIds.has(propKey)) continue;
       const id = this.addStaticCylinder(rec, 'pole', bx + h.x, sy + 0.42, bz + h.z, 0.16, 0.42);
       this.breakableByBodyIdx.set(id.GetIndex(), {
@@ -904,12 +907,13 @@ export class JoltPhysicsWorld {
     for (const t of props.trees) {
       this.addStaticCylinder(rec, 'pole', bx + t.x, sy + 1.8, bz + t.z, 0.18 * t.scale, 1.8);
     }
-    for (const c of props.parkedCars) {
+    for (let i = 0; i < props.parkedCars.length; i++) {
+      const c = props.parkedCars[i];
       const px = bx + c.x;
       const pz = bz + c.z;
       if (Math.hypot(px - this.spawnPos.x, pz - this.spawnPos.z) > 4.2) {
         // Sleeping dynamic parked BMW coupe (1,650 kg, high park-brake friction & damping).
-        this.addDynamicParkedCar(rec, px, 0.68, pz, c.rotY, c.colorHex);
+        this.addDynamicParkedCar(rec, px, 0.68, pz, c.rotY, c.colorHex, `${cell.building.seed}:car:${i}`);
       }
     }
 
@@ -1420,7 +1424,7 @@ export class JoltPhysicsWorld {
     );
     this.bodyInterface.SetAngularVelocity(id, this.scratchVec);
 
-    pool.push({ id, kind: meta.kind, radius: meta.radius, halfH: meta.halfH });
+    pool.push({ id, propUid: meta.propKey, kind: meta.kind, radius: meta.radius, halfH: meta.halfH });
   }
 
   /** Copies pending impact events into caller array and clears internal queue (zero allocations). */

@@ -18,6 +18,12 @@ export interface ChunkFadeBufferRange {
   end: number;
 }
 
+export interface PropSlotRef {
+  mesh: THREE.InstancedMesh;
+  index: number;
+  isShadow: boolean;
+}
+
 interface BatchBucket {
   name: string;
   baseGeometry: THREE.BufferGeometry;
@@ -27,6 +33,7 @@ interface BatchBucket {
   matrices: THREE.Matrix4[];
   colors: THREE.Color[];
   hasColors: boolean;
+  propUids: string[];
   blindHeights: number[];
   lightStates: number[];
   windowSeeds: number[];
@@ -60,6 +67,17 @@ const LIVE_TOGGLE_NAMES = new Set([
   'prop-faa-beacon',
   'prop-car-contact-shadow',
 ]);
+
+// Movable/breakable props stay in a SINGLE unified InstancedMesh per asset (never static-merged,
+// never quadrant-split, frustumCulled=false) so Jolt updates slots directly in place with zero duplication.
+const DYNAMIC_PROP_NAMES = new Set([
+  'prop-parked-car-coupe',
+  'prop-car-contact-shadow',
+  'prop-lamp-post',
+  'prop-lamp-lens',
+  'prop-hydrant-red',
+]);
+const ZERO_SCALE_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 const IDENTITY_MATRIX = new THREE.Matrix4();
 
 // Static merge threshold: buckets under this tri count sharing (material, castShadow, receiveShadow)
@@ -183,7 +201,10 @@ export function buildGlobalInstancedBatches(
   chunkFadeBuffers?: Map<string, ChunkFadeBufferRange[]>,
   quadrantCenterX = 0,
   quadrantCenterZ = 0,
+  propSlotMap?: Map<string, PropSlotRef[]>,
+  displacedProps?: ReadonlyMap<string, THREE.Matrix4>,
 ): THREE.Group {
+  propSlotMap?.clear();
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
   outGroup.matrixAutoUpdate = false;
@@ -260,6 +281,7 @@ export function buildGlobalInstancedBatches(
           matrices: [],
           colors: [],
           hasColors: false,
+          propUids: [],
           blindHeights: [],
           lightStates: [],
           windowSeeds: [],
@@ -296,10 +318,16 @@ export function buildGlobalInstancedBatches(
           : undefined;
 
         const room = isWindow ? geom.getAttribute('aRoomKey') : undefined;
+        const srcUids = DYNAMIC_PROP_NAMES.has(name)
+          ? (obj.userData.propUids as string[] | undefined)
+          : undefined;
         for (let i = 0; i < count; i++) {
           obj.getMatrixAt(i, instMat);
           worldMat.multiplyMatrices(obj.matrixWorld, instMat);
           bucket.matrices.push(worldMat.clone());
+          if (srcUids && srcUids[i]) {
+            bucket.propUids.push(srcUids[i]);
+          }
 
           if (obj.instanceColor) {
             obj.getColorAt(i, tmpColor);
@@ -346,6 +374,7 @@ export function buildGlobalInstancedBatches(
       !bucket.hasWindowAttrs &&
       !bucket.hasChunkFadeAttr &&
       !LIVE_TOGGLE_NAMES.has(bucket.name) &&
+      !DYNAMIC_PROP_NAMES.has(bucket.name) &&
       !opts.distanceShrink &&
       !opts.illuminatedCrown &&
       !opts.treeFoliage &&
@@ -471,9 +500,22 @@ export function buildGlobalInstancedBatches(
       mesh.userData.hasChunkFade = true;
     }
 
+    const isDynProp = DYNAMIC_PROP_NAMES.has(bucket.name);
+    const isShadowMesh = bucket.name === 'prop-car-contact-shadow';
     for (let i = 0; i < count; i++) {
       const src = indices ? indices[i] : i;
-      mesh.setMatrixAt(i, bucket.matrices[src]);
+      const uid = isDynProp ? bucket.propUids[src] : undefined;
+      const override = uid && displacedProps ? displacedProps.get(uid) : undefined;
+      if (override) {
+        mesh.setMatrixAt(i, isShadowMesh ? ZERO_SCALE_MATRIX : override);
+      } else {
+        mesh.setMatrixAt(i, bucket.matrices[src]);
+      }
+      if (uid && propSlotMap) {
+        const list = propSlotMap.get(uid);
+        if (list) list.push({ mesh, index: i, isShadow: isShadowMesh });
+        else propSlotMap.set(uid, [{ mesh, index: i, isShadow: isShadowMesh }]);
+      }
       if (bucket.hasColors) {
         mesh.setColorAt(i, bucket.colors[src] ?? tmpColor.setHex(0xffffff));
       }
@@ -481,7 +523,8 @@ export function buildGlobalInstancedBatches(
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-    mesh.frustumCulled = true;
+    mesh.frustumCulled = !isDynProp;
+    if (isDynProp) mesh.userData.isDynamicProp = true;
     outGroup.add(mesh);
   };
 
@@ -501,7 +544,7 @@ export function buildGlobalInstancedBatches(
       totalTris >= QUADRANT_MIN_TRIS &&
       !hasTransitioningFade &&
       count >= 16 &&
-      bucket.name !== 'prop-parked-car-coupe'
+      !DYNAMIC_PROP_NAMES.has(bucket.name)
     ) {
       const quads: number[][] = [[], [], [], []];
       for (let i = 0; i < count; i++) {

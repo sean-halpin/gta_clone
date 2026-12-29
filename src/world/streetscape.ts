@@ -1071,8 +1071,11 @@ export class StreetscapeLibrary {
       return group;
     }
 
-    for (const lp of props.lamps) {
+    const lampUids: string[] = [];
+    for (let i = 0; i < props.lamps.length; i++) {
+      const lp = props.lamps[i];
       lampMats.push(makeMat(lp.x, sy, lp.z, lp.rotY));
+      lampUids.push(`${seed}:lamp:${i}`);
       coneMats.push(makeMat(lp.x + Math.sin(lp.rotY) * 1.4, sy + 2.75, lp.z + Math.cos(lp.rotY) * 1.4, lp.rotY));
       if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
         poolMats.push(makeMat(lp.x + Math.sin(lp.rotY) * 1.8, 0.016, lp.z + Math.cos(lp.rotY) * 1.8, 0, 1.0));
@@ -1091,8 +1094,11 @@ export class StreetscapeLibrary {
       streetSignMats.push(makeMat(sig.x, sy, sig.z, sig.rotY));
     }
 
-    for (const h of props.hydrants) {
+    const hydrantUids: string[] = [];
+    for (let i = 0; i < props.hydrants.length; i++) {
+      const h = props.hydrants[i];
       hydrantMats.push(makeMat(h.x, sy, h.z, h.rotY));
+      hydrantUids.push(`${seed}:hydrant:${i}`);
     }
     for (const tr of props.trashBins) {
       trashMats.push(makeMat(tr.x, sy, tr.z, 0));
@@ -1109,9 +1115,12 @@ export class StreetscapeLibrary {
       treeCanopyMats.push(makeMat(t.x, sy, t.z, t.rotY, t.scale));
     }
 
-    for (const c of props.parkedCars) {
+    const carUids: string[] = [];
+    for (let i = 0; i < props.parkedCars.length; i++) {
+      const c = props.parkedCars[i];
       carMats.push(makeMat(c.x, 0.0, c.z, c.rotY, 1));
       carColors.push(new THREE.Color(c.colorHex));
+      carUids.push(`${seed}:car:${i}`);
     }
 
     const addInst = (
@@ -1120,6 +1129,7 @@ export class StreetscapeLibrary {
       mat: THREE.Material,
       mats: THREE.Matrix4[],
       colors?: THREE.Color[],
+      propUids?: string[],
     ) => {
       if (mats.length === 0) return;
       const mesh = new THREE.InstancedMesh(geom, mat, mats.length);
@@ -1131,6 +1141,9 @@ export class StreetscapeLibrary {
         if (colors) {
           mesh.setColorAt(i, colors[i]);
         }
+      }
+      if (propUids) {
+        mesh.userData.propUids = propUids;
       }
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -1145,13 +1158,13 @@ export class StreetscapeLibrary {
       ...signalGreenSpillMats.map(() => new THREE.Color(0x22ff66)),
       ...signalRedSpillMats.map(() => new THREE.Color(0xff2222)),
     ];
-    addInst('prop-lamp-post', this.lampPostGeometry, this.ironMaterial, lampMats);
-    addInst('prop-lamp-lens', this.lampLensGeometry, this.lampLensMaterial, lampMats);
+    addInst('prop-lamp-post', this.lampPostGeometry, this.ironMaterial, lampMats, undefined, lampUids);
+    addInst('prop-lamp-lens', this.lampLensGeometry, this.lampLensMaterial, lampMats, undefined, lampUids);
     addInst('prop-lamp-pool', this.lightPoolGeometry, this.lightPoolMaterial, poolMats);
     addInst('prop-lamp-cone', this.lampConeGeometry, this.lampConeMaterial, coneMats);
     addInst('prop-signal-spill', this.signalSpillGeometry, this.signalGreenSpillMat, signalSpillMats, signalSpillColors);
 
-    addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats);
+    addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats, undefined, hydrantUids);
 
     // Avenue & cross-street traffic signals share pole mesh (dim bulbs merged into housing to save 1 draw call).
     addInst('prop-signal-pole', this.signalPoleGeometry, this.ironMaterial, [...signalAveMats, ...signalCrossMats]);
@@ -1167,9 +1180,9 @@ export class StreetscapeLibrary {
     addInst('prop-storm-grate', this.stormGrateGeometry, this.ironMaterial, grateMats);
     addInst('prop-trash-bin', this.trashBinGeometry, this.ironMaterial, trashMats);
 
-    addInst('prop-parked-car-coupe', this.carCoupeGeometry, this.carCoupeMaterial, carMats, carColors);
+    addInst('prop-parked-car-coupe', this.carCoupeGeometry, this.carCoupeMaterial, carMats, carColors, carUids);
     if (CITY_CONFIG.ultraRealism.carContactShadows) {
-      addInst('prop-car-contact-shadow', this.carShadowGeometry, this.carShadowMaterial, carMats);
+      addInst('prop-car-contact-shadow', this.carShadowGeometry, this.carShadowMaterial, carMats, undefined, carUids);
     }
 
     return group;

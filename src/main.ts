@@ -191,7 +191,7 @@ if (useBloom()) {
 }
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
-const driveController = new DriveModeController(scene, camera, config);
+const driveController = new DriveModeController(scene, camera, config, cityStreamer);
 const drivingHud = new DrivingHud();
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');

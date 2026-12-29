@@ -5,6 +5,7 @@ import {
   buildGlobalInstancedBatches,
   type ChunkFadeBufferRange,
   disposeGlobalInstancedBatches,
+  type PropSlotRef,
 } from './cityBatcher';
 import { CityCellBuilder } from './cityBuilder';
 import { type CityConfig, getCellSize } from './config';
@@ -22,6 +23,9 @@ export class CityStreamer {
   private readonly activeCells = new Map<string, THREE.Group>();
   private readonly chunkFadeProgress = new Map<string, number>();
   private readonly chunkFadeBuffers = new Map<string, ChunkFadeBufferRange[]>();
+  private readonly propSlotMap = new Map<string, PropSlotRef[]>();
+  private readonly displacedProps = new Map<string, THREE.Matrix4>();
+  private readonly zeroScaleMat = new THREE.Matrix4().makeScale(0, 0, 0);
   private readonly dirtyFadeAttributes = new Set<THREE.InstancedBufferAttribute>();
   private readonly cellFades = new Map<string, number>();
   private readonly cellBounds = new Map<string, THREE.Box3>();
@@ -394,9 +398,39 @@ export class CityStreamer {
       this.chunkFadeBuffers,
       camX,
       camZ,
+      this.propSlotMap,
+      this.displacedProps,
     );
     this.group.add(this.batchGroup);
     this.applyLiveConfig();
     this.lastBatchRebuildMs = performance.now() - batchStart;
+  }
+
+  /**
+   * Single-owner in-place prop update: moves the EXACT original InstancedMesh slot(s)
+   * directly (zero cloned meshes!) and remembers the override across chunk repacks.
+   */
+  updateDynamicProp(propUid: string, matrix: THREE.Matrix4): boolean {
+    let cached = this.displacedProps.get(propUid);
+    if (!cached) {
+      cached = new THREE.Matrix4();
+      this.displacedProps.set(propUid, cached);
+    }
+    cached.copy(matrix);
+
+    const refs = this.propSlotMap.get(propUid);
+    if (!refs || refs.length === 0) return false;
+    for (let i = 0; i < refs.length; i++) {
+      const r = refs[i];
+      r.mesh.setMatrixAt(r.index, r.isShadow ? this.zeroScaleMat : matrix);
+      r.mesh.instanceMatrix.needsUpdate = true;
+    }
+    return true;
+  }
+
+  /** Clears all displaced/broken prop overrides and rebuilds static batches back to rest. */
+  resetDisplacedProps(): void {
+    this.displacedProps.clear();
+    this.rebuildGlobalBatches();
   }
 }

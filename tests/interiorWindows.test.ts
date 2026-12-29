@@ -117,7 +117,7 @@ describe('interiorWindows', () => {
     streamer.group.traverse((obj) => {
       if (obj instanceof THREE.InstancedMesh) {
         totalInstancedMeshes += 1;
-        expect(obj.frustumCulled).toBe(true);
+        expect(obj.frustumCulled).toBe(!obj.userData.isDynamicProp);
         expect(obj.boundingSphere).not.toBeNull();
         if (obj.name.startsWith('interior-windows-')) {
           windowMeshes.push(obj);
