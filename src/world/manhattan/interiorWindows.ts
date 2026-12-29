@@ -58,7 +58,7 @@ const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
     floor: '#58626b',
     accent: '#7d8a96',
     furniture: '#3d4750',
-    litColor: 0xdcf0ff, // Crisp fluorescent office glow
+    litColor: 0xffe8c8, // Slightly warmed office glow so glass towers don't blow out white
     ambientColor: 0x304556,
     blindColor: 0xbac4cd,
     roomDepth: 1.75,
@@ -123,6 +123,8 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uFresnelStrength;
   uniform float uGlassWarping;
   uniform float uNightFactor;
+  uniform float uLitBrightness;
+  uniform float uUnlitBrightness;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -213,11 +215,10 @@ const FRAGMENT_SHADER = /* glsl */ `
 
       vec3 texColor = texture2D(uAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
 
-      // Depth ambient occlusion + dim/emissive lighting state.
+      // Depth ambient occlusion + live-tunable dim/emissive lighting state.
       float ao = mix(1.0, 0.56, depthFrac);
-      float unlitBright = mix(1.45, 0.35, uNightFactor);
-      vec3 dimRoom = texColor * uAmbientColor * unlitBright * ao;
-      vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.45) * 1.42 * ao;
+      vec3 dimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 6.0, 0.0) * ao;
+      vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.5) * (uLitBrightness * 1.45) * ao;
       vec3 roomColor = mix(dimRoom, litRoom, vLightState);
 
       // 4. Exterior Fresnel urban canyon / sky reflection blended over the interior room.
@@ -403,6 +404,8 @@ export function createInteriorWindowMaterial(
       uFresnelStrength: { value: visuals.fresnelStrength },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
       uNightFactor: { value: 0.0 },
+      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
+      uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
     },
   ]);
 
@@ -693,6 +696,8 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uFresnelStrength: { value: 0.3 },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
       uNightFactor: { value: 0.0 },
+      uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
+      uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;

@@ -2,9 +2,9 @@
 
 Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavior changes, or a new known issue is found.
 
-- **Last updated:** 2026-12-28
+- **Last updated:** 2026-12-29
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 36 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 37 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 

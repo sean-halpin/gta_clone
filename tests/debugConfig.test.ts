@@ -4,6 +4,7 @@ import {
   MOOD_PRESETS,
   applyMoodPreset,
   createDefaultCityConfig,
+  loadCityConfigFromJson,
   notifyCityConfigChange,
   resetCityConfig,
   serializeCityConfig,
@@ -68,6 +69,29 @@ describe('CITY_CONFIG', () => {
 
     applyMoodPreset('overcast-rainy');
     expect(CITY_CONFIG.ultraRealism.asphaltWetness).toBe(0.85);
+
+    resetCityConfig();
+  });
+
+  it('round-trips CITY_CONFIG through loadCityConfigFromJson and rejects invalid input', () => {
+    CITY_CONFIG.lighting.hemiSkyColor = '#112233';
+    CITY_CONFIG.interiors.litWindowBrightness = 1.25;
+    CITY_CONFIG.interiors.unlitWindowBrightness = 0.08;
+    CITY_CONFIG.interiors.glassReflection = 0.22;
+    const dumped = serializeCityConfig();
+
+    resetCityConfig();
+    expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(0.75);
+
+    const okResult = loadCityConfigFromJson(dumped);
+    expect(okResult).toEqual({ ok: true });
+    expect(CITY_CONFIG.lighting.hemiSkyColor).toBe('#112233');
+    expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(1.25);
+    expect(CITY_CONFIG.interiors.unlitWindowBrightness).toBe(0.08);
+    expect(CITY_CONFIG.interiors.glassReflection).toBe(0.22);
+
+    expect(loadCityConfigFromJson('not json').ok).toBe(false);
+    expect(loadCityConfigFromJson('[1,2,3]').ok).toBe(false);
 
     resetCityConfig();
   });

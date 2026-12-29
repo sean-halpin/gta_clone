@@ -14,6 +14,9 @@ export interface CityRuntimeConfig {
     litRatioStorefront: number;
     blindClosedRatio: number;
     fresnelReflection: number;
+    litWindowBrightness: number;
+    unlitWindowBrightness: number;
+    glassReflection: number;
   };
   fogSync: {
     enabled: boolean;
@@ -107,6 +110,9 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       litRatioStorefront: 0.85,
       blindClosedRatio: 0.2,
       fresnelReflection: 0.45,
+      litWindowBrightness: 0.75,
+      unlitWindowBrightness: 0.04,
+      glassReflection: 0.45,
     },
     fogSync: {
       enabled: true,
@@ -213,6 +219,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.interiors.litRatioUpper = 0.35;
       c.interiors.litRatioStorefront = 0.85;
       c.interiors.fresnelReflection = 0.45;
+      c.interiors.glassReflection = 0.45;
       c.streetscape.lightPoolIntensity = 0.65;
       c.ultraRealism.asphaltWetness = 0.45;
       c.bloom.strength = 0.35;
@@ -262,6 +269,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.interiors.litRatioUpper = 0.75;
       c.interiors.litRatioStorefront = 0.95;
       c.interiors.fresnelReflection = 0.1;
+      c.interiors.glassReflection = 0.1;
       c.streetscape.lightPoolIntensity = 1.45;
       c.ultraRealism.asphaltWetness = 0.6;
       c.bloom.strength = 0.55;
@@ -346,4 +354,30 @@ export function resetCityConfig(): void {
 
 export function serializeCityConfig(config: CityRuntimeConfig = CITY_CONFIG): string {
   return JSON.stringify(config, null, 2);
+}
+
+/**
+ * Safely merges a previously dumped CITY_CONFIG JSON snapshot into the live config.
+ * Unknown keys/sections are ignored so older/partial dumps still load cleanly.
+ */
+export function loadCityConfigFromJson(
+  jsonText: string,
+): { ok: true } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'JSON root must be an object.' };
+    }
+    const sections = Object.keys(CITY_CONFIG) as CityConfigSection[];
+    for (const section of sections) {
+      const incoming = parsed[section];
+      if (incoming && typeof incoming === 'object' && !Array.isArray(incoming)) {
+        Object.assign(CITY_CONFIG[section], incoming);
+      }
+    }
+    notifyCityConfigChange('lighting', 'load-json', false);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid JSON.' };
+  }
 }

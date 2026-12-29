@@ -3,6 +3,7 @@ import {
   type CityConfigSection,
   MOOD_PRESETS,
   applyMoodPreset,
+  loadCityConfigFromJson,
   notifyCityConfigChange,
   resetCityConfig,
   serializeCityConfig,
@@ -71,14 +72,16 @@ const SECTIONS: SectionDef[] = [
     defaultExpanded: true,
     controls: [
       { kind: 'color', key: 'sunColor', label: 'Sun Color' },
-      { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 5, step: 0.05 },
+      { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 4, step: 0.05 },
       { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1 },
       { kind: 'range', key: 'sunElevation', label: 'Sun Elevation (°)', min: 5, max: 85, step: 1 },
-      { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.05 },
-      { kind: 'range', key: 'ambientIntensity', label: 'Ambient Fill', min: 0, max: 1, step: 0.02 },
+      { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.02 },
+      { kind: 'color', key: 'hemiSkyColor', label: 'Hemi Sky Color' },
+      { kind: 'color', key: 'hemiGroundColor', label: 'Hemi Ground Color' },
+      { kind: 'range', key: 'ambientIntensity', label: 'Ambient Fill', min: 0, max: 1.5, step: 0.02 },
       { kind: 'color', key: 'ambientColor', label: 'Ambient Color' },
-      { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 2, step: 0.05 },
-      { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.5, max: 1.8, step: 0.02 },
+      { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 1.5, step: 0.02 },
+      { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.4, max: 2.0, step: 0.02 },
       { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },
       { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update' },
       { kind: 'range', key: 'pixelRatioCap', label: 'Pixel Ratio Cap', min: 1, max: 3, step: 0.1 },
@@ -101,6 +104,9 @@ const SECTIONS: SectionDef[] = [
     toggleRequiresRebuild: false,
     controls: [
       { kind: 'range', key: 'roomDepth', label: 'Room Depth', min: 0.5, max: 4.0, step: 0.05 },
+      { kind: 'range', key: 'litWindowBrightness', label: 'Lit Brightness', min: 0.1, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'unlitWindowBrightness', label: 'Unlit Brightness', min: 0, max: 0.5, step: 0.01 },
+      { kind: 'range', key: 'glassReflection', label: 'Glass Reflection', min: 0, max: 1, step: 0.02 },
       { kind: 'range', key: 'fresnelReflection', label: 'Fresnel Reflection', min: 0, max: 1, step: 0.01 },
       { kind: 'range', key: 'litRatioUpper', label: 'Lit Ratio (Upper)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
       { kind: 'range', key: 'litRatioStorefront', label: 'Lit Ratio (Storefront)', min: 0, max: 1, step: 0.01, requiresRebuild: true },
@@ -141,7 +147,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'sidewalkHeight', label: 'Sidewalk Height (m)', min: 0.05, max: 0.3, step: 0.01, requiresRebuild: true },
       { kind: 'range', key: 'streetlampSpacing', label: 'Lamp Spacing (m)', min: 10, max: 40, step: 1, requiresRebuild: true },
       { kind: 'bool', key: 'lightPoolsEnabled', label: 'Light Pools Enabled' },
-      { kind: 'range', key: 'lightPoolIntensity', label: 'Light Pool Opacity', min: 0, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'lightPoolIntensity', label: 'Light Pool Opacity', min: 0, max: 2.5, step: 0.05 },
       { kind: 'range', key: 'awningCoverage', label: 'Awning Coverage', min: 0, max: 1, step: 0.05, requiresRebuild: true },
       { kind: 'bool', key: 'treesEnabled', label: 'Street Trees', requiresRebuild: true },
       { kind: 'bool', key: 'parkedCarsEnabled', label: 'Parked Cars & Taxis', requiresRebuild: true },
@@ -168,7 +174,7 @@ const SECTIONS: SectionDef[] = [
     controls: [
       { kind: 'range', key: 'strength', label: 'Bloom Strength', min: 0, max: 1.2, step: 0.02 },
       { kind: 'range', key: 'threshold', label: 'Luminance Threshold', min: 0.5, max: 1.5, step: 0.02 },
-      { kind: 'range', key: 'radius', label: 'Bloom Radius', min: 0, max: 1.2, step: 0.02 },
+      { kind: 'range', key: 'radius', label: 'Bloom Radius', min: 0, max: 1.0, step: 0.02 },
     ],
   },
   {
@@ -1028,6 +1034,43 @@ export class DebugMenu {
       }, 1800);
     });
 
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.className = 'dd-btn';
+    loadBtn.textContent = 'Load JSON';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.style.display = 'none';
+
+    const applyJsonText = (raw: string) => {
+      const result = loadCityConfigFromJson(raw);
+      if (result.ok) {
+        for (const refresh of this.refreshers) refresh();
+        this.callbacks.onLiveUpdate('lighting', 'load-json');
+        status.textContent = 'Loaded CITY_CONFIG JSON.';
+      } else {
+        status.textContent = `Load error: ${result.error}`;
+      }
+    };
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      applyJsonText(await file.text());
+      fileInput.value = '';
+    });
+
+    loadBtn.addEventListener('click', (e) => {
+      if (e.shiftKey) {
+        const pasted = window.prompt('Paste dumped CITY_CONFIG JSON:');
+        if (pasted) applyJsonText(pasted);
+        return;
+      }
+      fileInput.click();
+    });
+
     const downloadBtn = document.createElement('button');
     downloadBtn.type = 'button';
     downloadBtn.className = 'dd-btn';
@@ -1042,7 +1085,7 @@ export class DebugMenu {
       URL.revokeObjectURL(url);
     });
 
-    row1.append(dumpBtn, downloadBtn);
+    row1.append(dumpBtn, loadBtn, downloadBtn, fileInput);
 
     const row2 = document.createElement('div');
     row2.className = 'dd-footer-row';

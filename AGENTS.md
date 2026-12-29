@@ -85,6 +85,8 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Single Source of Truth (`CITY_CONFIG`):** Every new architectural feature, shader effect, lighting/weather preset, or density parameter added to the project **must** register its enable toggle and tunable parameters inside `CITY_CONFIG` (`src/config/cityConfig.ts`), expose a corresponding control in `src/debug/debugMenu.ts`, and serialize cleanly via **Dump JSON**.
 - **Input Isolation & Scrollable Layout:** The RHS debug drawer must use a `flex-direction: column; height: 100vh; overflow: hidden;` shell with a `flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;` scrollable body, pinned header/footer, and `stopPropagation()` on pointer/wheel/keyboard events so expanding multiple sections never clips controls or zooms the camera.
 - **Zero Overhead When Closed:** Do not run per-frame DOM updates inside `requestAnimationFrame` when the debug drawer is collapsed.
+- **Live Slider Reactivity:** Every lighting, atmosphere, bloom, and window-shader parameter in `CITY_CONFIG` must bind directly to live Three.js uniforms or properties on slider `input` with zero city geometry rebuild required.
+- **JSON Round-Trip Parity:** **Dump JSON** export and **Load JSON** import (`loadCityConfigFromJson`) must preserve and restore the full `CITY_CONFIG` schema while synchronizing every visible debug drawer control.
 
 ## Performance Budgets & Repeatable Profiling Standards
 

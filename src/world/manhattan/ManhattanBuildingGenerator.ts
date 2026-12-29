@@ -822,9 +822,11 @@ export class ManhattanBuildingGenerator {
     const ambientVal = THREE.MathUtils.lerp(0.16, 0.04, nightFactor);
 
     this.storefrontMaterial.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
-    this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
+    this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.glassReflection;
     this.storefrontMaterial.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
     this.storefrontMaterial.uniforms.uNightFactor.value = nightFactor;
+    this.storefrontMaterial.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness;
+    this.storefrontMaterial.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
     this.storefrontMaterial.uniforms.uSkyColor.value.copy(skyCol);
     this.storefrontMaterial.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.0, ambientVal * 0.9);
 

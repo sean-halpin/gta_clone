@@ -111,9 +111,11 @@ export class CityCellBuilder {
 
     for (const assets of this.windowAssets.values()) {
       assets.material.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
-      assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
+      assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.glassReflection;
       assets.material.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
       assets.material.uniforms.uNightFactor.value = nightFactor;
+      assets.material.uniforms.uLitBrightness.value = CITY_CONFIG.interiors.litWindowBrightness;
+      assets.material.uniforms.uUnlitBrightness.value = CITY_CONFIG.interiors.unlitWindowBrightness;
       assets.material.uniforms.uSkyColor.value.copy(skyCol);
       assets.material.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.05, ambientVal * 1.2);
     }
