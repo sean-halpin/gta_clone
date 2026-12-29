@@ -5,6 +5,7 @@ import {
   getChunkFadeMaterial,
   injectAnalyticNightLighting,
 } from '../src/lighting/analyticNightLighting';
+import { CITY_CONFIG } from '../src/config/cityConfig';
 import { CityStreamer } from '../src/world/cityStreamer';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { HorizonImpostorManager } from '../src/world/horizonImpostors';
@@ -69,33 +70,39 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
   });
 
   it('updates transitioning instance spans and keeps settled windows opaque', () => {
+    const prevDuration = CITY_CONFIG.streaming.chunkFadeDuration;
+    CITY_CONFIG.streaming.chunkFadeDuration = 2.0;
     const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 1 });
-    streamer.update(0, 0);
-    streamer.update(38, 0);
-    while (streamer.hasPendingUpdates()) {
+    try {
+      streamer.update(0, 0);
       streamer.update(38, 0);
-    }
-    const windows = streamer.group.getObjectByName('interior-windows-art-deco') as THREE.InstancedMesh;
-    const fade = windows.geometry.getAttribute('aChunkFade') as THREE.InstancedBufferAttribute;
-    const initial = fade.array.slice();
-    expect(initial.some(value => value === 0)).toBe(true);
-    expect(initial.some(value => value === 1)).toBe(true);
+      while (streamer.hasPendingUpdates()) {
+        streamer.update(38, 0);
+      }
+      const windows = streamer.group.getObjectByName('interior-windows-art-deco') as THREE.InstancedMesh;
+      const fade = windows.geometry.getAttribute('aChunkFade') as THREE.InstancedBufferAttribute;
+      const initial = fade.array.slice();
+      expect(initial.some(value => value === 0)).toBe(true);
+      expect(initial.some(value => value === 1)).toBe(true);
 
-    // Check repeated updates without a render to exercise the pending upload bound.
-    streamer.updateFade(0.5);
-    streamer.updateFade(0.5);
-    for (let i = 0; i < windows.count; i++) {
-      expect(fade.getX(i)).toBeCloseTo(initial[i] === 0 ? 0.4995 : 1, 4);
-    }
-    expect(fade.updateRanges).toHaveLength(1);
-    expect(fade.updateRanges[0].count).toBeLessThan(fade.count);
-    expect(streamer.getActiveCellKeys().has('3,0')).toBe(false);
+      // Check repeated updates without a render to exercise the pending upload bound.
+      streamer.updateFade(0.5);
+      streamer.updateFade(0.5);
+      for (let i = 0; i < windows.count; i++) {
+        expect(fade.getX(i)).toBeCloseTo(initial[i] === 0 ? 0.4995 : 1, 4);
+      }
+      expect(fade.updateRanges).toHaveLength(1);
+      expect(fade.updateRanges[0].count).toBeLessThan(fade.count);
+      expect(streamer.getActiveCellKeys().has('3,0')).toBe(false);
 
-    expect(streamer.updateFade(1)).toBe(true);
-    expect(streamer.getActiveCellKeys().has('3,0')).toBe(true);
-    const settled = streamer.group.getObjectByName('interior-windows-art-deco') as THREE.InstancedMesh;
-    expect(settled.geometry.getAttribute('aChunkFade').array.every(value => value === 1)).toBe(true);
-    streamer.dispose();
+      expect(streamer.updateFade(1)).toBe(true);
+      expect(streamer.getActiveCellKeys().has('3,0')).toBe(true);
+      const settled = streamer.group.getObjectByName('interior-windows-art-deco') as THREE.InstancedMesh;
+      expect(settled.geometry.getAttribute('aChunkFade').array.every(value => value === 1)).toBe(true);
+    } finally {
+      CITY_CONFIG.streaming.chunkFadeDuration = prevDuration;
+      streamer.dispose();
+    }
   });
 
   it('creates a 2-triangle infinite procedural ground plane seated cleanly below 3D roads', () => {

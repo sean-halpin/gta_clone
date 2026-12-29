@@ -105,32 +105,53 @@ class DirtyUploadQueue {
     return this.pending.size > 0;
   }
 
-  /** Flushes up to `maxCalls` dirty sub-ranges to Three.js (which executes 1 gl.bufferSubData each). */
+  getPendingCount(): number {
+    let total = 0;
+    for (const ranges of this.pending.values()) total += ranges.length;
+    return total;
+  }
+
+  /**
+   * Flushes up to `maxCalls` dirty sub-ranges to Three.js (1 gl.bufferSubData each)
+   * using true FIFO round-robin so no buffer (windows, trim, cars, props) can ever starve.
+   */
   flush(maxCalls: number): number {
     if (this.pending.size === 0 || maxCalls <= 0) return 0;
     let calls = 0;
-    for (const [buf, ranges] of this.pending) {
-      if (calls >= maxCalls) break;
+    let visited = 0;
+    const totalBuffers = this.pending.size;
+    while (calls < maxCalls && visited < totalBuffers && this.pending.size > 0) {
+      const iter = this.pending.entries().next();
+      if (iter.done) break;
+      const [buf, ranges] = iter.value;
+      this.pending.delete(buf);
+      visited += 1;
+
       const prereq = this.companions.get(buf);
       if (prereq) {
         const pRanges = this.pending.get(prereq);
         if (pRanges && pRanges.length > 0) {
-          // Always flush the prerequisite (vertex buffer) first so indices never dangle.
-          while (pRanges.length > 0 && calls < maxCalls) {
-            const pr = pRanges.shift()!;
-            markDirtyUpdateRange(prereq, pr.start, pr.count);
-            calls += 1;
+          this.pending.delete(prereq);
+          const pr = pRanges.shift()!;
+          markDirtyUpdateRange(prereq, pr.start, pr.count);
+          calls += 1;
+          if (pRanges.length > 0) this.pending.set(prereq, pRanges);
+          // Re-queue target behind prereq if budget ran out.
+          if (calls >= maxCalls) {
+            this.pending.set(buf, ranges);
+            break;
           }
-          if (pRanges.length === 0) this.pending.delete(prereq);
-          if (calls >= maxCalls) break;
         }
       }
-      while (ranges.length > 0 && calls < maxCalls) {
+
+      if (ranges.length > 0) {
         const r = ranges.shift()!;
         markDirtyUpdateRange(buf, r.start, r.count);
         calls += 1;
       }
-      if (ranges.length === 0) this.pending.delete(buf);
+      if (ranges.length > 0) {
+        this.pending.set(buf, ranges);
+      }
     }
     return calls;
   }
@@ -1065,6 +1086,10 @@ export class CityBatchPool {
 
   hasPendingUploads(): boolean {
     return this.uploads.hasPending();
+  }
+
+  getPendingUploadCount(): number {
+    return this.uploads.getPendingCount();
   }
 
   clear(

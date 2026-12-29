@@ -674,7 +674,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       // Off by default: the dither variants add ~15 extra shader programs that compile lazily mid-drive
       // (100-290 ms stalls at 400 km/h). Impostors keep covering fading chunks until they reach 1.0.
       chunkShellDitherEnabled: false,
-      chunkFadeDuration: 2.0,
+      chunkFadeDuration: 0.25,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
       analyticalMasonryRelief: true,

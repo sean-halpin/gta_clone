@@ -250,7 +250,15 @@ export class CityStreamer {
       this.batchPool.updateBoundingSpheres(worldX, worldZ);
       this.applyLiveConfig();
     }
-    this.batchPool.flushDirtyUploads(isInitialLoad ? Number.POSITIVE_INFINITY : 3);
+    if (isInitialLoad) {
+      this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY);
+    } else {
+      const queued = this.batchPool.getPendingUploadCount();
+      if (queued > 0) {
+        const budget = Math.min(12, Math.max(6, Math.ceil(queued / 6)));
+        this.batchPool.flushDirtyUploads(budget);
+      }
+    }
     return changed;
   }
 

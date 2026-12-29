@@ -3,7 +3,7 @@ import { CITY_CONFIG, loadCityConfigFromJson, serializeCityConfig } from './city
 
 export const STORAGE_KEY_CONFIG = 'gta_clone.cityConfig.v1';
 export const STORAGE_KEY_CAMERA = 'gta_clone.camera.v1';
-const STORAGE_KEY_STREAMING_MIG = 'gta_clone.streamingDefaultsMig.v3';
+const STORAGE_KEY_STREAMING_MIG = 'gta_clone.streamingDefaultsMig.v4';
 const SAVE_INTERVAL_MS = 3000;
 
 interface SavedCameraPose {
@@ -42,6 +42,7 @@ export function restoreCityConfig(): boolean {
       s.detailFadeNear = 120;
       s.detailFadeFar = 160;
       s.chunkShellDitherEnabled = false;
+      s.chunkFadeDuration = 0.25;
       CITY_CONFIG.streetscape.carFadeDistance = 135;
       store.setItem(STORAGE_KEY_STREAMING_MIG, '1');
       store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
