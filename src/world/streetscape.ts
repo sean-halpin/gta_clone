@@ -680,8 +680,6 @@ export class StreetscapeLibrary {
   private readonly taxiSignGeometry: THREE.BufferGeometry;
   private readonly carShadowGeometry: THREE.PlaneGeometry;
   private readonly carShadowMaterial: THREE.MeshBasicMaterial;
-  private readonly trafficLightsGeometry: THREE.BufferGeometry;
-  private readonly trafficLightsMaterial: THREE.MeshBasicMaterial;
   private readonly asphaltNormalMap: THREE.Texture;
 
   // Shared prop materials
@@ -982,15 +980,6 @@ export class StreetscapeLibrary {
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-    });
-    // Active-lane paired traffic light streaks (1 draw call for both golden headlights & red taillights via instanceColor).
-    this.trafficLightsGeometry = mergeBufferGeometries([
-      createBoxPart(0.18, 0.08, 0.65, -0.55, 0.46, 0),
-      createBoxPart(0.18, 0.08, 0.65, 0.55, 0.46, 0),
-    ]);
-    this.trafficLightsMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      toneMapped: false,
     });
 
     // Shared prop materials (all street micro-props smoothly Bayer-dither fade across detailFadeNear -> detailFadeFar)
@@ -1316,23 +1305,6 @@ export class StreetscapeLibrary {
       addInst('prop-car-contact-shadow', this.carShadowGeometry, this.carShadowMaterial, carMats);
     }
 
-    // Active-lane traffic headlight/taillight glow pairs along avenues & cross-streets (1 draw call).
-    const trafficMats: THREE.Matrix4[] = [];
-    const trafficColors: THREE.Color[] = [];
-    const roadCenter = curb + 3.5; // Midpoint of active driving lane
-    const headCol = new THREE.Color(1.45, 1.28, 0.92); // Crisp warm-white headlights
-    const tailCol = new THREE.Color(1.65, 0.16, 0.14); // Crisp red taillights
-    for (const laneOff of [-0.95, 0.95]) {
-      const zPos = (rand() - 0.5) * 14.0;
-      trafficMats.push(makeMat(roadCenter + laneOff, 0, zPos, 0));
-      trafficColors.push(laneOff > 0 ? headCol : tailCol);
-
-      const xPos = (rand() - 0.5) * 14.0;
-      trafficMats.push(makeMat(xPos, 0, roadCenter + laneOff, Math.PI / 2));
-      trafficColors.push(laneOff > 0 ? headCol : tailCol);
-    }
-    addInst('prop-traffic-lights', this.trafficLightsGeometry, this.trafficLightsMaterial, trafficMats, trafficColors);
-
     return group;
   }
 
@@ -1348,7 +1320,6 @@ export class StreetscapeLibrary {
   applyLiveConfig(): void {
     updateAnalyticNightUniforms();
     const nightFactor = computeNightFactor();
-    this.trafficLightsMaterial.visible = CITY_CONFIG.streetscape.enabled && nightFactor > 0.2;
     this.lightPoolMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.lightPoolIntensity;
     this.lightPoolMaterial.uniforms.uNightFactor.value = nightFactor;
     this.lightPoolMaterial.uniforms.uDistantOnly.value = CITY_CONFIG.streetscape.analyticNightLighting
@@ -1409,8 +1380,6 @@ export class StreetscapeLibrary {
     this.taxiSignGeometry.dispose();
     this.carShadowGeometry.dispose();
     this.carShadowMaterial.dispose();
-    this.trafficLightsGeometry.dispose();
-    this.trafficLightsMaterial.dispose();
 
     this.ironMaterial.dispose();
     this.lampLensMaterial.dispose();
