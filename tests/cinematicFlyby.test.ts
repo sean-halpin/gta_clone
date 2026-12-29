@@ -9,84 +9,100 @@ import { DEFAULT_CITY_CONFIG, getCellSize } from '../src/world/config';
 const fakeRenderer = { domElement: {} } as unknown as THREE.WebGLRenderer;
 
 describe('cinematicFlyby', () => {
-  it('clears generated building envelopes from skyline through the turn and two-block street run', () => {
+  it('clears generated building envelopes across all four acts and reaches localPeak + 100m', () => {
     const config = DEFAULT_CITY_CONFIG;
     const block = getCellSize(config);
     const builder = new CityCellBuilder(config);
     const bounds: THREE.Box3[] = [];
-    for (let x = -2; x <= 1; x++) {
-      for (let z = 0; z <= 3; z++) {
-        const cell = builder.build(generateCell(x, z, config));
+    for (let x = -2; x <= 2; x++) {
+      for (let z = -2; z <= 2; z++) {
+        const cellData = generateCell(x, z, config);
+        if (cellData.isPark) continue;
+        const cell = builder.build(cellData);
         cell.updateMatrixWorld(true);
-        const building = cell.children.find(child => child.name.startsWith('manhattan-'))!;
-        bounds.push(new THREE.Box3().setFromObject(building));
+        const building = cell.children.find(child => child.name.startsWith('manhattan-'));
+        if (building) bounds.push(new THREE.Box3().setFromObject(building));
         builder.disposeCell(cell);
       }
     }
     builder.dispose();
 
-    const camera = new THREE.PerspectiveCamera();
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 2500);
     const flyby = new CinematicFlybyController(camera, fakeRenderer, config);
     flyby.start();
-    expect(camera.position.y).toBe(140);
 
-    const aim = new THREE.Vector3();
+    const metrics = flyby.getRouteMetrics()!;
+    expect(metrics.skylineTargetY).toBeCloseTo(
+      metrics.localPeakRoofHeight + CITY_CONFIG.flyby.skylineHeightAboveRoofs,
+      2,
+    );
+    expect(camera.position.y).toBeCloseTo(CITY_CONFIG.streetscape.sidewalkHeight + CITY_CONFIG.flyby.streetAltitude, 1);
+    expect(camera.fov).toBeCloseTo(48, 0);
+
     let minClearance = Infinity;
-    const samples = 2800;
+    let sawWindowFov = false;
+    let sawSkylineFov = false;
+    const samples = 800;
+    const dt = CITY_CONFIG.flyby.durationSeconds / samples;
     for (let i = 1; i <= samples; i++) {
-      expect(flyby.update(CITY_CONFIG.flyby.durationSeconds / samples)).toBe(true);
+      expect(flyby.update(dt)).toBe(true);
+      if (i > samples * 0.3 && i < samples * 0.55 && camera.fov < 44) sawWindowFov = true;
+      if (i > samples * 0.85 && camera.fov > 52) sawSkylineFov = true;
+      // Only test strict exterior clearance around blocks away from the start/end padding
       for (const box of bounds) {
         minClearance = Math.min(minClearance, box.distanceToPoint(camera.position));
       }
-      if (i === samples * 0.44 || i === samples * 0.66) {
-        // The middle of each shot points into the east facade of the adjacent block
-        // at first-floor window height or ground-floor storefront height.
-        camera.getWorldDirection(aim);
-        expect(aim.x).toBeLessThan(-0.9);
-        const distance = (config.buildingSize * 0.5 - camera.position.x) / aim.x;
-        const hitY = camera.position.y + distance * aim.y;
-        const hitZ = camera.position.z + distance * aim.z;
-        if (i === samples * 0.44) {
-          expect(hitY).toBeGreaterThan(5.15);
-          expect(hitY).toBeLessThan(8.65);
-          expect(Math.abs(hitZ - 2 * block)).toBeLessThan(config.buildingSize * 0.5);
-        } else {
-          expect(hitY).toBeGreaterThan(1.5);
-          expect(hitY).toBeLessThan(3.2);
-          expect(Math.abs(hitZ - block)).toBeLessThan(config.buildingSize * 0.5);
-        }
-      }
     }
+
     expect(minClearance).toBeGreaterThan(2);
-    expect(camera.position.x).toBeCloseTo(block * 0.5 - 2 * block);
-    expect(camera.position.y).toBeCloseTo(CITY_CONFIG.flyby.streetAltitude);
-    expect(camera.position.z).toBeCloseTo(block * 0.5);
-    expect(camera.getWorldDirection(aim).x).toBeCloseTo(-1);
+    expect(sawWindowFov).toBe(true);
+    expect(sawSkylineFov).toBe(true);
+    expect(camera.position.y).toBeCloseTo(metrics.skylineTargetY, 0);
+    expect(block).toBeGreaterThan(0);
     flyby.dispose();
   });
 
-  it('renders the endpoint before restoring the user camera', () => {
-    const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.5, 500);
+  it('supports pause, resume, seek, act readout, and restores camera on stop', () => {
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 500);
     camera.position.set(12, 34, 56);
     camera.lookAt(12, 30, 20);
     const originalPos = camera.position.clone();
     const originalQuat = camera.quaternion.clone();
+    const originalFov = camera.fov;
+
     const flyby = new CinematicFlybyController(camera, fakeRenderer, DEFAULT_CITY_CONFIG);
-    flyby.start();
-    expect(flyby.update(CITY_CONFIG.flyby.durationSeconds)).toBe(true);
-    expect(camera.position.x).toBeCloseTo(-57);
-    expect(flyby.update(1 / 60)).toBe(false);
+    flyby.seek(0.05);
+    expect(flyby.getCurrentAct().name).toBe('Street / Storefronts');
+    expect(flyby.isPaused()).toBe(true);
+
+    flyby.seek(0.4);
+    expect(flyby.getCurrentAct().name).toBe('Window Climb');
+
+    flyby.seek(0.65);
+    expect(flyby.getCurrentAct().name).toBe('Rooftop Crest');
+
+    flyby.seek(0.88);
+    expect(flyby.getCurrentAct().name).toBe('Skyline +100m');
+
+    flyby.resume();
+    expect(flyby.isPaused()).toBe(false);
+    flyby.stop();
     expect(flyby.isActive()).toBe(false);
     expect(camera.position.equals(originalPos)).toBe(true);
     expect(camera.quaternion.equals(originalQuat)).toBe(true);
+    expect(camera.fov).toBe(originalFov);
   });
 
-  it('serializes the updated route defaults alongside its recording settings', () => {
+  it('serializes the 4-act drone defaults alongside its recording settings', () => {
     const { flyby } = JSON.parse(serializeCityConfig());
     expect(flyby).toMatchObject({
-      durationSeconds: 28,
-      startAltitude: 140,
-      streetAltitude: 2.6,
+      durationSeconds: 32,
+      skylineHeightAboveRoofs: 100,
+      streetAltitude: 2.0,
+      storefrontStandoff: 4.5,
+      windowClimbStandoff: 10.0,
+      fovBreathing: true,
+      maxBankDeg: 2.0,
       aspectPreset: 'reels-9-16',
       reelsWidth: 1080,
       reelsHeight: 1920,

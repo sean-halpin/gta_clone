@@ -27,6 +27,9 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - Shader-local room hashes and independent impostor emissive gains make lit rooms jump across the seam. Use the same blueprint keys, thresholds, palettes, and peak cap in both render paths.
 - Ordinary flat roofs have no illuminated crown flag. Keep the shared crown wash on the actual ornamental tiers and spires.
 
+- **Unclamped `dt` in flyby damping / missing FOV restore.** A tab-switch spike makes exponential damping and roll snap if `dt` is not clamped to `MAX_DT_CLAMP` (`0.05s`). FOV breathing mutates `camera.fov`, so `stop()` must restore the saved FOV and call `updateProjectionMatrix()` alongside position/quaternion/viewport.
+- **Hard-coded flyby hero cells or route heights.** Route heights, standoff positions, and the hero tower must derive from the live `cityConfig`/`generateCell`/`computeTierLayout` outputs (and react to `CITY_CONFIG.flyby` rebuild keys), otherwise zoning/park changes put the camera inside geometry.
+
 ## Dead Ends / Rejected Approaches
 
 - **Coplanar `Z = 0` back faces in modular facade parts.** Relief elements (Art Deco crown fins, gold trim bands, dentils, spandrel bars) that share `Z = 0` with a parapet/wall back face Z-fight badly when viewed from rooftops. Either place trim strictly in front of the wall plane (`z >= wallDepth`) or make vertical fins slightly thicker than the wall on both sides (`z < 0` to `z > wallDepth`).

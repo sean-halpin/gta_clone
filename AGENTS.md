@@ -144,7 +144,7 @@ Real 3D buildings and horizon impostors must stay in sync. Update both render pa
 
 ## Cinematic Camera & Video Capture Standards
 
-- Keep each flyby cubic in `src/camera/cinematicFlyby.ts` inside a verified street corridor or the open intersection. Check its control points and sample generated building-envelope clearance along the complete route. Keyframe window and storefront aim separately from camera position.
+- Keep the four-act flyby splines in `src/camera/cinematicFlyby.ts` clear of generated building envelopes along the complete route (dynamic hero tower from `generateCell`/`computeTierLayout`/`computeRooftopSilhouetteBoxes`, clamped standoffs inside the street corridor). Keep position and lookAt on decoupled splines, test generated building-envelope clearance in `tests/cinematicFlyby.test.ts`, clamp `dt` before damping, and restore FOV alongside position/quaternion/viewport on `stop()`.
 - **Clean Canvas Recording:** Video capture must record `renderer.domElement.captureStream(60)` directly via `MediaRecorder` (never DOM screen-capture prompts) and hide HTML/CSS HUD overlays outside the `<canvas>` so exported footage is clean.
 - **Native Reels `9:16` Capture (`1080 × 1920`, `pixelRatio = 1`):** Reels video export must set exact `1080 × 1920` canvas dimensions with `pixelRatio = 1` and `reelsFov` (`~68°`) during capture, and always restore original viewport size, pixel ratio, and camera FOV cleanly upon completion or abort.
 - **Composer & Bloom Resize Parity:** Whenever resizing the renderer for Reels recording, simultaneously resize `EffectComposer` and `UnrealBloomPass` so post-processing bloom stays aligned with the `9:16` frame.

@@ -1,18 +1,89 @@
 import * as THREE from 'three';
 import { CITY_CONFIG, getActiveMoodPresetId } from '../config/cityConfig';
+import { generateCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
+import { computeRooftopSilhouetteBoxes, computeTierLayout } from '../world/manhattan/ManhattanBuildingGenerator';
+
+export type FlybyActName = 'Street / Storefronts' | 'Window Climb' | 'Rooftop Crest' | 'Skyline +100m';
+
+export const FLYBY_ACTS: ReadonlyArray<{ id: number; label: string; name: FlybyActName; start: number; end: number }> = [
+  { id: 0, label: 'I', name: 'Street / Storefronts', start: 0, end: 0.26 },
+  { id: 1, label: 'II', name: 'Window Climb', start: 0.26, end: 0.58 },
+  { id: 2, label: 'III', name: 'Rooftop Crest', start: 0.58, end: 0.78 },
+  { id: 3, label: 'IV', name: 'Skyline +100m', start: 0.78, end: 1 },
+];
 
 export interface FlybyCallbacks {
-  onStateChange?: (state: { active: boolean; recording: boolean }) => void;
+  onStateChange?: (state: { active: boolean; paused: boolean; recording: boolean }) => void;
+  onPrewarmPosition?: (worldX: number, worldZ: number) => void;
   onResizeForRecording?: (width: number, height: number, pixelRatio: number) => void;
   onRestoreViewport?: () => void;
 }
 
-const MAX_BANK_RAD = 0.04;
+export interface FlybyRouteMetrics {
+  heroCx: number;
+  heroCz: number;
+  heroRoofHeight: number;
+  heroMaxTopY: number;
+  localPeakRoofHeight: number;
+  skylineTargetY: number;
+  positionCurve: THREE.CatmullRomCurve3;
+  lookAtCurve: THREE.CatmullRomCurve3;
+}
+
+const MAX_DT_CLAMP = 0.05;
 
 function smoothstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return c * c * (3 - 2 * c);
+}
+
+/**
+ * Weighted pacing curve mapping normalized playback time u ∈ [0,1] -> spline parameter s ∈ [0,1].
+ * Keeps street level & parallax window climbs unhurried, gives the roof-to-skyline ascent
+ * a sweeping sense of acceleration, and eases gently into a serene skyline hold.
+ */
+function paceProgress(u: number): number {
+  const c = Math.max(0, Math.min(1, u));
+  if (c < 0.26) {
+    // Act I: calm ease-in sidewalk drift -> covers s in [0, 0.24]
+    const t = c / 0.26;
+    return 0.24 * (0.28 * t + 0.72 * smoothstep(t));
+  }
+  if (c < 0.58) {
+    // Act II: steady gliding crane ascent -> covers s in [0.24, 0.56]
+    const t = (c - 0.26) / 0.32;
+    return 0.24 + 0.32 * (0.85 * t + 0.15 * smoothstep(t));
+  }
+  if (c < 0.78) {
+    // Act III: sweeping crest & pullback acceleration -> covers s in [0.56, 0.80]
+    const t = (c - 0.58) / 0.20;
+    return 0.56 + 0.24 * smoothstep(t);
+  }
+  // Act IV: stately deceleration into weightless hold -> covers s in [0.80, 1.0]
+  const t = (c - 0.78) / 0.22;
+  const decel = 1 - Math.pow(1 - t, 2.2);
+  return 0.80 + 0.20 * decel;
+}
+
+function getTargetFov(u: number, baseFov: number): number {
+  const cfg = CITY_CONFIG.flyby;
+  if (!cfg.fovBreathing) return baseFov;
+  const amt = cfg.fovBreathAmount;
+  const street = 48;
+  const climb = 43;
+  const skyline = 53;
+  let desired: number;
+  if (u < 0.26) {
+    desired = THREE.MathUtils.lerp(street, climb, smoothstep((u - 0.18) / 0.12));
+  } else if (u < 0.58) {
+    desired = climb;
+  } else if (u < 0.82) {
+    desired = THREE.MathUtils.lerp(climb, skyline, smoothstep((u - 0.58) / 0.24));
+  } else {
+    desired = skyline;
+  }
+  return THREE.MathUtils.lerp(baseFov, desired, Math.max(0, Math.min(1.5, amt)));
 }
 
 function pickSupportedMimeType(): { mimeType: string; extension: string } {
@@ -33,95 +104,136 @@ function pickSupportedMimeType(): { mimeType: string; extension: string } {
   return { mimeType: 'video/webm', extension: 'webm' };
 }
 
-interface FlybyKeyframe {
-  time: number;
-  position: THREE.Vector3;
-  /** World velocity per unit of normalized playback time. */
-  velocity: THREE.Vector3;
-  yaw: number;
-  pitch: number;
-}
-
-interface FlybyShot {
-  from: FlybyKeyframe;
-  to: FlybyKeyframe;
-  path: THREE.CubicBezierCurve3;
-}
-
 /**
- * The descent follows one avenue, the rounded turn stays inside its intersection,
- * and the final leg follows the perpendicular street centerline. Each cubic stays
- * inside the hull of its control points, including between sampled positions.
+ * Dynamically picks a tall, richly articulated non-park hero tower from the shared
+ * zoning/blueprint generator and builds two decoupled centripetal CatmullRomCurve3
+ * splines (position & lookAt) with clearance around awnings, facades, and rooftop clutter.
  */
-function buildFlybyShots(
-  cityConfig: Pick<CityConfig, 'buildingSize' | 'streetWidth'>,
-  startAltitude: number,
-  streetAltitude: number,
-): FlybyShot[] {
+export function buildFourActFlybyRoute(
+  cityConfig: CityConfig,
+  flybyCfg = CITY_CONFIG.flyby,
+): FlybyRouteMetrics {
   const block = getCellSize(cityConfig);
-  const intersection = block * 0.5;
-  const radius = cityConfig.streetWidth * 0.25;
-  const windowAltitude = Math.max(7.2, streetAltitude + 3);
-  const turnStart = 0.76;
-  const turnEnd = 0.82;
-  // Match the straight legs to the endpoint tangents of a cubic quarter circle.
-  const turnSpeed = 4 * (Math.SQRT2 - 1) * radius / (turnEnd - turnStart);
+  const sidewalkY = CITY_CONFIG.streetscape.sidewalkHeight;
+  const halfBldg = cityConfig.buildingSize * 0.5;
+  const candidates: Array<{ cx: number; cz: number; centerX: number; centerZ: number; roofH: number; maxTopY: number; score: number }> = [];
+  let localPeakRoofHeight = 0;
 
-  const avenue = (time: number, blocksSouth: number, altitude: number, speed: number,
-    yaw: number, pitch: number): FlybyKeyframe => ({
-    time,
-    position: new THREE.Vector3(intersection, altitude, intersection + blocksSouth * block),
-    velocity: new THREE.Vector3(0, 0, -speed),
-    yaw: THREE.MathUtils.degToRad(yaw),
-    pitch: THREE.MathUtils.degToRad(pitch),
-  });
+  for (let cx = -2; cx <= 2; cx++) {
+    for (let cz = -2; cz <= 2; cz++) {
+      const cell = generateCell(cx, cz, cityConfig);
+      if (cell.isPark) continue;
+      const layout = computeTierLayout(cell.building);
+      const roofH = sidewalkY + layout.totalHeight;
+      localPeakRoofHeight = Math.max(localPeakRoofHeight, roofH);
+      let maxTopY = roofH;
+      for (const box of computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns)) {
+        maxTopY = Math.max(maxTopY, sidewalkY + box.bottomY + box.height);
+      }
+      // Prefer tall, well-articulated towers near origin for strong Act I->III reveal.
+      const styleBonus = cell.building.style === 'art-deco' ? 8 : cell.building.style === 'international' ? 5 : 2;
+      const distPenalty = Math.hypot(cx, cz) * 3.5;
+      candidates.push({
+        cx,
+        cz,
+        centerX: cell.centerX,
+        centerZ: cell.centerZ,
+        roofH,
+        maxTopY,
+        score: layout.totalHeight + styleBonus - distPenalty,
+      });
+    }
+  }
 
-  const keyframes: FlybyKeyframe[] = [
-    // Skyline glide south of the Art Deco and Beaux-Arts blocks.
-    avenue(0, 2.6, startAltitude, 0, -22, -15),
-    avenue(0.13, 2.10, startAltitude, 5 * block, -18, -27),
-    // Descend to the first shaft windows and pan along the facade on the left.
-    avenue(0.39, 1.55, windowAltitude, 2.2 * block, -68, -2),
-    avenue(0.51, 1.20, windowAltitude, 2.2 * block, -72, -2),
-    // Cross the next intersection while descending to the storefront glass.
-    avenue(0.62, 0.67, streetAltitude, 3.3 * block, -72, -5),
-    avenue(0.70, 0.39, streetAltitude, 3.2 * block, -68, -4),
-    avenue(turnStart, radius / block, streetAltitude, turnSpeed, 0, -2),
-    {
-      time: turnEnd,
-      position: new THREE.Vector3(intersection - radius, streetAltitude, intersection),
-      velocity: new THREE.Vector3(-turnSpeed, 0, 0),
-      yaw: -Math.PI / 2,
-      pitch: THREE.MathUtils.degToRad(-2),
-    },
-    {
-      time: 1,
-      position: new THREE.Vector3(intersection - 2 * block, streetAltitude, intersection),
-      velocity: new THREE.Vector3(),
-      yaw: -Math.PI / 2,
-      pitch: 0,
-    },
+  candidates.sort((a, b) => b.score - a.score);
+  const pickIdx = Math.abs(Math.round(flybyCfg.heroSeedOffset)) % Math.max(1, Math.min(candidates.length, 6));
+  const hero = candidates[pickIdx] ?? {
+    cx: 0,
+    cz: 0,
+    centerX: 0,
+    centerZ: 0,
+    roofH: sidewalkY + 60,
+    maxTopY: sidewalkY + 68,
+    score: 0,
+  };
+
+  if (localPeakRoofHeight < hero.roofH) localPeakRoofHeight = hero.roofH;
+
+  // Ensure safe clearances around BOTH hero and opposite-side buildings inside the street corridor.
+  const maxCorridorX = Math.max(4.0, cityConfig.streetWidth - 4.0);
+  const safeStorefrontOffset = THREE.MathUtils.clamp(flybyCfg.storefrontStandoff, 3.5, Math.min(6.0, maxCorridorX));
+  const safeClimbOffset = THREE.MathUtils.clamp(flybyCfg.windowClimbStandoff, 5.5, Math.min(7.5, maxCorridorX));
+  const streetY = sidewalkY + THREE.MathUtils.clamp(flybyCfg.streetAltitude, 1.8, 3.0);
+  const storefrontX = hero.centerX + halfBldg + safeStorefrontOffset;
+  const climbX = hero.centerX + halfBldg + safeClimbOffset;
+  const roofClearY = Math.max(hero.maxTopY + 7.5, hero.roofH + 12);
+  const skylineTargetY = localPeakRoofHeight + Math.max(40, flybyCfg.skylineHeightAboveRoofs);
+
+  // Act I -> Act II -> Act III -> Act IV decoupled position keyframes.
+  const posPts: THREE.Vector3[] = [
+    // Act I: pedestrian/curb-line drift south-to-north along hero block's east storefront face
+    new THREE.Vector3(storefrontX, streetY, hero.centerZ + block * 0.72),
+    new THREE.Vector3(storefrontX, streetY + 0.1, hero.centerZ + block * 0.18),
+    new THREE.Vector3(THREE.MathUtils.lerp(storefrontX, climbX, 0.55), streetY + 0.45, hero.centerZ - halfBldg + 2.0),
+
+    // Act II: pull smoothly to avenue center and ascend obliquely past parallax windows & corner/setbacks
+    new THREE.Vector3(climbX, Math.max(12, hero.roofH * 0.24), hero.centerZ + halfBldg * 0.35),
+    new THREE.Vector3(climbX, hero.roofH * 0.56, hero.centerZ - halfBldg * 0.25),
+    new THREE.Vector3(climbX, hero.roofH * 0.88, hero.centerZ - halfBldg - 4.0),
+
+    // Act III: crest smoothly over the weathered rooftop, then sweep up & back to localPeak + 100m
+    new THREE.Vector3(hero.centerX + halfBldg * 0.55, roofClearY, hero.centerZ - halfBldg - 14),
+    new THREE.Vector3(hero.centerX + halfBldg + safeClimbOffset, THREE.MathUtils.lerp(roofClearY, skylineTargetY, 0.52), hero.centerZ - block * 0.95),
+    new THREE.Vector3(hero.centerX + block * 1.15, skylineTargetY, hero.centerZ - block * 1.65),
+
+    // Act IV: stately lateral arc holding dynamically at localPeakRoofHeight + skylineHeightAboveRoofs
+    new THREE.Vector3(hero.centerX + block * 1.65, skylineTargetY, hero.centerZ - block * 1.48),
+    new THREE.Vector3(hero.centerX + block * 2.12, skylineTargetY, hero.centerZ - block * 1.25),
   ];
 
-  return keyframes.slice(1).map((to, i) => {
-    const from = keyframes[i];
-    const tangentScale = (to.time - from.time) / 3;
-    return {
-      from,
-      to,
-      path: new THREE.CubicBezierCurve3(
-        from.position,
-        from.position.clone().addScaledVector(from.velocity, tangentScale),
-        to.position.clone().addScaledVector(to.velocity, -tangentScale),
-        to.position,
-      ),
-    };
-  });
+  // Decoupled look-at target curve: leads turns & tilts up organically slightly before lifts.
+  const lookPts: THREE.Vector3[] = [
+    // Act I: oblique ~30-45 deg grazing angle into ground-floor storefronts & awnings
+    new THREE.Vector3(hero.centerX + halfBldg, streetY + 0.4, hero.centerZ + 4.0),
+    new THREE.Vector3(hero.centerX + halfBldg, streetY + 1.0, hero.centerZ - 4.5),
+    new THREE.Vector3(hero.centerX + halfBldg, Math.max(8, hero.roofH * 0.16), hero.centerZ - halfBldg + 1.0),
+
+    // Act II: oblique parallax gaze sweeping across interior-windows-* & corner setbacks
+    new THREE.Vector3(hero.centerX + halfBldg * 0.65, hero.roofH * 0.34, hero.centerZ + 1.0),
+    new THREE.Vector3(hero.centerX + halfBldg * 0.35, hero.roofH * 0.66, hero.centerZ - 1.5),
+    new THREE.Vector3(hero.centerX, hero.roofH * 0.96, hero.centerZ),
+
+    // Act III: pitched slightly downward (~15-25 deg) grazing gravel, parapet grime, & HVAC clutter
+    new THREE.Vector3(hero.centerX, hero.roofH + 1.0, hero.centerZ + 2.0),
+    new THREE.Vector3(hero.centerX - block * 0.25, hero.roofH * 0.62, hero.centerZ + block * 0.15),
+    new THREE.Vector3(hero.centerX - block * 0.4, localPeakRoofHeight * 0.45, hero.centerZ + block * 0.6),
+
+    // Act IV: level out smoothly across full financial-district skyline & horizon
+    new THREE.Vector3(hero.centerX - block * 0.6, localPeakRoofHeight * 0.58, hero.centerZ + block * 0.85),
+    new THREE.Vector3(hero.centerX - block * 0.78, localPeakRoofHeight * 0.64, hero.centerZ + block * 1.15),
+  ];
+
+  const positionCurve = new THREE.CatmullRomCurve3(posPts, false, 'centripetal', 0.5);
+  const lookAtCurve = new THREE.CatmullRomCurve3(lookPts, false, 'centripetal', 0.5);
+  positionCurve.updateArcLengths();
+  lookAtCurve.updateArcLengths();
+
+  return {
+    heroCx: hero.cx,
+    heroCz: hero.cz,
+    heroRoofHeight: hero.roofH,
+    heroMaxTopY: hero.maxTopY,
+    localPeakRoofHeight,
+    skylineTargetY,
+    positionCurve,
+    lookAtCurve,
+  };
 }
 
 /**
- * Spline-based Cinematic Flyby Camera & Native MediaRecorder Video Capture.
- * Pre-allocates all scratch Vector3 objects so update(dt) performs zero allocations.
+ * Four-act, single-take architectural drone shot & native MediaRecorder capture.
+ * Uses decoupled centripetal CatmullRomCurve3 splines, critically damped smoothing,
+ * FOV breathing, curvature-scaled roll, and zero per-frame allocations.
  */
 export class CinematicFlybyController {
   private readonly camera: THREE.PerspectiveCamera;
@@ -129,17 +241,19 @@ export class CinematicFlybyController {
   private readonly cityConfig: CityConfig;
   private readonly callbacks: FlybyCallbacks;
 
-  private shots: FlybyShot[] = [];
-  private shotIndex = 0;
+  private route: FlybyRouteMetrics | null = null;
   private active = false;
+  private paused = false;
   private recording = false;
   private elapsed = 0;
-  private duration = 28;
+  private duration = 32;
+  private baseFov = 60;
   private currentRoll = 0;
   private previousYaw = 0;
 
   private savedPos = new THREE.Vector3();
   private savedQuat = new THREE.Quaternion();
+  private savedFov = 60;
   private savedViewport: {
     aspect: number;
     fov: number;
@@ -147,10 +261,17 @@ export class CinematicFlybyController {
     canvasCssText: string;
   } | null = null;
 
-  // Pre-allocated scratch vectors (zero per-frame GC stalls).
-  private readonly posScratch = new THREE.Vector3();
-  private readonly lookScratch = new THREE.Vector3();
+  // Pre-allocated scratch math objects (zero per-frame allocations).
+  private readonly targetPosScratch = new THREE.Vector3();
+  private readonly smoothedPosScratch = new THREE.Vector3();
+  private readonly targetLookScratch = new THREE.Vector3();
+  private readonly lookDirScratch = new THREE.Vector3();
+  private readonly rightScratch = new THREE.Vector3();
   private readonly upScratch = new THREE.Vector3(0, 1, 0);
+  private readonly lookMatrixScratch = new THREE.Matrix4();
+  private readonly targetQuatScratch = new THREE.Quaternion();
+  private readonly rollQuatScratch = new THREE.Quaternion();
+  private readonly zAxisScratch = new THREE.Vector3(0, 0, 1);
 
   // Native MediaRecorder capture state
   private mediaRecorder: MediaRecorder | null = null;
@@ -176,12 +297,38 @@ export class CinematicFlybyController {
     return this.active;
   }
 
+  isPaused(): boolean {
+    return this.paused;
+  }
+
   isRecording(): boolean {
     return this.recording;
   }
 
   isViewportOverridden(): boolean {
     return this.savedViewport !== null;
+  }
+
+  getProgress(): number {
+    return this.duration > 0 ? Math.max(0, Math.min(1, this.elapsed / this.duration)) : 0;
+  }
+
+  getCurrentAct(): (typeof FLYBY_ACTS)[number] {
+    const u = this.getProgress();
+    return FLYBY_ACTS.find((a) => u < a.end) ?? FLYBY_ACTS[FLYBY_ACTS.length - 1];
+  }
+
+  getRouteMetrics(): FlybyRouteMetrics | null {
+    return this.route;
+  }
+
+  rebuildRoute(): void {
+    const wasActive = this.active;
+    const progress = this.getProgress();
+    this.route = buildFourActFlybyRoute(this.cityConfig, CITY_CONFIG.flyby);
+    if (wasActive) {
+      this.seek(progress);
+    }
   }
 
   start(withRecording = false): void {
@@ -191,30 +338,86 @@ export class CinematicFlybyController {
 
     this.savedPos.copy(this.camera.position);
     this.savedQuat.copy(this.camera.quaternion);
+    this.savedFov = this.camera.fov;
+    this.baseFov = this.camera.fov;
 
     const cfg = CITY_CONFIG.flyby;
-    this.shots = buildFlybyShots(this.cityConfig, cfg.startAltitude, cfg.streetAltitude);
-    this.shotIndex = 0;
-    this.previousYaw = this.shots[0].from.yaw;
-    this.duration = Math.max(4, cfg.durationSeconds);
+    this.route = buildFourActFlybyRoute(this.cityConfig, cfg);
+    this.duration = Math.max(10, cfg.durationSeconds);
     this.elapsed = 0;
+    this.paused = false;
     this.currentRoll = 0;
     this.active = true;
 
-    this.applyShot(0, 0);
+    // Pre-warm opening chunks before Act I frame 0.
+    this.route.positionCurve.getPointAt(0, this.targetPosScratch);
+    this.callbacks.onPrewarmPosition?.(this.targetPosScratch.x, this.targetPosScratch.z);
+    this.smoothedPosScratch.copy(this.targetPosScratch);
+    this.applyAtProgress(0, 0, true);
 
     if (withRecording) {
       this.beginRecording();
     }
 
-    this.callbacks.onStateChange?.({ active: this.active, recording: this.recording });
+    this.callbacks.onStateChange?.({ active: this.active, paused: this.paused, recording: this.recording });
+  }
+
+  pause(): void {
+    if (!this.active) return;
+    this.paused = true;
+    this.callbacks.onStateChange?.({ active: this.active, paused: true, recording: this.recording });
+  }
+
+  resume(): void {
+    if (!this.active) {
+      this.start(false);
+      return;
+    }
+    this.paused = false;
+    this.callbacks.onStateChange?.({ active: this.active, paused: false, recording: this.recording });
+  }
+
+  restart(): void {
+    if (!this.active) {
+      this.start(false);
+      return;
+    }
+    this.elapsed = 0;
+    this.paused = false;
+    this.currentRoll = 0;
+    if (this.route) {
+      this.route.positionCurve.getPointAt(0, this.targetPosScratch);
+      this.callbacks.onPrewarmPosition?.(this.targetPosScratch.x, this.targetPosScratch.z);
+      this.smoothedPosScratch.copy(this.targetPosScratch);
+    }
+    this.applyAtProgress(0, 0, true);
+    this.callbacks.onStateChange?.({ active: true, paused: false, recording: this.recording });
+  }
+
+  seek(progress: number): void {
+    const clamped = Math.max(0, Math.min(1, progress));
+    if (!this.active) {
+      this.start(false);
+      this.paused = true;
+    }
+    this.duration = Math.max(10, CITY_CONFIG.flyby.durationSeconds);
+    this.elapsed = clamped * this.duration;
+    if (this.route) {
+      const s = paceProgress(clamped);
+      this.route.positionCurve.getPointAt(s, this.targetPosScratch);
+      this.callbacks.onPrewarmPosition?.(this.targetPosScratch.x, this.targetPosScratch.z);
+      this.smoothedPosScratch.copy(this.targetPosScratch);
+    }
+    this.applyAtProgress(clamped, 0, true);
+    this.callbacks.onStateChange?.({ active: this.active, paused: this.paused, recording: this.recording });
   }
 
   stop(): void {
     if (!this.active && !this.recording) return;
 
     this.active = false;
-    this.shots = [];
+    this.paused = false;
+    this.route = null;
 
     if (this.recording) {
       this.finishRecording();
@@ -222,8 +425,10 @@ export class CinematicFlybyController {
 
     this.camera.position.copy(this.savedPos);
     this.camera.quaternion.copy(this.savedQuat);
+    this.camera.fov = this.savedFov;
+    this.camera.updateProjectionMatrix();
     this.restoreViewport();
-    this.callbacks.onStateChange?.({ active: false, recording: false });
+    this.callbacks.onStateChange?.({ active: false, paused: false, recording: false });
   }
 
   toggle(): void {
@@ -234,44 +439,100 @@ export class CinematicFlybyController {
     }
   }
 
-  /** Updates camera position/look/roll with zero per-frame allocations. Returns true while active. */
+  /** Updates camera position/look/FOV/roll with zero per-frame allocations. Returns true while active. */
   update(dt: number): boolean {
-    if (!this.active) return false;
+    if (!this.active || !this.route) return false;
+    if (this.paused) {
+      this.applyAtProgress(this.getProgress(), 0, true);
+      return true;
+    }
+    this.duration = Math.max(10, CITY_CONFIG.flyby.durationSeconds);
     if (this.elapsed >= this.duration) {
+      if (CITY_CONFIG.flyby.loop && !this.recording) {
+        this.restart();
+        return true;
+      }
       this.stop();
       return false;
     }
 
-    // Render the exact endpoint once before restoring the user's camera.
-    this.elapsed = Math.min(this.duration, this.elapsed + dt);
-    this.applyShot(this.elapsed / this.duration, dt);
+    const safeDt = Math.min(Math.max(dt, 0), MAX_DT_CLAMP);
+    this.elapsed = Math.min(this.duration, this.elapsed + safeDt);
+    this.applyAtProgress(this.elapsed / this.duration, safeDt, false);
     return true;
   }
 
-  private applyShot(progress: number, dt: number): void {
-    while (this.shotIndex < this.shots.length - 1 && progress > this.shots[this.shotIndex].to.time) {
-      this.shotIndex += 1;
-    }
-    const { from, to, path } = this.shots[this.shotIndex];
-    const t = (progress - from.time) / (to.time - from.time);
-    const aim = smoothstep(t);
-    const yaw = THREE.MathUtils.lerp(from.yaw, to.yaw, aim);
-    const pitch = THREE.MathUtils.lerp(from.pitch, to.pitch, aim);
-    const yawRate = dt > 1e-4 ? (yaw - this.previousYaw) / dt : 0;
-    this.previousYaw = yaw;
-    const targetRoll = THREE.MathUtils.clamp(
-      yawRate * 0.08 * CITY_CONFIG.flyby.bankIntensity,
-      -MAX_BANK_RAD,
-      MAX_BANK_RAD,
-    );
-    this.currentRoll = THREE.MathUtils.lerp(this.currentRoll, targetRoll, 1 - Math.exp(-dt * 4.5));
+  private applyAtProgress(u: number, dt: number, snap: boolean): void {
+    if (!this.route) return;
+    const cfg = CITY_CONFIG.flyby;
+    const s = paceProgress(u);
 
-    path.getPoint(t, this.posScratch);
-    this.lookScratch.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
-    this.camera.position.copy(this.posScratch);
-    this.camera.up.copy(this.upScratch);
-    this.camera.lookAt(this.lookScratch.add(this.posScratch));
-    this.camera.rotateZ(this.currentRoll);
+    this.route.positionCurve.getPointAt(s, this.targetPosScratch);
+    this.route.lookAtCurve.getPointAt(s, this.targetLookScratch);
+
+    // Critically damped / exponential position smoothing (zero spline kinks).
+    const damping = Math.max(1, cfg.cameraDamping);
+    if (snap || dt <= 1e-5) {
+      this.smoothedPosScratch.copy(this.targetPosScratch);
+    } else {
+      this.smoothedPosScratch.lerp(this.targetPosScratch, 1 - Math.exp(-dt * damping));
+    }
+
+    // Ultra-subtle low-frequency street-level gimbal drift (<0.03m), fading smoothly to zero with altitude.
+    const driftFade = 1 - smoothstep((this.smoothedPosScratch.y - 3.0) / 22.0);
+    const driftAmp = cfg.gimbalDrift * driftFade;
+    const tSec = this.elapsed;
+    const driftX = Math.sin(tSec * 0.94) * driftAmp;
+    const driftY = Math.sin(tSec * 1.21 + 0.8) * driftAmp * 0.65;
+
+    this.camera.position.set(
+      this.smoothedPosScratch.x + driftX,
+      this.smoothedPosScratch.y + driftY,
+      this.smoothedPosScratch.z,
+    );
+
+    // Orientation via Quaternion.slerp with curvature-proportional roll clamping.
+    this.lookDirScratch.subVectors(this.targetLookScratch, this.camera.position).normalize();
+    const yaw = Math.atan2(this.lookDirScratch.x, -this.lookDirScratch.z);
+    if (snap || dt <= 1e-5) {
+      this.previousYaw = yaw;
+    }
+    let dYaw = yaw - this.previousYaw;
+    if (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    if (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    const yawRate = dt > 1e-4 ? dYaw / dt : 0;
+    this.previousYaw = yaw;
+
+    // Ease roll to strictly 0° during Act IV skyline hold.
+    const rollFade = 1 - smoothstep((u - 0.72) / 0.10);
+    const maxRollRad = THREE.MathUtils.degToRad(Math.max(0, Math.min(4, cfg.maxBankDeg)));
+    const targetRoll = THREE.MathUtils.clamp(yawRate * 0.08 * rollFade, -maxRollRad, maxRollRad);
+    this.currentRoll = snap || dt <= 1e-5
+      ? targetRoll
+      : THREE.MathUtils.lerp(this.currentRoll, targetRoll, 1 - Math.exp(-dt * 5.0));
+
+    this.rightScratch.crossVectors(this.lookDirScratch, this.upScratch).normalize();
+    this.lookMatrixScratch.lookAt(this.camera.position, this.targetLookScratch, this.upScratch);
+    this.targetQuatScratch.setFromRotationMatrix(this.lookMatrixScratch);
+    if (Math.abs(this.currentRoll) > 1e-5) {
+      this.rollQuatScratch.setFromAxisAngle(this.zAxisScratch, this.currentRoll);
+      this.targetQuatScratch.multiply(this.rollQuatScratch);
+    }
+
+    if (snap || dt <= 1e-5) {
+      this.camera.quaternion.copy(this.targetQuatScratch);
+    } else {
+      this.camera.quaternion.slerp(this.targetQuatScratch, 1 - Math.exp(-dt * (damping + 1.5)));
+    }
+
+    // Smooth lens breathing across acts (preserving explicit Reels FOV when capturing vertical video).
+    if (!this.savedViewport) {
+      const targetFov = getTargetFov(u, this.baseFov);
+      if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
+    }
   }
 
   dispose(): void {

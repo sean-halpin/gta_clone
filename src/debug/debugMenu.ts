@@ -29,6 +29,9 @@ export interface DebugMenuCallbacks {
   onRunSceneAudit: () => SceneAuditReport;
   onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
   onStartFlyby: () => void;
+  onRestartFlyby?: () => void;
+  onSeekFlyby?: (progress: number) => void;
+  getFlybyState?: () => { active: boolean; paused: boolean; progress: number; actName: string };
   onRecordFlyby: () => void;
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -287,13 +290,21 @@ const SECTIONS: SectionDef[] = [
           { value: 'landscape-16-9', label: 'Landscape (16:9)' },
         ],
       },
+      { kind: 'range', key: 'durationSeconds', label: 'Duration (s)', min: 18, max: 60, step: 1 },
+      { kind: 'range', key: 'skylineHeightAboveRoofs', label: 'Skyline Height Above Roofs (m)', min: 40, max: 180, step: 5 },
+      { kind: 'range', key: 'streetAltitude', label: 'Street Altitude (m)', min: 1.8, max: 3.0, step: 0.1 },
+      { kind: 'range', key: 'storefrontStandoff', label: 'Storefront Standoff (m)', min: 3.0, max: 6.5, step: 0.25 },
+      { kind: 'range', key: 'windowClimbStandoff', label: 'Window Climb Standoff (m)', min: 6.0, max: 15.0, step: 0.5 },
+      { kind: 'bool', key: 'fovBreathing', label: 'FOV Breathing' },
+      { kind: 'range', key: 'fovBreathAmount', label: 'FOV Breath Amount', min: 0, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'maxBankDeg', label: 'Max Bank Angle (°)', min: 0, max: 4, step: 0.1 },
+      { kind: 'range', key: 'cameraDamping', label: 'Camera Damping', min: 2, max: 14, step: 0.5 },
+      { kind: 'range', key: 'gimbalDrift', label: 'Gimbal Drift (m)', min: 0, max: 0.05, step: 0.005 },
+      { kind: 'bool', key: 'loop', label: 'Loop Playback' },
+      { kind: 'range', key: 'heroSeedOffset', label: 'Hero Tower Pick', min: 0, max: 5, step: 1, repack: true },
       { kind: 'range', key: 'reelsFov', label: 'Reels FOV (°)', min: 45, max: 95, step: 1 },
       { kind: 'range', key: 'recordFps', label: 'Record FPS', min: 30, max: 60, step: 15 },
       { kind: 'range', key: 'videoBitrateMbps', label: 'Bitrate (Mbps)', min: 6, max: 30, step: 1 },
-      { kind: 'range', key: 'durationSeconds', label: 'Duration (s)', min: 8, max: 40, step: 1 },
-      { kind: 'range', key: 'startAltitude', label: 'Start Altitude (m)', min: 60, max: 160, step: 2 },
-      { kind: 'range', key: 'streetAltitude', label: 'Street Altitude (m)', min: 1.8, max: 6.0, step: 0.2 },
-      { kind: 'range', key: 'bankIntensity', label: 'Bank Intensity', min: 0, max: 1, step: 0.05 },
     ],
   },
   {
@@ -1296,19 +1307,90 @@ export class DebugMenu {
         playBtn.type = 'button';
         playBtn.className = 'dd-btn dd-btn-primary';
         playBtn.style.flex = '1';
-        playBtn.textContent = '▶ Start Flyby [C]';
-        playBtn.addEventListener('click', () => this.callbacks.onStartFlyby());
+        playBtn.textContent = '▶ Play [C]';
+        playBtn.addEventListener('click', () => {
+          this.callbacks.onStartFlyby();
+          for (const refresh of this.refreshers) refresh();
+        });
+
+        const restartBtn = document.createElement('button');
+        restartBtn.type = 'button';
+        restartBtn.className = 'dd-btn';
+        restartBtn.textContent = '↺ Restart';
+        restartBtn.addEventListener('click', () => {
+          this.callbacks.onRestartFlyby?.();
+          for (const refresh of this.refreshers) refresh();
+        });
 
         const recBtn = document.createElement('button');
         recBtn.type = 'button';
         recBtn.className = 'dd-btn';
-        recBtn.style.flex = '1';
-        recBtn.textContent = '⏺ Record Flyby Video';
+        recBtn.textContent = '⏺ Record';
         recBtn.addEventListener('click', () => this.callbacks.onRecordFlyby());
 
-        flybyRow.append(playBtn, recBtn);
-        controls.prepend(flybyRow);
-        trackedRows.push({ el: flybyRow, label: 'start record flyby video camera' });
+        flybyRow.append(playBtn, restartBtn, recBtn);
+
+        const scrubberRow = document.createElement('div');
+        scrubberRow.className = 'dd-row';
+        const actLabel = document.createElement('div');
+        actLabel.className = 'dd-label-line';
+        const actText = document.createElement('span');
+        actText.className = 'dd-label';
+        actText.textContent = 'Act I: Street / Storefronts';
+        const pctText = document.createElement('span');
+        pctText.className = 'dd-label';
+        pctText.style.fontVariantNumeric = 'tabular-nums';
+        pctText.textContent = '0%';
+        actLabel.append(actText, pctText);
+
+        const scrubber = document.createElement('input');
+        scrubber.type = 'range';
+        scrubber.min = '0';
+        scrubber.max = '100';
+        scrubber.step = '0.5';
+        scrubber.value = '0';
+        scrubber.style.width = '100%';
+        scrubber.addEventListener('input', () => {
+          this.callbacks.onSeekFlyby?.(Number(scrubber.value) / 100);
+        });
+        scrubberRow.append(actLabel, scrubber);
+
+        const actBtnRow = document.createElement('div');
+        actBtnRow.className = 'dd-footer-row';
+        const acts: Array<[string, number]> = [
+          ['I: Street', 0],
+          ['II: Climb', 0.26],
+          ['III: Roof', 0.58],
+          ['IV: +100m', 0.78],
+        ];
+        for (const [label, u] of acts) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dd-btn';
+          b.style.flex = '1';
+          b.style.fontSize = '10px';
+          b.style.padding = '4px 4px';
+          b.textContent = label;
+          b.addEventListener('click', () => {
+            this.callbacks.onSeekFlyby?.(u);
+            for (const refresh of this.refreshers) refresh();
+          });
+          actBtnRow.appendChild(b);
+        }
+
+        this.refreshers.push(() => {
+          const st = this.callbacks.getFlybyState?.();
+          if (!st) return;
+          playBtn.textContent = st.active && !st.paused ? '⏸ Pause [C]' : '▶ Play [C]';
+          actText.textContent = st.actName;
+          pctText.textContent = `${Math.round(st.progress * 100)}%`;
+          if (document.activeElement !== scrubber) {
+            scrubber.value = String((st.progress * 100).toFixed(1));
+          }
+        });
+
+        controls.prepend(flybyRow, scrubberRow, actBtnRow);
+        trackedRows.push({ el: flybyRow, label: 'play pause restart record flyby video camera timeline act' });
       }
 
       if (section.hasOverlapButton) {

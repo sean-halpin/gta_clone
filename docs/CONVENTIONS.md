@@ -26,7 +26,7 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 - Publish horizon texture pixels with their world-space sampling transform in the same frame. Keep the texture linear and reuse the per-resolution arrays.
 - Keep distant and nearby impostor branches on the same scene-linear lighting and height-fog path. The far branch removes fine features while retaining the broad silhouette and window/crown glow.
 
-- Keep flyby cubic control points inside their street corridors and use separate camera aim keyframes for side-facing shots. Check the interpolated route against generated building bounds.
+- Build the flyby route from shared `generateCell` / `computeTierLayout` / `computeRooftopSilhouetteBoxes` data with decoupled centripetal `CatmullRomCurve3` position and lookAt splines; clamp storefront/window-climb standoffs inside the street corridor, clamp `dt` in `update()` (`MAX_DT_CLAMP = 0.05`) before damping, and pre-warm chunks at the camera position. Check the interpolated route against generated building bounds and restore camera FOV (alongside position/quaternion/viewport) on `stop()`.
 
 - Blend directional atmosphere and fog in scene-linear space before output tone mapping. Keep directional texture coordinates and the horizon texel-center mapping shared between producers and receivers.
 - Query GPU sky and cloud timings asynchronously and report unavailable samples as such. CPU submission and GPU execution times describe different costs.

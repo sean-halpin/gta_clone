@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Four-act rooftop-to-skyline drone flyby
+
+- **Goal / Hypothesis:** Replace the old fixed-lane skyline descent with a richer single-take architectural drone shot that starts at storefront level, climbs parallax windows, crests a weathered rooftop, and holds on the skyline `+100m` above local roofs, with scrubbable playback and tunable route controls.
+- **Approach:** `buildFourActFlybyRoute()` scores non-park cells around origin via `generateCell` + `computeTierLayout` + `computeRooftopSilhouetteBoxes` (style bonus, distance penalty, `heroSeedOffset` pick) and builds decoupled centripetal `CatmullRomCurve3` position/lookAt splines with standoff clamps inside the street corridor. Added `paceProgress()` act-weighted pacing, `getTargetFov()` lens breathing, exponential position/quaternion damping with `MAX_DT_CLAMP = 0.05`, curvature-scaled roll fading to `0°` in Act IV, low-altitude gimbal drift, `onPrewarmPosition` chunk sync, pause/resume/restart/seek API, FOV restore on stop, debug drawer buttons/scrubber/act jump/live readout, and new `CITY_CONFIG.flyby` fields.
+- **Result:** `npm run build` (`tsc --noEmit` + `vite build`) clean; `npm test` 16 files / 57 tests pass, including the rewritten route clearance/FOV/act/state/JSON round-trip tests in `tests/cinematicFlyby.test.ts` (route sweep against generated building bounds keeps `> 2m` clearance).
+- **Decision:** Keep.
+
 ### 2026-12-29 — Debug UI audit and cleanup
 
 - **Goal / Hypothesis:** Audit every debug drawer control, badge, preset sync, and HUD readout after recent rendering upgrades, remove dead/conflicting fields, and improve usability.

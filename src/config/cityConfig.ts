@@ -146,9 +146,17 @@ export interface CityRuntimeConfig {
   };
   flyby: {
     durationSeconds: number;
-    startAltitude: number;
+    skylineHeightAboveRoofs: number;
     streetAltitude: number;
-    bankIntensity: number;
+    storefrontStandoff: number;
+    windowClimbStandoff: number;
+    fovBreathing: boolean;
+    fovBreathAmount: number;
+    maxBankDeg: number;
+    cameraDamping: number;
+    gimbalDrift: number;
+    loop: boolean;
+    heroSeedOffset: number;
     aspectPreset: 'reels-9-16' | 'landscape-16-9';
     reelsWidth: number;
     reelsHeight: number;
@@ -359,10 +367,18 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       seamCalibrationMode: false,
     },
     flyby: {
-      durationSeconds: 28,
-      startAltitude: 140,
-      streetAltitude: 2.6,
-      bankIntensity: 0.5,
+      durationSeconds: 32,
+      skylineHeightAboveRoofs: 100,
+      streetAltitude: 2.0,
+      storefrontStandoff: 4.5,
+      windowClimbStandoff: 10.0,
+      fovBreathing: true,
+      fovBreathAmount: 1.0,
+      maxBankDeg: 2.0,
+      cameraDamping: 6.5,
+      gimbalDrift: 0.02,
+      loop: false,
+      heroSeedOffset: 0,
       aspectPreset: 'reels-9-16',
       reelsWidth: 1080,
       reelsHeight: 1920,

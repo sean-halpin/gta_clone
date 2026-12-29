@@ -139,6 +139,14 @@ const flyby = new CinematicFlybyController(camera, renderer, config, {
     }
     debugMenuRef?.setHiddenForRecording(recording);
   },
+  onPrewarmPosition: (worldX, worldZ) => {
+    const changed = cityStreamer.update(worldX, worldZ);
+    infiniteGround.update(worldX, worldZ);
+    if (changed) {
+      horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
+      renderer.shadowMap.needsUpdate = true;
+    }
+  },
   onResizeForRecording: (width, height, pixelRatio) => {
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
@@ -211,6 +219,9 @@ const debugMenu = new DebugMenu({
         cityStreamer.getActiveCellKeys(),
         true,
       ) || rebuiltSinceRender;
+    }
+    if (section === 'flyby' && (key === 'heroSeedOffset' || key === 'skylineHeightAboveRoofs' || key === 'storefrontStandoff' || key === 'windowClimbStandoff' || key === 'streetAltitude')) {
+      flyby.rebuildRoute();
     }
     syncBloomConfig();
     if (key.startsWith('preset:') || key === 'cloudMode' || key === 'timeOfDay' || key === 'load-json' || key === '*') {
@@ -285,7 +296,19 @@ const debugMenu = new DebugMenu({
       }),
       onProgress,
     }),
-  onStartFlyby: () => flyby.toggle(),
+  onStartFlyby: () => {
+    if (!flyby.isActive()) flyby.start(false);
+    else if (flyby.isPaused()) flyby.resume();
+    else flyby.pause();
+  },
+  onRestartFlyby: () => flyby.restart(),
+  onSeekFlyby: (u) => flyby.seek(u),
+  getFlybyState: () => ({
+    active: flyby.isActive(),
+    paused: flyby.isPaused(),
+    progress: flyby.getProgress(),
+    actName: flyby.getCurrentAct().name,
+  }),
   onRecordFlyby: () => flyby.start(true),
   onAutoBalance: () =>
     autoBalanceCurrentLighting({
