@@ -13,6 +13,7 @@ import {
 } from './manhattan/geometryUtils';
 import { heightCanvasToNormalTexture } from './manhattan/surfaceMaps';
 import { createSeededRandom } from './manhattan/types';
+import { createStreetTreeGeometry, createTreeAtlasTexture } from './trees';
 
 export const STREET_ELEVATION = {
   roadY: 0.0,
@@ -499,50 +500,6 @@ function createChamferedSidewalkGeometry(extent: number, height: number, chamfer
 }
 
 /**
- * Multi-cluster organic street tree canopy built from 5 overlapping soft-shaded spheres
- * with baked vertex color shading (sunlit green #4e733d top -> shaded #263b1e underside).
- */
-function createOrganicCanopyGeometry(): THREE.BufferGeometry {
-  const clusters: Array<[number, number, number, number]> = [
-    [0, 3.85, 0, 1.32],
-    [0.72, 3.55, 0.45, 0.92],
-    [-0.68, 3.48, 0.35, 0.88],
-    [0.25, 3.42, -0.74, 0.95],
-    [-0.38, 4.18, -0.32, 0.82],
-  ];
-
-  const parts = clusters.map(([x, y, z, r]) => {
-    const g = new THREE.IcosahedronGeometry(r, 0);
-    g.translate(x, y, z);
-    return g;
-  });
-
-  const merged = mergeBufferGeometries(parts);
-  const pos = merged.getAttribute('position');
-  const norm = merged.getAttribute('normal');
-  const colors = new Float32Array(pos.count * 3);
-
-  const topColor = new THREE.Color(0x4e733d);
-  const bottomColor = new THREE.Color(0x263b1e);
-  const tmp = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    const hT = Math.max(0, Math.min(1, (pos.getY(i) - 2.6) / 2.4));
-    const nT = norm ? Math.max(0, Math.min(1, norm.getY(i) * 0.5 + 0.5)) : hT;
-    const blend = hT * 0.65 + nT * 0.35;
-    tmp.copy(bottomColor).lerp(topColor, blend);
-    const idx = i * 3;
-    colors[idx] = tmp.r;
-    colors[idx + 1] = tmp.g;
-    colors[idx + 2] = tmp.b;
-  }
-
-  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  merged.computeBoundingSphere();
-  return merged;
-}
-
-/**
  * Smooth beveled extruded sedan / yellow cab body (4.6m long x 1.85m wide x 1.45m tall).
  * Uses a side-view THREE.Shape extruded across width with bevelEnabled = true.
  */
@@ -663,10 +620,9 @@ export class StreetscapeLibrary {
   private readonly streetSignAveMaterial: THREE.MeshStandardMaterial;
   private readonly streetSignCrossMaterial: THREE.MeshStandardMaterial;
 
-  // Organic multi-cluster street trees
+  // Alpha-card street trees + baked distant impostors (both in one instanced geometry/batch)
   private readonly treePitGeometry: THREE.BoxGeometry;
-  private readonly treeTrunkGeometry: THREE.CylinderGeometry;
-  private readonly treeCanopyGeometry: THREE.BufferGeometry;
+  private treeCanopyGeometry: THREE.BufferGeometry;
 
   // Curb clutter & parked vehicles
   private readonly manholeGeometry: THREE.CylinderGeometry;
@@ -718,6 +674,7 @@ export class StreetscapeLibrary {
     const aveSignTex = createStreetSignTexture('5 AVE');
     const crossSignTex = createStreetSignTexture('W 42 ST');
     const treeGrateTex = createTreeGrateTexture();
+    const treeAtlasTex = createTreeAtlasTexture();
     this.textures.push(
       asphalt.map,
       asphalt.normalMap,
@@ -729,6 +686,7 @@ export class StreetscapeLibrary {
       aveSignTex,
       crossSignTex,
       treeGrateTex,
+      treeAtlasTex,
     );
 
     this.roadGeometry = new THREE.PlaneGeometry(cellSize, cellSize);
@@ -940,23 +898,13 @@ export class StreetscapeLibrary {
     this.signalGreenGeom = new THREE.SphereGeometry(0.08, 6, 6);
     this.signalGreenGeom.translate(0, 4.66, 2.28);
 
-    // Organic multi-cluster street trees
+    // Alpha-card street trees + crossed-plane distant impostor in one shared geometry/batch.
     this.treePitGeometry = new THREE.BoxGeometry(1.2, 0.03, 1.2);
     this.treePitGeometry.translate(0, 0.015, 0);
-    // Merge trunk (brown vertex colors) into canopy geometry to save 1 global draw call.
-    const trunkGeom = new THREE.CylinderGeometry(0.14, 0.22, 2.6, 7);
-    trunkGeom.translate(0, 1.3, 0);
-    const trunkPos = trunkGeom.getAttribute('position');
-    const trunkColors = new Float32Array(trunkPos.count * 3);
-    const bark = new THREE.Color(0x5c4332);
-    for (let i = 0; i < trunkPos.count; i++) {
-      trunkColors[i * 3] = bark.r;
-      trunkColors[i * 3 + 1] = bark.g;
-      trunkColors[i * 3 + 2] = bark.b;
-    }
-    trunkGeom.setAttribute('color', new THREE.BufferAttribute(trunkColors, 3));
-    this.treeTrunkGeometry = trunkGeom;
-    this.treeCanopyGeometry = mergeBufferGeometries([trunkGeom.clone(), createOrganicCanopyGeometry()]);
+    this.treeCanopyGeometry = createStreetTreeGeometry({
+      leafCardCount: CITY_CONFIG.trees.leafCardCount,
+      leafCardSize: CITY_CONFIG.trees.leafCardSize,
+    });
 
     // Manhole cover (0.75m diameter), storm grate, trash bin, parked sedan/taxi
     this.manholeGeometry = new THREE.CylinderGeometry(0.375, 0.375, 0.012, 12);
@@ -1033,12 +981,18 @@ export class StreetscapeLibrary {
     this.trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x5c4332, roughness: 0.92, metalness: 0.0 });
     this.foliageMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
+        map: treeAtlasTex,
         color: 0xffffff,
         vertexColors: true,
-        roughness: 0.88,
+        roughness: 0.86,
         metalness: 0.0,
+        transparent: false,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+        alphaTest: CITY_CONFIG.trees.alphaTest,
+        alphaToCoverage: CITY_CONFIG.trees.alphaToCoverage,
       }),
-      { streetScale: 0.85, storefrontScale: 0.9, distanceFade: true },
+      { streetScale: 0.85, storefrontScale: 0.9, distanceFade: true, treeFoliage: true },
     );
     this.carBodyMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
@@ -1201,9 +1155,10 @@ export class StreetscapeLibrary {
       [-curb + 1.05, -6.8],
     ];
     if (CITY_CONFIG.streetscape.treesEnabled) {
+      const canopyScale = Math.max(0.6, Math.min(1.6, CITY_CONFIG.trees.canopyScale));
       for (const [tx, tz] of treeCandidates) {
         if (rand() < 0.65) {
-          const s = 0.85 + rand() * 0.32;
+          const s = (0.85 + rand() * 0.32) * canopyScale;
           treePitMats.push(makeMat(tx, sy, tz, 0, 1));
           treeCanopyMats.push(makeMat(tx, sy, tz, rand() * Math.PI * 2, s));
         }
@@ -1317,6 +1272,20 @@ export class StreetscapeLibrary {
     );
   }
 
+  rebuildTreeGeometry(): void {
+    const next = createStreetTreeGeometry({
+      leafCardCount: CITY_CONFIG.trees.leafCardCount,
+      leafCardSize: CITY_CONFIG.trees.leafCardSize,
+    });
+    this.treeCanopyGeometry.dispose();
+    this.treeCanopyGeometry = next;
+  }
+
+  /** Shared alpha-card tree geometry + material (also used by park/plaza blocks). */
+  getStreetTreeAssets(): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
+    return { geometry: this.treeCanopyGeometry, material: this.foliageMaterial };
+  }
+
   applyLiveConfig(): void {
     updateAnalyticNightUniforms();
     const nightFactor = computeNightFactor();
@@ -1336,6 +1305,18 @@ export class StreetscapeLibrary {
     if (this.roadMaterial.normalMap !== (useNormals ? this.asphaltNormalMap : null)) {
       this.roadMaterial.normalMap = useNormals ? this.asphaltNormalMap : null;
       this.roadMaterial.needsUpdate = true;
+    }
+    // Live street-tree controls (alpha test, alpha-to-coverage, leaf tint/brightness, impostor LOD).
+    const nextAlphaTest = Math.max(0, Math.min(1, CITY_CONFIG.trees.alphaTest));
+    const nextAlphaToCoverage = Boolean(CITY_CONFIG.trees.alphaToCoverage);
+    if (
+      this.foliageMaterial.alphaTest !== nextAlphaTest ||
+      this.foliageMaterial.alphaToCoverage !== nextAlphaToCoverage
+    ) {
+      const alphaTestModeChanged = (this.foliageMaterial.alphaTest > 0) !== (nextAlphaTest > 0);
+      this.foliageMaterial.alphaTest = nextAlphaTest;
+      this.foliageMaterial.alphaToCoverage = nextAlphaToCoverage;
+      if (alphaTestModeChanged) this.foliageMaterial.needsUpdate = true;
     }
     this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
     const env = CITY_CONFIG.lighting.envMapIntensity;
@@ -1367,7 +1348,6 @@ export class StreetscapeLibrary {
     this.streetSignAveGeom.dispose();
     this.streetSignCrossGeom.dispose();
     this.treePitGeometry.dispose();
-    this.treeTrunkGeometry.dispose();
     this.treeCanopyGeometry.dispose();
     this.manholeGeometry.dispose();
     this.stormGrateGeometry.dispose();

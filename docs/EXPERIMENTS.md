@@ -17,6 +17,13 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Alpha-card street/park trees with distant impostors
+
+- **Goal / Hypothesis:** Replace the five faceted icosahedron blobs with high-quality, low-cost street and park trees that keep one instanced draw call per prop family, <500 tris/instance, and no transparent sorting cost.
+- **Approach:** Added `src/world/trees.ts` generating a shared `1024²` procedural canvas atlas (two leaf-cluster card tiles, bark tile, full-tree silhouette impostor), merged geometry (trunk + 3 limbs + radial leaf cards + top cap + 3 crossed impostor planes) with `aTreeImpostor`/`aTreeFoliage` attributes. Used `MeshStandardMaterial` with `alphaTest`, `DoubleSide`, `alphaToCoverage` and extended `injectAnalyticNightLighting` with `treeFoliage: true` for per-instance distance LOD cross-dissolve (Bayer 4×4) and live leaf tint/brightness uniforms. Added `CITY_CONFIG.trees` + Debug Menu "Street Trees & Impostors" section; REBUILD knobs rebuild geometry via `rebuildCaches()`. Park/plaza blocks now instantiate the same shared tree geometry/material (`park-tree-canopy`) instead of separate dodecahedron canopies/trunks, merging into the street-tree batch.
+- **Result:** `tsc --noEmit` + `vite build` clean; `vitest run` 16 files / 60 tests pass (new street/park tree asset, shader hook, and config round-trip assertions). Headless Chrome with Metal walked the flyby at `60 FPS` with no console/GLSL errors; close-up screenshot confirms leaf-card silhouette, tapered trunk/branches, and tidy sidewalk pit.
+- **Decision:** Keep.
+
 ### 2026-12-29 — Skyline reveal turn and different hero building
 
 - **Goal / Hypothesis:** Have the flyby start alongside a different building than the original origin-adjacent tower, keep the storefront/window/roof beats mostly intact, and finish by looking out across the skyline with a cinematic turn of at least `100°`.

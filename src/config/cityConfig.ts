@@ -98,6 +98,18 @@ export interface CityRuntimeConfig {
     tireTrackContrast: number;
     markingWear: number;
   };
+  trees: {
+    canopyScale: number;
+    leafCardCount: number;
+    leafCardSize: number;
+    alphaTest: number;
+    alphaToCoverage: boolean;
+    leafTint: string;
+    leafBrightness: number;
+    impostorEnabled: boolean;
+    impostorDistance: number;
+    impostorTransition: number;
+  };
   skyDome: {
     enabled: boolean;
     zenithColor: string;
@@ -319,6 +331,18 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       headlightIntensity: 1.15,
       tireTrackContrast: 0.55,
       markingWear: 0.25,
+    },
+    trees: {
+      canopyScale: 1.0,
+      leafCardCount: 6,
+      leafCardSize: 1.0,
+      alphaTest: 0.42,
+      alphaToCoverage: true,
+      leafTint: '#ffffff',
+      leafBrightness: 1.0,
+      impostorEnabled: true,
+      impostorDistance: 82,
+      impostorTransition: 14,
     },
     skyDome: {
       enabled: true,

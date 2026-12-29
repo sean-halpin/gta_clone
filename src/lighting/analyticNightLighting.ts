@@ -45,6 +45,18 @@ export const SHADOW_FADE_UNIFORMS = {
 };
 
 /**
+ * Shared live uniforms for the alpha-card street trees and their distant
+ * silhouette impostor (updated from `CITY_CONFIG.trees` with zero rebuilds).
+ */
+export const TREE_FOLIAGE_UNIFORMS = {
+  uTreeImpostorDistance: { value: CITY_CONFIG.trees.impostorDistance },
+  uTreeImpostorTransition: { value: CITY_CONFIG.trees.impostorTransition },
+  uTreeImpostorEnabled: { value: CITY_CONFIG.trees.impostorEnabled ? 1.0 : 0.0 },
+  uTreeLeafTint: { value: new THREE.Color(CITY_CONFIG.trees.leafTint) },
+  uTreeLeafBrightness: { value: CITY_CONFIG.trees.leafBrightness },
+};
+
+/**
  * Shared nightFactor curve (`1.0` at Dusk/Night sunIntensity <= 0.67, `0.0` in daytime >= 1.05).
  */
 export function computeNightFactor(): number {
@@ -66,6 +78,8 @@ export interface AnalyticNightInjectOptions {
   vertexMorph?: boolean;
   /** Enables per-instance aChunkFade IGN dither-in (only on transitioning chunks to preserve Early-Z). */
   chunkFade?: boolean;
+  /** Enables street-tree per-instance distance LOD (detail cards vs crossed-plane impostor) and leaf tint. */
+  treeFoliage?: boolean;
 }
 
 /**
@@ -120,6 +134,11 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uRooftopWeathering.value = CITY_CONFIG.horizon.rooftopWeathering;
   ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled.value = CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
   ANALYTIC_NIGHT_UNIFORMS.uSeamCalibration.value = CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0;
+  TREE_FOLIAGE_UNIFORMS.uTreeImpostorDistance.value = Math.max(5, CITY_CONFIG.trees.impostorDistance);
+  TREE_FOLIAGE_UNIFORMS.uTreeImpostorTransition.value = Math.max(0, CITY_CONFIG.trees.impostorTransition);
+  TREE_FOLIAGE_UNIFORMS.uTreeImpostorEnabled.value = CITY_CONFIG.trees.impostorEnabled ? 1.0 : 0.0;
+  TREE_FOLIAGE_UNIFORMS.uTreeLeafTint.value.set(CITY_CONFIG.trees.leafTint);
+  TREE_FOLIAGE_UNIFORMS.uTreeLeafBrightness.value = Math.max(0, CITY_CONFIG.trees.leafBrightness);
 }
 
 const VERTEX_PARS = /* glsl */ `
@@ -280,6 +299,68 @@ const DISTANCE_FADE_FRAGMENT_DISCARD = /* glsl */ `
     if ( anLodAlpha <= 0.001 || ( anLodAlpha < 0.999 && anLodAlpha < bayer4x4( gl_FragCoord.xy ) ) ) {
       discard;
     }
+  }
+`;
+
+const TREE_VERTEX_PARS = /* glsl */ `
+  attribute float aTreeImpostor;
+  attribute float aTreeFoliage;
+  uniform float uTreeImpostorDistance;
+  uniform float uTreeImpostorTransition;
+  uniform float uTreeImpostorEnabled;
+  varying float vTreeDist;
+  varying float vTreeImpostor;
+  varying float vTreeFoliage;
+`;
+
+const TREE_VERTEX_BODY = /* glsl */ `
+  #ifdef USE_INSTANCING
+    vec3 treeInstOrigin = ( modelMatrix * vec4( instanceMatrix[3].xyz, 1.0 ) ).xyz;
+  #else
+    vec3 treeInstOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+  #endif
+  vTreeDist = length( treeInstOrigin - cameraPosition );
+  vTreeImpostor = aTreeImpostor;
+  vTreeFoliage = aTreeFoliage;
+`;
+
+const TREE_FRAGMENT_PARS = /* glsl */ `
+  uniform float uTreeImpostorDistance;
+  uniform float uTreeImpostorTransition;
+  uniform float uTreeImpostorEnabled;
+  uniform vec3 uTreeLeafTint;
+  uniform float uTreeLeafBrightness;
+  varying float vTreeDist;
+  varying float vTreeImpostor;
+  varying float vTreeFoliage;
+`;
+
+const TREE_TINT_FRAGMENT = /* glsl */ `
+  if ( vTreeFoliage > 0.5 ) {
+    diffuseColor.rgb *= uTreeLeafTint * uTreeLeafBrightness;
+  }
+`;
+
+const TREE_LOD_FRAGMENT_DISCARD = /* glsl */ `
+  if ( uTreeImpostorEnabled > 0.5 ) {
+    if ( uTreeImpostorTransition <= 0.001 ) {
+      if ( vTreeImpostor > 0.5 ) {
+        if ( vTreeDist <= uTreeImpostorDistance ) discard;
+      } else {
+        if ( vTreeDist > uTreeImpostorDistance ) discard;
+      }
+    } else {
+      float treeHalf = uTreeImpostorTransition * 0.5;
+      float treeBlend = smoothstep( uTreeImpostorDistance - treeHalf, uTreeImpostorDistance + treeHalf, vTreeDist );
+      float treeThreshold = bayer4x4( gl_FragCoord.xy );
+      if ( vTreeImpostor > 0.5 ) {
+        if ( treeBlend <= 0.001 || treeThreshold >= treeBlend ) discard;
+      } else {
+        if ( treeBlend >= 0.999 || treeThreshold < treeBlend ) discard;
+      }
+    }
+  } else if ( vTreeImpostor > 0.5 ) {
+    discard;
   }
 `;
 
@@ -463,6 +544,8 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const vertexMorph = options.vertexMorph ? 1.0 : 0.0;
   const hasChunkFade = Boolean(options.chunkFade);
   const chunkFade = hasChunkFade ? 1.0 : 0.0;
+  const treeFoliage = Boolean(options.treeFoliage);
+  const treeFoliageFlag = treeFoliage ? 1 : 0;
 
   material.userData.analyticNightOptions = { ...options };
 
@@ -479,15 +562,19 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
 
   const vertexPars = `${VERTEX_PARS}
 ${crownVarying}
-${hasChunkFade ? CHUNK_FADE_VERTEX_PARS : ''}`;
+${hasChunkFade ? CHUNK_FADE_VERTEX_PARS : ''}
+${treeFoliage ? TREE_VERTEX_PARS : ''}`;
   const vertexBody = `${hasChunkFade ? CHUNK_FADE_VERTEX_BODY : ''}
 ${VERTEX_BODY}
-${crownVertex}`;
+${crownVertex}
+${treeFoliage ? TREE_VERTEX_BODY : ''}`;
   const fragmentPars = `${FRAGMENT_PARS}
 ${crownVarying}
 ${crownLit ? CROWN_UPLIGHT_GLSL : ''}
-${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}`;
-  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${crownFragment}${FRAGMENT_BODY_CORE}`;
+${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}
+${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
+  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${treeFoliage ? TREE_LOD_FRAGMENT_DISCARD : ''}${crownFragment}${FRAGMENT_BODY_CORE}`;
+  const treeTintFragment = treeFoliage ? TREE_TINT_FRAGMENT : '';
 
 
   material.onBeforeCompile = (shader) => {
@@ -524,6 +611,13 @@ ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}`;
     shader.uniforms.uAnalyticIsBuilding = { value: isBuildingFacade };
     shader.uniforms.uAnalyticDistanceFade = { value: distanceFade };
     shader.uniforms.uAnalyticVertexMorph = { value: vertexMorph };
+    if (treeFoliage) {
+      shader.uniforms.uTreeImpostorDistance = TREE_FOLIAGE_UNIFORMS.uTreeImpostorDistance;
+      shader.uniforms.uTreeImpostorTransition = TREE_FOLIAGE_UNIFORMS.uTreeImpostorTransition;
+      shader.uniforms.uTreeImpostorEnabled = TREE_FOLIAGE_UNIFORMS.uTreeImpostorEnabled;
+      shader.uniforms.uTreeLeafTint = TREE_FOLIAGE_UNIFORMS.uTreeLeafTint;
+      shader.uniforms.uTreeLeafBrightness = TREE_FOLIAGE_UNIFORMS.uTreeLeafBrightness;
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${vertexPars}`)
@@ -531,6 +625,7 @@ ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}`;
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${fragmentPars}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>\n${treeTintFragment}`)
       .replace('#include <lights_fragment_begin>', PATCHED_LIGHTS_FRAGMENT_BEGIN)
       .replace('#include <opaque_fragment>', fragmentBody)
       .replace('#include <tonemapping_fragment>', `${HEIGHT_FOG_FRAGMENT}\n#include <tonemapping_fragment>`)
@@ -538,7 +633,7 @@ ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}`;
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v13-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${vertexMorph}-${chunkFade}`;
+    `analytic-night-v14-${streetScale}-${storefrontScale}-${isBuildingFacade}-${Number(crownLit)}-${distanceFade}-${vertexMorph}-${chunkFade}-${treeFoliageFlag}`;
   return material;
 }
 

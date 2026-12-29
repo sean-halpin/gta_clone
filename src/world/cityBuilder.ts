@@ -39,15 +39,11 @@ export class CityCellBuilder {
     pathZ: THREE.BoxGeometry;
     wallH: THREE.BoxGeometry;
     wallV: THREE.BoxGeometry;
-    trunk: THREE.CylinderGeometry;
-    canopy: THREE.DodecahedronGeometry;
   };
   private readonly parkMats: {
     lawn: THREE.MeshStandardMaterial;
     path: THREE.MeshStandardMaterial;
     wall: THREE.MeshStandardMaterial;
-    trunk: THREE.MeshStandardMaterial;
-    canopy: THREE.MeshStandardMaterial;
   };
 
   constructor(config: CityConfig) {
@@ -65,8 +61,6 @@ export class CityCellBuilder {
       pathZ: new THREE.BoxGeometry(3.0, 0.18, pad),
       wallH: new THREE.BoxGeometry(pad * 0.42, 0.55, 0.45),
       wallV: new THREE.BoxGeometry(0.45, 0.55, pad * 0.42),
-      trunk: new THREE.CylinderGeometry(0.18, 0.28, 2.8, 6),
-      canopy: new THREE.DodecahedronGeometry(2.35, 1),
     };
     this.parkMats = {
       lawn: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
@@ -78,12 +72,6 @@ export class CityCellBuilder {
       wall: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
         color: 0x6c6e72, roughness: 0.88, metalness: 0.04, envMapIntensity: 0.5,
       }), { streetScale: 0.55, storefrontScale: 0.0 }),
-      trunk: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
-        color: 0x4a3829, roughness: 0.95, metalness: 0.0,
-      }), { streetScale: 0.35, storefrontScale: 0.0 }),
-      canopy: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
-        color: 0x3b6332, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.4,
-      }), { streetScale: 0.35, storefrontScale: 0.0 }),
     };
   }
 
@@ -146,41 +134,28 @@ export class CityCellBuilder {
     wallVMesh.computeBoundingSphere();
     park.add(wallVMesh);
 
-    // Four quadrant park trees with deterministic slight jitter & scale variety.
+    // Four quadrant park trees sharing the alpha-card street-tree asset + impostor batch.
     const rng = createWindowRng(seed ^ 0x4f1bbcdc);
-    const trunkMesh = new THREE.InstancedMesh(this.parkGeoms.trunk, this.parkMats.trunk, 4);
-    const canopyMesh = new THREE.InstancedMesh(this.parkGeoms.canopy, this.parkMats.canopy, 8);
-    trunkMesh.name = 'park-tree-trunk';
+    const treeAssets = this.streetscape.getStreetTreeAssets();
+    const canopyMesh = new THREE.InstancedMesh(treeAssets.geometry, treeAssets.material, 4);
     canopyMesh.name = 'park-tree-canopy';
-    trunkMesh.castShadow = false;
-    trunkMesh.receiveShadow = true;
     canopyMesh.castShadow = false;
     canopyMesh.receiveShadow = true;
+    const canopyScale = Math.max(0.6, Math.min(1.6, CITY_CONFIG.trees.canopyScale));
     const q = half * 0.56;
     const spots: [number, number][] = [[-q, -q], [q, -q], [-q, q], [q, q]];
     spots.forEach(([sx, sz], i) => {
       const tx = sx + (rng() - 0.5) * 1.4;
       const tz = sz + (rng() - 0.5) * 1.4;
-      const s = 0.85 + rng() * 0.35;
-      d.position.set(tx, 1.4 * s, tz);
+      const s = (0.95 + rng() * 0.35) * canopyScale;
+      d.position.set(tx, 0.14, tz);
       d.rotation.set(0, rng() * Math.PI * 2, 0);
       d.scale.set(s, s, s);
       d.updateMatrix();
-      trunkMesh.setMatrixAt(i, d.matrix);
-
-      d.position.set(tx, 3.6 * s, tz);
-      d.scale.set(s, s * 0.9, s);
-      d.updateMatrix();
-      canopyMesh.setMatrixAt(i * 2, d.matrix);
-
-      d.position.set(tx + (rng() - 0.5) * 1.1, 4.35 * s, tz + (rng() - 0.5) * 1.1);
-      d.scale.set(s * 0.72, s * 0.68, s * 0.72);
-      d.updateMatrix();
-      canopyMesh.setMatrixAt(i * 2 + 1, d.matrix);
+      canopyMesh.setMatrixAt(i, d.matrix);
     });
-    trunkMesh.computeBoundingSphere();
     canopyMesh.computeBoundingSphere();
-    park.add(trunkMesh, canopyMesh);
+    park.add(canopyMesh);
 
     return park;
   }
@@ -254,6 +229,7 @@ export class CityCellBuilder {
 
   rebuildCaches(): void {
     this.streetscape.rebuildSidewalkGeometry();
+    this.streetscape.rebuildTreeGeometry();
     this.buildingGenerator.rebuildBaseCaches();
   }
 

@@ -24,6 +24,16 @@ describe('CITY_CONFIG', () => {
     expect(defaults.lighting.shadowAutoUpdate).toBe(false);
     expect(defaults.materials.bakedVertexAO).toBe(true);
     expect(defaults.streetscape.sidewalkHeight).toBe(0.15);
+    expect(defaults.trees.canopyScale).toBe(1.0);
+    expect(defaults.trees.leafCardCount).toBe(6);
+    expect(defaults.trees.leafCardSize).toBe(1.0);
+    expect(defaults.trees.alphaTest).toBe(0.42);
+    expect(defaults.trees.alphaToCoverage).toBe(true);
+    expect(defaults.trees.leafTint).toBe('#ffffff');
+    expect(defaults.trees.leafBrightness).toBe(1.0);
+    expect(defaults.trees.impostorEnabled).toBe(true);
+    expect(defaults.trees.impostorDistance).toBe(82);
+    expect(defaults.trees.impostorTransition).toBe(14);
     expect(defaults.diagnostics.unifiedCorners).toBe(true);
     expect(defaults.bloom.threshold).toBeGreaterThanOrEqual(0.85);
     expect(defaults.horizon.horizonImpostorsEnabled).toBe(true);
@@ -135,6 +145,9 @@ describe('CITY_CONFIG', () => {
     CITY_CONFIG.interiors.litWindowBrightness = 1.25;
     CITY_CONFIG.interiors.unlitWindowBrightness = 0.08;
     CITY_CONFIG.interiors.glassReflection = 0.22;
+    CITY_CONFIG.trees.impostorDistance = 64;
+    CITY_CONFIG.trees.leafCardCount = 8;
+    CITY_CONFIG.trees.leafTint = '#ffd28a';
     const dumped = serializeCityConfig();
 
     resetCityConfig();
@@ -153,6 +166,9 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(1.25);
     expect(CITY_CONFIG.interiors.unlitWindowBrightness).toBe(0.08);
     expect(CITY_CONFIG.interiors.glassReflection).toBe(0.22);
+    expect(CITY_CONFIG.trees.impostorDistance).toBe(64);
+    expect(CITY_CONFIG.trees.leafCardCount).toBe(8);
+    expect(CITY_CONFIG.trees.leafTint).toBe('#ffd28a');
 
     expect(loadCityConfigFromJson('not json').ok).toBe(false);
     expect(loadCityConfigFromJson('[1,2,3]').ok).toBe(false);

@@ -215,6 +215,22 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'trees',
+    title: 'Street Trees & Impostors',
+    controls: [
+      { kind: 'range', key: 'canopyScale', label: 'Canopy Scale', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true },
+      { kind: 'range', key: 'leafCardCount', label: 'Leaf Card Count', min: 3, max: 8, step: 1, requiresRebuild: true },
+      { kind: 'range', key: 'leafCardSize', label: 'Leaf Card Size', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true },
+      { kind: 'range', key: 'alphaTest', label: 'Leaf Alpha Test', min: 0.1, max: 0.8, step: 0.01 },
+      { kind: 'bool', key: 'alphaToCoverage', label: 'Alpha-to-Coverage' },
+      { kind: 'color', key: 'leafTint', label: 'Leaf Tint' },
+      { kind: 'range', key: 'leafBrightness', label: 'Leaf Brightness', min: 0.5, max: 1.6, step: 0.05 },
+      { kind: 'bool', key: 'impostorEnabled', label: 'Distant Impostor' },
+      { kind: 'range', key: 'impostorDistance', label: 'Impostor Distance (m)', min: 20, max: 160, step: 1 },
+      { kind: 'range', key: 'impostorTransition', label: 'Impostor Crossfade (m)', min: 0, max: 40, step: 1 },
+    ],
+  },
+  {
     id: 'skyDome',
     title: 'Atmospheric Sky & Weather',
     toggleKey: 'enabled',
@@ -893,7 +909,9 @@ export class DebugMenu {
       key === 'enabled' ||
       key === 'cloudMode' ||
       key === 'shaderRooftopsEnabled' ||
-      key === 'seamCalibrationMode'
+      key === 'seamCalibrationMode' ||
+      key === 'treesEnabled' ||
+      key === 'impostorEnabled'
     ) {
       for (const refresh of this.refreshers) refresh();
       this.root.querySelector('.dd-seam-banner')?.classList.toggle('active', CITY_CONFIG.diagnostics.seamCalibrationMode);
@@ -1109,6 +1127,12 @@ export class DebugMenu {
         }
         if (section.id === 'interiors' && !CITY_CONFIG.interiors.enabled) return true;
         if (section.id === 'bloom' && !CITY_CONFIG.bloom.enabled) return true;
+        if (section.id === 'trees') {
+          if (!CITY_CONFIG.streetscape.enabled || !CITY_CONFIG.streetscape.treesEnabled) return true;
+          if (['impostorDistance', 'impostorTransition'].includes(ctrlKey) && !CITY_CONFIG.trees.impostorEnabled) {
+            return true;
+          }
+        }
         return false;
       };
 

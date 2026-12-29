@@ -62,6 +62,30 @@ describe('streetscape', () => {
     expect(street.getObjectByName('prop-manhole')).toBeDefined();
     expect(street.getObjectByName('prop-storm-grate')).toBeDefined();
     expect(street.getObjectByName('prop-trash-bin')).toBeDefined();
+
+    const treeMesh = street.getObjectByName('prop-tree-canopy') as THREE.InstancedMesh;
+    expect(treeMesh).toBeDefined();
+    const treeGeom = treeMesh.geometry;
+    const impostorAttr = treeGeom.getAttribute('aTreeImpostor');
+    const foliageAttr = treeGeom.getAttribute('aTreeFoliage');
+    expect(impostorAttr).toBeDefined();
+    expect(foliageAttr).toBeDefined();
+    expect(treeGeom.getAttribute('position').count / 3).toBeLessThanOrEqual(500);
+    let detailVerts = 0;
+    let impostorVerts = 0;
+    for (let i = 0; i < impostorAttr.count; i++) {
+      if (impostorAttr.getX(i) > 0.5) impostorVerts += 1;
+      else detailVerts += 1;
+    }
+    expect(detailVerts).toBeGreaterThan(0);
+    expect(impostorVerts).toBeGreaterThan(0);
+    const treeMat = treeMesh.material as THREE.MeshStandardMaterial;
+    expect(treeMat.map).toBeTruthy();
+    expect(treeMat.transparent).toBe(false);
+    expect(treeMat.alphaTest).toBeGreaterThan(0.2);
+    expect(treeMat.side).toBe(THREE.DoubleSide);
+    expect(treeMat.userData.analyticNightOptions?.treeFoliage).toBe(true);
+
     expect(pointLights).toBe(0);
     expect(instancedCount).toBeGreaterThanOrEqual(12);
     expect(hasPolygonOffsetMarkings).toBe(true);
@@ -87,6 +111,32 @@ describe('streetscape', () => {
     expect((storefrontMesh!.material as THREE.ShaderMaterial).fog).toBe(true);
 
     builder.disposeCell(group);
+    builder.dispose();
+  });
+
+  it('uses the shared alpha-card tree asset and impostor for park/plaza trees', () => {
+    const builder = new CityCellBuilder(DEFAULT_CITY_CONFIG);
+    let parkGroup: THREE.Group | undefined;
+    for (let cx = -5; cx <= 5 && !parkGroup; cx++) {
+      for (let cz = -5; cz <= 5 && !parkGroup; cz++) {
+        const cellData = generateCell(cx, cz, DEFAULT_CITY_CONFIG);
+        if (cellData.isPark) {
+          parkGroup = builder.build(cellData);
+        }
+      }
+    }
+    expect(parkGroup).toBeDefined();
+    expect(parkGroup!.getObjectByName('park-tree-trunk')).toBeUndefined();
+    const parkTree = parkGroup!.getObjectByName('park-tree-canopy') as THREE.InstancedMesh;
+    expect(parkTree).toBeDefined();
+    expect(parkTree.count).toBe(4);
+    expect(parkTree.geometry.getAttribute('aTreeImpostor')).toBeDefined();
+    const mat = parkTree.material as THREE.MeshStandardMaterial;
+    expect(mat.map).toBeTruthy();
+    expect(mat.alphaTest).toBeGreaterThan(0.2);
+    expect(mat.userData.analyticNightOptions?.treeFoliage).toBe(true);
+
+    builder.disposeCell(parkGroup!);
     builder.dispose();
   });
 });

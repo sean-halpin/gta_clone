@@ -29,6 +29,9 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 
 - **Unclamped `dt` in flyby damping / missing FOV restore.** A tab-switch spike makes exponential damping and roll snap if `dt` is not clamped to `MAX_DT_CLAMP` (`0.05s`). FOV breathing mutates `camera.fov`, so `stop()` must restore the saved FOV and call `updateProjectionMatrix()` alongside position/quaternion/viewport.
 - **Hard-coded flyby hero cells or route heights.** Route heights, standoff positions, and the hero tower must derive from the live `cityConfig`/`generateCell`/`computeTierLayout` outputs (and react to `CITY_CONFIG.flyby` rebuild keys), otherwise zoning/park changes put the camera inside geometry.
+- **Leaving park/plaza trees on separate primitive meshes/materials.** Duplicate `park-tree-trunk`/`park-tree-canopy` materials fragment batches and visually diverge from street trees. Instantiate `streetscape.getStreetTreeAssets()` so park and street trees share geometry/material/atlas and merge into one global batch.
+- **`transparent: true` tree foliage or huge leaf cards.** Blended foliage writes no depth, sorts per tree, and multiplies overdraw. Use `alphaTest` cutout cards with tight atlas outlines, `alphaToCoverage`, baked vertex shading, and a per-instance distance impostor cross-dissolve. When adding tree geometry/scale config fields, remember `rebuildTreeGeometry()` must run from `rebuildCaches()` and park trees must read `canopyScale` too.
+
 - **Sampling a wide-pan lookAt spline with `getPointAt(s)`.** Arc-length parameterization lets long Act IV skyline targets consume spline length and shift Acts I–III gaze timing. Use uniform `getPoint` with act-aligned keyframe groups (`lookCurveParamFromS`) and regression-test roof look + Act IV yaw sweep (`>= 100°`).
 
 ## Dead Ends / Rejected Approaches

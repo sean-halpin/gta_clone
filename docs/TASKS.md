@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Replace low-poly blob street trees with procedural alpha-card trees + crossed-plane distance impostors: shared `1024²` atlas (`src/world/trees.ts`), merged instanced geometry/material, per-instance shader LOD cross-dissolve (`aTreeImpostor`, `TREE_FOLIAGE_UNIFORMS`), shared park/plaza tree assets, `CITY_CONFIG.trees` live/rebuild controls, Debug Menu "Street Trees & Impostors" section, and tests.
+
 - [x] Retarget the flyby's default hero tower (`heroSeedOffset: 1`) to a different building and extend Act IV into a cinematic `>= 100°` skyline pan (`~178°` yaw reveal) using act-aligned look spline keyframes, with roof-view and yaw-sweep regression tests.
 
 - [x] Replace the skyline-to-storefront flyby with a dynamic four-act single-take drone flyby (Street/Storefronts → Window Climb → Rooftop Crest → Skyline +100m): hero-tower selection from shared layout/rooftop silhouettes, decoupled centripetal CatmullRom position & lookAt splines, weighted act pacing, damped smoothing/FOV breathing/roll cap/gimbal drift/loop, chunk pre-warm, pause/restart/seek/act-jump scrubber controls, new `CITY_CONFIG.flyby` tunables, and updated `tests/cinematicFlyby.test.ts`.

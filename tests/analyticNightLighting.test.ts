@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { applyMoodPreset, resetCityConfig } from '../src/config/cityConfig';
+import { CITY_CONFIG, applyMoodPreset, resetCityConfig } from '../src/config/cityConfig';
 import {
   ANALYTIC_NIGHT_UNIFORMS,
   SHADOW_FADE_UNIFORMS,
@@ -58,6 +58,47 @@ describe('analyticNightLighting', () => {
     expect(ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value).toBe(0);
 
     resetCityConfig();
+    mat.dispose();
+  });
+
+  it('injects street-tree impostor LOD and leaf tint hooks with live uniform updates', () => {
+    const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      distanceFade: true,
+      treeFoliage: true,
+    });
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
+      fragmentShader:
+        '#include <common>\nvoid main() {\n#include <map_fragment>\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    };
+    mat.onBeforeCompile(
+      fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      {} as THREE.WebGLRenderer,
+    );
+    expect(fakeShader.uniforms.uTreeImpostorDistance).toBeDefined();
+    expect(fakeShader.uniforms.uTreeLeafTint).toBeDefined();
+    expect(fakeShader.vertexShader).toContain('aTreeImpostor');
+    expect(fakeShader.vertexShader).toContain('instanceMatrix[3].xyz');
+    expect(fakeShader.fragmentShader).toContain('uTreeLeafTint');
+    expect(fakeShader.fragmentShader).toContain('vTreeDist');
+    expect(fakeShader.fragmentShader).toContain('bayer4x4');
+
+    CITY_CONFIG.trees.impostorEnabled = false;
+    CITY_CONFIG.trees.impostorDistance = 55;
+    CITY_CONFIG.trees.impostorTransition = 8;
+    CITY_CONFIG.trees.leafTint = '#ffcc88';
+    CITY_CONFIG.trees.leafBrightness = 1.25;
+    updateAnalyticNightUniforms();
+    expect(fakeShader.uniforms.uTreeImpostorEnabled.value).toBe(0);
+    expect(fakeShader.uniforms.uTreeImpostorDistance.value).toBe(55);
+    expect(fakeShader.uniforms.uTreeImpostorTransition.value).toBe(8);
+    expect(fakeShader.uniforms.uTreeLeafTint.value.getHexString()).toBe('ffcc88');
+    expect(fakeShader.uniforms.uTreeLeafBrightness.value).toBe(1.25);
+
+    resetCityConfig();
+    updateAnalyticNightUniforms();
+    expect(fakeShader.uniforms.uTreeImpostorEnabled.value).toBe(1);
     mat.dispose();
   });
 });
