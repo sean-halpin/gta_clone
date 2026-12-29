@@ -151,7 +151,10 @@ export class VehicleAudioEngine {
     pm.get('slipLat')?.setValueAtTime(telemetry.slipLat, t);
     pm.get('slipLong')?.setValueAtTime(telemetry.slipLong, t);
     pm.get('skidIntensity')?.setValueAtTime(telemetry.skidIntensityPeak, t);
-    pm.get('contactSlipSpeed')?.setValueAtTime(telemetry.contactSlipSpeedPeak, t);
+    const safeContactSlip = Number.isFinite(telemetry.contactSlipSpeedPeak)
+      ? Math.max(0, Math.min(40, telemetry.contactSlipSpeedPeak))
+      : 0;
+    pm.get('contactSlipSpeed')?.setValueAtTime(safeContactSlip, t);
     pm.get('wheelLoad')?.setValueAtTime(telemetry.wheelLoad, t);
     pm.get('bumpImpulse')?.setValueAtTime(telemetry.bumpImpulse, t);
     pm.get('hornActive')?.setValueAtTime(telemetry.hornActive ? 1 : 0, t);
