@@ -166,3 +166,16 @@ Copy this structure for each new entry:
   - Added `Test 140 km/h` button alongside `Test 65 km/h` and `Repair Car` in Debug Menu.
 - **Verification:** `tests/carSoftBody.test.ts` (8 tests including non-linear `140 km/h` vs `25 km/h` scaling, `220 km/h` `Tin Can` lattice anti-inversion guard, and all 4 presets). Full suite `18/18` files (`77/77` tests), `npm run typecheck`, and `npm run build` pass.
 - **Decision:** Keep.
+
+
+## Omni-Directional 6-Face Soft-Body Collision Audit & Fix
+- **Date:** 2026-12-29
+- **Root causes found:**
+  1. `driveController.ts` hardcoded every impact to the front corners (`z = 2.25, dir = (∓0.28, 0, -0.96)`), ignoring actual contact point/normal.
+  2. `joltWorld.ts` `OnContactAdded` dropped all building, curb, pole, roof rollover, and bottom-slam contacts (only queued `parkedCarByBodyIdx`).
+  3. `OnContactPersisted` was a no-op `() => {}`, so sustained roof rollovers and wall scrapes never continued crumpling.
+  4. Impact speed used `preStepVel.length()` instead of true normal closing velocity (`dot(vOtherSurf - vCarSurf, inwardNormal)` with `v + cross(w, r)`).
+  5. `carSoftBody.ts` lacked vertical Y-tier anti-inversion guards and capped `BASE_MAX_DENT[ZONE_CABIN_PILLAR]` at `0.08 m` (raised to `0.20 m`).
+- **Fix:** Added `computeOmniDirectionalImpact()`, `OnContactAdded` + per-face throttled `OnContactPersisted` (`120 ms`/face), `manifold.get_mWorldSpaceNormal()`, `groundBody` chassis contacts (roof/underbody, `8 km/h` roof threshold), full 6-axis X/Y/Z anti-inversion clamps (`minHalfX = 0.18 m`, `minGapZ = 0.28 m`, `minGapY = 0.16 m`), 6-face Debug Menu test selector + `Trigger Face`, and `Last Impact` diagnostic line.
+- **Verification:** `tests/carSoftBody.test.ts` (11 tests covering all 6 faces inward, `body1` vs `body2` normal-flip symmetry, and 6-axis extreme `220 km/h` anti-inversion). Full suite `19/19` files (`85/85` tests), `npm run typecheck`, and `npm run build` pass.
+- **Decision:** Keep.

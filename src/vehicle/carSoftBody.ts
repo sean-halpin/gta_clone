@@ -11,7 +11,18 @@ const ZONE_HOOD_FENDER = 1;
 const ZONE_DOOR_SILL = 2;
 const ZONE_CABIN_PILLAR = 3;
 
-const BASE_MAX_DENT: readonly number[] = [0.34, 0.24, 0.18, 0.08];
+const BASE_MAX_DENT: readonly number[] = [0.34, 0.24, 0.18, 0.20];
+
+export type TestImpactFace = 'front' | 'rear' | 'left' | 'right' | 'roof' | 'bottom';
+
+export function classifyImpactFace(inwardX: number, inwardY: number, inwardZ: number): string {
+  const ax = Math.abs(inwardX);
+  const ay = Math.abs(inwardY);
+  const az = Math.abs(inwardZ);
+  if (ay > ax && ay > az) return inwardY < 0 ? 'Roof' : 'Underbody';
+  if (ax > az) return inwardX < 0 ? 'Left Side' : 'Right Side';
+  return inwardZ < 0 ? 'Front' : 'Rear';
+}
 
 // Corner node indices (beltline y=1) for headlight/taillight break checks
 const CORNER_NODE_FL = nodeIndex(2, 1, 4); // +X, beltline, +Z front
@@ -36,6 +47,13 @@ export interface SoftBodyTelemetry {
   stepMs: number;
   activeNodes: number;
   lightsIntact: [boolean, boolean, boolean, boolean]; // FL, FR, RL, RR
+  lastImpact: {
+    face: string;
+    speedKmh: number;
+    accepted: boolean;
+    reason: string;
+    peakDentCm: number;
+  } | null;
 }
 
 /**
@@ -79,6 +97,7 @@ export class CarSoftBody {
     stepMs: 0,
     activeNodes: 0,
     lightsIntact: [true, true, true, true],
+    lastImpact: null,
   };
 
   constructor(chassisGeom: THREE.BufferGeometry) {
@@ -217,7 +236,21 @@ export class CarSoftBody {
     speedKmh: number,
   ): void {
     const cfg = CITY_CONFIG.softBody;
-    if (!cfg.enabled || speedKmh < cfg.minImpactSpeedKmh) return;
+    const face = classifyImpactFace(dirX, dirY, dirZ);
+    if (!cfg.enabled) {
+      this.telemetry.lastImpact = { face, speedKmh, accepted: false, reason: 'disabled', peakDentCm: 0 };
+      return;
+    }
+    if (speedKmh < cfg.minImpactSpeedKmh) {
+      this.telemetry.lastImpact = {
+        face,
+        speedKmh,
+        accepted: false,
+        reason: `< ${cfg.minImpactSpeedKmh} km/h`,
+        peakDentCm: 0,
+      };
+      return;
+    }
 
     const normSpeed = Math.max(0, (speedKmh - cfg.minImpactSpeedKmh) / 60);
     const energyFactor = Math.pow(normSpeed, cfg.speedExponent);
@@ -259,6 +292,21 @@ export class CarSoftBody {
     if (woke) {
       this.isActive = true;
       this.activeFrames = 0;
+      this.telemetry.lastImpact = {
+        face,
+        speedKmh,
+        accepted: true,
+        reason: 'ok',
+        peakDentCm: this.telemetry.lastImpact?.peakDentCm ?? 0,
+      };
+    } else {
+      this.telemetry.lastImpact = {
+        face,
+        speedKmh,
+        accepted: false,
+        reason: 'no nodes in radius',
+        peakDentCm: this.telemetry.lastImpact?.peakDentCm ?? 0,
+      };
     }
   }
 
@@ -270,6 +318,30 @@ export class CarSoftBody {
   /** Synthetic ~140 km/h front-left high-speed impact for side-by-side preset comparison. */
   injectTestHighSpeedImpact(): void {
     this.injectImpact(0.75, 0.58, 2.28, -0.22, 0.0, -0.975, 140);
+  }
+
+  /** Synthetic 6-face test impact trigger for verifying every direction while parked. */
+  injectTestFaceImpact(face: TestImpactFace): void {
+    switch (face) {
+      case 'front':
+        this.injectImpact(0.75, 0.58, 2.28, -0.35, 0.0, -0.94, 65);
+        break;
+      case 'rear':
+        this.injectImpact(-0.35, 0.58, -2.28, 0.15, 0.0, 0.99, 65);
+        break;
+      case 'left':
+        this.injectImpact(0.88, 0.68, -0.10, -1.0, 0.0, 0.0, 60);
+        break;
+      case 'right':
+        this.injectImpact(-0.88, 0.68, -0.10, 1.0, 0.0, 0.0, 60);
+        break;
+      case 'roof':
+        this.injectImpact(0.0, 1.35, -0.10, 0.0, -1.0, 0.0, 55);
+        break;
+      case 'bottom':
+        this.injectImpact(0.0, 0.24, 0.20, 0.0, 1.0, 0.0, 60);
+        break;
+    }
   }
 
   /** Zero-allocation wheel-arch displacement query driven by the nearest lower fender cage node. */
@@ -345,6 +417,24 @@ export class CarSoftBody {
         const r3 = nodeIndex(2, iy, iz) * 3;
         if (this.restPos[r3] + this.plasticOffset[r3] < minHalfX) {
           this.plasticOffset[r3] = minHalfX - this.restPos[r3];
+        }
+      }
+    }
+
+    // Y-tier anti-inversion guard: roof (iy=2) stays above beltline+0.16, floorpan (iy=0) stays below beltline-0.16.
+    const minGapY = 0.16;
+    for (let iz = 0; iz < NZ; iz++) {
+      for (let ix = 0; ix < NX; ix++) {
+        const mid3 = nodeIndex(ix, 1, iz) * 3;
+        const beltY = this.restPos[mid3 + 1] + this.plasticOffset[mid3 + 1];
+
+        const top3 = nodeIndex(ix, 2, iz) * 3;
+        if (this.restPos[top3 + 1] + this.plasticOffset[top3 + 1] < beltY + minGapY) {
+          this.plasticOffset[top3 + 1] = beltY + minGapY - this.restPos[top3 + 1];
+        }
+        const bot3 = nodeIndex(ix, 0, iz) * 3;
+        if (this.restPos[bot3 + 1] + this.plasticOffset[bot3 + 1] > beltY - minGapY) {
+          this.plasticOffset[bot3 + 1] = beltY - minGapY - this.restPos[bot3 + 1];
         }
       }
     }
@@ -510,6 +600,15 @@ export class CarSoftBody {
     this.telemetry.lightsIntact[2] = pMagAt(CORNER_NODE_RL) < thr;
     this.telemetry.lightsIntact[3] = pMagAt(CORNER_NODE_RR) < thr;
 
+    let peakDent = 0;
+    for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+      const i3 = n * 3;
+      const pm = Math.hypot(this.plasticOffset[i3], this.plasticOffset[i3 + 1], this.plasticOffset[i3 + 2]);
+      if (pm > peakDent) peakDent = pm;
+    }
+    if (this.telemetry.lastImpact) {
+      this.telemetry.lastImpact.peakDentCm = peakDent * 100;
+    }
     this.telemetry.active = this.isActive;
     this.telemetry.activeNodes = activeNodes;
     this.telemetry.damagePct = totalCap > 0 ? Math.min(100, (totalDamage / totalCap) * 280) : 0;
@@ -540,6 +639,7 @@ export class CarSoftBody {
     this.telemetry.lightsIntact[1] = true;
     this.telemetry.lightsIntact[2] = true;
     this.telemetry.lightsIntact[3] = true;
+    this.telemetry.lastImpact = null;
   }
 
   /** Optional cage debug visualizer (zero cost when off). */

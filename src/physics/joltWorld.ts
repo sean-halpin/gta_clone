@@ -129,8 +129,135 @@ export interface ColliderAuditReport {
 export type BreakablePropKind = 'lampPost' | 'hydrant';
 
 export interface ImpactEvent {
-  kind: 'parkedCar' | 'lampPost' | 'hydrant';
+  kind: 'parkedCar' | 'lampPost' | 'hydrant' | 'static' | 'ground';
   intensity: number; // 0..1
+  localX: number;
+  localY: number;
+  localZ: number;
+  inwardX: number;
+  inwardY: number;
+  inwardZ: number;
+  closingSpeedKmh: number;
+}
+
+/**
+ * Pure omni-directional contact normal & closing-speed math (handles both `body1` and `body2` ordering
+ * and includes rotational surface velocity `v + cross(w, r)` at the contact point).
+ * Jolt's `GetWorldSpaceNormal()` points `body1 -> body2`, so inward into the car is `-n` if car is body1, else `+n`.
+ */
+export function computeOmniDirectionalImpact(params: {
+  carIsBody1: boolean;
+  worldNormalX: number;
+  worldNormalY: number;
+  worldNormalZ: number;
+  contactX: number;
+  contactY: number;
+  contactZ: number;
+  carPosX: number;
+  carPosY: number;
+  carPosZ: number;
+  carQuatX: number;
+  carQuatY: number;
+  carQuatZ: number;
+  carQuatW: number;
+  carLinVelX: number;
+  carLinVelY: number;
+  carLinVelZ: number;
+  carAngVelX: number;
+  carAngVelY: number;
+  carAngVelZ: number;
+  otherPosX: number;
+  otherPosY: number;
+  otherPosZ: number;
+  otherLinVelX: number;
+  otherLinVelY: number;
+  otherLinVelZ: number;
+  otherAngVelX: number;
+  otherAngVelY: number;
+  otherAngVelZ: number;
+}): {
+  localX: number;
+  localY: number;
+  localZ: number;
+  inwardX: number;
+  inwardY: number;
+  inwardZ: number;
+  closingSpeedKmh: number;
+} {
+  const sign = params.carIsBody1 ? -1 : 1;
+  let nX = params.worldNormalX * sign;
+  let nY = params.worldNormalY * sign;
+  let nZ = params.worldNormalZ * sign;
+  const nLen = Math.hypot(nX, nY, nZ);
+  if (nLen > 1e-6) {
+    nX /= nLen;
+    nY /= nLen;
+    nZ /= nLen;
+  } else {
+    nX = 0;
+    nY = 0;
+    nZ = -1;
+  }
+
+  // Relative vectors from each body's origin to contact point
+  const rCarX = params.contactX - params.carPosX;
+  const rCarY = params.contactY - params.carPosY;
+  const rCarZ = params.contactZ - params.carPosZ;
+
+  const rOthX = params.contactX - params.otherPosX;
+  const rOthY = params.contactY - params.otherPosY;
+  const rOthZ = params.contactZ - params.otherPosZ;
+
+  // Surface velocities: v + cross(w, r)
+  const vCarX = params.carLinVelX + (params.carAngVelY * rCarZ - params.carAngVelZ * rCarY);
+  const vCarY = params.carLinVelY + (params.carAngVelZ * rCarX - params.carAngVelX * rCarZ);
+  const vCarZ = params.carLinVelZ + (params.carAngVelX * rCarY - params.carAngVelY * rCarX);
+
+  const vOthX = params.otherLinVelX + (params.otherAngVelY * rOthZ - params.otherAngVelZ * rOthY);
+  const vOthY = params.otherLinVelY + (params.otherAngVelZ * rOthX - params.otherAngVelX * rOthZ);
+  const vOthZ = params.otherLinVelZ + (params.otherAngVelX * rOthY - params.otherAngVelY * rOthX);
+
+  const relX = vOthX - vCarX;
+  const relY = vOthY - vCarY;
+  const relZ = vOthZ - vCarZ;
+
+  const normalClosing = Math.max(0, relX * nX + relY * nY + relZ * nZ);
+  const tanX = relX - normalClosing * nX;
+  const tanY = relY - normalClosing * nY;
+  const tanZ = relZ - normalClosing * nZ;
+  const tangentSpeed = Math.hypot(tanX, tanY, tanZ);
+  const closingSpeedMs = normalClosing + tangentSpeed * 0.16;
+
+  // Inverse quaternion rotate (conjugate of unit quat) into visual car-local space
+  const qx = -params.carQuatX;
+  const qy = -params.carQuatY;
+  const qz = -params.carQuatZ;
+  const qw = params.carQuatW;
+
+  const rotVec = (vx: number, vy: number, vz: number): [number, number, number] => {
+    const ix = qw * vx + qy * vz - qz * vy;
+    const iy = qw * vy + qz * vx - qx * vz;
+    const iz = qw * vz + qx * vy - qy * vx;
+    const iw = -qx * vx - qy * vy - qz * vz;
+    return [
+      ix * qw + iw * -qx + iy * -qz - iz * -qy,
+      iy * qw + iw * -qy + iz * -qx - ix * -qz,
+      iz * qw + iw * -qz + ix * -qy - iy * -qx,
+    ];
+  };
+
+  const [localX, localY, localZ] = rotVec(rCarX, rCarY, rCarZ);
+  const [inwardX, inwardY, inwardZ] = rotVec(nX, nY, nZ);
+
+  return {
+    localX,
+    localY,
+    localZ,
+    inwardX,
+    inwardY,
+    inwardZ,
+    closingSpeedKmh: closingSpeedMs * 3.6,
+  };
 }
 
 export interface DynamicPropRecord {
@@ -240,7 +367,6 @@ export class JoltPhysicsWorld {
   private readonly impactEvents: ImpactEvent[] = [];
   private readonly preStepVel = new THREE.Vector3();
   private readonly preStepAngVel = new THREE.Vector3();
-  private lastCarHitAudioMs = 0;
   awakeParkedCarCount = 0;
   private readonly wheelRight: JoltNS.Vec3;
   private readonly wheelUp: JoltNS.Vec3;
@@ -563,9 +689,15 @@ export class JoltPhysicsWorld {
     // NEVER call locking BodyInterface methods or store raw BodyID/Vec3 refs across Step().
     this.contactListener = new Jolt.ContactListenerJS();
     this.contactListener.OnContactValidate = () => Jolt.ValidateResult_AcceptAllContactsForThisBodyPair;
-    this.contactListener.OnContactPersisted = () => {};
     this.contactListener.OnContactRemoved = () => {};
-    this.contactListener.OnContactAdded = (inBody1Ptr, inBody2Ptr) => {
+    const lastFaceHitMs = [0, 0, 0, 0, 0, 0];
+
+    const handleCarContact = (
+      inBody1Ptr: number,
+      inBody2Ptr: number,
+      inManifoldPtr: number,
+      isPersisted: boolean,
+    ) => {
       try {
         const b1 = Jolt.wrapPointer(inBody1Ptr, Jolt.Body);
         const b2 = Jolt.wrapPointer(inBody2Ptr, Jolt.Body);
@@ -573,29 +705,113 @@ export class JoltPhysicsWorld {
         const idx2 = b2.GetID().GetIndex();
         const carIdx = this.carBodyId.GetIndex();
         if (idx1 !== carIdx && idx2 !== carIdx) return;
-        const otherIdx = idx1 === carIdx ? idx2 : idx1;
 
-        const meta = this.breakableByBodyIdx.get(otherIdx);
-        if (meta && CITY_CONFIG.driving.breakablePropsEnabled) {
-          if (this.breakQueue.length < 16) this.breakQueue.push(meta);
-          return;
-        }
-        if (this.parkedCarByBodyIdx.has(otherIdx)) {
-          const now = performance.now();
-          if (now - this.lastCarHitAudioMs > 140) {
-            this.lastCarHitAudioMs = now;
-            const spd = this.preStepVel.length();
-            if (Number.isFinite(spd) && spd > 2.2) {
-              this.impactEvents.push({
-                kind: 'parkedCar',
-                intensity: Math.max(0.1, Math.min(1, spd / 28)),
-              });
-            }
+        const carIsBody1 = idx1 === carIdx;
+        const carB = carIsBody1 ? b1 : b2;
+        const othB = carIsBody1 ? b2 : b1;
+        const otherIdx = othB.GetID().GetIndex();
+
+        // Breakable props queue (only on initial contact)
+        if (!isPersisted) {
+          const meta = this.breakableByBodyIdx.get(otherIdx);
+          if (meta && CITY_CONFIG.driving.breakablePropsEnabled) {
+            if (this.breakQueue.length < 16) this.breakQueue.push(meta);
           }
+        }
+
+        const manifold = Jolt.wrapPointer(inManifoldPtr, Jolt.ContactManifold);
+        const wn = manifold.get_mWorldSpaceNormal();
+        const cp = manifold.GetWorldSpaceContactPointOn1(0);
+        const cPos = carB.GetPosition();
+        const cRot = carB.GetRotation();
+        const cVel = carB.GetLinearVelocity();
+        const cAng = carB.GetAngularVelocity();
+        const oPos = othB.GetPosition();
+        const oVel = othB.GetLinearVelocity();
+        const oAng = othB.GetAngularVelocity();
+
+        const imp = computeOmniDirectionalImpact({
+          carIsBody1,
+          worldNormalX: wn.GetX(),
+          worldNormalY: wn.GetY(),
+          worldNormalZ: wn.GetZ(),
+          contactX: cp.GetX(),
+          contactY: cp.GetY(),
+          contactZ: cp.GetZ(),
+          carPosX: cPos.GetX(),
+          carPosY: cPos.GetY(),
+          carPosZ: cPos.GetZ(),
+          carQuatX: cRot.GetX(),
+          carQuatY: cRot.GetY(),
+          carQuatZ: cRot.GetZ(),
+          carQuatW: cRot.GetW(),
+          carLinVelX: cVel.GetX(),
+          carLinVelY: cVel.GetY(),
+          carLinVelZ: cVel.GetZ(),
+          carAngVelX: cAng.GetX(),
+          carAngVelY: cAng.GetY(),
+          carAngVelZ: cAng.GetZ(),
+          otherPosX: oPos.GetX(),
+          otherPosY: oPos.GetY(),
+          otherPosZ: oPos.GetZ(),
+          otherLinVelX: oVel.GetX(),
+          otherLinVelY: oVel.GetY(),
+          otherLinVelZ: oVel.GetZ(),
+          otherAngVelX: oAng.GetX(),
+          otherAngVelY: oAng.GetY(),
+          otherAngVelZ: oAng.GetZ(),
+        });
+
+        const isGround = otherIdx === this.groundBodyId.GetIndex();
+        const isRoofHit = imp.localY > 0.15;
+        const minSpdKmh = isGround && isRoofHit ? 8 : CITY_CONFIG.softBody.minImpactSpeedKmh;
+        if (!Number.isFinite(imp.closingSpeedKmh) || imp.closingSpeedKmh < minSpdKmh) return;
+
+        // Classify dominant face index (0:+Z, 1:-Z, 2:+X, 3:-X, 4:+Y roof, 5:-Y bottom)
+        const ax = Math.abs(imp.inwardX);
+        const ay = Math.abs(imp.inwardY);
+        const az = Math.abs(imp.inwardZ);
+        let faceIdx = 0;
+        if (ay > ax && ay > az) faceIdx = imp.inwardY < 0 ? 4 : 5;
+        else if (ax > az) faceIdx = imp.inwardX < 0 ? 2 : 3;
+        else faceIdx = imp.inwardZ < 0 ? 0 : 1;
+
+        const now = performance.now();
+        const throttleMs = isPersisted ? 120 : 45;
+        if (now - lastFaceHitMs[faceIdx] < throttleMs) return;
+        lastFaceHitMs[faceIdx] = now;
+
+        const kind: ImpactEvent['kind'] = this.parkedCarByBodyIdx.has(otherIdx)
+          ? 'parkedCar'
+          : isGround
+            ? 'ground'
+            : this.breakableByBodyIdx.has(otherIdx)
+              ? this.breakableByBodyIdx.get(otherIdx)!.kind
+              : 'static';
+
+        if (this.impactEvents.length < 24) {
+          this.impactEvents.push({
+            kind,
+            intensity: Math.max(0.1, Math.min(1, imp.closingSpeedKmh / 100)),
+            localX: imp.localX,
+            localY: imp.localY,
+            localZ: imp.localZ,
+            inwardX: imp.inwardX,
+            inwardY: imp.inwardY,
+            inwardZ: imp.inwardZ,
+            closingSpeedKmh: imp.closingSpeedKmh,
+          });
         }
       } catch {
         // Never allow JS exceptions to escape Emscripten WASM trampoline.
       }
+    };
+
+    this.contactListener.OnContactAdded = (inBody1Ptr, inBody2Ptr, inManifoldPtr) => {
+      handleCarContact(inBody1Ptr, inBody2Ptr, inManifoldPtr, false);
+    };
+    this.contactListener.OnContactPersisted = (inBody1Ptr, inBody2Ptr, inManifoldPtr) => {
+      handleCarContact(inBody1Ptr, inBody2Ptr, inManifoldPtr, true);
     };
     this.physicsSystem.SetContactListener(this.contactListener);
 
@@ -1492,6 +1708,13 @@ export class JoltPhysicsWorld {
       this.impactEvents.push({
         kind: meta.kind,
         intensity: Math.min(1, preSpeedMs / 25),
+        localX: 0,
+        localY: 0,
+        localZ: 0,
+        inwardX: 0,
+        inwardY: 0,
+        inwardZ: 0,
+        closingSpeedKmh: 0, // Soft-body deformation is already queued with true contact normal in handleCarContact
       });
       this.debugDirty = true;
     }

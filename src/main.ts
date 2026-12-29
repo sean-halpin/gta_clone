@@ -595,6 +595,7 @@ const debugMenu = new DebugMenu({
   onRepairCar: () => driveController.repairCar(),
   onTestCornerImpact: () => driveController.testCornerImpact(),
   onTestHighSpeedImpact: () => driveController.testHighSpeedImpact(),
+  onTestFaceImpact: (face) => driveController.testFaceImpact(face),
   onRebakeSoftBody: () => driveController.rebakeSoftBodyWeights(),
   getDriveTelemetry: () => ({
     active: driveController.isActive(),

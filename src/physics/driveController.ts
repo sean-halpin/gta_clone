@@ -10,7 +10,7 @@ import {
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { VehicleContactShadowSystem } from '../effects/contactShadows';
 import { SkidmarkSystem } from '../effects/skidmarks';
-import { CarSoftBody } from '../vehicle/carSoftBody';
+import { CarSoftBody, type TestImpactFace } from '../vehicle/carSoftBody';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
 import { VehicleCameraRig } from './vehicleCamera';
@@ -287,6 +287,10 @@ export class DriveModeController {
     this.softBody.injectTestHighSpeedImpact();
   }
 
+  testFaceImpact(face: TestImpactFace): void {
+    this.softBody.injectTestFaceImpact(face);
+  }
+
   rebakeSoftBodyWeights(): void {
     this.softBody.rebakeSkinWeights();
   }
@@ -389,16 +393,29 @@ export class DriveModeController {
     this.jolt.syncDebugColliders(this.debugCollidersGroup, CITY_CONFIG.driving.showColliders);
     this.audio.update(this.jolt.telemetry, true);
 
-    // Drain post-step impact events for camera shake, crash audio & 45-node soft-body crumple.
+    // Drain post-step impact events for camera shake, crash audio & 45-node omni-directional soft-body crumple.
     this.pendingImpacts.length = 0;
     if (this.jolt.consumeImpactEvents(this.pendingImpacts) > 0) {
       for (let i = 0; i < this.pendingImpacts.length; i++) {
         const ev = this.pendingImpacts[i];
-        this.audio.playImpact(ev.kind, ev.intensity);
+        if (ev.kind === 'parkedCar' || ev.kind === 'lampPost' || ev.kind === 'hydrant') {
+          this.audio.playImpact(ev.kind, ev.intensity);
+        } else if (ev.kind === 'static' || ev.kind === 'ground') {
+          this.audio.playImpact('parkedCar', ev.intensity * 0.75);
+        }
         this.camShakeAmp = Math.max(this.camShakeAmp, ev.intensity * (ev.kind === 'parkedCar' ? 0.22 : 0.14));
-        const speedKmh = ev.intensity * 90;
-        const side = i % 2 === 0 ? 0.72 : -0.72;
-        this.softBody.injectImpact(side, 0.56, 2.25, -Math.sign(side) * 0.28, 0, -0.96, speedKmh);
+        if (ev.closingSpeedKmh > 0) {
+          // carMesh sits at y = -0.735 inside carGroup relative to Jolt body origin.
+          this.softBody.injectImpact(
+            ev.localX,
+            ev.localY + 0.735,
+            ev.localZ,
+            ev.inwardX,
+            ev.inwardY,
+            ev.inwardZ,
+            ev.closingSpeedKmh,
+          );
+        }
       }
     }
     this.softBody.step(dt);

@@ -16,6 +16,7 @@ import {
 } from '../config/cityConfig';
 import { clearPersistedConfig } from '../config/persistence';
 import { loadCollapsibleStates, saveCollapsibleStates } from './collapsibleState';
+import type { TestImpactFace } from '../vehicle/carSoftBody';
 import type { OverlapReport } from './overlapDetector';
 import type { AutoBalanceResult } from './autoBalancer';
 import {
@@ -47,6 +48,7 @@ export interface DebugMenuCallbacks {
   onRepairCar?: () => void;
   onTestCornerImpact?: () => void;
   onTestHighSpeedImpact?: () => void;
+  onTestFaceImpact?: (face: TestImpactFace) => void;
   onRebakeSoftBody?: () => void;
   getDriveTelemetry?: () => {
     active: boolean;
@@ -97,6 +99,13 @@ export interface DebugMenuCallbacks {
       stepMs: number;
       activeNodes: number;
       lightsIntact: [boolean, boolean, boolean, boolean];
+      lastImpact: {
+        face: string;
+        speedKmh: number;
+        accepted: boolean;
+        reason: string;
+        peakDentCm: number;
+      } | null;
     };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
@@ -1993,30 +2002,78 @@ export class DebugMenu {
 
         actionRow.append(repairBtn, testBtn, testHsBtn);
 
+        // 6-Face Test Impact Selector + Trigger button
+        const faceRow = document.createElement('div');
+        faceRow.className = 'dd-footer-row';
+        const faceSelect = document.createElement('select');
+        faceSelect.className = 'dd-search';
+        faceSelect.style.flex = '1';
+        const faces: Array<[TestImpactFace, string]> = [
+          ['front', 'Front Corner'],
+          ['rear', 'Rear'],
+          ['left', 'Left Side'],
+          ['right', 'Right Side'],
+          ['roof', 'Roof Rollover'],
+          ['bottom', 'Underbody Slam'],
+        ];
+        for (const [val, lbl] of faces) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = lbl;
+          faceSelect.appendChild(opt);
+        }
+        const faceBtn = document.createElement('button');
+        faceBtn.type = 'button';
+        faceBtn.className = 'dd-btn dd-btn-primary';
+        faceBtn.textContent = 'Trigger Face';
+        faceBtn.addEventListener('click', () => {
+          this.callbacks.onTestFaceImpact?.(faceSelect.value as TestImpactFace);
+          for (const refresh of this.refreshers) refresh();
+        });
+        faceRow.append(faceSelect, faceBtn);
+
         const sbReadoutEl = document.createElement('div');
         sbReadoutEl.className = 'dd-status';
         sbReadoutEl.style.fontSize = '10px';
         sbReadoutEl.style.color = '#94a3b8';
-        sbReadoutEl.style.marginBottom = '4px';
+        sbReadoutEl.style.marginBottom = '2px';
         sbReadoutEl.textContent = 'Damage: 0.0% · SLEEPING · 0.00 ms · Nodes: 0 · Lights: OK';
 
+        const lastImpEl = document.createElement('div');
+        lastImpEl.className = 'dd-status';
+        lastImpEl.style.fontSize = '10px';
+        lastImpEl.style.color = '#cbd5e1';
+        lastImpEl.style.marginBottom = '4px';
+        lastImpEl.textContent = 'Last Impact: none';
+
         let lastSbTxt = '';
+        let lastImpTxt = '';
         const syncSoftBodyUI = () => {
           const dt = this.callbacks.getDriveTelemetry?.();
           const sb = dt?.softBody;
           let next: string;
+          let nextImp: string;
           if (!sb) {
             next = 'Damage: — (enter Drive Mode) · SLEEPING';
+            nextImp = 'Last Impact: none';
           } else {
             const stateTxt = sb.active ? 'ACTIVE' : 'SLEEPING';
             const l = sb.lightsIntact;
             const lightsTxt = `FL:${l[0] ? '●' : '×'} FR:${l[1] ? '●' : '×'} RL:${l[2] ? '●' : '×'} RR:${l[3] ? '●' : '×'}`;
             next =
               `Damage: ${sb.damagePct.toFixed(1)}% · ${stateTxt} · ${sb.stepMs.toFixed(2)}ms · Nodes:${sb.activeNodes} · ${lightsTxt}`;
+            const li = sb.lastImpact;
+            nextImp = li
+              ? `Last: ${li.face} | ${li.speedKmh.toFixed(1)} km/h | ${li.accepted ? 'ACCEPTED' : `REJECT (${li.reason})`} | Peak ${li.peakDentCm.toFixed(1)} cm`
+              : 'Last Impact: none';
           }
           if (next !== lastSbTxt) {
             sbReadoutEl.textContent = next;
             lastSbTxt = next;
+          }
+          if (nextImp !== lastImpTxt) {
+            lastImpEl.textContent = nextImp;
+            lastImpTxt = nextImp;
           }
         };
         this.refreshers.push(syncSoftBodyUI);
@@ -2116,7 +2173,7 @@ export class DebugMenu {
         }
 
         zoneCard.append(zoneHeader, zoneControls);
-        controls.prepend(actionRow, sbReadoutEl);
+        controls.prepend(actionRow, faceRow, sbReadoutEl, lastImpEl);
         controls.appendChild(zoneCard);
         trackedRows.push({ el: actionRow, label: 'repair car test corner impact soft body damage lights' });
       }

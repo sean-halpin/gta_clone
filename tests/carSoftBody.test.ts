@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import * as THREE from 'three';
-import { CarSoftBody, SOFT_BODY_NODE_COUNT } from '../src/vehicle/carSoftBody';
+import { CarSoftBody, SOFT_BODY_NODE_COUNT, type TestImpactFace } from '../src/vehicle/carSoftBody';
+import { computeOmniDirectionalImpact } from '../src/physics/joltWorld';
 import { CITY_CONFIG, SOFTNESS_PRESETS, applySoftnessPreset, resetCityConfig } from '../src/config/cityConfig';
 import {
   COLLAPSIBLES_STORAGE_KEY,
@@ -178,6 +179,122 @@ describe('CarSoftBody (45-node elasto-plastic cage)', () => {
       expect(CITY_CONFIG.softBody.maxWheelShift).toBe(preset.values.maxWheelShift);
       expect(CITY_CONFIG.softBody.zoneCompliance).toEqual(preset.values.zoneCompliance);
     }
+  });
+
+  it('deforms all 6 faces inward with correct face labels (front, rear, left, right, roof, bottom)', () => {
+    const cases: Array<{
+      face: TestImpactFace;
+      label: string;
+      axis: 0 | 1 | 2;
+      expectedSign: -1 | 1;
+      nodeCheck: (ix: number, iy: number, iz: number) => boolean;
+    }> = [
+      { face: 'front', label: 'Front', axis: 2, expectedSign: -1, nodeCheck: (_x, _y, z) => z === 4 },
+      { face: 'rear', label: 'Rear', axis: 2, expectedSign: 1, nodeCheck: (_x, _y, z) => z === 0 },
+      { face: 'left', label: 'Left Side', axis: 0, expectedSign: -1, nodeCheck: (x, _y, _z) => x === 2 },
+      { face: 'right', label: 'Right Side', axis: 0, expectedSign: 1, nodeCheck: (x, _y, _z) => x === 0 },
+      { face: 'roof', label: 'Roof', axis: 1, expectedSign: -1, nodeCheck: (_x, y, _z) => y === 2 },
+      { face: 'bottom', label: 'Underbody', axis: 1, expectedSign: 1, nodeCheck: (_x, y, _z) => y === 0 },
+    ];
+
+    applySoftnessPreset('soft');
+    for (const c of cases) {
+      const geom = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
+      const soft = new CarSoftBody(geom);
+      soft.injectTestFaceImpact(c.face);
+      for (let i = 0; i < 240; i++) soft.step(1 / 60);
+
+      expect(soft.telemetry.lastImpact?.face).toBe(c.label);
+      expect(soft.telemetry.lastImpact?.accepted).toBe(true);
+      expect(soft.telemetry.damagePct).toBeGreaterThan(0);
+
+      let maxInward = 0;
+      for (let iz = 0; iz < 5; iz++) {
+        for (let iy = 0; iy < 3; iy++) {
+          for (let ix = 0; ix < 3; ix++) {
+            if (!c.nodeCheck(ix, iy, iz)) continue;
+            const i3 = ((iz * 3 + iy) * 3 + ix) * 3;
+            const d = soft.plasticOffset[i3 + c.axis] * c.expectedSign;
+            if (d > maxInward) maxInward = d;
+          }
+        }
+      }
+      expect(maxInward).toBeGreaterThan(0.02);
+      geom.dispose();
+    }
+  });
+
+  it('enforces 6-axis anti-inversion (X, Y, Z) under extreme 220 km/h all-face impacts', () => {
+    const geom = new THREE.BoxGeometry(1.85, 1.35, 4.65, 2, 2, 4);
+    const soft = new CarSoftBody(geom);
+    applySoftnessPreset('tin-can');
+
+    soft.injectImpact(0.0, 1.35, -0.1, 0, -1, 0, 220); // crush roof hard
+    soft.injectImpact(0.0, 0.24, 0.2, 0, 1, 0, 220);   // slam floorpan hard
+    soft.injectImpact(0.9, 0.78, 0.0, -1, 0, 0, 220);  // crush left side
+    soft.injectImpact(-0.9, 0.78, 0.0, 1, 0, 0, 220);  // crush right side
+    soft.injectImpact(0.0, 0.6, 2.3, 0, 0, -1, 220);   // crush front
+    soft.injectImpact(0.0, 0.6, -2.3, 0, 0, 1, 220);   // crush rear
+
+    for (let i = 0; i < 300; i++) soft.step(1 / 60);
+
+    const idx = (ix: number, iy: number, iz: number) => ((iz * 3 + iy) * 3 + ix) * 3;
+    for (let iz = 0; iz < 5; iz++) {
+      for (let ix = 0; ix < 3; ix++) {
+        const y = (iy: number) => soft.restPos[idx(ix, iy, iz) + 1] + soft.plasticOffset[idx(ix, iy, iz) + 1];
+        expect(y(2)).toBeGreaterThanOrEqual(y(1) + 0.159);
+        expect(y(0)).toBeLessThanOrEqual(y(1) - 0.159);
+      }
+    }
+    geom.dispose();
+  });
+
+  it('produces identical inward normal & closing speed for carIsBody1 vs carIsBody2', () => {
+    const base = {
+      contactX: 0,
+      contactY: 1.0,
+      contactZ: 2.3,
+      carPosX: 0,
+      carPosY: 0.7,
+      carPosZ: 0,
+      carQuatX: 0,
+      carQuatY: 0,
+      carQuatZ: 0,
+      carQuatW: 1,
+      carLinVelX: 0,
+      carLinVelY: 0,
+      carLinVelZ: 20, // 72 km/h forward into static wall
+      carAngVelX: 0,
+      carAngVelY: 0,
+      carAngVelZ: 0,
+      otherPosX: 0,
+      otherPosY: 1.0,
+      otherPosZ: 3.0,
+      otherLinVelX: 0,
+      otherLinVelY: 0,
+      otherLinVelZ: 0,
+      otherAngVelX: 0,
+      otherAngVelY: 0,
+      otherAngVelZ: 0,
+    };
+    const asBody1 = computeOmniDirectionalImpact({
+      ...base,
+      carIsBody1: true,
+      worldNormalX: 0,
+      worldNormalY: 0,
+      worldNormalZ: 1, // body1 -> body2
+    });
+    const asBody2 = computeOmniDirectionalImpact({
+      ...base,
+      carIsBody1: false,
+      worldNormalX: 0,
+      worldNormalY: 0,
+      worldNormalZ: -1, // body1 -> body2 (flipped)
+    });
+    expect(asBody1.inwardZ).toBeCloseTo(-1, 5);
+    expect(asBody2.inwardZ).toBeCloseTo(-1, 5);
+    expect(asBody1.closingSpeedKmh).toBeCloseTo(72, 2);
+    expect(asBody2.closingSpeedKmh).toBeCloseTo(72, 2);
   });
 });
 
