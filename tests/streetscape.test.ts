@@ -66,7 +66,8 @@ describe('streetscape', () => {
     expect(pointLights).toBe(0);
     expect(instancedCount).toBeGreaterThanOrEqual(12);
     expect(hasPolygonOffsetMarkings).toBe(true);
-    expect(hasAdditiveLightPool).toBe(true);
+    // Legacy polka-dot floor decals are disabled by default in favor of 12 pooled 3D SpotLights.
+    expect(hasAdditiveLightPool).toBe(false);
 
     lib.dispose();
   });

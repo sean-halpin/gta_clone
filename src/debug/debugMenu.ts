@@ -159,8 +159,10 @@ const SECTIONS: SectionDef[] = [
     controls: [
       { kind: 'range', key: 'sidewalkHeight', label: 'Sidewalk Height (m)', min: 0.05, max: 0.3, step: 0.01, requiresRebuild: true },
       { kind: 'range', key: 'streetlampSpacing', label: 'Lamp Spacing (m)', min: 10, max: 40, step: 1, requiresRebuild: true },
-      { kind: 'bool', key: 'lightPoolsEnabled', label: 'Light Pools Enabled' },
-      { kind: 'range', key: 'lightPoolIntensity', label: 'Light Pool Opacity', min: 0, max: 2.5, step: 0.05 },
+      { kind: 'bool', key: 'pooledSpotLights', label: 'Pooled 3D SpotLights (12)' },
+      { kind: 'range', key: 'spotLightIntensity', label: 'SpotLight Intensity', min: 0, max: 100, step: 1 },
+      { kind: 'bool', key: 'lightPoolsEnabled', label: 'Legacy Light Decals', requiresRebuild: true },
+      { kind: 'range', key: 'lightPoolIntensity', label: 'Legacy Decal Opacity', min: 0, max: 2.5, step: 0.05 },
       { kind: 'bool', key: 'volumetricCones', label: 'Volumetric Lamp Cones' },
       { kind: 'range', key: 'volumetricConeOpacity', label: 'Cone Opacity', min: 0, max: 0.4, step: 0.01 },
       { kind: 'range', key: 'awningCoverage', label: 'Awning Coverage', min: 0, max: 1, step: 0.05, requiresRebuild: true },

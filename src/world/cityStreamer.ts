@@ -168,6 +168,32 @@ export class CityStreamer {
   }
 
   /**
+   * Returns world-space positions of mounted streetlamp luminaires (`y ~ 5.4m`)
+   * for the pooled shadowless StreetLightPool manager.
+   */
+  getStreetlampWorldPositions(): THREE.Vector3[] {
+    const out: THREE.Vector3[] = [];
+    if (!this.batchGroup) return out;
+    const mat = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const offset = new THREE.Vector3();
+
+    this.batchGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.InstancedMesh) || obj.name !== 'prop-lamp-lens') return;
+      for (let i = 0; i < obj.count; i++) {
+        obj.getMatrixAt(i, mat);
+        mat.decompose(pos, quat, scale);
+        // Cobra-head diffuser sits +1.12m forward along lamp +Z, +5.38m up.
+        offset.set(0, 5.38, 1.12).applyQuaternion(quat);
+        out.push(pos.clone().add(offset));
+      }
+    });
+    return out;
+  }
+
+  /**
    * Evaluates camera frustum against precomputed chunk world Box3 bounds
    * (zero allocations per frame) with a 1.2 * chunkSize safety radius around camera.
    */

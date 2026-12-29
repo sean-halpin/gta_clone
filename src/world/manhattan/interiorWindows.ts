@@ -234,22 +234,32 @@ const FRAGMENT_SHADER = /* glsl */ `
       // Per-window Kelvin color temperature variation + brightness multiplier via aWindowSeed.
       vec3 tempColor = uLitColor;
       float perWinMult = 1.0;
+      float subSeed = fract(vWindowSeed * 17.3);
       if (uColorTempVariation > 0.5) {
-        if (vWindowSeed < 0.45) {
-          tempColor = vec3(1.0, 0.745, 0.42); // Warm residential tungsten #ffbe6b
-        } else if (vWindowSeed < 0.75) {
-          tempColor = vec3(1.0, 0.941, 0.831); // Soft warm white #fff0d4
-        } else if (vWindowSeed < 0.92) {
-          tempColor = vec3(0.8, 0.886, 1.0); // Cool office fluorescent #cce2ff
+        if (vWindowSeed < 0.50) {
+          tempColor = vec3(1.0, 0.616, 0.259); // 50% Deep Warm Tungsten/Amber #ff9d42
+          perWinMult = mix(0.45, 0.80, subSeed);
+        } else if (vWindowSeed < 0.80) {
+          tempColor = vec3(1.0, 0.831, 0.580); // 30% Cozy Soft Gold #ffd494
+          perWinMult = mix(0.55, 0.85, subSeed);
+        } else if (vWindowSeed < 0.95) {
+          tempColor = vec3(0.722, 0.816, 0.922); // 15% Cool Desaturated Office White #b8d0eb
+          perWinMult = mix(0.45, 0.70, subSeed);
         } else {
-          tempColor = vec3(0.851, 0.518, 0.231); // Dim cozy amber #d9843b
+          tempColor = vec3(0.365, 0.529, 0.722); // 5% Dim TV/Accent Blue-Amber #5d87b8
+          perWinMult = 0.30;
         }
-        perWinMult = 0.50 + 0.65 * fract(vWindowSeed * 17.3);
       }
 
-      float ao = mix(1.0, 0.56, depthFrac);
-      vec3 dimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 6.0, 0.0) * ao;
-      vec3 litRoom = texColor * mix(vec3(1.0), tempColor, 0.65) * (uLitBrightness * 1.45 * perWinMult) * ao;
+      float ao = mix(1.0, 0.52, depthFrac);
+      // Unlit windows render as deep dark reflective glass (#070a10) at night with zero beige bleed.
+      vec3 dayDimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 5.0, 0.0) * ao;
+      vec3 nightDarkGlass = vec3(0.027, 0.039, 0.063) + envReflection * 0.08;
+      vec3 dimRoom = mix(dayDimRoom, nightDarkGlass, uNightFactor);
+
+      // Clamp lit room RGB below 0.88 before bloom so room furniture/walls retain crisp contrast.
+      vec3 rawLit = texColor * mix(vec3(1.0), tempColor, 0.78) * (uLitBrightness * 1.35 * perWinMult) * ao;
+      vec3 litRoom = clamp(rawLit, 0.0, 0.88);
       vec3 roomColor = mix(dimRoom, litRoom, vLightState);
 
       // 4. Exterior Fresnel urban canyon / sky reflection blended over the interior room.

@@ -570,15 +570,16 @@ function createParkedCarGeometry(): THREE.BufferGeometry {
 
 /** Dark reflective sloped front/rear windshields and recessed side cabin glass. */
 function createParkedCarGlassGeometry(): THREE.BufferGeometry {
-  const frontGlass = new THREE.BoxGeometry(1.48, 0.58, 0.08);
-  frontGlass.rotateX(-0.56);
-  frontGlass.translate(0, 1.12, 0.92);
+  // Protrude cleanly (+0.02m) outside the 1.82m beveled body so dark glass contrasts sharply.
+  const frontGlass = new THREE.BoxGeometry(1.56, 0.56, 0.08);
+  frontGlass.rotateX(-0.72);
+  frontGlass.translate(0, 1.16, 1.0);
 
-  const rearGlass = new THREE.BoxGeometry(1.46, 0.54, 0.08);
-  rearGlass.rotateX(0.58);
-  rearGlass.translate(0, 1.12, -1.18);
+  const rearGlass = new THREE.BoxGeometry(1.54, 0.52, 0.08);
+  rearGlass.rotateX(0.68);
+  rearGlass.translate(0, 1.15, -1.21);
 
-  const sideGlass = createBoxPart(1.5, 0.46, 1.8, 0, 1.11, -0.16);
+  const sideGlass = createBoxPart(1.86, 0.42, 1.66, 0, 1.12, -0.14);
   return mergeBufferGeometries([frontGlass, rearGlass, sideGlass]);
 }
 
@@ -941,21 +942,21 @@ export class StreetscapeLibrary {
       metalness: 0.48,
     });
     this.carGlassMaterial = new THREE.MeshStandardMaterial({
-      color: 0x1a2633,
-      roughness: 0.08,
+      color: 0x0d1117,
+      roughness: 0.15,
       metalness: 0.85,
-      envMapIntensity: 1.0,
+      envMapIntensity: 0.9,
     });
-    this.tireMaterial = new THREE.MeshStandardMaterial({ color: 0x181a1d, roughness: 0.92, metalness: 0.05 });
+    this.tireMaterial = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.92, metalness: 0.05 });
     this.headlightMaterial = new THREE.MeshStandardMaterial({
-      color: 0xfff5db,
-      emissive: 0xfff0cc,
-      emissiveIntensity: 1.8,
+      color: 0xfff0c2,
+      emissive: 0xfff0c2,
+      emissiveIntensity: 2.2,
     });
     this.taillightMaterial = new THREE.MeshStandardMaterial({
-      color: 0xff3b30,
-      emissive: 0xff2222,
-      emissiveIntensity: 2.0,
+      color: 0xff1e1e,
+      emissive: 0xff1e1e,
+      emissiveIntensity: 2.4,
     });
     this.taxiSignMaterial = new THREE.MeshStandardMaterial({
       color: 0xf7b500,
@@ -1231,7 +1232,7 @@ export class StreetscapeLibrary {
     this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
     const env = CITY_CONFIG.lighting.envMapIntensity;
     this.roadMaterial.envMapIntensity = env * (0.75 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35);
-    this.sidewalkMaterial.envMapIntensity = env * 0.35; // Prevent cool night sky turning sidewalk corners blue.
+    this.sidewalkMaterial.envMapIntensity = env * 0.22; // Keep sidewalks neutral grey, never dyed blue at night.
     this.carBodyMaterial.envMapIntensity = env;
     this.carGlassMaterial.envMapIntensity = env * 1.15;
     this.headlightMaterial.emissiveIntensity = CITY_CONFIG.streetscape.headlightIntensity;

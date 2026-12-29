@@ -147,9 +147,11 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 ## Night-Time Photorealism Standards
 
-- **Multi-Temperature Window Lighting:** Lit interior windows must vary across at least 4 realistic Kelvin color temperatures (warm tungsten `#ffbe6b`, soft warm white `#fff0d4`, cool office fluorescent `#cce2ff`, cozy amber `#d9843b`) and per-window brightness multipliers via `aWindowSeed`—never uniform single-color grids.
-- **Soft Falloff & Volumetric Streetlights:** Streetlamp ground pools must use cubic/exponential radial falloff (`pow(1.0 - r, 3.2)`) paired with Fresnel-faded additive volumetric cones (`InstancedMesh`, `<= 20` tris per cone, `castShadow = false`).
-- **Material Continuity at Corners:** Sidewalk corner pieces must share the exact weathered concrete material (`#7d8187`, `roughness: 0.88`, low `envMapIntensity`) as straight sidewalk runs with zero color/tint seams.
+- **No Fake Polka-Dot Light Decals:** Never use opaque/hard-edged additive yellow circles on asphalt for streetlights (`lightPoolsEnabled: false` by default); use the `12`-light shadowless `StreetLightPool` (`src/lighting/streetLightPool.ts`, `THREE.SpotLight`s with `castShadow = false`) so real 3D PBR lighting and specular highlights illuminate roads, cars, curbs, and walls.
+- **Night Window Sparsity (`25%–35%` Lit Max):** Night presets must keep `litRatioUpper` between `0.25` and `0.35` (`0.28` canonical) with strong Kelvin color variation (`#ff9d42` tungsten, `#ffd494` gold, `#b8d0eb` cool office, `#5d87b8` accent) and dark reflective unlit glass (`#070a10`)—never `> 0.60`, which turns buildings into glowing paper lanterns.
+- **Neutral Dark Night Ambient (`<= 0.25`):** Never set night `ambientIntensity > 0.35` or use saturated blue ambient tints that dye grey concrete sidewalks blue; pair neutral slate `#1e2430` (`0.22`) with `hemiIntensity: 0.32` (`#1f2d42` / `#2e1f12`) and grazing moonlight (`0.35`, `elevation: 42`).
+- **Soft Falloff & Volumetric Streetlights:** Pair `StreetLightPool` with Fresnel-faded additive volumetric cones (`InstancedMesh`, `<= 20` tris per cone, `castShadow = false`).
+- **Material Continuity at Corners:** Sidewalk corner pieces must share the exact weathered concrete material (`#7d8187`, `roughness: 0.88`, low `envMapIntensity <= 0.25 * env`) as straight sidewalk runs with zero blue tint or color seams.
 
 ## Documentation Index
 
