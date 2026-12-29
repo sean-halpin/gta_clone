@@ -68,7 +68,7 @@ export function buildGlobalInstancedBatches(
         name !== 'prop-lamp-pool' &&
         name !== 'prop-faa-beacon' &&
         name !== 'prop-traffic-lights' &&
-        (name.startsWith('prop-') || name.startsWith('storefront-') || name.startsWith('rusticated-'))
+        (name.startsWith('prop-') || name.startsWith('storefront-'))
       ) {
         return;
       }

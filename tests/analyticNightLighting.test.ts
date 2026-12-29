@@ -17,7 +17,7 @@ describe('analyticNightLighting', () => {
     const fakeShader = {
       uniforms: {} as Record<string, THREE.IUniform>,
       vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
-      fragmentShader: '#include <common>\nvoid main() {\n#include <opaque_fragment>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
     };
     mat.onBeforeCompile(fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
 
@@ -35,6 +35,7 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('exp(');
     expect(fakeShader.fragmentShader).toContain('ribbonGlow');
     expect(fakeShader.fragmentShader).toContain('crownGlow');
+    expect(fakeShader.fragmentShader).toContain('anShFeather');
 
     applyMoodPreset('dusk-night');
     updateAnalyticNightUniforms();

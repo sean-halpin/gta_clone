@@ -228,9 +228,28 @@ const FRAGMENT_BODY = /* glsl */ `
   #include <opaque_fragment>
 `;
 
+const DIR_SHADOW_ORIG =
+  'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+
+const DIR_SHADOW_FEATHERED = /* glsl */ `
+  {
+    float anShVal = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+    vec3 anShCoord = vDirectionalShadowCoord[ i ].xyz / max( vDirectionalShadowCoord[ i ].w, 1e-4 );
+    float anShEdge = max( abs( anShCoord.x - 0.5 ), abs( anShCoord.y - 0.5 ) ) * 2.0;
+    float anShFeather = smoothstep( 1.0, 0.78, anShEdge );
+    directLight.color *= mix( 1.0, anShVal, anShFeather );
+  }
+`;
+
+const PATCHED_LIGHTS_FRAGMENT_BEGIN = THREE.ShaderChunk.lights_fragment_begin.replace(
+  DIR_SHADOW_ORIG,
+  DIR_SHADOW_FEATHERED,
+);
+
 /**
  * Injects zero-cost C1-continuous world-space analytic Manhattan Blue-Hour lighting,
- * golden avenue glow, and architectural crown uplighting into any MeshStandardMaterial.
+ * golden avenue glow, architectural crown uplighting, and feathered shadow-frustum borders
+ * into any MeshStandardMaterial.
  */
 export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial>(
   material: T,
@@ -268,10 +287,11 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}`)
+      .replace('#include <lights_fragment_begin>', PATCHED_LIGHTS_FRAGMENT_BEGIN)
       .replace('#include <opaque_fragment>', FRAGMENT_BODY);
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v4-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}`;
+    `analytic-night-v5-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}`;
   return material;
 }

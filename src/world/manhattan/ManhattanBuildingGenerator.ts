@@ -22,6 +22,7 @@ import {
   createSetbackCap,
   createSetbackCornerCap,
   createSolidPier,
+  createSpandrelColumn,
   createStorefrontBay,
   createWindowBay,
   disposeModuleSet,
@@ -125,6 +126,7 @@ export interface TierLayout {
 
 interface StyleAssetCache {
   windowBay: ModuleGeometrySet;
+  spandrelColumn: ModuleGeometrySet;
   solidPier: ModuleGeometrySet;
   cornerOuter: ModuleGeometrySet;
   entranceBay: ModuleGeometrySet;
@@ -366,6 +368,7 @@ export class ManhattanBuildingGenerator {
     for (const style of ARCHITECTURAL_STYLES) {
       this.cache.set(style, {
         windowBay: createWindowBay(style, 'standard'),
+        spandrelColumn: createSpandrelColumn(style),
         solidPier: createSolidPier(style),
         cornerOuter: createCornerModule(style, false),
         entranceBay: createEntranceBay(style),
@@ -414,6 +417,7 @@ export class ManhattanBuildingGenerator {
     const beltMatrices: THREE.Matrix4[] = [];
     const beltCornerMatrices: THREE.Matrix4[] = [];
     const windowMatrices: THREE.Matrix4[] = [];
+    const spandrelColumnMatrices: THREE.Matrix4[] = [];
     const pierMatrices: THREE.Matrix4[] = [];
     const cornerMatrices: THREE.Matrix4[] = [];
     const setbackCapMatrices: THREE.Matrix4[] = [];
@@ -571,6 +575,9 @@ export class ManhattanBuildingGenerator {
       const fireEscapeBayIndex = Math.floor(tier.depthBays / 2);
 
       forEachPerimeterBay(tier.widthBays, tier.depthBays, tier.offsetX, tier.offsetZ, (face, i, count, x, z, rotY) => {
+        // Permanent single-box full-tier vertical spandrel backing strip (12 tris, zero LOD color shift).
+        spandrelColumnMatrices.push(makeMatrix(x, tier.startY, z, rotY, tier.floors));
+
         // Single unbroken vertical pier running from tier base to tier top (12-24 tris, 18x fewer tris).
         if (i < count - 1) {
           const offset = bayW / 2;
@@ -654,6 +661,7 @@ export class ManhattanBuildingGenerator {
       addInstancedModule(group, 'belt-corner', assets.beltCornerCap, matSet, beltCornerMatrices, false, true);
     }
     addInstancedModule(group, 'window', assets.windowBay, matSet, windowMatrices, false, true);
+    addInstancedModule(group, 'spandrel-column', assets.spandrelColumn, matSet, spandrelColumnMatrices, false, true);
     addInstancedModule(group, 'pier', assets.solidPier, matSet, pierMatrices, false, true);
     if (useUnifiedCorners) {
       addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, true, true);
@@ -1004,6 +1012,7 @@ export class ManhattanBuildingGenerator {
     this.awningMaterial.dispose();
     for (const assets of this.cache.values()) {
       disposeModuleSet(assets.windowBay);
+      disposeModuleSet(assets.spandrelColumn);
       disposeModuleSet(assets.solidPier);
       disposeModuleSet(assets.cornerOuter);
       disposeModuleSet(assets.entranceBay);

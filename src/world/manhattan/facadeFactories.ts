@@ -104,19 +104,15 @@ export function createWindowBay(
   };
 
   if (style === 'international') {
-    // International Style curtain wall: continuous floor-to-ceiling openings backed by
-    // shader-rendered fwidth()-antialiased mullions & recess shadows, recessed spandrel band,
-    // and structural vertical I-beam ribs (redundant 3D thin mullion boxes retired).
-    const spandrelH = 0.72;
-    // Recessed dark glass spandrel band (Z: 0.02 -> 0.09)
-    buckets.spandrel!.push(createBoxPart(w - 0.02, spandrelH, 0.07, 0, spandrelH / 2, 0.055));
-    // Subtle vertical I-beam rib at bay edges (proud by 0.16m)
+    // International Style curtain wall: continuous spandrel backing lives permanently in
+    // createSpandrelColumn; retain only close-up vertical I-beam ribs here.
     buckets.trim!.push(createBoxPart(0.08, h, 0.18, -w / 2 + 0.04, h / 2, 0.17));
     buckets.trim!.push(createBoxPart(0.08, h, 0.18, w / 2 - 0.04, h / 2, 0.17));
     return finalizeSlots(buckets);
   }
 
   // Masonry-framed bays (Art Deco & Beaux-Arts) with recessed window opening.
+  // Continuous spandrel backing lives permanently in createSpandrelColumn (zero LOD color shift).
   const isArtDeco = style === 'art-deco';
   const wallDepth = isArtDeco ? 0.36 : 0.32;
   const sidePierW = variant === 'narrow' ? 0.32 : isArtDeco ? 0.58 : 0.62;
@@ -128,15 +124,9 @@ export function createWindowBay(
   buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, -w / 2 + sidePierW / 2, h / 2, wallDepth / 2));
   buckets.wall!.push(createBoxPart(sidePierW, h, wallDepth, w / 2 - sidePierW / 2, h / 2, wallDepth / 2));
 
-  if (isArtDeco) {
-    // Art Deco: recess BOTH spandrel and lintel deep (0.22m behind stone piers) and color them
-    // darker slate so vertical stone piers read as crisp continuous racing stripes.
-    buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.12, 0, spandrelH / 2, 0.08));
-    buckets.spandrel!.push(createBoxPart(openW, lintelH, 0.12, 0, h - lintelH / 2, 0.08));
-  } else {
-    // Beaux-Arts: classic masonry lintel flush with jambs, slightly recessed spandrel.
+  if (!isArtDeco) {
+    // Beaux-Arts: classic masonry lintel flush with jambs.
     buckets.wall!.push(createBoxPart(openW, lintelH, wallDepth, 0, h - lintelH / 2, wallDepth / 2));
-    buckets.spandrel!.push(createBoxPart(openW, spandrelH, 0.22, 0, spandrelH / 2, 0.14));
   }
 
   // Per-window sash bars & muntins are now rendered procedurally with fwidth() anti-aliasing
@@ -160,6 +150,36 @@ export function createWindowBay(
   }
   if (result.spandrel) {
     applyBuildingVertexAO(result.spandrel, { recessDarken: 0.7, recessMaxZ: 0.16 });
+  }
+  return result;
+}
+
+/**
+ * Permanent full-tier vertical spandrel backing strip (12 tris per bay column, scaled by sy = tier.floors).
+ * Keeps Art Deco dark slate racing stripes, International tinted curtain-wall spandrels, and
+ * Beaux-Arts recessed window-bay stone backings 100% invariant across all LOD distances.
+ */
+export function createSpandrelColumn(style: ArchitecturalStyle): ModuleGeometrySet {
+  const w = METRIC.bayWidth;
+  const h = METRIC.shaftFloorHeight;
+  const buckets: Partial<Record<MaterialSlot, THREE.BufferGeometry[]>> = {
+    spandrel: [],
+  };
+
+  if (style === 'international') {
+    // Flush recessed dark curtain-wall spandrel backing strictly behind window plane (Z = 0.085m)
+    buckets.spandrel!.push(createBoxPart(w - 0.06, h, 0.06, 0, h / 2, 0.04));
+  } else if (style === 'art-deco') {
+    // Dark recessed slate spandrel column strictly behind window plane (Z = 0.125m)
+    buckets.spandrel!.push(createBoxPart(w - 1.16, h, 0.08, 0, h / 2, 0.06));
+  } else {
+    // Beaux-Arts recessed stone spandrel backing behind window plane (Z = 0.125m)
+    buckets.spandrel!.push(createBoxPart(w - 1.24, h, 0.08, 0, h / 2, 0.06));
+  }
+
+  const result = finalizeSlots(buckets);
+  if (result.spandrel) {
+    applyBuildingVertexAO(result.spandrel, { recessDarken: 0.72, recessMaxZ: 0.12 });
   }
   return result;
 }

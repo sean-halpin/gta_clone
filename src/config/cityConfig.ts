@@ -255,8 +255,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       fadeDurationSeconds: 0.6,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
-      detailFadeNear: 150,
-      detailFadeFar: 195,
+      detailFadeNear: 95,
+      detailFadeFar: 135,
       smoothDetailDither: true,
     },
   };

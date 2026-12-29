@@ -335,7 +335,16 @@ export class CityStreamer {
       this.group.remove(this.batchGroup);
       disposeGlobalInstancedBatches(this.batchGroup);
     }
-    const maxDistSq = Math.pow(CITY_CONFIG.streaming.streetDetailRadius, 2);
+    const chunkBoundingRadius = getCellSize(this.config) * 0.72;
+    // Keep CPU prop cutoff strictly beyond detailFadeFar + chunkBoundingRadius + 15m
+    // so per-pixel 4x4 Bayer dithering completes 1.0 -> 0.0 before any chunk batch hides.
+    const effectivePropRadius = CITY_CONFIG.streaming.smoothDetailDither
+      ? Math.max(
+          CITY_CONFIG.streaming.streetDetailRadius,
+          CITY_CONFIG.streaming.detailFadeFar + chunkBoundingRadius + 15.0,
+        )
+      : CITY_CONFIG.streaming.streetDetailRadius;
+    const maxDistSq = Math.pow(effectivePropRadius, 2);
     const maxOuterSq = Math.pow(CITY_CONFIG.streaming.outerDetailRadius, 2);
     const camX = this.lastCamX;
     const camZ = this.lastCamZ;
