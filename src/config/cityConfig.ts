@@ -233,6 +233,30 @@ export interface CityRuntimeConfig {
     cameraDynamicFovMax: number;
     invertCameraY: boolean;
   };
+  softBody: {
+    enabled: boolean;
+    repairOnReset: boolean;
+    minImpactSpeedKmh: number;
+    deformationScale: number;
+    impactRadiusScale: number;
+    yieldThreshold: number;
+    maxDentScale: number;
+    bucklingLiftBias: number;
+    springStiffness: number;
+    springDamping: number;
+    neighborCoupling: number;
+    sleepEpsilon: number;
+    wheelWellGuard: number;
+    zoneCompliance: {
+      bumper: number;
+      hoodFender: number;
+      doorSill: number;
+      cabinPillar: number;
+    };
+    normalRecomputeInterval: number;
+    lightBreakThreshold: number;
+    showCageDebug: boolean;
+  };
   audio: {
     muted: boolean;
     masterVolume: number;
@@ -531,6 +555,30 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       cameraDriftAlign: 0.65,
       cameraDynamicFovMax: 59,
       invertCameraY: false,
+    },
+    softBody: {
+      enabled: true,
+      repairOnReset: false,
+      minImpactSpeedKmh: 12,
+      deformationScale: 1.0,
+      impactRadiusScale: 1.0,
+      yieldThreshold: 0.025,
+      maxDentScale: 1.0,
+      bucklingLiftBias: 0.18,
+      springStiffness: 180,
+      springDamping: 18,
+      neighborCoupling: 0.18,
+      sleepEpsilon: 0.001,
+      wheelWellGuard: 0.25,
+      zoneCompliance: {
+        bumper: 1.0,
+        hoodFender: 0.78,
+        doorSill: 0.55,
+        cabinPillar: 0.22,
+      },
+      normalRecomputeInterval: 2,
+      lightBreakThreshold: 0.16,
+      showCageDebug: false,
     },
     audio: {
       muted: false,

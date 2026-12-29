@@ -10,6 +10,7 @@ import {
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { VehicleContactShadowSystem } from '../effects/contactShadows';
 import { SkidmarkSystem } from '../effects/skidmarks';
+import { CarSoftBody } from '../vehicle/carSoftBody';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
 import { VehicleCameraRig } from './vehicleCamera';
@@ -31,6 +32,7 @@ export class DriveModeController {
   private readonly wheelSpins: THREE.Mesh[] = [];
   private readonly wheelSpinAngle = [0, 0, 0, 0];
   private readonly carMat: THREE.MeshStandardMaterial;
+  private readonly softBody: CarSoftBody;
   private readonly contactShadows: VehicleContactShadowSystem;
   private readonly cameraRig = new VehicleCameraRig();
   private readonly carVel = new THREE.Vector3();
@@ -94,6 +96,9 @@ export class DriveModeController {
 
     this.carGroup.name = 'player-vehicle-root';
     this.carGroup.add(this.carMesh);
+
+    // 45-node elasto-plastic control cage skinning the player BMW chassis (0.00 ms when asleep).
+    this.softBody = new CarSoftBody(this.carSplit.chassis);
 
     // Decoupled ground-projected, yaw-only feathered contact shadows (never pitch/roll/flip with chassis).
     this.contactShadows = new VehicleContactShadowSystem(this.scene);
@@ -265,7 +270,24 @@ export class DriveModeController {
   resetCar(): void {
     this.jolt?.resetToNearestLane(this.carPos.x, this.carPos.z);
     this.skidmarks.clear();
+    if (CITY_CONFIG.softBody.repairOnReset) this.softBody.repair();
     this.cameraRig.resetBehind(this.carQuat);
+  }
+
+  repairCar(): void {
+    this.softBody.repair();
+  }
+
+  testCornerImpact(): void {
+    this.softBody.injectTestCornerImpact();
+  }
+
+  rebakeSoftBodyWeights(): void {
+    this.softBody.rebakeSkinWeights();
+  }
+
+  getSoftBodyTelemetry() {
+    return this.softBody.telemetry;
   }
 
   syncLiveTuning(): void {
@@ -360,15 +382,20 @@ export class DriveModeController {
     this.jolt.syncDebugColliders(this.debugCollidersGroup, CITY_CONFIG.driving.showColliders);
     this.audio.update(this.jolt.telemetry, true);
 
-    // Drain post-step impact events for camera shake + procedural crash audio.
+    // Drain post-step impact events for camera shake, crash audio & 45-node soft-body crumple.
     this.pendingImpacts.length = 0;
     if (this.jolt.consumeImpactEvents(this.pendingImpacts) > 0) {
       for (let i = 0; i < this.pendingImpacts.length; i++) {
         const ev = this.pendingImpacts[i];
         this.audio.playImpact(ev.kind, ev.intensity);
         this.camShakeAmp = Math.max(this.camShakeAmp, ev.intensity * (ev.kind === 'parkedCar' ? 0.22 : 0.14));
+        const speedKmh = ev.intensity * 90;
+        const side = i % 2 === 0 ? 0.72 : -0.72;
+        this.softBody.injectImpact(side, 0.56, 2.25, -Math.sign(side) * 0.28, 0, -0.96, speedKmh);
       }
     }
+    this.softBody.step(dt);
+    this.softBody.syncDebugCage(this.carGroup, this.active && CITY_CONFIG.softBody.showCageDebug);
 
     // Single-owner in-place sync: move the EXACT original InstancedMesh slot(s) directly from Jolt.
     if (this.propSink) {
@@ -481,6 +508,7 @@ export class DriveModeController {
     window.removeEventListener('keyup', this.onKeyUp);
     this.audio.dispose();
     this.skidmarks.dispose();
+    this.softBody.dispose();
     this.contactShadows.dispose();
     this.jolt?.dispose();
     this.jolt = null;

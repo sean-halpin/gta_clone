@@ -445,6 +445,9 @@ const debugMenu = new DebugMenu({
       refreshTextureAnisotropy();
     }
     if (section === 'diagnostics' && key === 'wireframeMode') syncWireframeMode();
+    if (section === 'softBody' && key === 'wheelWellGuard') {
+      driveController.rebakeSoftBodyWeights();
+    }
     sessionSaver.markConfigDirty();
     if (section === 'driving' || section === 'audio') {
       driveController.syncLiveTuning();
@@ -589,6 +592,9 @@ const debugMenu = new DebugMenu({
   onResetCar: () => driveController.resetCar(),
   onClearSkidmarks: () => driveController.clearSkidmarks(),
   onResetStreetProps: () => driveController.resetStreetProps(),
+  onRepairCar: () => driveController.repairCar(),
+  onTestCornerImpact: () => driveController.testCornerImpact(),
+  onRebakeSoftBody: () => driveController.rebakeSoftBodyWeights(),
   getDriveTelemetry: () => ({
     active: driveController.isActive(),
     loading: driveController.isLoading(),
@@ -598,6 +604,7 @@ const debugMenu = new DebugMenu({
     colliderAudit: driveController.getColliderAuditReport(),
     wheelSkid: driveController.getWheelSkid() ?? undefined,
     dynamicCounts: driveController.getDynamicCounts(),
+    softBody: driveController.getSoftBodyTelemetry(),
   }),
   onAutoBalance: () =>
     autoBalanceCurrentLighting({

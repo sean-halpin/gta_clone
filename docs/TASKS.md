@@ -21,6 +21,10 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Add 45-node elasto-plastic soft-body car damage (`src/vehicle/carSoftBody.ts`, `CITY_CONFIG.softBody`, `src/physics/driveController.ts`) driven by the post-step Jolt impact queue with sleeping solver (`0.00 ms` idle), transient `elasticOffset`-only neighbor coupling fix so settled dents sleep cleanly, top-4 IDW skinning w/ `wheelWellGuard` rebake, corner light-break flags, `Repair Car`/`Test Corner Impact` buttons, live telemetry, optional cage debug visualizer, and `Car Soft-Body Damage` Debug Menu section + nested `Zone Compliance` controls.
+
+- [x] Persist Debug Menu collapsible open/closed states across sessions (`src/debug/collapsibleState.ts`, `src/debug/debugMenu.ts`) under `citySim.debugMenu.collapsibles.v1` using stable explicit IDs (`diagnostics.overlap`, `diagnostics.profiling`, `driving.softBody.zones`), loaded before first paint, saved only on toggle/All clicks, with unit tests (`tests/carSoftBody.test.ts`).
+
 - [x] Eliminate intersection chunk-crossing stalls (`src/physics/joltWorld.ts`, `src/main.ts`): time-sliced `3×3` Jolt collider streaming (max 1 exiting + 1 entering chunk/frame, forward chunks prioritized closest-first), cached immutable Jolt `BoxShape`/`CylinderShape` instances (zero per-intersection WASM shape allocations), clamped accumulator (`MAX_FRAME_DT = 0.033`, `MAX_SUBSTEPS = 2`), and staggered directional shadow-map re-bakes by 2 frames after `chunksChanged`.
 
 - [x] Rebuild Drive Mode camera as a GTA V / Forza spherical rig (`src/physics/vehicleCamera.ts`): dead-center geometric car pivot, velocity-aligned `chaseYaw` drift framing, immediate world-space right-stick orbit (`-3°..+55°` pitch), critically damped 2nd-order spring auto-recenter (disabled when parked `< 5 km/h`), instant `R3` look-back, longitudinal accel lag, speed FOV dilation (`50°→59°`), asymmetric wall avoidance, horizon-level roll lock, and `LIVE` Debug Menu sliders (`Cam Spring Speed`, `Cam Orbit Sensitivity`, `Velocity Drift Align`, `Dynamic FOV Max`).

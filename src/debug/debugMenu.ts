@@ -12,6 +12,7 @@ import {
   serializeCityConfig,
 } from '../config/cityConfig';
 import { clearPersistedConfig } from '../config/persistence';
+import { loadCollapsibleStates, saveCollapsibleStates } from './collapsibleState';
 import type { OverlapReport } from './overlapDetector';
 import type { AutoBalanceResult } from './autoBalancer';
 import {
@@ -40,6 +41,9 @@ export interface DebugMenuCallbacks {
   onResetCar?: () => void;
   onClearSkidmarks?: () => void;
   onResetStreetProps?: () => void;
+  onRepairCar?: () => void;
+  onTestCornerImpact?: () => void;
+  onRebakeSoftBody?: () => void;
   getDriveTelemetry?: () => {
     active: boolean;
     loading: boolean;
@@ -82,6 +86,13 @@ export interface DebugMenuCallbacks {
       isSpinning: boolean;
     }>;
     dynamicCounts?: { awakeCars: number; brokenProps: number; pitchDeg?: number; rollDeg?: number };
+    softBody?: {
+      active: boolean;
+      damagePct: number;
+      stepMs: number;
+      activeNodes: number;
+      lightsIntact: [boolean, boolean, boolean, boolean];
+    };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -126,6 +137,7 @@ type ControlDef = RangeControlDef | BoolControlDef | ColorControlDef | SelectCon
 
 interface SectionDef {
   id: CityConfigSection;
+  persistId?: string;
   title: string;
   toggleKey?: string;
   toggleRequiresRebuild?: boolean;
@@ -134,6 +146,7 @@ interface SectionDef {
   hasOverlapButton?: boolean;
   hasPerfAuditButtons?: boolean;
   hasDrivingControls?: boolean;
+  hasSoftBodyControls?: boolean;
 }
 
 const SECTIONS: SectionDef[] = [
@@ -520,6 +533,29 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'softBody',
+    title: 'Car Soft-Body Damage',
+    toggleKey: 'enabled',
+    hasSoftBodyControls: true,
+    controls: [
+      { kind: 'bool', key: 'repairOnReset', label: 'Repair on Reset [R]' },
+      { kind: 'range', key: 'minImpactSpeedKmh', label: 'Min Impact Speed (km/h)', min: 2, max: 45, step: 1 },
+      { kind: 'range', key: 'deformationScale', label: 'Deformation Scale', min: 0.2, max: 2.5, step: 0.05 },
+      { kind: 'range', key: 'impactRadiusScale', label: 'Impact Radius Scale', min: 0.5, max: 2.0, step: 0.05 },
+      { kind: 'range', key: 'yieldThreshold', label: 'Yield Threshold (m)', min: 0.005, max: 0.08, step: 0.002 },
+      { kind: 'range', key: 'maxDentScale', label: 'Max Dent Scale', min: 0.2, max: 2.0, step: 0.05 },
+      { kind: 'range', key: 'bucklingLiftBias', label: 'Buckling Lift Bias', min: 0.0, max: 0.6, step: 0.02 },
+      { kind: 'range', key: 'springStiffness', label: 'Spring Stiffness', min: 40, max: 400, step: 5 },
+      { kind: 'range', key: 'springDamping', label: 'Spring Damping', min: 4, max: 45, step: 1 },
+      { kind: 'range', key: 'neighborCoupling', label: 'Neighbor Coupling', min: 0.0, max: 0.6, step: 0.02 },
+      { kind: 'range', key: 'sleepEpsilon', label: 'Sleep Epsilon (m)', min: 0.0002, max: 0.01, step: 0.0002 },
+      { kind: 'range', key: 'wheelWellGuard', label: 'Wheel-Well Guard', min: 0.05, max: 1.0, step: 0.05, repack: true },
+      { kind: 'range', key: 'normalRecomputeInterval', label: 'Normal Update Interval', min: 1, max: 8, step: 1 },
+      { kind: 'range', key: 'lightBreakThreshold', label: 'Light Break Threshold (m)', min: 0.04, max: 0.4, step: 0.01 },
+      { kind: 'bool', key: 'showCageDebug', label: 'Show 45-Node Cage Debug' },
+    ],
+  },
+  {
     id: 'audio',
     title: 'Vehicle Audio (BMW I6 Worklet)',
     controls: [
@@ -535,6 +571,7 @@ const SECTIONS: SectionDef[] = [
   },
   {
     id: 'diagnostics',
+    persistId: 'diagnostics.overlap',
     title: 'Overlap & Joinery Diagnostics',
     toggleKey: 'unifiedCorners',
     toggleRequiresRebuild: true,
@@ -546,6 +583,7 @@ const SECTIONS: SectionDef[] = [
   },
   {
     id: 'diagnostics',
+    persistId: 'diagnostics.profiling',
     title: 'Performance & Profiling',
     controls: [],
     hasPerfAuditButtons: true,
@@ -924,6 +962,7 @@ export class DebugMenu {
   private readonly sectionCards: Array<{
     card: HTMLDivElement;
     chevron: HTMLSpanElement;
+    persistKey: string;
     title: string;
     rows: Array<{ el: HTMLElement; label: string }>;
   }> = [];
@@ -1081,6 +1120,8 @@ export class DebugMenu {
     }
     if (requiresRebuild) {
       this.scheduleRebuild();
+    } else if (section === 'softBody' && key === 'wheelWellGuard') {
+      this.callbacks.onRebakeSoftBody?.();
     } else {
       this.callbacks.onLiveUpdate(section, key);
     }
@@ -1118,6 +1159,9 @@ export class DebugMenu {
   }
 
   private buildDOM(): void {
+    // Load saved collapsible states once before creating any cards (zero flicker).
+    const collapsibleStates = loadCollapsibleStates();
+
     // Vertical pull-tab on left edge
     const tab = document.createElement('button');
     tab.id = 'debug-drawer-tab';
@@ -1183,13 +1227,14 @@ export class DebugMenu {
     toggleAllBtn.type = 'button';
     toggleAllBtn.className = 'dd-btn';
     toggleAllBtn.textContent = 'All';
-    let allExpanded = false;
     toggleAllBtn.addEventListener('click', () => {
-      allExpanded = !allExpanded;
+      const next = !this.sectionCards.every((s) => s.card.classList.contains('expanded'));
       for (const sec of this.sectionCards) {
-        sec.card.classList.toggle('expanded', allExpanded);
-        sec.chevron.textContent = allExpanded ? '▾' : '▸';
+        sec.card.classList.toggle('expanded', next);
+        sec.chevron.textContent = next ? '▾' : '▸';
+        collapsibleStates[sec.persistKey] = next;
       }
+      saveCollapsibleStates(collapsibleStates);
     });
 
     toolbar.append(searchInput, toggleAllBtn);
@@ -1231,15 +1276,19 @@ export class DebugMenu {
     body.className = 'dd-body';
 
     for (const section of SECTIONS) {
+      const persistKey = section.persistId ?? section.id;
+      const initialExpanded = Object.prototype.hasOwnProperty.call(collapsibleStates, persistKey)
+        ? Boolean(collapsibleStates[persistKey])
+        : Boolean(section.defaultExpanded);
       const card = document.createElement('div');
-      card.className = section.defaultExpanded ? 'dd-section expanded' : 'dd-section';
+      card.className = initialExpanded ? 'dd-section expanded' : 'dd-section';
 
       const sHeader = document.createElement('div');
       sHeader.className = 'dd-section-header';
 
       const chevron = document.createElement('span');
       chevron.className = 'dd-chevron';
-      chevron.textContent = section.defaultExpanded ? '▾' : '▸';
+      chevron.textContent = initialExpanded ? '▾' : '▸';
 
       const sectionObj = CITY_CONFIG[section.id] as Record<string, unknown>;
       const sTitle = document.createElement('span');
@@ -1268,6 +1317,8 @@ export class DebugMenu {
       sHeader.addEventListener('click', () => {
         const expanded = card.classList.toggle('expanded');
         chevron.textContent = expanded ? '▾' : '▸';
+        collapsibleStates[persistKey] = expanded;
+        saveCollapsibleStates(collapsibleStates);
       });
       card.appendChild(sHeader);
 
@@ -1297,6 +1348,7 @@ export class DebugMenu {
         ) {
           return true;
         }
+        if (section.id === 'softBody' && !CITY_CONFIG.softBody.enabled) return true;
         if (section.id === 'trees') {
           if (!CITY_CONFIG.streetscape.enabled || !CITY_CONFIG.streetscape.treesEnabled) return true;
           if (['impostorDistance', 'impostorTransition'].includes(ctrlKey) && !CITY_CONFIG.trees.impostorEnabled) {
@@ -1739,6 +1791,153 @@ export class DebugMenu {
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 
+      if (section.hasSoftBodyControls) {
+        const actionRow = document.createElement('div');
+        actionRow.className = 'dd-footer-row';
+
+        const repairBtn = document.createElement('button');
+        repairBtn.type = 'button';
+        repairBtn.className = 'dd-btn dd-btn-success';
+        repairBtn.style.flex = '1';
+        repairBtn.textContent = 'Repair Car';
+        repairBtn.addEventListener('click', () => {
+          this.callbacks.onRepairCar?.();
+          for (const refresh of this.refreshers) refresh();
+        });
+
+        const testBtn = document.createElement('button');
+        testBtn.type = 'button';
+        testBtn.className = 'dd-btn dd-btn-primary';
+        testBtn.style.flex = '1';
+        testBtn.textContent = 'Test Corner Impact';
+        testBtn.addEventListener('click', () => {
+          this.callbacks.onTestCornerImpact?.();
+          for (const refresh of this.refreshers) refresh();
+        });
+
+        actionRow.append(repairBtn, testBtn);
+
+        const sbReadoutEl = document.createElement('div');
+        sbReadoutEl.className = 'dd-status';
+        sbReadoutEl.style.fontSize = '10px';
+        sbReadoutEl.style.color = '#94a3b8';
+        sbReadoutEl.style.marginBottom = '4px';
+        sbReadoutEl.textContent = 'Damage: 0.0% · SLEEPING · 0.00 ms · Nodes: 0 · Lights: OK';
+
+        const syncSoftBodyUI = () => {
+          const dt = this.callbacks.getDriveTelemetry?.();
+          const sb = dt?.softBody;
+          if (!sb) {
+            sbReadoutEl.textContent = 'Damage: — (enter Drive Mode) · SLEEPING';
+            return;
+          }
+          const stateTxt = sb.active ? 'ACTIVE' : 'SLEEPING';
+          const l = sb.lightsIntact;
+          const lightsTxt = `FL:${l[0] ? '●' : '×'} FR:${l[1] ? '●' : '×'} RL:${l[2] ? '●' : '×'} RR:${l[3] ? '●' : '×'}`;
+          sbReadoutEl.textContent =
+            `Damage: ${sb.damagePct.toFixed(1)}% · ${stateTxt} · ${sb.stepMs.toFixed(2)}ms · Nodes:${sb.activeNodes} · ${lightsTxt}`;
+        };
+        this.refreshers.push(syncSoftBodyUI);
+        syncSoftBodyUI();
+
+        // Nested collapsible Zone Compliance subsection
+        const zonePersistKey = 'driving.softBody.zones';
+        const zoneExpanded = Object.prototype.hasOwnProperty.call(collapsibleStates, zonePersistKey)
+          ? Boolean(collapsibleStates[zonePersistKey])
+          : false;
+        const zoneCard = document.createElement('div');
+        zoneCard.className = zoneExpanded ? 'dd-section expanded' : 'dd-section';
+        zoneCard.style.marginTop = '4px';
+
+        const zoneHeader = document.createElement('div');
+        zoneHeader.className = 'dd-section-header';
+        zoneHeader.style.minHeight = '28px';
+        const zoneChev = document.createElement('span');
+        zoneChev.className = 'dd-chevron';
+        zoneChev.textContent = zoneExpanded ? '▾' : '▸';
+        const zoneTitle = document.createElement('span');
+        zoneTitle.className = 'dd-section-title';
+        zoneTitle.style.fontSize = '11px';
+        zoneTitle.textContent = 'Zone Compliance';
+        zoneHeader.append(zoneChev, zoneTitle);
+        zoneHeader.addEventListener('click', () => {
+          const exp = zoneCard.classList.toggle('expanded');
+          zoneChev.textContent = exp ? '▾' : '▸';
+          collapsibleStates[zonePersistKey] = exp;
+          saveCollapsibleStates(collapsibleStates);
+        });
+
+        const zoneControls = document.createElement('div');
+        zoneControls.className = 'dd-controls';
+        const zones: Array<[keyof typeof CITY_CONFIG.softBody.zoneCompliance, string]> = [
+          ['bumper', 'Front / Rear Bumper'],
+          ['hoodFender', 'Hood / Trunk / Fender'],
+          ['doorSill', 'Side Doors / Sills'],
+          ['cabinPillar', 'Cabin Roof / Pillars'],
+        ];
+        for (const [zKey, zLabel] of zones) {
+          const row = document.createElement('div');
+          row.className = 'dd-row';
+          const labelLine = document.createElement('div');
+          labelLine.className = 'dd-label-line';
+          const left = document.createElement('span');
+          left.className = 'dd-label-left';
+          const lbl = document.createElement('span');
+          lbl.className = 'dd-label';
+          lbl.textContent = zLabel;
+          left.append(lbl, this.makeBadge(false, false));
+
+          const slider = document.createElement('input');
+          slider.type = 'range';
+          slider.min = '0.05';
+          slider.max = '1.5';
+          slider.step = '0.05';
+          slider.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
+
+          const num = document.createElement('input');
+          num.type = 'number';
+          num.className = 'dd-num';
+          num.min = '0.05';
+          num.max = '1.5';
+          num.step = '0.05';
+          num.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
+
+          const syncZone = (raw: string) => {
+            const parsed = Number(raw);
+            if (!Number.isFinite(parsed)) return;
+            CITY_CONFIG.softBody.zoneCompliance[zKey] = parsed;
+            slider.value = String(parsed);
+            num.value = String(parsed);
+            this.applyChange('softBody', `zoneCompliance.${zKey}`, false);
+          };
+          slider.addEventListener('input', () => syncZone(slider.value));
+          num.addEventListener('change', () => syncZone(num.value));
+          this.refreshers.push(() => {
+            if (document.activeElement !== slider && document.activeElement !== num) {
+              slider.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
+              num.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
+            }
+            const dis = !CITY_CONFIG.softBody.enabled;
+            slider.disabled = dis;
+            num.disabled = dis;
+            row.classList.toggle('dd-row-disabled', dis);
+          });
+
+          const wrap = document.createElement('div');
+          wrap.className = 'dd-range-wrap';
+          wrap.append(slider);
+          labelLine.append(left, num);
+          row.append(labelLine, wrap);
+          zoneControls.appendChild(row);
+          trackedRows.push({ el: row, label: `zone compliance ${zLabel}` });
+        }
+
+        zoneCard.append(zoneHeader, zoneControls);
+        controls.prepend(actionRow, sbReadoutEl);
+        controls.appendChild(zoneCard);
+        trackedRows.push({ el: actionRow, label: 'repair car test corner impact soft body damage lights' });
+      }
+
       if (section.hasOverlapButton) {
         const resultEl = document.createElement('div');
         resultEl.className = 'dd-status';
@@ -1881,7 +2080,7 @@ export class DebugMenu {
 
       card.appendChild(controls);
       body.appendChild(card);
-      this.sectionCards.push({ card, chevron, title: section.title, rows: trackedRows });
+      this.sectionCards.push({ card, chevron, persistKey, title: section.title, rows: trackedRows });
     }
 
     this.root.appendChild(body);

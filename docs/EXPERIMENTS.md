@@ -131,3 +131,16 @@ Copy this structure for each new entry:
   - **International:** Converted window bays to continuous floor-to-ceiling tinted curtain walls with thin flush aluminum mullions (`0.055–0.065m`) and subtle vertical I-beam ribs, and omitted heavy masonry corner posts.
 - **Result:** All 13 unit tests pass (including regression checks for `setbackCap` depth, non-overlapping setback/crown counts, no Art Deco water tower, no International masonry corners, and Beaux-Arts cornice projection >= `1.0m`), typecheck clean, build clean.
 - **Decision:** Keep.
+
+
+## 45-Node Elasto-Plastic Soft-Body Car Damage & Collapsible State Persistence
+- **Date:** 2026-12-29
+- **Goal:** Add a zero-shader, sleeping `3×3×5` elasto-plastic control cage for player BMW crumple damage driven by the post-step Jolt impact queue, and persist Debug Menu collapsible open/closed states across sessions.
+- **Implementation:**
+  - `src/vehicle/carSoftBody.ts`: 45-node local-space cage (`restPos`, `plasticOffset`, `elasticOffset`, `velocity`, `zoneId`), orthogonal neighbor links, top-4 IDW skinning (`1/(dist^3.5 + 1e-4)` normalized) with `wheelWellGuard` attenuation, sleeping solver (`0.00 ms` idle), metallic plasticity (`yieldThreshold`, `maxDentScale`, `bucklingLiftBias`), throttled normal recomputation (+ guaranteed final pass on settle), corner light-break flags (`FL/FR/RL/RR`), `repair()`, `injectTestCornerImpact()`, and optional `showCageDebug` wireframe visualizer.
+  - **Bug caught by unit test:** Neighbor buckling links originally coupled `plasticOffset + elasticOffset`, which applied a persistent non-zero restoring force after permanent dents and prevented the solver from ever sleeping. Changed coupling to transient `elasticOffset` only so dents settle cleanly back to `SLEEPING` (`0.00 ms`).
+  - `src/debug/collapsibleState.ts` & `src/debug/debugMenu.ts`: Persists every collapsible section/subsection state in `localStorage` under `citySim.debugMenu.collapsibles.v1` (`Record<string, boolean>`), keyed by stable explicit IDs (`section.persistId ?? section.id`, plus `'diagnostics.overlap'`, `'diagnostics.profiling'`, `'driving.softBody.zones'`). Loaded once before first paint (zero flicker), saved only on toggle clicks / `All` button (never in rAF), with `try/catch` guard on malformed JSON or throwing storage.
+- **Config (`CITY_CONFIG.softBody`):**
+  - `enabled` (`true`), `repairOnReset` (`false`), `minImpactSpeedKmh` (`12`), `deformationScale` (`1.0`), `impactRadiusScale` (`1.0`), `yieldThreshold` (`0.025`), `maxDentScale` (`1.0`), `bucklingLiftBias` (`0.18`), `springStiffness` (`180`), `springDamping` (`18`), `neighborCoupling` (`0.18`), `sleepEpsilon` (`0.001`), `wheelWellGuard` (`0.25`, triggers `onRebakeSoftBody`), `zoneCompliance.{bumper, hoodFender, doorSill, cabinPillar}`, `normalRecomputeInterval` (`2`), `lightBreakThreshold` (`0.16`), `showCageDebug` (`false`).
+- **Verification:** `tests/carSoftBody.test.ts` (5 tests: sub-threshold ignore, heavy impact yield/clamp/sleep/repair, missing/malformed/valid/throwing `localStorage` handling). Full suite `18/18` files (`74/74` tests), `npm run typecheck`, and `npm run build` pass.
+- **Decision:** Keep.

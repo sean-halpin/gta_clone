@@ -1,0 +1,492 @@
+import * as THREE from 'three';
+import { CITY_CONFIG } from '../config/cityConfig';
+
+const NX = 3; // width: left, center, right
+const NY = 3; // height: sill, beltline, roof
+const NZ = 5; // length: rear bumper, rear quarter, cabin, front fender/hood, front bumper
+export const SOFT_BODY_NODE_COUNT = NX * NY * NZ; // 45
+
+const ZONE_BUMPER = 0;
+const ZONE_HOOD_FENDER = 1;
+const ZONE_DOOR_SILL = 2;
+const ZONE_CABIN_PILLAR = 3;
+
+const BASE_MAX_DENT: readonly number[] = [0.34, 0.24, 0.18, 0.08];
+
+// Corner node indices (beltline y=1) for headlight/taillight break checks
+const CORNER_NODE_FL = nodeIndex(2, 1, 4); // +X, beltline, +Z front
+const CORNER_NODE_FR = nodeIndex(0, 1, 4); // -X, beltline, +Z front
+const CORNER_NODE_RL = nodeIndex(2, 1, 0); // +X, beltline, -Z rear
+const CORNER_NODE_RR = nodeIndex(0, 1, 0); // -X, beltline, -Z rear
+
+const WHEEL_CENTERS: ReadonlyArray<[number, number, number]> = [
+  [-0.90, 0.335,  1.38],
+  [ 0.90, 0.335,  1.38],
+  [-0.90, 0.335, -1.38],
+  [ 0.90, 0.335, -1.38],
+];
+
+function nodeIndex(ix: number, iy: number, iz: number): number {
+  return (iz * NY + iy) * NX + ix;
+}
+
+export interface SoftBodyTelemetry {
+  active: boolean;
+  damagePct: number;
+  stepMs: number;
+  activeNodes: number;
+  lightsIntact: [boolean, boolean, boolean, boolean]; // FL, FR, RL, RR
+}
+
+/**
+ * 45-Node (3×3×5) Elasto-Plastic Control Cage with top-4 IDW skinning.
+ * - Sleeps at 0.00 ms steady-state cost once settled.
+ * - Zero per-frame allocations inside step().
+ * - Zero extra shader programs (mutates existing chassis BufferGeometry in place).
+ */
+export class CarSoftBody {
+  readonly restPos = new Float32Array(SOFT_BODY_NODE_COUNT * 3);
+  readonly plasticOffset = new Float32Array(SOFT_BODY_NODE_COUNT * 3);
+  readonly elasticOffset = new Float32Array(SOFT_BODY_NODE_COUNT * 3);
+  readonly velocity = new Float32Array(SOFT_BODY_NODE_COUNT * 3);
+  readonly zoneId = new Uint8Array(SOFT_BODY_NODE_COUNT);
+
+  private readonly linksA: Uint8Array;
+  private readonly linksB: Uint8Array;
+
+  private readonly geom: THREE.BufferGeometry;
+  private readonly restVerts: Float32Array;
+  private readonly restNormals: Float32Array | null;
+  private readonly posAttr: THREE.BufferAttribute;
+  private readonly vertNodeIdx: Uint8Array;
+  private readonly vertNodeW: Float32Array;
+  private readonly vertCount: number;
+
+  private isActive = false;
+  private activeFrames = 0;
+  private debugGroup: THREE.Group | null = null;
+  private debugNodesMesh: THREE.InstancedMesh | null = null;
+  private debugLinksMesh: THREE.LineSegments | null = null;
+  private readonly tmpMat = new THREE.Matrix4();
+  private readonly tmpColor = new THREE.Color();
+
+  readonly telemetry: SoftBodyTelemetry = {
+    active: false,
+    damagePct: 0,
+    stepMs: 0,
+    activeNodes: 0,
+    lightsIntact: [true, true, true, true],
+  };
+
+  constructor(chassisGeom: THREE.BufferGeometry) {
+    this.geom = chassisGeom;
+    this.posAttr = chassisGeom.getAttribute('position') as THREE.BufferAttribute;
+    this.posAttr.setUsage(THREE.DynamicDrawUsage);
+    this.vertCount = this.posAttr.count;
+    this.restVerts = new Float32Array(this.posAttr.array as Float32Array);
+
+    const normAttr = chassisGeom.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    this.restNormals = normAttr ? new Float32Array(normAttr.array as Float32Array) : null;
+
+    // 1. Build 3×3×5 local-space control cage wrapping the BMW chassis
+    const xs = [-0.90, 0.0, 0.90];
+    const ys = [0.24, 0.78, 1.35];
+    const zs = [-2.32, -1.38, -0.15, 1.38, 2.34];
+    for (let iz = 0; iz < NZ; iz++) {
+      for (let iy = 0; iy < NY; iy++) {
+        for (let ix = 0; ix < NX; ix++) {
+          const i = nodeIndex(ix, iy, iz);
+          this.restPos[i * 3] = xs[ix];
+          this.restPos[i * 3 + 1] = ys[iy];
+          this.restPos[i * 3 + 2] = zs[iz];
+
+          if (iz === 0 || iz === 4) {
+            this.zoneId[i] = ZONE_BUMPER;
+          } else if (iy === 2 && iz === 2) {
+            this.zoneId[i] = ZONE_CABIN_PILLAR;
+          } else if (iz === 2) {
+            this.zoneId[i] = ZONE_DOOR_SILL;
+          } else {
+            this.zoneId[i] = ZONE_HOOD_FENDER;
+          }
+        }
+      }
+    }
+
+    // 2. Precompute orthogonal neighbor links (~96 links) for panel-to-panel buckling propagation
+    const aList: number[] = [];
+    const bList: number[] = [];
+    for (let iz = 0; iz < NZ; iz++) {
+      for (let iy = 0; iy < NY; iy++) {
+        for (let ix = 0; ix < NX; ix++) {
+          const u = nodeIndex(ix, iy, iz);
+          if (ix + 1 < NX) { aList.push(u); bList.push(nodeIndex(ix + 1, iy, iz)); }
+          if (iy + 1 < NY) { aList.push(u); bList.push(nodeIndex(ix, iy + 1, iz)); }
+          if (iz + 1 < NZ) { aList.push(u); bList.push(nodeIndex(ix, iy, iz + 1)); }
+        }
+      }
+    }
+    this.linksA = new Uint8Array(aList);
+    this.linksB = new Uint8Array(bList);
+
+    // 3. Precompute top-4 IDW skinning weights (one-time)
+    this.vertNodeIdx = new Uint8Array(this.vertCount * 4);
+    this.vertNodeW = new Float32Array(this.vertCount * 4);
+    this.rebakeSkinWeights();
+  }
+
+  /** Computes normalized top-4 Inverse Distance Weights with wheel-well guard attenuation. */
+  rebakeSkinWeights(): void {
+    const guardFactor = CITY_CONFIG.softBody.wheelWellGuard;
+    const topIdx = [0, 0, 0, 0];
+    const topDistSq = [Infinity, Infinity, Infinity, Infinity];
+
+    for (let v = 0; v < this.vertCount; v++) {
+      const vx = this.restVerts[v * 3];
+      const vy = this.restVerts[v * 3 + 1];
+      const vz = this.restVerts[v * 3 + 2];
+
+      topDistSq[0] = topDistSq[1] = topDistSq[2] = topDistSq[3] = Infinity;
+      for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+        const dx = vx - this.restPos[n * 3];
+        const dy = vy - this.restPos[n * 3 + 1];
+        const dz = vz - this.restPos[n * 3 + 2];
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < topDistSq[3]) {
+          let slot = 3;
+          while (slot > 0 && dSq < topDistSq[slot - 1]) {
+            topDistSq[slot] = topDistSq[slot - 1];
+            topIdx[slot] = topIdx[slot - 1];
+            slot--;
+          }
+          topDistSq[slot] = dSq;
+          topIdx[slot] = n;
+        }
+      }
+
+      let wSum = 0;
+      const base = v * 4;
+      for (let k = 0; k < 4; k++) {
+        const dist = Math.sqrt(topDistSq[k]);
+        const w = 1 / (Math.pow(dist, 3.5) + 1e-4);
+        this.vertNodeIdx[base + k] = topIdx[k];
+        this.vertNodeW[base + k] = w;
+        wSum += w;
+      }
+
+      // Guard wheel wells so crumpled fenders don't clip aggressively through spinning tyres
+      let guard = 1.0;
+      for (let c = 0; c < 4; c++) {
+        const [wx, wy, wz] = WHEEL_CENTERS[c];
+        const d = Math.hypot(vx - wx, vy - wy, vz - wz);
+        if (d < 0.48) {
+          guard = Math.min(guard, guardFactor + (1 - guardFactor) * (d / 0.48));
+        }
+      }
+
+      const invSum = (wSum > 0 ? 1 / wSum : 0) * guard;
+      for (let k = 0; k < 4; k++) {
+        this.vertNodeW[base + k] *= invSum;
+      }
+    }
+  }
+
+  private getZoneCompliance(zone: number): number {
+    const zc = CITY_CONFIG.softBody.zoneCompliance;
+    if (zone === ZONE_BUMPER) return zc.bumper;
+    if (zone === ZONE_HOOD_FENDER) return zc.hoodFender;
+    if (zone === ZONE_DOOR_SILL) return zc.doorSill;
+    return zc.cabinPillar;
+  }
+
+  /**
+   * Injects an impact in car-local space (called strictly from post-step Jolt queue).
+   * @param localX/Y/Z Impact point in chassis local coordinates (car mesh frame).
+   * @param dirX/Y/Z Inward impact direction unit vector in local coordinates.
+   * @param speedKmh Relative impact speed in km/h.
+   */
+  injectImpact(
+    localX: number,
+    localY: number,
+    localZ: number,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    speedKmh: number,
+  ): void {
+    const cfg = CITY_CONFIG.softBody;
+    if (!cfg.enabled || speedKmh < cfg.minImpactSpeedKmh) return;
+
+    const speedNorm = Math.min(1.8, (speedKmh - cfg.minImpactSpeedKmh) / 65 + 0.18);
+    const radius = (0.55 + Math.min(1, speedNorm) * 0.7) * cfg.impactRadiusScale;
+    const impulseMag = speedNorm * 4.2 * cfg.deformationScale;
+    const isLongitudinal = Math.abs(dirZ) > Math.abs(dirX) * 0.9;
+
+    let woke = false;
+    for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+      const i3 = n * 3;
+      const d = Math.hypot(
+        this.restPos[i3] - localX,
+        this.restPos[i3 + 1] - localY,
+        this.restPos[i3 + 2] - localZ,
+      );
+      if (d >= radius) continue;
+      const falloff = 1 - d / radius;
+      const w = falloff * falloff * this.getZoneCompliance(this.zoneId[n]);
+      const imp = impulseMag * w;
+      if (imp <= 0.001) continue;
+
+      this.velocity[i3] += dirX * imp;
+      this.velocity[i3 + 1] += dirY * imp + (isLongitudinal ? cfg.bucklingLiftBias * imp : 0);
+      this.velocity[i3 + 2] += dirZ * imp;
+      woke = true;
+    }
+
+    if (woke) {
+      this.isActive = true;
+      this.activeFrames = 0;
+    }
+  }
+
+  /** Synthetic ~65 km/h front-left corner hit for live Debug Menu tuning while parked. */
+  injectTestCornerImpact(): void {
+    this.injectImpact(0.75, 0.58, 2.28, -0.35, 0.0, -0.94, 65);
+  }
+
+  /** Advances the 45-node elasto-plastic solver (0.00 ms when asleep!). */
+  step(rawDt: number): boolean {
+    const cfg = CITY_CONFIG.softBody;
+    if (!cfg.enabled || !this.isActive) {
+      this.telemetry.active = false;
+      this.telemetry.stepMs = 0;
+      this.telemetry.activeNodes = 0;
+      return false;
+    }
+
+    const t0 = performance.now();
+    const dt = Math.min(0.033, Math.max(0.0001, rawDt));
+    const kSpring = cfg.springStiffness;
+    const cDamp = cfg.springDamping;
+    const yieldThr = cfg.yieldThreshold;
+    const maxDentScale = cfg.maxDentScale;
+    const coupling = cfg.neighborCoupling;
+    const sleepEps = cfg.sleepEpsilon;
+
+    // 1. Elastic spring-damper integration + transient neighbor buckling coupling
+    // Couple elasticOffset only (never permanent plasticOffset) so settled dents can sleep at 0.00 ms.
+    for (let l = 0; l < this.linksA.length; l++) {
+      const a = this.linksA[l] * 3;
+      const b = this.linksB[l] * 3;
+      for (let c = 0; c < 3; c++) {
+        const diff = this.elasticOffset[b + c] - this.elasticOffset[a + c];
+        const f = diff * coupling * dt * 28;
+        this.velocity[a + c] += f;
+        this.velocity[b + c] -= f;
+      }
+    }
+
+    let maxVel = 0;
+    let maxEl = 0;
+    let activeNodes = 0;
+    let totalDamage = 0;
+    let totalCap = 0;
+
+    for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+      const i3 = n * 3;
+      const maxDent = BASE_MAX_DENT[this.zoneId[n]] * maxDentScale;
+      totalCap += maxDent;
+
+      for (let c = 0; c < 3; c++) {
+        const ex = this.elasticOffset[i3 + c];
+        const vx = this.velocity[i3 + c];
+        const acc = -kSpring * ex - cDamp * vx;
+        const nv = vx + acc * dt;
+        const ne = ex + nv * dt;
+        this.velocity[i3 + c] = nv;
+        this.elasticOffset[i3 + c] = ne;
+      }
+
+      // Metallic plasticity rule: transfer excess beyond yieldThreshold permanently into plasticOffset
+      const eMag = Math.hypot(
+        this.elasticOffset[i3],
+        this.elasticOffset[i3 + 1],
+        this.elasticOffset[i3 + 2],
+      );
+      if (eMag > yieldThr) {
+        const excessRatio = (eMag - yieldThr) / eMag;
+        this.plasticOffset[i3] += this.elasticOffset[i3] * excessRatio;
+        this.plasticOffset[i3 + 1] += this.elasticOffset[i3 + 1] * excessRatio;
+        this.plasticOffset[i3 + 2] += this.elasticOffset[i3 + 2] * excessRatio;
+        const keepRatio = yieldThr / eMag;
+        this.elasticOffset[i3] *= keepRatio;
+        this.elasticOffset[i3 + 1] *= keepRatio;
+        this.elasticOffset[i3 + 2] *= keepRatio;
+      }
+
+      // Clamp permanent dent magnitude to per-zone cap
+      const pMag = Math.hypot(
+        this.plasticOffset[i3],
+        this.plasticOffset[i3 + 1],
+        this.plasticOffset[i3 + 2],
+      );
+      if (pMag > maxDent && pMag > 0) {
+        const s = maxDent / pMag;
+        this.plasticOffset[i3] *= s;
+        this.plasticOffset[i3 + 1] *= s;
+        this.plasticOffset[i3 + 2] *= s;
+      }
+      totalDamage += Math.min(pMag, maxDent);
+
+      const vMag = Math.hypot(this.velocity[i3], this.velocity[i3 + 1], this.velocity[i3 + 2]);
+      if (vMag > maxVel) maxVel = vMag;
+      if (eMag > maxEl) maxEl = eMag;
+      if (vMag > sleepEps || eMag > sleepEps) activeNodes++;
+    }
+
+    // 2. Skin all chassis vertices from restPos + sum(w_k * (plastic + elastic))
+    const arr = this.posAttr.array as Float32Array;
+    for (let v = 0; v < this.vertCount; v++) {
+      const v3 = v * 3;
+      const b4 = v * 4;
+      let dx = 0;
+      let dy = 0;
+      let dz = 0;
+      for (let k = 0; k < 4; k++) {
+        const n3 = this.vertNodeIdx[b4 + k] * 3;
+        const w = this.vertNodeW[b4 + k];
+        dx += w * (this.plasticOffset[n3] + this.elasticOffset[n3]);
+        dy += w * (this.plasticOffset[n3 + 1] + this.elasticOffset[n3 + 1]);
+        dz += w * (this.plasticOffset[n3 + 2] + this.elasticOffset[n3 + 2]);
+      }
+      arr[v3] = this.restVerts[v3] + dx;
+      arr[v3 + 1] = this.restVerts[v3 + 1] + dy;
+      arr[v3 + 2] = this.restVerts[v3 + 2] + dz;
+    }
+    this.posAttr.needsUpdate = true;
+
+    // 3. Sleep automatically when settled (+ guaranteed final normal pass!)
+    const settled = maxVel < Math.max(0.01, sleepEps * 10) && maxEl < sleepEps;
+    this.activeFrames += 1;
+    const interval = Math.max(1, Math.round(cfg.normalRecomputeInterval));
+    if (settled || this.activeFrames % interval === 0) {
+      this.geom.computeVertexNormals();
+    }
+    if (settled) {
+      this.elasticOffset.fill(0);
+      this.velocity.fill(0);
+      this.isActive = false;
+    }
+
+    // 4. Update corner light-break flags
+    const thr = cfg.lightBreakThreshold;
+    const pMagAt = (idx: number) =>
+      Math.hypot(this.plasticOffset[idx * 3], this.plasticOffset[idx * 3 + 1], this.plasticOffset[idx * 3 + 2]);
+    this.telemetry.lightsIntact[0] = pMagAt(CORNER_NODE_FL) < thr;
+    this.telemetry.lightsIntact[1] = pMagAt(CORNER_NODE_FR) < thr;
+    this.telemetry.lightsIntact[2] = pMagAt(CORNER_NODE_RL) < thr;
+    this.telemetry.lightsIntact[3] = pMagAt(CORNER_NODE_RR) < thr;
+
+    this.telemetry.active = this.isActive;
+    this.telemetry.activeNodes = activeNodes;
+    this.telemetry.damagePct = totalCap > 0 ? Math.min(100, (totalDamage / totalCap) * 280) : 0;
+    this.telemetry.stepMs = performance.now() - t0;
+    return true;
+  }
+
+  /** Instantly repairs all 45 cage nodes, restores rest positions/normals & lights, and sleeps. */
+  repair(): void {
+    this.plasticOffset.fill(0);
+    this.elasticOffset.fill(0);
+    this.velocity.fill(0);
+    (this.posAttr.array as Float32Array).set(this.restVerts);
+    this.posAttr.needsUpdate = true;
+    const normAttr = this.geom.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    if (normAttr && this.restNormals) {
+      (normAttr.array as Float32Array).set(this.restNormals);
+      normAttr.needsUpdate = true;
+    }
+    this.isActive = false;
+    this.telemetry.active = false;
+    this.telemetry.damagePct = 0;
+    this.telemetry.stepMs = 0;
+    this.telemetry.activeNodes = 0;
+    this.telemetry.lightsIntact[0] = true;
+    this.telemetry.lightsIntact[1] = true;
+    this.telemetry.lightsIntact[2] = true;
+    this.telemetry.lightsIntact[3] = true;
+  }
+
+  /** Optional cage debug visualizer (zero cost when off). */
+  syncDebugCage(parent: THREE.Object3D, enabled: boolean): void {
+    if (!enabled) {
+      if (this.debugGroup) this.debugGroup.visible = false;
+      return;
+    }
+    if (!this.debugGroup) {
+      this.debugGroup = new THREE.Group();
+      this.debugGroup.name = 'softbody-cage-debug';
+      const sg = new THREE.SphereGeometry(0.055, 6, 6);
+      const sm = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      this.debugNodesMesh = new THREE.InstancedMesh(sg, sm, SOFT_BODY_NODE_COUNT);
+      this.debugNodesMesh.position.y = -0.735;
+      this.debugNodesMesh.frustumCulled = false;
+
+      const linePos = new Float32Array(this.linksA.length * 6);
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute('position', new THREE.BufferAttribute(linePos, 3).setUsage(THREE.DynamicDrawUsage));
+      this.debugLinksMesh = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.5 }));
+      this.debugLinksMesh.position.y = -0.735;
+      this.debugLinksMesh.frustumCulled = false;
+
+      this.debugGroup.add(this.debugNodesMesh, this.debugLinksMesh);
+      parent.add(this.debugGroup);
+    }
+    this.debugGroup.visible = true;
+
+    if (this.debugNodesMesh) {
+      for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+        const i3 = n * 3;
+        const px = this.restPos[i3] + this.plasticOffset[i3] + this.elasticOffset[i3];
+        const py = this.restPos[i3 + 1] + this.plasticOffset[i3 + 1] + this.elasticOffset[i3 + 1];
+        const pz = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2] + this.elasticOffset[i3 + 2];
+        this.tmpMat.makeTranslation(px, py, pz);
+        this.debugNodesMesh.setMatrixAt(n, this.tmpMat);
+
+        const pMag = Math.hypot(this.plasticOffset[i3], this.plasticOffset[i3 + 1], this.plasticOffset[i3 + 2]);
+        const eMag = Math.hypot(this.elasticOffset[i3], this.elasticOffset[i3 + 1], this.elasticOffset[i3 + 2]);
+        this.tmpColor.setHex(pMag > 0.02 ? 0xef4444 : eMag > 0.005 ? 0xfacc15 : 0x22c55e);
+        this.debugNodesMesh.setColorAt(n, this.tmpColor);
+      }
+      this.debugNodesMesh.instanceMatrix.needsUpdate = true;
+      if (this.debugNodesMesh.instanceColor) this.debugNodesMesh.instanceColor.needsUpdate = true;
+    }
+
+    if (this.debugLinksMesh) {
+      const lp = this.debugLinksMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = lp.array as Float32Array;
+      for (let l = 0; l < this.linksA.length; l++) {
+        const a3 = this.linksA[l] * 3;
+        const b3 = this.linksB[l] * 3;
+        const o = l * 6;
+        arr[o] = this.restPos[a3] + this.plasticOffset[a3] + this.elasticOffset[a3];
+        arr[o + 1] = this.restPos[a3 + 1] + this.plasticOffset[a3 + 1] + this.elasticOffset[a3 + 1];
+        arr[o + 2] = this.restPos[a3 + 2] + this.plasticOffset[a3 + 2] + this.elasticOffset[a3 + 2];
+        arr[o + 3] = this.restPos[b3] + this.plasticOffset[b3] + this.elasticOffset[b3];
+        arr[o + 4] = this.restPos[b3 + 1] + this.plasticOffset[b3 + 1] + this.elasticOffset[b3 + 1];
+        arr[o + 5] = this.restPos[b3 + 2] + this.plasticOffset[b3 + 2] + this.elasticOffset[b3 + 2];
+      }
+      lp.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    if (this.debugGroup) {
+      this.debugNodesMesh?.geometry.dispose();
+      (this.debugNodesMesh?.material as THREE.Material | undefined)?.dispose();
+      this.debugLinksMesh?.geometry.dispose();
+      (this.debugLinksMesh?.material as THREE.Material | undefined)?.dispose();
+      this.debugGroup.parent?.remove(this.debugGroup);
+      this.debugGroup = null;
+    }
+  }
+}
