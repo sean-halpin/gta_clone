@@ -67,7 +67,13 @@ export function buildGlobalInstancedBatches(
       const geom = obj.geometry;
       const mat = obj.material;
       const name = obj.name || 'batched-mesh';
-      if (!includeProps && (name.startsWith('prop-') || name.startsWith('storefront-') || name.startsWith('rusticated-'))) return;
+      if (
+        !includeProps &&
+        name !== 'prop-lamp-pool' &&
+        (name.startsWith('prop-') || name.startsWith('storefront-') || name.startsWith('rusticated-'))
+      ) {
+        return;
+      }
       if (!includeOuterDetail && OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p))) return;
 
       // Window geometries are per-chunk shells sharing base position/normal/uv BufferAttributes;

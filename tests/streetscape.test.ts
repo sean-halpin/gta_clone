@@ -29,9 +29,11 @@ describe('streetscape', () => {
         expect(obj.castShadow).toBe(false);
         expect(obj.receiveShadow).toBe(true);
         if (obj.name === 'prop-lamp-pool') {
-          const mat = obj.material as THREE.MeshBasicMaterial;
+          const mat = obj.material as THREE.ShaderMaterial;
           expect(mat.blending).toBe(THREE.AdditiveBlending);
           expect(mat.depthWrite).toBe(false);
+          expect(mat.uniforms.uFadeStart.value).toBe(45.0);
+          expect(mat.uniforms.uFadeEnd.value).toBe(65.0);
           hasAdditiveLightPool = true;
         }
       }
@@ -66,8 +68,8 @@ describe('streetscape', () => {
     expect(pointLights).toBe(0);
     expect(instancedCount).toBeGreaterThanOrEqual(12);
     expect(hasPolygonOffsetMarkings).toBe(true);
-    // Legacy polka-dot floor decals are disabled by default in favor of 12 pooled 3D SpotLights.
-    expect(hasAdditiveLightPool).toBe(false);
+    // Distance-gated (>55m) additive floor glow decals seamlessly extend pooled 3D SpotLights.
+    expect(hasAdditiveLightPool).toBe(true);
 
     lib.dispose();
   });

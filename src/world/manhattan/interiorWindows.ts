@@ -187,8 +187,11 @@ const FRAGMENT_SHADER = /* glsl */ `
     if (fromTop < vBlindHeight) {
       float slat = 0.84 + 0.16 * sin(vUv.y * 120.0);
       vec3 blindBase = uBlindColor * slat;
-      vec3 blindLit = mix(blindBase * 0.42, blindBase * mix(vec3(1.0), uLitColor, 0.55) * 1.15, vLightState);
-      surfaceColor = mix(blindLit, envReflection, reflectMix * 0.65);
+      float unlitBlindBase = mix(0.28, 0.035, uNightFactor);
+      vec3 blindUnlit = blindBase * unlitBlindBase;
+      vec3 blindLitRoom = clamp(blindBase * mix(vec3(1.0), uLitColor, 0.65) * (uLitBrightness * 1.1), 0.0, 0.85);
+      vec3 blindColor = mix(blindUnlit, blindLitRoom, vLightState);
+      surfaceColor = mix(blindColor, envReflection, reflectMix * 0.65);
     } else {
       // 2. Parallax interior room box raycast in tangent space: X/Y in [-1, 1], Z in [-uRoomDepth, 0].
       vec3 ro = vec3(vUv.x * 2.0 - 1.0, vUv.y * 2.0 - 1.0, 0.0);

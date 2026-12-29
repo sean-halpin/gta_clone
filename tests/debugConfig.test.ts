@@ -55,12 +55,13 @@ describe('CITY_CONFIG', () => {
 
     applyMoodPreset('dusk-night');
     expect(CITY_CONFIG.lighting.sunColor).toBe(NIGHT_PRESET.lighting.sunColor);
-    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.35);
+    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.25);
     expect(CITY_CONFIG.lighting.sunElevation).toBe(42);
-    expect(CITY_CONFIG.lighting.hemiIntensity).toBe(0.32);
-    expect(CITY_CONFIG.lighting.hemiGroundColor).toBe('#2e1f12');
-    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.22);
-    expect(CITY_CONFIG.lighting.ambientColor).toBe('#1e2430');
+    expect(CITY_CONFIG.lighting.hemiIntensity).toBe(0.46);
+    expect(CITY_CONFIG.lighting.hemiSkyColor).toBe('#2a3d5c');
+    expect(CITY_CONFIG.lighting.hemiGroundColor).toBe('#3d2816');
+    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.36);
+    expect(CITY_CONFIG.lighting.ambientColor).toBe('#252c38');
     expect(CITY_CONFIG.lighting.envMapIntensity).toBe(0.35);
     expect(CITY_CONFIG.lighting.exposure).toBe(1.05);
     expect(CITY_CONFIG.fogSync.fogNear).toBe(85);
@@ -70,8 +71,9 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(0.72);
     expect(CITY_CONFIG.interiors.fresnelReflection).toBe(0.1);
     expect(CITY_CONFIG.interiors.glassReflection).toBe(0.1);
-    expect(CITY_CONFIG.streetscape.lightPoolsEnabled).toBe(false);
+    expect(CITY_CONFIG.streetscape.lightPoolsEnabled).toBe(true);
     expect(CITY_CONFIG.streetscape.pooledSpotLights).toBe(true);
+    expect(CITY_CONFIG.streetscape.headlightIntensity).toBe(1.15);
     expect(CITY_CONFIG.bloom.strength).toBe(0.45);
     expect(CITY_CONFIG.bloom.threshold).toBe(0.9);
     expect(CITY_CONFIG.bloom.radius).toBe(0.6);

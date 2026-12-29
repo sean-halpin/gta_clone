@@ -32,6 +32,7 @@ describe('interiorWindows', () => {
       expect(material.vertexShader).toContain('#include <fog_vertex>');
 
       expect(material.fragmentShader).toContain('uRoomDepth');
+      expect(material.fragmentShader).toContain('unlitBlindBase');
       expect(material.fragmentShader).toContain('#include <fog_pars_fragment>');
       expect(material.fragmentShader).toContain('#include <fog_fragment>');
 

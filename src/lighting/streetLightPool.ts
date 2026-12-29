@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
 
-export const POOLED_SPOTLIGHT_COUNT = 12;
+export const POOLED_SPOTLIGHT_COUNT = 20;
 const REASSIGN_INTERVAL_MS = 150;
 const REASSIGN_MOVE_DIST_SQ = 16; // 4.0m^2
+const GRID_CELL_SIZE = 38;
+const INTERSECTION_HALF_CELL = GRID_CELL_SIZE * 0.5;
+const CORNER_LAMP_RADIUS_SQ = 13.5 * 13.5;
 
 export interface StreetLightPoolOptions {
   count?: number;
@@ -16,9 +19,9 @@ export interface StreetLightPoolOptions {
 
 /**
  * High-performance nearest-N pooled THREE.SpotLight manager (`castShadow = false`).
- * Dynamically binds 12 shadowless spotlights to the nearest visible streetlamps around
- * the camera so real 3D PBR lighting & specular highlights hit asphalt, cars, curbs,
- * trees, and lower stone facades at < 0.3ms GPU cost.
+ * Dynamically binds 20 shadowless spotlights to the nearest visible streetlamps around
+ * the camera (prioritizing corner intersection lamps) so real 3D PBR lighting & specular
+ * highlights hit intersections, crosswalks, asphalt, cars, curbs, trees, and facades.
  */
 export class StreetLightPool {
   readonly lights: THREE.SpotLight[] = [];
@@ -32,10 +35,10 @@ export class StreetLightPool {
   constructor(scene: THREE.Scene, options: StreetLightPoolOptions = {}) {
     const count = options.count ?? POOLED_SPOTLIGHT_COUNT;
     const color = options.color ?? 0xffb86b;
-    const distance = options.distance ?? 28;
-    const angle = options.angle ?? Math.PI / 2.6;
-    const penumbra = options.penumbra ?? 0.85;
-    const decay = options.decay ?? 1.6;
+    const distance = options.distance ?? 44;
+    const angle = options.angle ?? Math.PI / 2.05;
+    const penumbra = options.penumbra ?? 0.92;
+    const decay = options.decay ?? 1.35;
 
     this.group.name = 'street-light-pool';
 
@@ -96,7 +99,8 @@ export class StreetLightPool {
     const camX = camera.position.x;
     const camZ = camera.position.z;
 
-    // Score lamps: prioritize in-frustum lamps closest to camera.
+    // Score lamps: prioritize in-frustum lamps closest to camera, with a boost for corner
+    // lamps near intersections so crosswalks and intersection centers stay warmly lit.
     const scored: Array<{ pos: THREE.Vector3; score: number }> = [];
     for (let i = 0; i < this.lampPositions.length; i++) {
       const p = this.lampPositions[i];
@@ -105,7 +109,13 @@ export class StreetLightPool {
       const distSq = dx * dx + dz * dz;
       if (distSq > 160 * 160) continue;
       const inFrustum = this.frustum.containsPoint(p);
-      scored.push({ pos: p, score: inFrustum ? distSq : distSq * 4.0 + 400 });
+      const modX = ((p.x % GRID_CELL_SIZE) + GRID_CELL_SIZE) % GRID_CELL_SIZE;
+      const modZ = ((p.z % GRID_CELL_SIZE) + GRID_CELL_SIZE) % GRID_CELL_SIZE;
+      const intDx = modX - INTERSECTION_HALF_CELL;
+      const intDz = modZ - INTERSECTION_HALF_CELL;
+      const isCornerLamp = intDx * intDx + intDz * intDz < CORNER_LAMP_RADIUS_SQ;
+      const baseScore = inFrustum ? distSq : distSq * 4.0 + 400;
+      scored.push({ pos: p, score: isCornerLamp ? baseScore * 0.65 : baseScore });
     }
 
     scored.sort((a, b) => a.score - b.score);

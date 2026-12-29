@@ -601,16 +601,19 @@ function createParkedCarWheelsGeometry(): THREE.BufferGeometry {
 }
 
 function createCarHeadlightsGeometry(): THREE.BufferGeometry {
+  // Two crisp, distinct outer corner headlamp lenses (0.22m x 0.12m each, x = ±0.66m),
+  // positioned at z = 2.27m so they sit cleanly on the front fascia outside the 2.26m bevel.
   return mergeBufferGeometries([
-    createBoxPart(0.32, 0.14, 0.08, -0.62, 0.62, 2.18),
-    createBoxPart(0.32, 0.14, 0.08, 0.62, 0.62, 2.18),
+    createBoxPart(0.22, 0.12, 0.06, -0.66, 0.62, 2.27),
+    createBoxPart(0.22, 0.12, 0.06, 0.66, 0.62, 2.27),
   ]);
 }
 
 function createCarTaillightsGeometry(): THREE.BufferGeometry {
+  // Two crisp, distinct outer corner taillight lenses (0.24m x 0.11m each, x = ±0.66m).
   return mergeBufferGeometries([
-    createBoxPart(0.36, 0.13, 0.08, -0.62, 0.64, -2.18),
-    createBoxPart(0.36, 0.13, 0.08, 0.62, 0.64, -2.18),
+    createBoxPart(0.24, 0.11, 0.06, -0.66, 0.64, -2.25),
+    createBoxPart(0.24, 0.11, 0.06, 0.66, 0.64, -2.25),
   ]);
 }
 
@@ -633,11 +636,11 @@ export class StreetscapeLibrary {
   private readonly markingsMaterial: THREE.MeshStandardMaterial;
   private readonly sidewalkMaterial: THREE.MeshStandardMaterial;
 
-  // Streetlamp + additive ground light pool + volumetric cone
+  // Streetlamp + distance-gated distant ground light pool + volumetric cone
   private readonly lampPostGeometry: THREE.BufferGeometry;
   private readonly lampLensGeometry: THREE.BufferGeometry;
   private readonly lightPoolGeometry: THREE.PlaneGeometry;
-  private readonly lightPoolMaterial: THREE.MeshBasicMaterial;
+  private readonly lightPoolMaterial: THREE.ShaderMaterial;
   private readonly lampConeGeometry: THREE.CylinderGeometry;
   private readonly lampConeMaterial: THREE.ShaderMaterial;
   private readonly signalSpillGeometry: THREE.PlaneGeometry;
@@ -777,18 +780,66 @@ export class StreetscapeLibrary {
     // Smaller recessed warm-emissive diffuser lens on the underside of the cobra-head hood
     this.lampLensGeometry = createBoxPart(0.18, 0.03, 0.36, 0, 5.38, 1.12);
 
-    // 6.0m x 6.0m additive ground light-pool decal quad (warm amber #ffbe66).
-    this.lightPoolGeometry = new THREE.PlaneGeometry(6.0, 6.0);
+    // 10.0m x 10.0m distance-gated additive ground glow decal for distant avenues (>55m)
+    // fading smoothly from 45m to 65m so near-camera 3D SpotLights blend seamlessly into distant streets.
+    this.lightPoolGeometry = new THREE.PlaneGeometry(10.0, 10.0);
     this.lightPoolGeometry.rotateX(-Math.PI / 2);
-    this.lightPoolMaterial = new THREE.MeshBasicMaterial({
-      map: lightPoolTex,
+    const poolUniforms = THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uMap: { value: lightPoolTex },
+        uOpacity: { value: CITY_CONFIG.streetscape.lightPoolIntensity },
+        uNightFactor: { value: 0.0 },
+        uFadeStart: { value: 45.0 },
+        uFadeEnd: { value: 65.0 },
+        uDistantOnly: { value: CITY_CONFIG.streetscape.pooledSpotLights ? 1.0 : 0.0 },
+      },
+    ]);
+    poolUniforms.uMap.value = lightPoolTex;
+    this.lightPoolMaterial = new THREE.ShaderMaterial({
+      fog: true,
       transparent: true,
-      opacity: CITY_CONFIG.streetscape.lightPoolIntensity,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
+      uniforms: poolUniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying float vCamDist;
+        varying float vFogDepth;
+        void main() {
+          vUv = uv;
+          vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vCamDist = length(worldPos.xyz - cameraPosition);
+          vec4 mvPosition = viewMatrix * worldPos;
+          vFogDepth = -mvPosition.z;
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        uniform float uOpacity;
+        uniform float uNightFactor;
+        uniform float uFadeStart;
+        uniform float uFadeEnd;
+        uniform float uDistantOnly;
+        uniform float fogNear;
+        uniform float fogFar;
+        varying vec2 vUv;
+        varying float vCamDist;
+        varying float vFogDepth;
+        void main() {
+          float distFade = mix(1.0, smoothstep(uFadeStart, uFadeEnd, vCamDist), uDistantOnly);
+          if (distFade <= 0.002 || uNightFactor <= 0.01) discard;
+          vec4 tex = texture2D(uMap, vUv);
+          float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+          float alpha = tex.a * uOpacity * uNightFactor * distFade * (1.0 - fogFactor);
+          if (alpha <= 0.002) discard;
+          gl_FragColor = vec4(tex.rgb * alpha, alpha);
+        }
+      `,
     });
     // Low-poly open-ended volumetric light cone (20 tris, Fresnel-faded additive ShaderMaterial).
     this.lampConeGeometry = new THREE.CylinderGeometry(0.15, 2.6, 5.5, 10, 1, true);
@@ -838,15 +889,26 @@ export class StreetscapeLibrary {
       depthWrite: false,
     });
 
-    // Fire hydrant (red body + silver cap/nozzles)
+    // Merge hydrant cap (silver vertex colors) into red body to save 1 global draw call.
+    const paintColor = (g: THREE.BufferGeometry, hex: number) => {
+      const p = g.getAttribute('position');
+      const arr = new Float32Array(p.count * 3);
+      const col = new THREE.Color(hex);
+      for (let i = 0; i < p.count; i++) {
+        arr[i * 3] = col.r;
+        arr[i * 3 + 1] = col.g;
+        arr[i * 3 + 2] = col.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return g;
+    };
     this.hydrantRedGeometry = mergeBufferGeometries([
-      createCylinderPart(0.15, 0.17, 0.72, 8, 0, 0.36, 0),
-      createCylinderPart(0.18, 0.18, 0.12, 8, 0, 0.68, 0),
+      paintColor(createCylinderPart(0.15, 0.17, 0.72, 8, 0, 0.36, 0), 0xb82924),
+      paintColor(createCylinderPart(0.18, 0.18, 0.12, 8, 0, 0.68, 0), 0xb82924),
+      paintColor(createCylinderPart(0.12, 0.15, 0.12, 8, 0, 0.8, 0), 0xc2c8cf),
+      paintColor(createBoxPart(0.42, 0.1, 0.1, 0, 0.5, 0), 0xc2c8cf),
     ]);
-    this.hydrantCapGeometry = mergeBufferGeometries([
-      createCylinderPart(0.12, 0.15, 0.12, 8, 0, 0.8, 0),
-      createBoxPart(0.42, 0.1, 0.1, 0, 0.5, 0),
-    ]);
+    this.hydrantCapGeometry = createBoxPart(0.01, 0.01, 0.01, 0, 0, 0);
 
     // Traffic signal pole + overhanging arm + housing + street name blade sign (#1c5e3a)
     this.signalPoleGeometry = mergeBufferGeometries([
@@ -867,9 +929,20 @@ export class StreetscapeLibrary {
     // Organic multi-cluster street trees
     this.treePitGeometry = new THREE.BoxGeometry(1.2, 0.03, 1.2);
     this.treePitGeometry.translate(0, 0.015, 0);
-    this.treeTrunkGeometry = new THREE.CylinderGeometry(0.14, 0.22, 2.6, 7);
-    this.treeTrunkGeometry.translate(0, 1.3, 0);
-    this.treeCanopyGeometry = createOrganicCanopyGeometry();
+    // Merge trunk (brown vertex colors) into canopy geometry to save 1 global draw call.
+    const trunkGeom = new THREE.CylinderGeometry(0.14, 0.22, 2.6, 7);
+    trunkGeom.translate(0, 1.3, 0);
+    const trunkPos = trunkGeom.getAttribute('position');
+    const trunkColors = new Float32Array(trunkPos.count * 3);
+    const bark = new THREE.Color(0x5c4332);
+    for (let i = 0; i < trunkPos.count; i++) {
+      trunkColors[i * 3] = bark.r;
+      trunkColors[i * 3 + 1] = bark.g;
+      trunkColors[i * 3 + 2] = bark.b;
+    }
+    trunkGeom.setAttribute('color', new THREE.BufferAttribute(trunkColors, 3));
+    this.treeTrunkGeometry = trunkGeom;
+    this.treeCanopyGeometry = mergeBufferGeometries([trunkGeom.clone(), createOrganicCanopyGeometry()]);
 
     // Manhole cover (0.75m diameter), storm grate, trash bin, parked sedan/taxi
     this.manholeGeometry = new THREE.CylinderGeometry(0.375, 0.375, 0.012, 12);
@@ -904,7 +977,12 @@ export class StreetscapeLibrary {
       roughness: 0.2,
       metalness: 0.0,
     });
-    this.hydrantRedMaterial = new THREE.MeshStandardMaterial({ color: 0xb82924, roughness: 0.45, metalness: 0.35 });
+    this.hydrantRedMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.42,
+      metalness: 0.45,
+    });
     this.silverMaterial = new THREE.MeshStandardMaterial({ color: 0xc2c8cf, roughness: 0.35, metalness: 0.8 });
     this.streetSignAveMaterial = new THREE.MeshStandardMaterial({
       map: aveSignTex,
@@ -951,17 +1029,17 @@ export class StreetscapeLibrary {
     this.headlightMaterial = new THREE.MeshStandardMaterial({
       color: 0xfff0c2,
       emissive: 0xfff0c2,
-      emissiveIntensity: 2.2,
+      emissiveIntensity: CITY_CONFIG.streetscape.headlightIntensity,
     });
     this.taillightMaterial = new THREE.MeshStandardMaterial({
       color: 0xff1e1e,
       emissive: 0xff1e1e,
-      emissiveIntensity: 2.4,
+      emissiveIntensity: 1.35,
     });
     this.taxiSignMaterial = new THREE.MeshStandardMaterial({
       color: 0xf7b500,
       emissive: 0xf7b500,
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 1.1,
     });
   }
 
@@ -1043,12 +1121,8 @@ export class StreetscapeLibrary {
       for (const [lx, lz, rotY] of lampPlacements) {
         lampMats.push(makeMat(lx, sy, lz, rotY));
         coneMats.push(makeMat(lx + Math.sin(rotY) * 1.4, sy + 2.75, lz + Math.cos(rotY) * 1.4, rotY));
-        if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
-          // Road-level pool shifted slightly into the roadway (y = 0.016m)
-          poolMats.push(makeMat(lx + Math.sin(rotY) * 2.2, 0.016, lz + Math.cos(rotY) * 2.2, 0, 1.0));
-          // Sidewalk-level pool centered on the sidewalk curb (y = sy + 0.012m) so no hard curb slice
-          poolMats.push(makeMat(lx - Math.sin(rotY) * 0.4, sy + 0.012, lz - Math.cos(rotY) * 0.4, 0, 0.72));
-        }
+        // Distant-gated (>55m) soft road-level pool so far avenues shimmer warmly instead of turning black.
+        poolMats.push(makeMat(lx + Math.sin(rotY) * 1.8, 0.016, lz + Math.cos(rotY) * 1.8, 0, 1.0));
       }
     }
 
@@ -1170,7 +1244,6 @@ export class StreetscapeLibrary {
     addInst('prop-signal-spill', this.signalSpillGeometry, this.signalGreenSpillMat, signalSpillMats, signalSpillColors);
 
     addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats);
-    addInst('prop-hydrant-cap', this.hydrantCapGeometry, this.silverMaterial, hydrantMats);
 
     // Avenue & cross-street traffic signals share dim lens mesh + pole mesh to minimize draw calls.
     const dimSignalMats = [
@@ -1187,7 +1260,6 @@ export class StreetscapeLibrary {
     addInst('prop-street-sign-ave', this.streetSignAveGeom, this.streetSignAveMaterial, streetSignMats);
     addInst('prop-street-sign-cross', this.streetSignCrossGeom, this.streetSignCrossMaterial, streetSignMats);
     addInst('prop-tree-pit', this.treePitGeometry, this.treePitMaterial, treePitMats);
-    addInst('prop-tree-trunk', this.treeTrunkGeometry, this.trunkMaterial, treeCanopyMats);
     addInst('prop-tree-canopy', this.treeCanopyGeometry, this.foliageMaterial, treeCanopyMats);
 
     addInst('prop-manhole', this.manholeGeometry, this.ironMaterial, manholeMats);
@@ -1217,7 +1289,12 @@ export class StreetscapeLibrary {
   }
 
   applyLiveConfig(): void {
-    this.lightPoolMaterial.opacity = CITY_CONFIG.streetscape.lightPoolIntensity;
+    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.75));
+    this.lightPoolMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.lightPoolIntensity;
+    this.lightPoolMaterial.uniforms.uNightFactor.value = nightFactor;
+    this.lightPoolMaterial.uniforms.uDistantOnly.value = CITY_CONFIG.streetscape.pooledSpotLights
+      ? 1.0
+      : 0.0;
     this.lightPoolMaterial.visible =
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
     this.lampConeMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.volumetricConeOpacity;
