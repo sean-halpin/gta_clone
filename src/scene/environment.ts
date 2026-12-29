@@ -5,6 +5,7 @@ import { type CityConfig, getCellSize } from '../world/config';
 export interface EnvironmentController {
   sunLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
+  ambientLight: THREE.AmbientLight;
   /**
    * Keeps the tight shadow frustum centered on the player, snapped to prevent shimmering.
    * Returns true if the light target actually moved (so the caller can trigger shadowMap.needsUpdate).
@@ -122,10 +123,16 @@ export function setupEnvironment(
   skyDomeMesh.visible = CITY_CONFIG.skyDome.enabled;
   scene.add(skyDomeMesh);
 
-  // 1. Hemisphere sky/ground bounce light (cool blue sky fill, dark warm asphalt bounce).
+  // 1. Hemisphere sky/ground bounce + subtle twilight canyon AmbientLight floor.
   const hemiLight = new THREE.HemisphereLight(0x87b8de, 0x2b2927, 0.8);
   hemiLight.position.set(0, 200, 0);
   scene.add(hemiLight);
+
+  const ambientLight = new THREE.AmbientLight(
+    CITY_CONFIG.lighting.ambientColor,
+    CITY_CONFIG.lighting.ambientIntensity,
+  );
+  scene.add(ambientLight);
 
   // 2. Low-angle directional sunlight (~35° azimuth, ~32° elevation) for street-canyon contrast.
   const sunOffset = new THREE.Vector3(
@@ -240,11 +247,14 @@ export function setupEnvironment(
     const l = CITY_CONFIG.lighting;
     sunLight.visible = l.enabled;
     hemiLight.visible = l.enabled;
+    ambientLight.visible = l.enabled;
     sunLight.color.set(l.sunColor);
     sunLight.intensity = l.sunIntensity;
     hemiLight.color.set(l.hemiSkyColor);
     hemiLight.groundColor.set(l.hemiGroundColor);
     hemiLight.intensity = l.hemiIntensity;
+    ambientLight.color.set(l.ambientColor);
+    ambientLight.intensity = l.ambientIntensity;
     sunLight.castShadow = l.shadowsEnabled;
     scene.environmentIntensity = l.envMapIntensity;
 
@@ -282,6 +292,7 @@ export function setupEnvironment(
   return {
     sunLight,
     hemiLight,
+    ambientLight,
     updateShadowTarget,
     applyLiveConfig,
     dispose: () => {

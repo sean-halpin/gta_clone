@@ -817,13 +817,14 @@ export class ManhattanBuildingGenerator {
   }
 
   applyLiveConfig(): void {
-    const isNight = CITY_CONFIG.lighting.sunIntensity < 0.75;
-    const skyCol = new THREE.Color(isNight ? '#0b1526' : CITY_CONFIG.skyDome.horizonColor);
-    const ambientVal = isNight ? 0.08 : 0.16;
+    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.75));
+    const skyCol = new THREE.Color(nightFactor > 0.5 ? '#050a14' : CITY_CONFIG.skyDome.horizonColor);
+    const ambientVal = THREE.MathUtils.lerp(0.16, 0.04, nightFactor);
 
     this.storefrontMaterial.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
     this.storefrontMaterial.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
     this.storefrontMaterial.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
+    this.storefrontMaterial.uniforms.uNightFactor.value = nightFactor;
     this.storefrontMaterial.uniforms.uSkyColor.value.copy(skyCol);
     this.storefrontMaterial.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.0, ambientVal * 0.9);
 

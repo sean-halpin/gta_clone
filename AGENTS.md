@@ -47,7 +47,8 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Dynamic Window Light Ratio:** Changing `litRatioUpper` or `litRatioStorefront` in `CITY_CONFIG` must update the `aLightState` instanced buffer attribute in real time without needing a full geometry rebuild.
 - **No Crushed Black Shadows (`#000000`):** Night presets must always pair cool twilight `HemisphereLight` sky fill (`#2d4d7c`) with warm amber urban ground bounce (`#52351a`, `hemiIntensity >= 0.45`) and moonlight (`>= 0.40`) so architectural masonry and normal maps stay readable.
 - **Non-Emissive Road Markings:** Road paint materials must never use emissive colors or pure `#ffffff` albedo; use lit `MeshStandardMaterial` with diffuse albedo `<= #b8bec4` so markings darken naturally at night.
-- **Adaptive Glass Fresnel (`uFresnelStrength`):** Scale glass reflection intensity down (`~0.18`) and unlit ambient low (`~0.06`) at night so unlit windows look dark and glassy instead of hazy grey.
+- **Adaptive Glass Fresnel (`uFresnelStrength` & `uNightFactor`):** Suppress Fresnel sky reflections (`<= 0.10`, `#050a14`) and unlit ambient (`~0.03`) via `uNightFactor` at night so unlit glass looks genuinely dark and never brighter than surrounding masonry.
+- **Canyon Ambient Floor at Night:** Night presets must include a twilight `AmbientLight` fill (`~0.28`, `#364f78`) alongside `HemisphereLight` so shadowed skyscraper canyons never crush to `#000000`.
 
 ## Procedural Materials & Vertex AO Standards
 
@@ -82,7 +83,7 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 ## Debug Menu & Configuration Standards
 
 - **Single Source of Truth (`CITY_CONFIG`):** Every new architectural feature, shader effect, lighting/weather preset, or density parameter added to the project **must** register its enable toggle and tunable parameters inside `CITY_CONFIG` (`src/config/cityConfig.ts`), expose a corresponding control in `src/debug/debugMenu.ts`, and serialize cleanly via **Dump JSON**.
-- **Input Isolation:** The RHS debug drawer must isolate pointer, wheel, and keyboard events (`stopPropagation()`) so interacting with sliders or buttons never rotates the camera or triggers pointer-lock.
+- **Input Isolation & Scrollable Layout:** The RHS debug drawer must use a `flex-direction: column; height: 100vh; overflow: hidden;` shell with a `flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;` scrollable body, pinned header/footer, and `stopPropagation()` on pointer/wheel/keyboard events so expanding multiple sections never clips controls or zooms the camera.
 - **Zero Overhead When Closed:** Do not run per-frame DOM updates inside `requestAnimationFrame` when the debug drawer is collapsed.
 
 ## Performance Budgets & Repeatable Profiling Standards

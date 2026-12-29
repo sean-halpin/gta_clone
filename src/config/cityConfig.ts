@@ -30,6 +30,8 @@ export interface CityRuntimeConfig {
     hemiIntensity: number;
     hemiSkyColor: string;
     hemiGroundColor: string;
+    ambientIntensity: number;
+    ambientColor: string;
     envMapIntensity: number;
     exposure: number;
     shadowsEnabled: boolean;
@@ -121,6 +123,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       hemiIntensity: 0.8,
       hemiSkyColor: '#87b8de',
       hemiGroundColor: '#2b2927',
+      ambientIntensity: 0.05,
+      ambientColor: '#ffffff',
       envMapIntensity: 0.85,
       exposure: 1.05,
       shadowsEnabled: true,
@@ -199,6 +203,8 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.lighting.hemiIntensity = 0.8;
       c.lighting.hemiSkyColor = '#87b8de';
       c.lighting.hemiGroundColor = '#2b2927';
+      c.lighting.ambientIntensity = 0.05;
+      c.lighting.ambientColor = '#ffffff';
       c.lighting.envMapIntensity = 0.85;
       c.lighting.exposure = 1.05;
       c.skyDome.zenithColor = '#4a7fb5';
@@ -223,6 +229,8 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.lighting.hemiIntensity = 0.55;
       c.lighting.hemiSkyColor = '#d99b72';
       c.lighting.hemiGroundColor = '#261f1d';
+      c.lighting.ambientIntensity = 0.05;
+      c.lighting.ambientColor = '#fff0df';
       c.lighting.envMapIntensity = 0.7;
       c.lighting.exposure = 1.08;
       c.skyDome.zenithColor = '#3f5f8c';
@@ -238,20 +246,22 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     label: 'Dusk / Night',
     requiresRebuild: false,
     apply: (c) => {
-      c.lighting.sunColor = '#6d96d9';
+      c.lighting.sunColor = '#7aa4e8';
       c.lighting.sunElevation = 18;
-      c.lighting.sunIntensity = 0.45;
-      c.lighting.hemiIntensity = 0.5;
-      c.lighting.hemiSkyColor = '#2d4d7c';
-      c.lighting.hemiGroundColor = '#52351a';
-      c.lighting.envMapIntensity = 0.3;
-      c.lighting.exposure = 1.0;
+      c.lighting.sunIntensity = 0.55;
+      c.lighting.hemiIntensity = 0.65;
+      c.lighting.hemiSkyColor = '#3a5f96';
+      c.lighting.hemiGroundColor = '#5e3d1e';
+      c.lighting.ambientIntensity = 0.28;
+      c.lighting.ambientColor = '#364f78';
+      c.lighting.envMapIntensity = 0.35;
+      c.lighting.exposure = 1.05;
       c.skyDome.zenithColor = '#0d1829';
       c.skyDome.horizonColor = '#142238';
       c.fogSync.fogColor = '#142238';
       c.interiors.litRatioUpper = 0.75;
       c.interiors.litRatioStorefront = 0.95;
-      c.interiors.fresnelReflection = 0.18;
+      c.interiors.fresnelReflection = 0.1;
       c.streetscape.lightPoolIntensity = 1.45;
       c.ultraRealism.asphaltWetness = 0.6;
       c.bloom.strength = 0.55;
@@ -268,6 +278,8 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.lighting.hemiIntensity = 0.65;
       c.lighting.hemiSkyColor = '#6e7b85';
       c.lighting.hemiGroundColor = '#222528';
+      c.lighting.ambientIntensity = 0.05;
+      c.lighting.ambientColor = '#cfd8e0';
       c.lighting.envMapIntensity = 0.6;
       c.lighting.exposure = 0.98;
       c.skyDome.zenithColor = '#54606b';

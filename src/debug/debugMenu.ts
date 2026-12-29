@@ -75,6 +75,8 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1 },
       { kind: 'range', key: 'sunElevation', label: 'Sun Elevation (°)', min: 5, max: 85, step: 1 },
       { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.05 },
+      { kind: 'range', key: 'ambientIntensity', label: 'Ambient Fill', min: 0, max: 1, step: 0.02 },
+      { kind: 'color', key: 'ambientColor', label: 'Ambient Color' },
       { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 2, step: 0.05 },
       { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.5, max: 1.8, step: 0.02 },
       { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },
@@ -206,10 +208,12 @@ const STYLES = /* css */ `
     top: 0;
     right: 0;
     height: 100vh;
-    width: min(340px, calc(100vw - 42px));
+    max-height: 100vh;
+    width: min(350px, calc(100vw - 42px));
     z-index: 9999;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
     background: rgba(12, 17, 24, 0.96);
     color: #e6edf5;
     border-left: 1px solid rgba(148, 163, 184, 0.24);
@@ -251,6 +255,7 @@ const STYLES = /* css */ `
     color: #93c5fd;
   }
   .dd-header {
+    flex-shrink: 0;
     padding: 10px 12px;
     border-bottom: 1px solid rgba(148, 163, 184, 0.18);
     display: flex;
@@ -288,8 +293,10 @@ const STYLES = /* css */ `
     border-color: #60a5fa;
   }
   .dd-body {
-    flex: 1;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 8px;
     display: flex;
     flex-direction: column;
@@ -429,6 +436,7 @@ const STYLES = /* css */ `
     border-color: #22c55e;
   }
   .dd-footer {
+    flex-shrink: 0;
     padding: 10px 12px;
     border-top: 1px solid rgba(148, 163, 184, 0.2);
     background: rgba(12, 17, 24, 0.96);

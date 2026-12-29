@@ -105,14 +105,15 @@ export class CityCellBuilder {
   }
 
   applyLiveConfig(): void {
-    const isNight = CITY_CONFIG.lighting.sunIntensity < 0.75;
-    const skyCol = new THREE.Color(isNight ? '#0b1526' : CITY_CONFIG.skyDome.horizonColor);
-    const ambientVal = isNight ? 0.06 : 0.14;
+    const nightFactor = Math.max(0, Math.min(1, (1.2 - CITY_CONFIG.lighting.sunIntensity) / 0.75));
+    const skyCol = new THREE.Color(nightFactor > 0.5 ? '#050a14' : CITY_CONFIG.skyDome.horizonColor);
+    const ambientVal = THREE.MathUtils.lerp(0.14, 0.03, nightFactor);
 
     for (const assets of this.windowAssets.values()) {
       assets.material.uniforms.uRoomDepth.value = CITY_CONFIG.interiors.roomDepth;
       assets.material.uniforms.uFresnelStrength.value = CITY_CONFIG.interiors.fresnelReflection;
       assets.material.uniforms.uGlassWarping.value = CITY_CONFIG.ultraRealism.glassWarping;
+      assets.material.uniforms.uNightFactor.value = nightFactor;
       assets.material.uniforms.uSkyColor.value.copy(skyCol);
       assets.material.uniforms.uAmbientColor.value.setRGB(ambientVal, ambientVal * 1.05, ambientVal * 1.2);
     }

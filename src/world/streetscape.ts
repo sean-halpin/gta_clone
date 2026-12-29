@@ -182,7 +182,7 @@ function createContactShadowTexture(): THREE.Texture {
   return configureTexture(new THREE.CanvasTexture(canvas), false, true);
 }
 
-/** Shared radial-gradient soft warm light pool texture (0xffd591 -> transparent). */
+/** Shared quadratic radial-gradient soft warm light pool texture (fades smoothly before curb edges). */
 function createLightPoolTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
     return makeFallbackTexture(32, [255, 213, 145, 90], true);
@@ -194,20 +194,24 @@ function createLightPoolTexture(): THREE.Texture {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createRadialGradient(
-      size / 2,
-      size / 2,
-      0,
-      size / 2,
-      size / 2,
-      size / 2,
-    );
-    grad.addColorStop(0.0, 'rgba(255, 190, 102, 0.58)');
-    grad.addColorStop(0.38, 'rgba(255, 185, 98, 0.26)');
-    grad.addColorStop(0.75, 'rgba(255, 175, 86, 0.06)');
-    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const half = size / 2;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (x - half) / half;
+        const dy = (y - half) / half;
+        const r = Math.min(1, Math.hypot(dx, dy));
+        const falloff = Math.pow(1.0 - r, 2.5);
+        const alpha = Math.round(falloff * 145);
+        const idx = (y * size + x) * 4;
+        data[idx] = 255;
+        data[idx + 1] = 192;
+        data[idx + 2] = 104;
+        data[idx + 3] = alpha;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   }
 
   return configureTexture(new THREE.CanvasTexture(canvas), false, true);
@@ -981,7 +985,10 @@ export class StreetscapeLibrary {
       for (const [lx, lz, rotY] of lampPlacements) {
         lampMats.push(makeMat(lx, sy, lz, rotY));
         if (CITY_CONFIG.streetscape.lightPoolsEnabled) {
-          poolMats.push(makeMat(lx + Math.sin(rotY) * 1.12, 0.015, lz + Math.cos(rotY) * 1.12, 0));
+          // Road-level pool shifted slightly into the roadway (y = 0.016m)
+          poolMats.push(makeMat(lx + Math.sin(rotY) * 2.2, 0.016, lz + Math.cos(rotY) * 2.2, 0, 1.0));
+          // Sidewalk-level pool centered on the sidewalk curb (y = sy + 0.012m) so no hard curb slice
+          poolMats.push(makeMat(lx - Math.sin(rotY) * 0.4, sy + 0.012, lz - Math.cos(rotY) * 0.4, 0, 0.72));
         }
       }
     }

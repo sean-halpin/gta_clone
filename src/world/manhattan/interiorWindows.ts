@@ -122,6 +122,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform float uFresnelStrength;
   uniform float uGlassWarping;
+  uniform float uNightFactor;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -146,13 +147,18 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 R = reflect(-V, N);
     float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.0);
-    float reflectMix = 0.09 + fresnel * uFresnelStrength;
+    float effectiveFresnel = mix(uFresnelStrength, min(uFresnelStrength, 0.10), uNightFactor);
+    float reflectMix = mix(0.09, 0.025, uNightFactor) + fresnel * effectiveFresnel;
 
-    // Urban canyon reflection gradient: sky blue above horizon, dark-to-lit building silhouettes below.
-    vec3 reflSky = mix(uSkyColor, vec3(0.28, 0.50, 0.78), clamp(R.y, 0.0, 1.0));
+    // Urban canyon reflection gradient: sky blue above horizon, dark night navy when uNightFactor=1.
+    vec3 nightSky = vec3(0.02, 0.039, 0.078); // #050a14
+    vec3 daySky = mix(uSkyColor, vec3(0.28, 0.50, 0.78), clamp(R.y, 0.0, 1.0));
+    vec3 reflSky = mix(daySky, nightSky, uNightFactor);
     float canyonBand = smoothstep(0.0, -0.35, R.y);
-    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * 0.14;
-    vec3 reflCanyon = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.14), canyonBand) + vec3(0.95, 0.82, 0.55) * buildingWin;
+    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * mix(0.14, 0.03, uNightFactor);
+    vec3 dayCanyon = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.14), canyonBand) + vec3(0.95, 0.82, 0.55) * buildingWin;
+    vec3 nightCanyon = vec3(0.031, 0.051, 0.090); // #080d17
+    vec3 reflCanyon = mix(dayCanyon, nightCanyon, uNightFactor);
     vec3 envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.18, R.y));
 
     // 1. Horizontal slatted blinds drawn down from top edge.
@@ -209,8 +215,9 @@ const FRAGMENT_SHADER = /* glsl */ `
 
       // Depth ambient occlusion + dim/emissive lighting state.
       float ao = mix(1.0, 0.56, depthFrac);
-      vec3 dimRoom = texColor * uAmbientColor * 1.45 * ao;
-      vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.45) * 1.38 * ao;
+      float unlitBright = mix(1.45, 0.35, uNightFactor);
+      vec3 dimRoom = texColor * uAmbientColor * unlitBright * ao;
+      vec3 litRoom = texColor * mix(vec3(1.0), uLitColor, 0.45) * 1.42 * ao;
       vec3 roomColor = mix(dimRoom, litRoom, vLightState);
 
       // 4. Exterior Fresnel urban canyon / sky reflection blended over the interior room.
@@ -395,6 +402,7 @@ export function createInteriorWindowMaterial(
       uSkyColor: { value: new THREE.Color(visuals.skyColor) },
       uFresnelStrength: { value: visuals.fresnelStrength },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
+      uNightFactor: { value: 0.0 },
     },
   ]);
 
@@ -684,6 +692,7 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uSkyColor: { value: new THREE.Color(0x87ceeb) },
       uFresnelStrength: { value: 0.3 },
       uGlassWarping: { value: CITY_CONFIG.ultraRealism.glassWarping },
+      uNightFactor: { value: 0.0 },
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;
