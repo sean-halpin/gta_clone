@@ -4,7 +4,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 - **Last updated:** 2026-12-28
 - **Stage:** Infinite grid cityscape with procedural Manhattan modular facades
-- **Build / Tests:** Passing (`npm test`: 34 passed, `npm run typecheck`: clean, `npm run build`: clean)
+- **Build / Tests:** Passing (`npm test`: 36 passed, `npm run typecheck`: clean, `npm run build`: clean)
 
 ## What Exists
 
@@ -30,7 +30,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 - **HUD & Controls:**
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.
-- **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, `tests/interiorWindows.test.ts`, `tests/surfaceMaps.test.ts`, `tests/streetscape.test.ts`, `tests/overlapDetector.test.ts`, `tests/debugConfig.test.ts`, and `tests/perfProfiler.test.ts`.
+- **Tests:** `tests/cityLayout.test.ts`, `tests/manhattan.test.ts`, `tests/interiorWindows.test.ts`, `tests/surfaceMaps.test.ts`, `tests/streetscape.test.ts`, `tests/overlapDetector.test.ts`, `tests/debugConfig.test.ts`, `tests/perfProfiler.test.ts`, and `tests/cinematicFlyby.test.ts`.
 
 ## What Works
 

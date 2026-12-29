@@ -23,6 +23,8 @@ export interface DebugMenuCallbacks {
   getTelemetry: () => TelemetrySnapshot;
   onRunSceneAudit: () => SceneAuditReport;
   onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
+  onStartFlyby: () => void;
+  onRecordFlyby: () => void;
 }
 
 interface RangeControlDef {
@@ -175,6 +177,17 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'asphaltWetness', label: 'Asphalt Wetness', min: 0, max: 1, step: 0.05 },
       { kind: 'range', key: 'glassWarping', label: 'Glass Warping', min: 0, max: 0.08, step: 0.002 },
       { kind: 'bool', key: 'carContactShadows', label: 'Car Contact Shadows' },
+    ],
+  },
+  {
+    id: 'flyby',
+    title: 'Cinematic Flyby & Recording',
+    toggleKey: 'durationSeconds',
+    controls: [
+      { kind: 'range', key: 'durationSeconds', label: 'Duration (s)', min: 8, max: 40, step: 1 },
+      { kind: 'range', key: 'startAltitude', label: 'Start Altitude (m)', min: 60, max: 160, step: 2 },
+      { kind: 'range', key: 'streetAltitude', label: 'Street Altitude (m)', min: 1.8, max: 6.0, step: 0.2 },
+      { kind: 'range', key: 'bankIntensity', label: 'Bank Intensity', min: 0, max: 1, step: 0.05 },
     ],
   },
   {
@@ -529,6 +542,14 @@ export class DebugMenu {
     }
   }
 
+  /** Hides the drawer & pull-tab completely during clean-frame video capture. */
+  setHiddenForRecording(hidden: boolean): void {
+    this.root.style.display = hidden ? 'none' : 'flex';
+    if (hidden) {
+      this.toggle(false);
+    }
+  }
+
   dispose(): void {
     if (this.rebuildTimer !== null) {
       window.clearTimeout(this.rebuildTimer);
@@ -862,6 +883,29 @@ export class DebugMenu {
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
         }
+      }
+
+      if (section.id === 'flyby') {
+        const flybyRow = document.createElement('div');
+        flybyRow.className = 'dd-footer-row';
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'dd-btn dd-btn-primary';
+        playBtn.style.flex = '1';
+        playBtn.textContent = '▶ Start Flyby [C]';
+        playBtn.addEventListener('click', () => this.callbacks.onStartFlyby());
+
+        const recBtn = document.createElement('button');
+        recBtn.type = 'button';
+        recBtn.className = 'dd-btn';
+        recBtn.style.flex = '1';
+        recBtn.textContent = '⏺ Record Flyby Video';
+        recBtn.addEventListener('click', () => this.callbacks.onRecordFlyby());
+
+        flybyRow.append(playBtn, recBtn);
+        controls.prepend(flybyRow);
+        trackedRows.push({ el: flybyRow, label: 'start record flyby video camera' });
       }
 
       if (section.hasOverlapButton) {

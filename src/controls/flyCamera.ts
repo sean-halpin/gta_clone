@@ -71,7 +71,7 @@ export class FlyCameraController {
       (this.isDown('KeyA', 'ArrowLeft') ? 1 : 0);
     const verticalInput =
       (this.isDown('Space', 'KeyE') ? 1 : 0) -
-      (this.isDown('KeyC', 'KeyQ') ? 1 : 0);
+      (this.isDown('KeyQ') ? 1 : 0);
 
     if (forwardInput !== 0 || rightInput !== 0) {
       this.camera.getWorldDirection(this.forward);

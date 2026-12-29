@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { CinematicFlybyController } from './camera/cinematicFlyby';
 import { CITY_CONFIG } from './config/cityConfig';
 import { FlyCameraController } from './controls/flyCamera';
 import { DebugMenu } from './debug/debugMenu';
@@ -77,6 +78,29 @@ scene.add(cityStreamer.group);
 cityStreamer.update(camera.position.x, camera.position.z);
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
+const hudElement = document.getElementById('hud');
+
+let debugMenuRef: DebugMenu | null = null;
+const flyby = new CinematicFlybyController(camera, renderer, config, {
+  onStateChange: ({ recording }) => {
+    if (hudElement) {
+      hudElement.style.display = recording ? 'none' : '';
+    }
+    debugMenuRef?.setHiddenForRecording(recording);
+  },
+});
+
+const onFlybyKey = (event: KeyboardEvent) => {
+  const tag = (event.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (event.code === 'KeyC') {
+    event.preventDefault();
+    flyby.toggle();
+  } else if (event.code === 'Escape' && flyby.isActive()) {
+    flyby.stop();
+  }
+};
+window.addEventListener('keydown', onFlybyKey);
 
 const frameStats = new FrameStatsTracker(30);
 
@@ -140,7 +164,10 @@ const debugMenu = new DebugMenu({
       }),
       onProgress,
     }),
+  onStartFlyby: () => flyby.toggle(),
+  onRecordFlyby: () => flyby.start(true),
 });
+debugMenuRef = debugMenu;
 
 // Expose dev-mode overlap detector helper for console diagnostics.
 if (import.meta.env.DEV) {
@@ -183,7 +210,9 @@ function animate(now: number): void {
     fpsElapsed = 0;
   }
 
-  flyCamera.update(dt);
+  if (!flyby.update(dt)) {
+    flyCamera.update(dt);
+  }
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
@@ -202,6 +231,8 @@ rafId = requestAnimationFrame(animate);
 window.addEventListener('beforeunload', () => {
   cancelAnimationFrame(rafId);
   window.removeEventListener('resize', handleResize);
+  window.removeEventListener('keydown', onFlybyKey);
+  flyby.dispose();
   debugMenu.dispose();
   flyCamera.dispose();
   cityStreamer.dispose();

@@ -95,6 +95,12 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Grounded Vehicle Contact Shadows:** All grounded vehicles and large street props must include a zero-cost dark radial contact-shadow plane (`y = 0.008m`, `transparent: true`, `depthWrite: false`) instead of enabling dynamic `castShadow`.
 - **Architectural Glass Variation:** Window shaders must include subtle per-pane normal perturbation ("oil-canning") and an urban canyon reflection gradient below the horizon to avoid uniform plastic mirror reflections.
 
+## Cinematic Camera & Video Capture Standards
+
+- **Collision-Free Avenue Splines:** Flyby camera waypoints (`src/camera/cinematicFlyby.ts`) must always compute coordinates along verified avenue/street centerlines so the camera never clips through building volumes during canyon dives.
+- **Clean Canvas Recording:** Video capture must record `renderer.domElement.captureStream(60)` directly via `MediaRecorder` (never DOM screen-capture prompts) and hide HTML/CSS HUD overlays outside the `<canvas>` so exported footage is clean.
+- **Zero Per-Frame Allocations:** Pre-allocate `THREE.Vector3` scratch objects inside `CinematicFlybyController.update(dt)` so spline evaluation creates zero garbage-collection stalls during video recording.
+
 ## Documentation Index
 
 | Document | Purpose |

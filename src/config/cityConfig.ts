@@ -78,6 +78,12 @@ export interface CityRuntimeConfig {
   diagnostics: {
     unifiedCorners: boolean;
   };
+  flyby: {
+    durationSeconds: number;
+    startAltitude: number;
+    streetAltitude: number;
+    bankIntensity: number;
+  };
 }
 
 export type CityConfigSection = keyof CityRuntimeConfig;
@@ -162,6 +168,12 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     diagnostics: {
       unifiedCorners: true,
+    },
+    flyby: {
+      durationSeconds: 18,
+      startAltitude: 115,
+      streetAltitude: 2.6,
+      bankIntensity: 0.5,
     },
   };
 }
@@ -295,9 +307,16 @@ export function notifyCityConfigChange(
   }
 }
 
+let activePresetId: MoodPresetId = 'crisp-morning';
+
+export function getActiveMoodPresetId(): MoodPresetId {
+  return activePresetId;
+}
+
 export function applyMoodPreset(id: MoodPresetId): MoodPreset | undefined {
   const preset = MOOD_PRESETS.find((p) => p.id === id);
   if (!preset) return undefined;
+  activePresetId = id;
   preset.apply(CITY_CONFIG);
   notifyCityConfigChange('lighting', `preset:${id}`, preset.requiresRebuild);
   return preset;
