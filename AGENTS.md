@@ -113,6 +113,11 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Composer & Bloom Resize Parity:** Whenever resizing the renderer for Reels recording, simultaneously resize `EffectComposer` and `UnrealBloomPass` so post-processing bloom stays aligned with the `9:16` frame.
 - **Zero Per-Frame Allocations:** Pre-allocate `THREE.Vector3` scratch objects inside `CinematicFlybyController.update(dt)` so spline evaluation creates zero garbage-collection stalls during video recording.
 
+## Automated Lighting Calibration & Histogram Standards
+
+- **Target Luminance Guardrails:** Any time-of-day preset or lighting change must maintain `p10Luminance >= 0.05` (no crushed black walls) and `clippedRatio <= 0.04` (no blown-out white windows).
+- **Self-Check After Shader Changes:** Whenever modifying lighting, bloom, or window shaders, run `autoBalanceCurrentLighting()` (`src/debug/autoBalancer.ts`) across both `10:00` (Day) and `21:30` (Night) to verify balanced dynamic range before completing the task.
+
 ## Documentation Index
 
 | Document | Purpose |

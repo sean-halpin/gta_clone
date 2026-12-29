@@ -7,7 +7,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { CinematicFlybyController } from './camera/cinematicFlyby';
 import { CITY_CONFIG } from './config/cityConfig';
 import { FlyCameraController } from './controls/flyCamera';
+import { autoBalanceCurrentLighting } from './debug/autoBalancer';
 import { DebugMenu } from './debug/debugMenu';
+import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
 import {
   FrameStatsTracker,
@@ -96,6 +98,7 @@ scene.add(cityStreamer.group);
 cityStreamer.update(camera.position.x, camera.position.z);
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
+const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
 
 let debugMenuRef: DebugMenu | null = null;
@@ -149,12 +152,16 @@ const countShadowCasters = (): number => {
 
 const debugMenu = new DebugMenu({
   onLiveUpdate: (_section, key) => {
+    if (key === 'timeOfDay') {
+      applyTimeOfDay(CITY_CONFIG.lighting.timeOfDay);
+    }
     environment.applyLiveConfig(renderer);
     cityStreamer.applyLiveConfig();
     syncBloomConfig();
     if (
       key.startsWith('preset:') ||
       key === 'load-json' ||
+      key === 'timeOfDay' ||
       key === 'sunAzimuth' ||
       key === 'sunElevation' ||
       key === 'shadowsEnabled'
@@ -202,6 +209,25 @@ const debugMenu = new DebugMenu({
     }),
   onStartFlyby: () => flyby.toggle(),
   onRecordFlyby: () => flyby.start(true),
+  onAutoBalance: () =>
+    autoBalanceCurrentLighting({
+      canvas: renderer.domElement,
+      applyLive: () => {
+        environment.applyLiveConfig(renderer);
+        cityStreamer.applyLiveConfig();
+        syncBloomConfig();
+      },
+      renderFrame: () => {
+        renderer.info.reset();
+        if (CITY_CONFIG.bloom.enabled) {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+          sceneRenderStats.calls = renderer.info.render.calls;
+          sceneRenderStats.triangles = renderer.info.render.triangles;
+        }
+      },
+    }),
 });
 debugMenuRef = debugMenu;
 
@@ -249,6 +275,15 @@ function animate(now: number): void {
 
   if (!flyby.update(dt)) {
     flyCamera.update(dt);
+  }
+  const tod = timeOfDayController.update(dt);
+  if (tod.updated) {
+    environment.applyLiveConfig(renderer);
+    cityStreamer.applyLiveConfig();
+    syncBloomConfig();
+    if (tod.sunMoved) {
+      renderer.shadowMap.needsUpdate = true;
+    }
   }
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);

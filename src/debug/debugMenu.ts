@@ -9,6 +9,7 @@ import {
   serializeCityConfig,
 } from '../config/cityConfig';
 import type { OverlapReport } from './overlapDetector';
+import type { AutoBalanceResult } from './autoBalancer';
 import {
   DRAW_CALL_BUDGET,
   type FeatureAuditReport,
@@ -26,6 +27,7 @@ export interface DebugMenuCallbacks {
   onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
   onStartFlyby: () => void;
   onRecordFlyby: () => void;
+  onAutoBalance: () => Promise<AutoBalanceResult>;
 }
 
 interface RangeControlDef {
@@ -79,6 +81,8 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     defaultExpanded: true,
     controls: [
+      { kind: 'range', key: 'timeOfDay', label: 'Time of Day (0–24h)', min: 0, max: 24, step: 0.1 },
+      { kind: 'range', key: 'autoCycleSpeed', label: 'Cycle Speed (h/s)', min: 0, max: 2, step: 0.05 },
       { kind: 'color', key: 'sunColor', label: 'Sun Color' },
       { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 4, step: 0.05 },
       { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1 },
@@ -970,6 +974,30 @@ export class DebugMenu {
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
         }
+      }
+
+      if (section.id === 'lighting') {
+        const balanceBtn = document.createElement('button');
+        balanceBtn.type = 'button';
+        balanceBtn.className = 'dd-btn dd-btn-primary';
+        balanceBtn.style.width = '100%';
+        balanceBtn.textContent = 'Auto-Balance Lighting';
+        balanceBtn.addEventListener('click', async () => {
+          balanceBtn.disabled = true;
+          balanceBtn.textContent = 'Balancing...';
+          try {
+            const result = await this.callbacks.onAutoBalance();
+            for (const refresh of this.refreshers) refresh();
+            if (this.statusEl) {
+              this.statusEl.textContent = result.summary;
+            }
+          } finally {
+            balanceBtn.disabled = false;
+            balanceBtn.textContent = 'Auto-Balance Lighting';
+          }
+        });
+        controls.prepend(balanceBtn);
+        trackedRows.push({ el: balanceBtn, label: 'auto balance lighting histogram exposure' });
       }
 
       if (section.id === 'flyby') {

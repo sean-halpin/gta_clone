@@ -26,6 +26,8 @@ export interface CityRuntimeConfig {
   };
   lighting: {
     enabled: boolean;
+    timeOfDay: number;
+    autoCycleSpeed: number;
     sunColor: string;
     sunIntensity: number;
     sunAzimuth: number;
@@ -128,6 +130,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     lighting: {
       enabled: true,
+      timeOfDay: 10.5,
+      autoCycleSpeed: 0,
       sunColor: '#fff2dc',
       sunIntensity: 2.5,
       sunAzimuth: 35,
@@ -271,6 +275,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     label: 'Crisp Morning',
     requiresRebuild: false,
     apply: (c) => {
+      c.lighting.timeOfDay = 10.5;
       c.lighting.sunColor = '#fff2dc';
       c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 32;
@@ -306,6 +311,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     label: 'Golden Hour',
     requiresRebuild: false,
     apply: (c) => {
+      c.lighting.timeOfDay = 17.5;
       c.lighting.sunColor = '#ffaa5e';
       c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 14;
@@ -337,6 +343,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     label: 'Dusk / Night',
     requiresRebuild: false,
     apply: (c) => {
+      c.lighting.timeOfDay = 21.0;
       Object.assign(c.interiors, NIGHT_PRESET.interiors);
       Object.assign(c.fogSync, NIGHT_PRESET.fogSync);
       Object.assign(c.lighting, NIGHT_PRESET.lighting);
@@ -351,6 +358,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     label: 'Overcast Rainy',
     requiresRebuild: false,
     apply: (c) => {
+      c.lighting.timeOfDay = 13.5;
       c.lighting.sunColor = '#d8e2eb';
       c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 48;
