@@ -140,7 +140,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       spireMaxHeight: 22,
       zigguratProbability: 0.15,
       crownUplighting: 1.1,
-      faaBeaconsEnabled: true,
+      faaBeaconsEnabled: false,
     },
     interiors: {
       enabled: true,
@@ -274,7 +274,7 @@ export interface MoodPreset {
 export const NIGHT_PRESET = {
   crowns: {
     crownUplighting: 1.1,
-    faaBeaconsEnabled: true,
+    faaBeaconsEnabled: false,
   },
   interiors: {
     litRatioUpper: 0.28,

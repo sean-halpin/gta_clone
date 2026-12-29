@@ -315,6 +315,7 @@ export class ManhattanBuildingGenerator {
     this.storefrontAtlasTexture = createStorefrontInteriorTexture();
     this.storefrontMaterial = createStorefrontWindowMaterial(this.storefrontAtlasTexture);
     this.faaBeaconMaterial = new THREE.ShaderMaterial({
+      visible: CITY_CONFIG.crowns.faaBeaconsEnabled,
       uniforms: {
         uTime: FAA_BEACON_UNIFORMS.uTime,
         uNightFactor: FAA_BEACON_UNIFORMS.uNightFactor,

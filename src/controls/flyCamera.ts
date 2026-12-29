@@ -4,11 +4,17 @@ export interface FlyCameraOptions {
   moveSpeed?: number;
   sprintMultiplier?: number;
   lookSensitivity?: number;
+  /** Exponential acceleration responsiveness (1/s). Higher = snappier ramp-up. */
+  acceleration?: number;
+  /** Exponential deceleration responsiveness (1/s). Higher = quicker stop. */
+  deceleration?: number;
 }
 
 const DEFAULT_MOVE_SPEED = 45;
 const DEFAULT_SPRINT_MULTIPLIER = 2.5;
 const DEFAULT_LOOK_SENSITIVITY = 0.0024;
+const DEFAULT_ACCELERATION = 10.0;
+const DEFAULT_DECELERATION = 8.5;
 const PITCH_LIMIT = Math.PI / 2 - 0.02;
 
 /**
@@ -25,12 +31,16 @@ export class FlyCameraController {
   private readonly moveSpeed: number;
   private readonly sprintMultiplier: number;
   private readonly lookSensitivity: number;
+  private readonly acceleration: number;
+  private readonly deceleration: number;
 
   private readonly keys = new Set<string>();
   private readonly forward = new THREE.Vector3();
   private readonly right = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly moveDir = new THREE.Vector3();
+  private readonly velocity = new THREE.Vector3();
+  private readonly targetVelocity = new THREE.Vector3();
 
   private yaw = 0.35;
   private pitch = -0.18;
@@ -49,6 +59,8 @@ export class FlyCameraController {
     this.moveSpeed = options.moveSpeed ?? DEFAULT_MOVE_SPEED;
     this.sprintMultiplier = options.sprintMultiplier ?? DEFAULT_SPRINT_MULTIPLIER;
     this.lookSensitivity = options.lookSensitivity ?? DEFAULT_LOOK_SENSITIVITY;
+    this.acceleration = options.acceleration ?? DEFAULT_ACCELERATION;
+    this.deceleration = options.deceleration ?? DEFAULT_DECELERATION;
 
     this.camera.rotation.order = 'YXZ';
     this.applyRotation();
@@ -87,12 +99,26 @@ export class FlyCameraController {
 
     this.moveDir.y += verticalInput;
 
-    if (this.moveDir.lengthSq() > 0) {
+    const hasInput = this.moveDir.lengthSq() > 0;
+    if (hasInput) {
       this.moveDir.normalize();
       const speed = this.isDown('ShiftLeft', 'ShiftRight')
         ? this.moveSpeed * this.sprintMultiplier
         : this.moveSpeed;
-      this.camera.position.addScaledVector(this.moveDir, speed * dt);
+      this.targetVelocity.copy(this.moveDir).multiplyScalar(speed);
+    } else {
+      this.targetVelocity.set(0, 0, 0);
+    }
+
+    // Frame-rate independent smooth exponential acceleration & deceleration curve.
+    const rate = hasInput ? this.acceleration : this.deceleration;
+    const blend = 1 - Math.exp(-rate * Math.max(0, dt));
+    this.velocity.lerp(this.targetVelocity, blend);
+    if (!hasInput && this.velocity.lengthSq() < 1e-3) {
+      this.velocity.set(0, 0, 0);
+    }
+    if (this.velocity.lengthSq() > 0) {
+      this.camera.position.addScaledVector(this.velocity, dt);
     }
   }
 
@@ -174,6 +200,7 @@ export class FlyCameraController {
 
   private readonly onBlur = (): void => {
     this.keys.clear();
+    this.velocity.set(0, 0, 0);
     this.hasLastPointer = false;
   };
 

@@ -69,7 +69,7 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.fogSync.fogNear).toBe(70);
     expect(CITY_CONFIG.fogSync.fogFar).toBe(360);
     expect(CITY_CONFIG.crowns.crownUplighting).toBe(1.1);
-    expect(CITY_CONFIG.crowns.faaBeaconsEnabled).toBe(true);
+    expect(CITY_CONFIG.crowns.faaBeaconsEnabled).toBe(false);
     expect(CITY_CONFIG.interiors.litRatioUpper).toBe(0.28);
     expect(CITY_CONFIG.interiors.litRatioStorefront).toBe(0.9);
     expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(0.78);

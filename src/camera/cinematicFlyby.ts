@@ -48,9 +48,9 @@ export function buildAvenueFlybyWaypoints(
   const crossZ = cellSize * 0.5;
 
   return [
-    // Stage 1: Skyline & rooftop reveal (t = 0.0 -> 0.30)
-    new THREE.Vector3(avenueX - 18, startAltitude, crossZ + cellSize * 2.6),
-    new THREE.Vector3(avenueX - 6, startAltitude * 0.78, crossZ + cellSize * 1.9),
+    // Stage 1: Skyline & rooftop reveal strictly along the avenue centerline (never inside a building)
+    new THREE.Vector3(avenueX, startAltitude, crossZ + cellSize * 2.6),
+    new THREE.Vector3(avenueX, startAltitude * 0.78, crossZ + cellSize * 1.9),
     // Stage 2: Smooth canyon dive down the avenue centerline (t = 0.30 -> 0.65)
     new THREE.Vector3(avenueX, Math.max(streetAltitude + 26, startAltitude * 0.44), crossZ + cellSize * 1.2),
     new THREE.Vector3(avenueX, Math.max(streetAltitude + 10, 14), crossZ + cellSize * 0.55),

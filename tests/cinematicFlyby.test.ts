@@ -15,8 +15,8 @@ describe('cinematicFlyby', () => {
     expect(waypoints.length).toBeGreaterThanOrEqual(6);
     expect(waypoints[0].y).toBe(115);
 
-    // Canyon dive & storefront glide segments stay centered along the road corridor.
-    for (let i = 2; i < waypoints.length; i++) {
+    // Every waypoint (including start & rooftop reveal) stays strictly along the street centerline.
+    for (let i = 0; i < waypoints.length; i++) {
       expect(waypoints[i].x).toBeCloseTo(avenueX, 2);
     }
     expect(waypoints[waypoints.length - 2].y).toBeCloseTo(2.6, 2);
