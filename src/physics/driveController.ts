@@ -254,7 +254,8 @@ export class DriveModeController {
     this.smoothSteer += (rawSteer - this.smoothSteer) * (1 - Math.exp(-dt * rate));
 
     const speedKmh = this.jolt?.telemetry.speedKmh ?? 0;
-    const reversing = brake > 0.1 && throttle < 0.05 && speedKmh < 2.2;
+    const wasReversing = this.input.reverse;
+    const reversing = brake > 0.1 && throttle < 0.05 && (speedKmh < 3.0 || wasReversing);
 
     this.input.throttle = reversing ? brake : throttle;
     this.input.brake = reversing ? 0 : brake;

@@ -14,10 +14,11 @@ const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.05;
 const MAX_SUBSTEPS = 3;
 
-const BMW_MASS = 1680; // kg (G82 M4 / M340i baseline)
-const BMW_BASE_TORQUE = 620; // Nm plateau (3.0L I6 twin-turbo)
-const BMW_GEAR_RATIOS = [5.25, 3.36, 2.17, 1.72, 1.32, 1.0, 0.82, 0.64];
-const BMW_DIFF_RATIO = 3.15;
+const BMW_MASS = 1680; // kg (G82 M4 Competition xDrive baseline)
+const BMW_BASE_TORQUE = 580; // Nm plateau (3.0L I6 twin-turbo)
+const BMW_GEAR_RATIOS = [4.20, 2.75, 1.98, 1.55, 1.24, 1.0, 0.82, 0.64];
+const BMW_REVERSE_RATIO = -2.1; // Crisp ~39 km/h reverse (was -3.3 -> sluggish ~18 km/h)
+const BMW_DIFF_RATIO = 3.10;
 const WHEEL_RADIUS = 0.335;
 const WHEEL_WIDTH = 0.25;
 const WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> = [
@@ -223,7 +224,7 @@ export class JoltPhysicsWorld {
       Jolt.EMotionType_Static,
       LAYER_NON_MOVING,
     );
-    groundSettings.mFriction = 0.95;
+    groundSettings.mFriction = 1.0;
     groundSettings.mRestitution = 0.0;
     const groundBody = this.bodyInterface.CreateBody(groundSettings);
     this.groundBodyId = groundBody.GetID();
@@ -284,18 +285,26 @@ export class JoltPhysicsWorld {
     for (const r of BMW_GEAR_RATIOS) gears.push_back(r);
     const revGears = transmission.mReverseGearRatios;
     revGears.clear();
-    revGears.push_back(-3.3);
+    revGears.push_back(BMW_REVERSE_RATIO);
 
-    // RWD with Active M Differential (limited-slip ratio ~1.6 under power).
+    // Rear-biased M xDrive AWD (25% F / 75% R) with Active M LSD:
+    // eliminates excessive launch wheelspin while staying lively in MDM / DSC OFF.
     const diffs = controllerSettings.mDifferentials;
     diffs.clear();
-    const rwdDiff = new Jolt.VehicleDifferentialSettings();
-    rwdDiff.mLeftWheel = 2;
-    rwdDiff.mRightWheel = 3;
-    rwdDiff.mDifferentialRatio = BMW_DIFF_RATIO;
-    rwdDiff.mLimitedSlipRatio = 1.6;
-    rwdDiff.mEngineTorqueRatio = 1.0;
-    diffs.push_back(rwdDiff);
+    const frontDiff = new Jolt.VehicleDifferentialSettings();
+    frontDiff.mLeftWheel = 1;  // FL (+X)
+    frontDiff.mRightWheel = 0; // FR (-X)
+    frontDiff.mDifferentialRatio = BMW_DIFF_RATIO;
+    frontDiff.mLimitedSlipRatio = 1.4;
+    frontDiff.mEngineTorqueRatio = 0.25;
+    diffs.push_back(frontDiff);
+    const rearDiff = new Jolt.VehicleDifferentialSettings();
+    rearDiff.mLeftWheel = 3;   // RL (+X)
+    rearDiff.mRightWheel = 2;  // RR (-X)
+    rearDiff.mDifferentialRatio = BMW_DIFF_RATIO;
+    rearDiff.mLimitedSlipRatio = 1.8;
+    rearDiff.mEngineTorqueRatio = 0.75;
+    diffs.push_back(rearDiff);
 
     // Wheels (cylinder-cast collision tester climbs beveled curbs smoothly without snagging).
     const wheelsArr = vehicleSettings.mWheels;
@@ -362,10 +371,22 @@ export class JoltPhysicsWorld {
     const cfg = CITY_CONFIG.driving;
     this.controller.GetEngine().mMaxTorque = BMW_BASE_TORQUE * cfg.engineTorqueScale;
 
+    const grip = 1.42 * cfg.tireGripScale;
     for (let i = 0; i < 4; i++) {
       const ws = this.Jolt.castObject(this.vehicleConstraint.GetWheel(i).GetSettings(), this.Jolt.WheelSettingsWV);
       ws.mSuspensionSpring.mFrequency = cfg.suspensionFrequency;
       ws.mSuspensionSpring.mDamping = cfg.suspensionDamping;
+      const lf = ws.mLongitudinalFriction;
+      lf.Clear();
+      lf.AddPoint(0.0, 0.0);
+      lf.AddPoint(0.06, grip);
+      lf.AddPoint(0.25, grip * 0.94);
+      lf.AddPoint(1.0, grip * 0.84);
+      const lat = ws.mLateralFriction;
+      lat.Clear();
+      lat.AddPoint(0.0, 0.0);
+      lat.AddPoint(3.0, grip * 0.96);
+      lat.AddPoint(20.0, grip * 0.82);
     }
 
     const arbs = this.vehicleConstraint.GetAntiRollBars();
@@ -606,12 +627,22 @@ export class JoltPhysicsWorld {
     let steer = input.steer * steerScale;
     const slipAbs = Math.abs(this.telemetry.slipAngleDeg);
 
-    if (mode === 'dsc-on' && slipAbs > 8 && speedKmh > 18) {
-      forward *= Math.max(0.25, 1 - (slipAbs - 8) / 20);
-      steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.35, (slipAbs - 8) * 0.025);
-    } else if (mode === 'mdm' && slipAbs > 18 && speedKmh > 25) {
-      forward *= Math.max(0.45, 1 - (slipAbs - 18) / 28);
-      steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.22, (slipAbs - 18) * 0.018);
+    if (mode === 'dsc-on' && speedKmh > 18 && !input.reverse) {
+      if (slipAbs > 8) {
+        forward *= Math.max(0.25, 1 - (slipAbs - 8) / 20);
+        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.35, (slipAbs - 8) * 0.025);
+      }
+      if (this.telemetry.slipLong > 0.35) {
+        forward *= Math.max(0.45, 1 - (this.telemetry.slipLong - 0.35) * 0.75);
+      }
+    } else if (mode === 'mdm' && speedKmh > 25 && !input.reverse) {
+      if (slipAbs > 18) {
+        forward *= Math.max(0.45, 1 - (slipAbs - 18) / 28);
+        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.22, (slipAbs - 18) * 0.018);
+      }
+      if (this.telemetry.slipLong > 0.55) {
+        forward *= Math.max(0.65, 1 - (this.telemetry.slipLong - 0.55) * 0.55);
+      }
     }
 
     this.controller.SetDriverInput(
