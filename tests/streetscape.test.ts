@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CityCellBuilder } from '../src/world/cityBuilder';
 import { generateCell } from '../src/world/cityLayout';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
+import { createSportCoupeGeometry } from '../src/world/sportCoupe';
 import { STREET_ELEVATION, StreetscapeLibrary } from '../src/world/streetscape';
 
 describe('streetscape', () => {
@@ -138,5 +139,33 @@ describe('streetscape', () => {
 
     builder.disposeCell(parkGroup!);
     builder.dispose();
+  });
+
+  it('builds a mobile-friendly indexed sporty coupe and enforces max 1 parked car per street', () => {
+    const geom = createSportCoupeGeometry();
+    expect(geom.index).not.toBeNull();
+    expect(geom.getAttribute('aCarPart')).toBeDefined();
+    expect(geom.getAttribute('color')).toBeDefined();
+    const tris = geom.index!.count / 3;
+    expect(tris).toBeGreaterThan(150);
+    expect(tris).toBeLessThanOrEqual(700);
+    geom.computeBoundingBox();
+    expect(geom.boundingBox!.min.y).toBeCloseTo(0, 2);
+    geom.dispose();
+
+    const lib = new StreetscapeLibrary(DEFAULT_CITY_CONFIG);
+    let maxSeen = 0;
+    for (let s = 1; s <= 25; s++) {
+      const street = lib.buildCellStreetscape(s * 97);
+      const coupe = street.getObjectByName('prop-parked-car-coupe') as THREE.InstancedMesh | undefined;
+      if (coupe) {
+        maxSeen = Math.max(maxSeen, coupe.count);
+        expect(coupe.count).toBeLessThanOrEqual(1);
+        expect(coupe.castShadow).toBe(false);
+        expect(coupe.receiveShadow).toBe(true);
+      }
+    }
+    expect(maxSeen).toBe(1);
+    lib.dispose();
   });
 });

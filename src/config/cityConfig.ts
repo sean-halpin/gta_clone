@@ -98,6 +98,9 @@ export interface CityRuntimeConfig {
     treesEnabled: boolean;
     parkedCarsEnabled: boolean;
     carsPerBlock: number;
+    carSpawnChance: number;
+    carMetallic: number;
+    carFadeDistance: number;
     taxiRatio: number;
     headlightIntensity: number;
     tireTrackContrast: number;
@@ -346,7 +349,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       awningCoverage: 0.55,
       treesEnabled: true,
       parkedCarsEnabled: true,
-      carsPerBlock: 4,
+      carsPerBlock: 1,
+      carSpawnChance: 0.72,
+      carMetallic: 0.82,
+      carFadeDistance: 165,
       taxiRatio: 0.35,
       headlightIntensity: 1.15,
       tireTrackContrast: 0.55,

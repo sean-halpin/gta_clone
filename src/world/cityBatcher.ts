@@ -211,6 +211,7 @@ export function buildGlobalInstancedBatches(
       const isCulledProp =
         name !== 'prop-lamp-pool' &&
         name !== 'prop-faa-beacon' &&
+        name !== 'prop-parked-car-coupe' &&
         (name.startsWith('prop-') || name.startsWith('storefront-'));
       const isOuterDetail = OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p));
 
