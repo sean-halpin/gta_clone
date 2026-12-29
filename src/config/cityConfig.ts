@@ -117,8 +117,10 @@ export interface CityRuntimeConfig {
     chunkLoadRadius: number;
     streetDetailRadius: number;
     outerDetailRadius: number;
+    outerDetailPadding: number;
     frustumCullChunks: boolean;
     ditherFadeEnabled: boolean;
+    chunkShellDitherEnabled: boolean;
     fadeDurationSeconds: number;
     deterministicWindowHash: boolean;
     shaderWindowTrim: boolean;
@@ -133,6 +135,9 @@ export interface CityRuntimeConfig {
     infiniteGroundEnabled: boolean;
     impostorShaderDetail: boolean;
     horizonRadius: number;
+    impostorInwardEpsilon: number;
+    impostorLightScale: number;
+    impostorGlassFresnel: number;
     fogDensity: number;
     heightFogFalloff: number;
     maxMidFogOpacity: number;
@@ -261,8 +266,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       chunkLoadRadius: 320,
       streetDetailRadius: 120,
       outerDetailRadius: 175,
+      outerDetailPadding: 60,
       frustumCullChunks: true,
       ditherFadeEnabled: true,
+      chunkShellDitherEnabled: true,
       fadeDurationSeconds: 0.6,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
@@ -277,6 +284,9 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       infiniteGroundEnabled: true,
       impostorShaderDetail: true,
       horizonRadius: 2000,
+      impostorInwardEpsilon: 0.08,
+      impostorLightScale: 1.0,
+      impostorGlassFresnel: 1.0,
       fogDensity: 0.0018,
       heightFogFalloff: 0.65,
       maxMidFogOpacity: 0.82,

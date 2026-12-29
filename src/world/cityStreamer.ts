@@ -128,6 +128,7 @@ export class CityStreamer {
     const fadeEnabled = CITY_CONFIG.streaming.ditherFadeEnabled;
     let anyChanged = false;
     let anyFinished = false;
+    let anyStillTransitioning = false;
 
     for (const [key, fade] of this.cellFades.entries()) {
       if (fade >= 1.0) continue;
@@ -137,13 +138,26 @@ export class CityStreamer {
       anyChanged = true;
       if (clamped >= 1.0) {
         anyFinished = true;
+      } else {
+        anyStillTransitioning = true;
       }
     }
 
     if (!anyChanged) return false;
 
+    if (anyFinished && !anyStillTransitioning && CITY_CONFIG.streaming.chunkShellDitherEnabled) {
+      // Collapse finished transitioning batches back into pure Early-Z opaque batches.
+      this.rebuildGlobalBatches();
+      return true;
+    }
+
     this.batchGroup.traverse((obj) => {
-      if (!(obj instanceof THREE.InstancedMesh) || !obj.name.startsWith('interior-windows-')) return;
+      if (
+        !(obj instanceof THREE.InstancedMesh) ||
+        (!obj.name.startsWith('interior-windows-') && !obj.userData.hasChunkFade)
+      ) {
+        return;
+      }
       const fadeAttr = obj.geometry.getAttribute(
         'aChunkFade',
       ) as THREE.InstancedBufferAttribute | undefined;
@@ -363,17 +377,19 @@ export class CityStreamer {
       this.group.remove(this.batchGroup);
       disposeGlobalInstancedBatches(this.batchGroup);
     }
-    const chunkBoundingRadius = getCellSize(this.config) * 0.72;
-    // Keep CPU prop cutoff strictly beyond detailFadeFar + chunkBoundingRadius + 15m
-    // so per-pixel 4x4 Bayer dithering completes 1.0 -> 0.0 before any chunk batch hides.
+    // Pad both street prop and outer detail CPU cutoffs by outerDetailPadding (>= 60m,
+    // covering ~27m chunk bounding radius + ~27m diagonal cell travel slack between 38m rebuilds)
+    // so every detail mesh mounts while still 100% dithered out.
+    const pad = Math.max(0, CITY_CONFIG.streaming.outerDetailPadding);
+    const ditherCeiling = CITY_CONFIG.streaming.detailFadeFar + pad;
     const effectivePropRadius = CITY_CONFIG.streaming.smoothDetailDither
-      ? Math.max(
-          CITY_CONFIG.streaming.streetDetailRadius,
-          CITY_CONFIG.streaming.detailFadeFar + chunkBoundingRadius + 15.0,
-        )
+      ? Math.max(CITY_CONFIG.streaming.streetDetailRadius, ditherCeiling)
       : CITY_CONFIG.streaming.streetDetailRadius;
+    const effectiveOuterRadius = CITY_CONFIG.streaming.smoothDetailDither
+      ? Math.max(CITY_CONFIG.streaming.outerDetailRadius, ditherCeiling)
+      : CITY_CONFIG.streaming.outerDetailRadius;
     const maxDistSq = Math.pow(effectivePropRadius, 2);
-    const maxOuterSq = Math.pow(CITY_CONFIG.streaming.outerDetailRadius, 2);
+    const maxOuterSq = Math.pow(effectiveOuterRadius, 2);
     const camX = this.lastCamX;
     const camZ = this.lastCamZ;
     this.batchGroup = buildGlobalInstancedBatches(

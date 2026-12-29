@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { CITY_CONFIG } from '../config/cityConfig';
+import {
+  ensureDistanceFadeMaterial,
+  getChunkFadeMaterial,
+} from '../lighting/analyticNightLighting';
 
 interface BatchBucket {
   name: string;
@@ -15,6 +20,7 @@ interface BatchBucket {
   windowSeeds: number[];
   cellKeys: string[];
   hasWindowAttrs: boolean;
+  hasChunkFadeAttr: boolean;
 }
 
 /**
@@ -61,24 +67,45 @@ export function buildGlobalInstancedBatches(
       if (Array.isArray(obj.material)) return; // Skip multi-material if any
 
       const geom = obj.geometry;
-      const mat = obj.material;
+      let mat: THREE.Material = obj.material;
       const name = obj.name || 'batched-mesh';
-      if (
-        !includeProps &&
+      const isCulledProp =
         name !== 'prop-lamp-pool' &&
         name !== 'prop-faa-beacon' &&
-        (name.startsWith('prop-') || name.startsWith('storefront-'))
-      ) {
+        (name.startsWith('prop-') || name.startsWith('storefront-'));
+      const isOuterDetail = OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p));
+
+      if (!includeProps && isCulledProp) {
         return;
       }
-      if (!includeOuterDetail && OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p))) return;
+      if (!includeOuterDetail && isOuterDetail) return;
+
+      // Guarantee every distance-culled detail mesh (`window-*`, `facade-*`, `roof-hvac-*`,
+      // `roof-water-tower-*`, `prop-*`, `storefront-*`) has the Bayer distance-dither shader
+      // without adding `discard` to permanent base building shell materials.
+      if (isOuterDetail || isCulledProp) {
+        mat = ensureDistanceFadeMaterial(mat);
+      }
 
       // Window geometries are per-chunk shells sharing base position/normal/uv BufferAttributes;
       // key by mesh name + material uuid so all windows of one style merge into 1 draw call.
       const isWindow = name.startsWith('interior-windows-');
+      const ownerCellKey = String(obj.userData.cellKey ?? cell.userData.cellKey ?? '');
+      const cellFadeVal = cellFades?.get(ownerCellKey) ?? 1.0;
+      const isTransitioningShell =
+        !isWindow &&
+        CITY_CONFIG.streaming.ditherFadeEnabled &&
+        CITY_CONFIG.streaming.chunkShellDitherEnabled &&
+        cellFadeVal < 0.999 &&
+        mat instanceof THREE.MeshStandardMaterial;
+
+      if (isTransitioningShell) {
+        mat = getChunkFadeMaterial(mat);
+      }
+
       const key = isWindow
         ? `win:${name}:${mat.uuid}`
-        : `std:${mat.uuid}:${geom.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
+        : `std:${mat.uuid}:${geom.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}:${isTransitioningShell ? 1 : 0}`;
 
       let bucket = buckets.get(key);
       if (!bucket) {
@@ -97,6 +124,7 @@ export function buildGlobalInstancedBatches(
           windowSeeds: [],
           cellKeys: [],
           hasWindowAttrs: isWindow,
+          hasChunkFadeAttr: isTransitioningShell,
         };
         buckets.set(key, bucket);
       }
@@ -127,19 +155,24 @@ export function buildGlobalInstancedBatches(
           }
 
           if (isWindow) {
-            const ownerKey = String(obj.userData.cellKey ?? cell.userData.cellKey ?? '');
-            const fadeVal = cellFades?.get(ownerKey) ?? 1.0;
             bucket.blindHeights.push(blindAttr ? blindAttr.getX(i) : 0);
             bucket.lightStates.push(lightAttr ? lightAttr.getX(i) : 0);
-            bucket.chunkFades.push(fadeVal);
+            bucket.chunkFades.push(cellFadeVal);
             bucket.windowSeeds.push(seedAttr ? seedAttr.getX(i) : 0.3);
-            bucket.cellKeys.push(ownerKey);
+            bucket.cellKeys.push(ownerCellKey);
+          } else if (isTransitioningShell) {
+            bucket.chunkFades.push(cellFadeVal);
+            bucket.cellKeys.push(ownerCellKey);
           }
         }
       } else {
         bucket.matrices.push(obj.matrixWorld.clone());
         if (bucket.hasColors) {
           bucket.colors.push(new THREE.Color(0xffffff));
+        }
+        if (isTransitioningShell) {
+          bucket.chunkFades.push(cellFadeVal);
+          bucket.cellKeys.push(ownerCellKey);
         }
       }
     });
@@ -183,14 +216,29 @@ export function buildGlobalInstancedBatches(
       winGeom.setAttribute('aChunkFade', fadeAttr);
       winGeom.setAttribute('aWindowSeed', seedAttr);
       geometry = winGeom;
+    } else if (bucket.hasChunkFadeAttr) {
+      // Lightweight wrapper sharing all base attributes + per-instance aChunkFade for transitioning chunks.
+      const fadeGeom = new THREE.BufferGeometry();
+      fadeGeom.setIndex(bucket.baseGeometry.getIndex());
+      for (const [attrName, attr] of Object.entries(bucket.baseGeometry.attributes)) {
+        fadeGeom.setAttribute(attrName, attr);
+      }
+      const fadeAttr = new THREE.InstancedBufferAttribute(
+        new Float32Array(bucket.chunkFades),
+        1,
+      );
+      fadeAttr.needsUpdate = true;
+      fadeGeom.setAttribute('aChunkFade', fadeAttr);
+      geometry = fadeGeom;
     }
 
     const mesh = new THREE.InstancedMesh(geometry, bucket.material, count);
     mesh.name = bucket.name;
     mesh.castShadow = bucket.castShadow;
     mesh.receiveShadow = bucket.receiveShadow;
-    if (bucket.hasWindowAttrs) {
+    if (bucket.hasWindowAttrs || bucket.hasChunkFadeAttr) {
       mesh.userData.cellKeys = bucket.cellKeys;
+      mesh.userData.hasChunkFade = true;
     }
 
     for (let i = 0; i < count; i++) {
@@ -216,7 +264,7 @@ export function buildGlobalInstancedBatches(
 export function disposeGlobalInstancedBatches(group: THREE.Group): void {
   group.traverse((obj) => {
     if (obj instanceof THREE.InstancedMesh) {
-      if (obj.name.startsWith('interior-windows-')) {
+      if (obj.name.startsWith('interior-windows-') || obj.userData.hasChunkFade) {
         obj.geometry.dispose();
       }
       obj.dispose();

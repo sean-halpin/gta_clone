@@ -113,6 +113,107 @@ export function chooseArtDecoCrown(
   return { type: 'parapet', baseTierCount: 0, spireHeight: 0, spireRadius: 0 };
 }
 
+export interface CrownBoxSpec {
+  offsetX: number;
+  bottomY: number;
+  height: number;
+  offsetZ: number;
+  width: number;
+  depth: number;
+  /** True for dark/metallic spires or trim accents, false for primary wall/masonry crowns. */
+  isSpireOrTrim?: boolean;
+}
+
+/**
+ * Pure deterministic rooftop crown/bulkhead/spire silhouette spec shared by both
+ * ManhattanBuildingGenerator and HorizonImpostorManager so distant impostors
+ * match close-up 3D skyline silhouettes 1:1.
+ */
+export function computeRooftopSilhouetteBoxes(
+  config: ManhattanBuildingConfig,
+  layout: { totalHeight: number; shaftTiers: TierLayout[] },
+  crownCfg: ArtDecoCrownConfig & { enabled?: boolean } = CITY_CONFIG.crowns,
+): CrownBoxSpec[] {
+  const boxes: CrownBoxSpec[] = [];
+  const topTier = layout.shaftTiers[layout.shaftTiers.length - 1];
+  const roofY = layout.totalHeight + 0.02;
+  const topX = topTier.offsetX;
+  const topZ = topTier.offsetZ;
+  const topW = topTier.widthBays * METRIC.bayWidth;
+  const topD = topTier.depthBays * METRIC.bayWidth;
+  const crownRand = createSeededRandom(config.seed ^ 0x3c6ef372);
+
+  if (config.style === 'art-deco') {
+    if (crownCfg.enabled === false) {
+      boxes.push({ offsetX: topX, bottomY: roofY, height: 3.4, offsetZ: topZ, width: 5.6, depth: 5.2 });
+      return boxes;
+    }
+    const crown = chooseArtDecoCrown(config.floorCount, crownRand, topW, crownCfg);
+    if (crown.type === 'parapet') {
+      boxes.push({ offsetX: topX, bottomY: roofY, height: 3.4, offsetZ: topZ, width: 5.6, depth: 5.2 });
+    } else if (crown.type === 'ziggurat') {
+      let cursorY = roofY;
+      let span = Math.min(topW, topD) * 0.56;
+      for (let t = 0; t < crown.baseTierCount; t++) {
+        const tierH = 2.1 + crownRand() * 0.9;
+        boxes.push({ offsetX: topX, bottomY: cursorY, height: tierH, offsetZ: topZ, width: span, depth: span });
+        cursorY += tierH;
+        span *= 0.68;
+      }
+      const capH = 1.6 + crownRand() * 1.4;
+      boxes.push({
+        offsetX: topX,
+        bottomY: cursorY,
+        height: capH,
+        offsetZ: topZ,
+        width: span * 0.72,
+        depth: span * 0.72,
+        isSpireOrTrim: true,
+      });
+    } else {
+      let cursorY = roofY;
+      let radius = Math.min(topW, topD) * 0.24;
+      for (let t = 0; t < crown.baseTierCount; t++) {
+        const tierH = 2.6 + crownRand() * 1.2;
+        boxes.push({
+          offsetX: topX,
+          bottomY: cursorY,
+          height: tierH,
+          offsetZ: topZ,
+          width: radius * 1.8,
+          depth: radius * 1.8,
+        });
+        cursorY += tierH;
+        radius *= 0.62;
+      }
+      const spireSpan = Math.max(0.75, crown.spireRadius * 1.7);
+      boxes.push({
+        offsetX: topX,
+        bottomY: cursorY,
+        height: crown.spireHeight,
+        offsetZ: topZ,
+        width: spireSpan,
+        depth: spireSpan,
+        isSpireOrTrim: true,
+      });
+    }
+  } else {
+    boxes.push({ offsetX: topX, bottomY: roofY, height: 3.4, offsetZ: topZ, width: 5.6, depth: 5.2 });
+    if (config.style === 'international' && crownRand() < 0.3) {
+      boxes.push({
+        offsetX: topX,
+        bottomY: roofY + 3.63,
+        height: 9.0,
+        offsetZ: topZ,
+        width: 0.75,
+        depth: 0.75,
+        isSpireOrTrim: true,
+      });
+    }
+  }
+  return boxes;
+}
+
 export interface TierLayout {
   widthBays: number;
   depthBays: number;
@@ -773,6 +874,7 @@ export class ManhattanBuildingGenerator {
     const topW = topTier.widthBays * bayW;
     const topD = topTier.depthBays * bayW;
 
+    const crownRand = createSeededRandom(config.seed ^ 0x3c6ef372);
     if (style === 'art-deco') {
       if (!CITY_CONFIG.crowns.enabled) {
         // Crowns disabled: plain flat roof with recessed mechanical bulkhead.
@@ -781,7 +883,7 @@ export class ManhattanBuildingGenerator {
         ], true, true);
       } else {
         // Art Deco roof hierarchy: never spawn water towers; strictly height-gate spires.
-        const crown = chooseArtDecoCrown(config.floorCount, rand, topW, CITY_CONFIG.crowns);
+        const crown = chooseArtDecoCrown(config.floorCount, crownRand, topW, CITY_CONFIG.crowns);
 
       const makeScaledMatrix = (
         x: number,
@@ -815,14 +917,14 @@ export class ManhattanBuildingGenerator {
         let span = Math.min(topW, topD) * 0.56;
 
         for (let t = 0; t < crown.baseTierCount; t++) {
-          const tierH = 2.1 + rand() * 0.9;
+          const tierH = 2.1 + crownRand() * 0.9;
           tierMatrices.push(makeScaledMatrix(topX, cursorY, topZ, span, tierH, span));
           cursorY += tierH;
           span *= 0.68;
         }
         addInstancedModule(group, 'roof-ziggurat', assets.roofProps.zigguratTier, matSet, tierMatrices);
 
-        const capH = 1.6 + rand() * 1.4;
+        const capH = 1.6 + crownRand() * 1.4;
         addInstancedModule(group, 'roof-ziggurat-cap', assets.roofProps.zigguratCap, matSet, [
           makeScaledMatrix(topX, cursorY, topZ, span * 1.02, capH, span * 1.02),
         ]);
@@ -833,7 +935,7 @@ export class ManhattanBuildingGenerator {
         let radius = Math.min(topW, topD) * 0.24;
 
         for (let t = 0; t < crown.baseTierCount; t++) {
-          const tierH = 2.6 + rand() * 1.2;
+          const tierH = 2.6 + crownRand() * 1.2;
           lanternMatrices.push(makeScaledMatrix(topX, cursorY, topZ, radius, tierH, radius));
           cursorY += tierH;
           radius *= 0.62;
@@ -873,7 +975,7 @@ export class ManhattanBuildingGenerator {
         ], false, true);
       }
 
-      if (style === 'international' && rand() < 0.3) {
+      if (style === 'international' && crownRand() < 0.3) {
         addInstancedModule(group, 'roof-spire', assets.roofProps.spire, matSet, [
           makeMatrix(topX, roofY + 3.63, topZ, 0),
         ]);

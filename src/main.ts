@@ -116,7 +116,6 @@ horizonImpostors.update(
   camera.position.z,
   cityStreamer.getActiveCellKeys(),
   true,
-  cityStreamer.getCellFades(),
 );
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
@@ -181,13 +180,16 @@ const debugMenu = new DebugMenu({
     cityStreamer.applyLiveConfig();
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
-    if (key === 'horizonRadius' || key === 'horizonImpostorsEnabled') {
+    if (
+      key === 'horizonRadius' ||
+      key === 'horizonImpostorsEnabled' ||
+      key === 'impostorInwardEpsilon'
+    ) {
       horizonImpostors.update(
         camera.position.x,
         camera.position.z,
         cityStreamer.getActiveCellKeys(),
         true,
-        cityStreamer.getCellFades(),
       );
     }
     syncBloomConfig();
@@ -212,7 +214,6 @@ const debugMenu = new DebugMenu({
       camera.position.z,
       cityStreamer.getActiveCellKeys(),
       true,
-      cityStreamer.getCellFades(),
     );
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
@@ -382,11 +383,9 @@ function animate(now: number): void {
       camera.position.x,
       camera.position.z,
       cityStreamer.getActiveCellKeys(),
-      false,
-      cityStreamer.getCellFades(),
+      fadeFinished,
     );
   }
-  horizonImpostors.syncHandoffFades(cityStreamer.getCellFades());
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {

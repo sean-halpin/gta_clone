@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import {
+  ensureDistanceFadeMaterial,
+  getChunkFadeMaterial,
+  injectAnalyticNightLighting,
+} from '../src/lighting/analyticNightLighting';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { HorizonImpostorManager } from '../src/world/horizonImpostors';
 import { InfiniteGroundPlane } from '../src/world/infiniteGround';
 
 describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
-  it('renders a 1-draw-call far-horizon skyline ring with style shaders and complementary Bayer handoff', () => {
+  it('renders a 100% opaque 1-draw-call far-horizon skyline with crowns, local UVs, and PBR lighting', () => {
     const manager = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
     const activeKeys = new Set<string>(['0,0', '1,0', '-1,0', '0,1', '0,-1']);
 
@@ -14,16 +19,21 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.mesh).toBeInstanceOf(THREE.InstancedMesh);
     expect(manager.mesh.castShadow).toBe(false);
     expect(manager.mesh.count).toBeGreaterThan(500);
-    expect(manager.mesh.count).toBeLessThanOrEqual(14000);
+    expect(manager.mesh.count).toBeLessThanOrEqual(18000);
 
     // Zero per-frame work when camera stays inside the same chunk coordinate.
     expect(manager.update(2, 2, activeKeys, false)).toBe(false);
 
-    // Shader includes synchronized height-aware haze, outer feather, dark roofs, and Bayer cross-dissolve.
+    // 100% opaque impostors (zero discard -> Early-Z + zero sky pinholes during chunk fade-in),
+    // local-origin bay alignment, scene-driven PBR sun/hemi/ambient lighting, and Fresnel glass reflection.
+    expect(manager.material.fragmentShader).not.toContain('discard');
+    expect(manager.material.fragmentShader).toContain('vLocalOrigin');
+    expect(manager.material.fragmentShader).toContain('uSunIntensity');
+    expect(manager.material.fragmentShader).toContain('uHemiIntensity');
+    expect(manager.material.fragmentShader).toContain('uAmbientIntensity');
+    expect(manager.material.fragmentShader).toContain('uImpostorGlassFresnel');
     expect(manager.material.fragmentShader).toContain('uHeightFogFalloff');
-    expect(manager.material.fragmentShader).toContain('uMaxMidFogOpacity');
     expect(manager.material.fragmentShader).toContain('outerFade');
-    expect(manager.material.fragmentShader).toContain('bayer4x4');
     expect(manager.material.fragmentShader).toContain('isRoof');
 
     manager.dispose();
@@ -41,5 +51,26 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     ground.update(100, -150);
     expect(ground.mesh.position.y).toBeCloseTo(-0.04, 3);
     ground.dispose();
+  });
+
+  it('preserves Early-Z on settled materials while providing cached distance-fade and chunk-fade variants', () => {
+    const baseMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      isBuildingFacade: true,
+    });
+    const distMat = ensureDistanceFadeMaterial(baseMat);
+    const fadeMat = getChunkFadeMaterial(baseMat);
+
+    expect(distMat).not.toBe(baseMat);
+    expect(fadeMat).not.toBe(baseMat);
+    expect(ensureDistanceFadeMaterial(baseMat)).toBe(distMat);
+    expect(getChunkFadeMaterial(baseMat)).toBe(fadeMat);
+    expect(baseMat.userData.analyticNightOptions?.distanceFade).toBeFalsy();
+    expect(baseMat.userData.analyticNightOptions?.chunkFade).toBeFalsy();
+    expect(distMat.userData.analyticNightOptions?.distanceFade).toBe(true);
+    expect(fadeMat.userData.analyticNightOptions?.chunkFade).toBe(true);
+
+    baseMat.dispose();
+    distMat.dispose();
+    fadeMat.dispose();
   });
 });

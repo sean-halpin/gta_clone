@@ -50,6 +50,8 @@ export interface AnalyticNightInjectOptions {
   distanceFade?: boolean;
   /** Enables continuous vertex-shader extrusion morph (detailFadeFar -> detailFadeNear) for 3D trim. */
   vertexMorph?: boolean;
+  /** Enables per-instance aChunkFade 4x4 Bayer dither-in (only on transitioning chunks to preserve Early-Z). */
+  chunkFade?: boolean;
 }
 
 /**
@@ -183,14 +185,38 @@ const HEIGHT_FOG_FRAGMENT = /* glsl */ `
   }
 `;
 
-const FRAGMENT_BODY = /* glsl */ `
-  if ( uAnalyticDistanceFade > 0.5 && uSmoothDetailDither > 0.5 ) {
+const CHUNK_FADE_VERTEX_PARS = /* glsl */ `
+  attribute float aChunkFade;
+  varying float vAnChunkFade;
+`;
+
+const CHUNK_FADE_VERTEX_BODY = /* glsl */ `
+  vAnChunkFade = aChunkFade;
+`;
+
+const CHUNK_FADE_FRAGMENT_PARS = /* glsl */ `
+  varying float vAnChunkFade;
+`;
+
+const CHUNK_FADE_FRAGMENT_DISCARD = /* glsl */ `
+  if ( vAnChunkFade < 0.999 ) {
+    if ( vAnChunkFade <= 0.001 || vAnChunkFade < bayer4x4( gl_FragCoord.xy ) ) {
+      discard;
+    }
+  }
+`;
+
+const DISTANCE_FADE_FRAGMENT_DISCARD = /* glsl */ `
+  if ( uSmoothDetailDither > 0.5 ) {
     float anCamDist = length( vAnalyticWorldPos - cameraPosition );
     float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
     if ( anLodAlpha <= 0.001 || ( anLodAlpha < 0.999 && anLodAlpha < bayer4x4( gl_FragCoord.xy ) ) ) {
       discard;
     }
   }
+`;
+
+const FRAGMENT_BODY_CORE = /* glsl */ `
   // Analytical world-space masonry bay relief (zero-triangle horizontal pier V-grooves, sills & lintels).
   if ( uAnalyticIsBuilding > 0.5 && uAnalyticalMasonryRelief > 0.5 && abs( vAnalyticWorldNormal.y ) < 0.5 ) {
     float anCourse = fract( vAnalyticWorldPos.y / 0.7 );
@@ -324,6 +350,10 @@ const PATCHED_LIGHTS_FRAGMENT_BEGIN = THREE.ShaderChunk.lights_fragment_begin.re
  * Injects zero-cost C1-continuous world-space analytic Manhattan Blue-Hour lighting,
  * golden avenue glow, architectural crown uplighting, and feathered shadow-frustum borders
  * into any MeshStandardMaterial.
+ *
+ * Early-Z preservation: `discard` is ONLY compiled into the fragment shader when
+ * `distanceFade: true` or `chunkFade: true` is explicitly requested, keeping all
+ * settled opaque building shells, roads, and sidewalks 100% Early-Z eligible.
  */
 export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial>(
   material: T,
@@ -333,8 +363,18 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const storefrontScale = options.storefrontScale ?? 1.0;
   const isBuildingFacade = options.isBuildingFacade ? 1.0 : 0.0;
   const crownBoost = options.crownBoost ?? 1.0;
-  const distanceFade = options.distanceFade ? 1.0 : 0.0;
+  const hasDistanceFade = Boolean(options.distanceFade);
+  const distanceFade = hasDistanceFade ? 1.0 : 0.0;
   const vertexMorph = options.vertexMorph ? 1.0 : 0.0;
+  const hasChunkFade = Boolean(options.chunkFade);
+  const chunkFade = hasChunkFade ? 1.0 : 0.0;
+
+  material.userData.analyticNightOptions = { ...options };
+
+  const vertexPars = hasChunkFade ? `${VERTEX_PARS}\n${CHUNK_FADE_VERTEX_PARS}` : VERTEX_PARS;
+  const vertexBody = hasChunkFade ? `${CHUNK_FADE_VERTEX_BODY}\n${VERTEX_BODY}` : VERTEX_BODY;
+  const fragmentPars = hasChunkFade ? `${FRAGMENT_PARS}\n${CHUNK_FADE_FRAGMENT_PARS}` : FRAGMENT_PARS;
+  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${FRAGMENT_BODY_CORE}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
@@ -366,17 +406,68 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uAnalyticVertexMorph = { value: vertexMorph };
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
-      .replace('#include <project_vertex>', VERTEX_BODY);
+      .replace('#include <common>', `#include <common>\n${vertexPars}`)
+      .replace('#include <project_vertex>', vertexBody);
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}`)
+      .replace('#include <common>', `#include <common>\n${fragmentPars}`)
       .replace('#include <lights_fragment_begin>', PATCHED_LIGHTS_FRAGMENT_BEGIN)
-      .replace('#include <opaque_fragment>', FRAGMENT_BODY)
+      .replace('#include <opaque_fragment>', fragmentBody)
       .replace('#include <fog_fragment>', HEIGHT_FOG_FRAGMENT);
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v7-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}`;
+    `analytic-night-v8-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}-${vertexMorph}-${chunkFade}`;
+  return material;
+}
+
+const distanceFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
+const chunkFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
+
+/**
+ * Ensures any distance-culled detail material (`window-*`, `facade-*`, `roof-hvac-*`, `prop-*`, `storefront-*`)
+ * has `distanceFade: true` injected without adding `discard` to the permanent base building shell material.
+ */
+export function ensureDistanceFadeMaterial(material: THREE.Material): THREE.Material {
+  const opts = material.userData.analyticNightOptions as AnalyticNightInjectOptions | undefined;
+  if (opts?.distanceFade) return material;
+
+  const cached = distanceFadeVariantCache.get(material);
+  if (cached) return cached;
+
+  if (material instanceof THREE.MeshStandardMaterial) {
+    const clone = material.clone();
+    injectAnalyticNightLighting(clone, {
+      ...(opts ?? { streetScale: 0.85, storefrontScale: 0.9 }),
+      distanceFade: true,
+    });
+    distanceFadeVariantCache.set(material, clone);
+    return clone;
+  }
+
+  return material;
+}
+
+/**
+ * Returns a cached transitioning-chunk material variant with per-instance `aChunkFade` 4x4 Bayer dither-in,
+ * keeping settled chunks on their original Early-Z opaque materials.
+ */
+export function getChunkFadeMaterial(material: THREE.Material): THREE.Material {
+  const opts = material.userData.analyticNightOptions as AnalyticNightInjectOptions | undefined;
+  if (opts?.chunkFade) return material;
+
+  const cached = chunkFadeVariantCache.get(material);
+  if (cached) return cached;
+
+  if (material instanceof THREE.MeshStandardMaterial) {
+    const clone = material.clone();
+    injectAnalyticNightLighting(clone, {
+      ...(opts ?? { streetScale: 0.85, storefrontScale: 0.9 }),
+      chunkFade: true,
+    });
+    chunkFadeVariantCache.set(material, clone);
+    return clone;
+  }
+
   return material;
 }
