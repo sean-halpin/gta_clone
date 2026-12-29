@@ -3,6 +3,7 @@ import { CITY_CONFIG, loadCityConfigFromJson, serializeCityConfig } from './city
 
 export const STORAGE_KEY_CONFIG = 'gta_clone.cityConfig.v1';
 export const STORAGE_KEY_CAMERA = 'gta_clone.camera.v1';
+const STORAGE_KEY_STREAMING_MIG = 'gta_clone.streamingDefaultsMig.v2';
 const SAVE_INTERVAL_MS = 3000;
 
 interface SavedCameraPose {
@@ -30,6 +31,20 @@ export function restoreCityConfig(): boolean {
     if (!res.ok) return false;
     // Never auto-enter Drive Mode on page load before Jolt WASM is ready.
     CITY_CONFIG.driving.enabled = false;
+    // One-time migration for older saved configs carrying oversized pre-CityBatchPool streaming radii
+    // (which inflated active geometry to ~1.9M tris / 116 calls and caused 60->30 FPS vsync judder).
+    if (!store.getItem(STORAGE_KEY_STREAMING_MIG)) {
+      const s = CITY_CONFIG.streaming;
+      if (s.outerDetailRadius > 95) s.outerDetailRadius = 95;
+      if (s.streetDetailRadius > 95) s.streetDetailRadius = 95;
+      if (s.outerDetailPadding > 18) s.outerDetailPadding = 18;
+      if (s.parkedCarRenderRadius > 78) s.parkedCarRenderRadius = 78;
+      if (s.detailFadeNear > 60) s.detailFadeNear = 60;
+      if (s.detailFadeFar > 90) s.detailFadeFar = 90;
+      s.chunkShellDitherEnabled = false;
+      store.setItem(STORAGE_KEY_STREAMING_MIG, '1');
+      store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
+    }
     return true;
   } catch {
     return false;
