@@ -37,6 +37,20 @@ export interface DriveTelemetry {
   activeColliders: number;
   isBraking: boolean;
   isReversing: boolean;
+  throttle: number;
+  load: number;
+  boost: number;
+  shiftCut: number;
+  shiftBark: number;
+  brakePressure: number;
+  handbrake: number;
+  absActive: boolean;
+  slipLat: number;
+  slipLong: number;
+  wheelLoad: number;
+  bumpImpulse: number;
+  hornActive: boolean;
+  canyonFactor: number;
 }
 
 export interface DriveInput {
@@ -111,6 +125,12 @@ export class JoltPhysicsWorld {
   private readonly groundBodyId: JoltNS.BodyID;
   private readonly chunks = new Map<string, ChunkColliderRecord>();
   private lastCenterKey = '';
+  private lastCanyonFactor = 0.65;
+  private lastGear = 1;
+  private shiftCutTimer = 0;
+  private shiftBarkTimer = 0;
+  private boostState = 0;
+  private prevSuspLen = [0.18, 0.18, 0.18, 0.18];
   private spawnPos = new THREE.Vector3(19, 0.80, 32);
   private spawnYaw = Math.PI; // Facing down -Z avenue
   private accumulator = 0;
@@ -127,6 +147,20 @@ export class JoltPhysicsWorld {
     activeColliders: 0,
     isBraking: false,
     isReversing: false,
+    throttle: 0,
+    load: 0,
+    boost: 0,
+    shiftCut: 0,
+    shiftBark: 0,
+    brakePressure: 0,
+    handbrake: 0,
+    absActive: false,
+    slipLat: 0,
+    slipLong: 0,
+    wheelLoad: 0.7,
+    bumpImpulse: 0,
+    hornActive: false,
+    canyonFactor: 0.65,
   };
 
   // Hooks reserved for future Jolt XPBD soft bodies & contact-impulse car deformation.
@@ -404,7 +438,19 @@ export class JoltPhysicsWorld {
     }
 
     let total = 0;
-    for (const rec of this.chunks.values()) total += rec.bodyIds.length;
+    let heightSum = 0;
+    let bCount = 0;
+    for (const rec of this.chunks.values()) {
+      total += rec.bodyIds.length;
+      for (const b of rec.debugBoxes) {
+        if (b.color === 0x22d3ee) {
+          heightSum += b.hy * 2;
+          bCount += 1;
+        }
+      }
+    }
+    this.lastCanyonFactor = bCount > 0 ? THREE.MathUtils.clamp((heightSum / bCount - 10) / 85, 0.15, 1.0) : 0.15;
+    this.telemetry.canyonFactor = this.lastCanyonFactor;
     this.telemetry.activeChunks = this.chunks.size;
     this.telemetry.activeColliders = total;
   }
@@ -604,12 +650,84 @@ export class JoltPhysicsWorld {
     const vRight = this.tmpVel.dot(this.tmpRight);
     const slipRad = this.tmpVel.length() > 2.5 ? Math.atan2(vRight, Math.max(0.5, Math.abs(vFwd))) : 0;
 
-    this.telemetry.speedKmh = this.tmpVel.length() * 3.6;
-    this.telemetry.slipAngleDeg = THREE.MathUtils.radToDeg(slipRad);
-    this.telemetry.gear = this.controller.GetTransmission().GetCurrentGear();
-    this.telemetry.rpm = this.controller.GetEngine().GetCurrentRPM();
+    const newGear = this.controller.GetTransmission().GetCurrentGear();
+    const newRpm = this.controller.GetEngine().GetCurrentRPM();
+    const curSpeedKmh = this.tmpVel.length() * 3.6;
+    const slipAngleDeg = THREE.MathUtils.radToDeg(slipRad);
+
+    // Detect ZF 8-speed upshift cut (~70ms) and downshift rev-match bark.
+    if (newGear !== this.lastGear && curSpeedKmh > 6) {
+      if (newGear > this.lastGear && this.lastGear > 0 && input.throttle > 0.25) {
+        this.shiftCutTimer = 0.075;
+        this.shiftBarkTimer = 0.095;
+      } else if (newGear < this.lastGear && newGear > 0) {
+        this.shiftBarkTimer = 0.14;
+      }
+      this.lastGear = newGear;
+    } else if (newGear !== this.lastGear) {
+      this.lastGear = newGear;
+    }
+    this.shiftCutTimer = Math.max(0, this.shiftCutTimer - dt);
+    this.shiftBarkTimer = Math.max(0, this.shiftBarkTimer - dt);
+
+    // Twin-turbo spool state (builds with RPM * throttle, falls on lift-off).
+    const rpmNorm = THREE.MathUtils.clamp((newRpm - 1400) / 5000, 0, 1);
+    const boostTarget = input.throttle * rpmNorm;
+    const boostRate = boostTarget > this.boostState ? 3.8 : 7.5;
+    this.boostState += (boostTarget - this.boostState) * (1 - Math.exp(-dt * boostRate));
+
+    // Per-wheel slip, vertical load, and curb/bump compression impulse (zero allocations).
+    let peakLat = 0;
+    let peakLong = 0;
+    let loadSum = 0;
+    let contacts = 0;
+    let maxSuspDrop = 0;
+    let wheelSpeedMismatch = 0;
+    for (let i = 0; i < 4; i++) {
+      const w = this.vehicleConstraint.GetWheel(i);
+      const len = w.GetSuspensionLength();
+      const prevLen = this.prevSuspLen[i];
+      const dropVel = dt > 1e-4 ? (prevLen - len) / dt : 0;
+      this.prevSuspLen[i] = len;
+      if (w.HasContact()) {
+        contacts += 1;
+        loadSum += Math.min(2.0, Math.abs(w.GetSuspensionLambda()) / 4200);
+        if (dropVel > maxSuspDrop) maxSuspDrop = dropVel;
+        const wSpeed = Math.abs(w.GetAngularVelocity()) * WHEEL_RADIUS;
+        const diff = Math.abs(wSpeed - Math.abs(vFwd));
+        if (diff > wheelSpeedMismatch) wheelSpeedMismatch = diff;
+        const lat = THREE.MathUtils.clamp((Math.abs(vRight) - 0.65) / 5.5, 0, 1);
+        const lng = THREE.MathUtils.clamp((diff - 1.2) / 6.0, 0, 1);
+        if (lat > peakLat) peakLat = lat;
+        if (lng > peakLong) peakLong = lng;
+      }
+    }
+    const avgLoad = contacts > 0 ? THREE.MathUtils.clamp(loadSum / 4, 0, 1.5) : 0;
+    if (input.handbrake > 0.2 && curSpeedKmh > 6) {
+      peakLong = Math.max(peakLong, THREE.MathUtils.clamp(curSpeedKmh / 50, 0.25, 1));
+    }
+    const absActive = input.brake > 0.55 && curSpeedKmh > 12 && wheelSpeedMismatch > 2.2;
+    const bumpImpulse = maxSuspDrop > 0.45 ? THREE.MathUtils.clamp((maxSuspDrop - 0.45) / 2.2, 0, 1) : 0;
+
+    this.telemetry.speedKmh = curSpeedKmh;
+    this.telemetry.slipAngleDeg = slipAngleDeg;
+    this.telemetry.gear = newGear;
+    this.telemetry.rpm = newRpm;
     this.telemetry.isBraking = input.brake > 0.05 || input.handbrake > 0.05;
-    this.telemetry.isReversing = this.telemetry.gear < 0;
+    this.telemetry.isReversing = newGear < 0;
+    this.telemetry.throttle = input.throttle;
+    this.telemetry.load = THREE.MathUtils.clamp(input.throttle * 0.72 + this.boostState * 0.28, 0, 1);
+    this.telemetry.boost = this.boostState;
+    this.telemetry.shiftCut = this.shiftCutTimer > 0 ? this.shiftCutTimer / 0.075 : 0;
+    this.telemetry.shiftBark = this.shiftBarkTimer > 0 ? this.shiftBarkTimer / 0.14 : 0;
+    this.telemetry.brakePressure = input.brake;
+    this.telemetry.handbrake = input.handbrake;
+    this.telemetry.absActive = absActive;
+    this.telemetry.slipLat = peakLat;
+    this.telemetry.slipLong = peakLong;
+    this.telemetry.wheelLoad = avgLoad;
+    this.telemetry.bumpImpulse = bumpImpulse;
+    this.telemetry.canyonFactor = this.lastCanyonFactor;
     this.telemetry.physicsStepMs = performance.now() - t0;
   }
 

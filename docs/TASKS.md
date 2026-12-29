@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Add Switch Pro Controller (`057E:2009`) GTA V driving controls (`src/physics/gamepadInput.ts`) and procedural BMW 3.0L Twin-Turbo I6 `AudioWorklet` vehicle audio engine (`src/audio/engineWorklet.ts`, `src/audio/vehicleAudio.ts`): extended Jolt telemetry (load, boost, shift cut/bark, wheel slip/load, bump impulse, canyon factor), right-stick orbit + auto-recenter + `R3` look-back + camera/DSC/headlight/horn bindings, digital trigger feathering, `Vehicle Audio` Debug Menu section + `Pad`/`Audio` readouts, `M` mute + `visibilitychange` suspend, tests (`tests/gamepadInput.test.ts`), verified `Audio: Worklet ON` with `0` errors in Chrome Metal.
+
 - [x] Add BMW M-Sport digital driving HUD (`src/physics/drivingHud.ts`): bottom-left non-interactive cluster visible only in Drive Mode (hidden in Free Cam, Flyby, and Recording) with live `km/h`, `R`/`N`/`1–8` gear, GPU-composited `scaleX` RPM bar w/ redline & shift highlight, `DSC ON`/`MDM`/`DSC OFF` pill, and `Show Driving HUD` toggle in `CITY_CONFIG.driving` / Debug Menu.
 
 - [x] Fix Drive Mode (`V`) Jolt WASM crash and stuck wheels (`src/physics/joltWorld.ts`, `src/physics/driveController.ts`): deferred `Jolt.destroy(comShapeSettings)` until after `CreateBody()` (fixes `RuntimeError: memory access out of bounds`) and lowered `WHEEL_POSITIONS` attach `y` from `+0.42` to `-0.18` with `0.46m` hull half-height and `0.795m` ride-height offset so tires grip the asphalt (`46 km/h · G2 · 3806 rpm · Phys 0.10ms · 9ch/116col`, `0` errors in Chrome Metal).

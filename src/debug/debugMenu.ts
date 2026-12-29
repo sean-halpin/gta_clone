@@ -49,6 +49,20 @@ export interface DebugMenuCallbacks {
       activeChunks: number;
       activeColliders: number;
     } | null;
+    gamepad?: {
+      connected: boolean;
+      name: string;
+      mapping: string;
+      isSwitchPro: boolean;
+      isRawHidWarning: boolean;
+      activeInput: 'gamepad' | 'keyboard';
+    };
+    audio?: {
+      active: boolean;
+      muted: boolean;
+      squeal: number;
+      boost: number;
+    };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -444,10 +458,12 @@ const SECTIONS: SectionDef[] = [
       {
         kind: 'select',
         key: 'cameraView',
-        label: 'Camera View (B)',
+        label: 'Camera View (B / -)',
         options: [
-          { value: 'chase', label: 'Chase' },
+          { value: 'close-chase', label: 'Close Chase' },
+          { value: 'far-chase', label: 'Far Chase' },
           { value: 'hood', label: 'Hood' },
+          { value: 'cinematic', label: 'Cinematic' },
         ],
       },
       { kind: 'range', key: 'tireGripScale', label: 'Tire Grip Scale', min: 0.5, max: 1.6, step: 0.05 },
@@ -456,8 +472,27 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1 },
       { kind: 'range', key: 'engineTorqueScale', label: 'Engine Torque Scale', min: 0.5, max: 1.8, step: 0.05 },
       { kind: 'range', key: 'speedSteerCurve', label: 'Speed-Steer Curve', min: 0.2, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'digitalTriggerRampMs', label: 'Digital Trigger Ramp (ms)', min: 60, max: 450, step: 10 },
+      { kind: 'range', key: 'stickDeadzone', label: 'Stick Deadzone', min: 0.02, max: 0.25, step: 0.01 },
+      { kind: 'range', key: 'cameraAutoCenterDelay', label: 'Cam Auto-Center (s)', min: 0.4, max: 4.0, step: 0.1 },
+      { kind: 'bool', key: 'invertCameraY', label: 'Invert Camera Y' },
+      { kind: 'bool', key: 'headlightsOn', label: 'Headlights (D-Right)' },
       { kind: 'bool', key: 'showColliders', label: 'Show Physics Colliders' },
       { kind: 'bool', key: 'showHud', label: 'Show Driving HUD' },
+    ],
+  },
+  {
+    id: 'audio',
+    title: 'Vehicle Audio (BMW I6 Worklet)',
+    controls: [
+      { kind: 'bool', key: 'muted', label: 'Mute Audio (M)' },
+      { kind: 'range', key: 'masterVolume', label: 'Master Volume', min: 0, max: 1.2, step: 0.02 },
+      { kind: 'range', key: 'engineMix', label: 'Engine / Intake Mix', min: 0, max: 1.4, step: 0.02 },
+      { kind: 'range', key: 'exhaustMix', label: 'Exhaust / Burble Mix', min: 0, max: 1.4, step: 0.02 },
+      { kind: 'range', key: 'turboMix', label: 'Turbo / BOV Mix', min: 0, max: 1.4, step: 0.02 },
+      { kind: 'range', key: 'tyreMix', label: 'Tyres / Road Mix', min: 0, max: 1.4, step: 0.02 },
+      { kind: 'range', key: 'brakeMix', label: 'Brakes / ABS Mix', min: 0, max: 1.4, step: 0.02 },
+      { kind: 'range', key: 'canyonMix', label: 'Canyon Reverb Mix', min: 0, max: 1.4, step: 0.02 },
     ],
   },
   {
@@ -1549,6 +1584,13 @@ export class DebugMenu {
         driveTelemetryEl.style.marginBottom = '4px';
         driveTelemetryEl.textContent = 'Mode: Free-Cam / No-Clip (press V or click Enter)';
 
+        const padAudioEl = document.createElement('div');
+        padAudioEl.className = 'dd-status';
+        padAudioEl.style.marginBottom = '6px';
+        padAudioEl.style.fontSize = '10px';
+        padAudioEl.style.color = '#cbd5e1';
+        padAudioEl.textContent = 'Pad: None · Audio: Standby';
+
         const syncDriveUI = () => {
           const dt = this.callbacks.getDriveTelemetry?.();
           if (!dt) return;
@@ -1562,17 +1604,26 @@ export class DebugMenu {
           resetCarBtn.disabled = !dt.active;
           if (!dt.active || !dt.stats) {
             driveTelemetryEl.textContent = 'Mode: Free-Cam / No-Clip (press V or click Enter)';
-            return;
+          } else {
+            const s = dt.stats;
+            const gearLabel = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
+            driveTelemetryEl.textContent =
+              `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`;
           }
-          const s = dt.stats;
-          const gearLabel = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
-          driveTelemetryEl.textContent =
-            `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`;
+          const gp = dt.gamepad;
+          const au = dt.audio;
+          const padLabel = gp?.connected
+            ? `${gp.isSwitchPro ? 'Switch Pro' : gp.name.slice(0, 18)} (${gp.mapping || 'raw'}${gp.isRawHidWarning ? ' ⚠' : ''}) [${gp.activeInput}]`
+            : 'None [keyboard]';
+          const auLabel = au
+            ? `${au.active ? (au.muted ? 'Muted' : 'Worklet ON') : 'Standby'} · Sq ${(au.squeal * 100).toFixed(0)}% · Boost ${(au.boost * 100).toFixed(0)}%`
+            : 'Standby';
+          padAudioEl.textContent = `Pad: ${padLabel} | Audio: ${auLabel}`;
         };
 
         this.refreshers.push(syncDriveUI);
         syncDriveUI();
-        controls.prepend(driveRow, driveTelemetryEl);
+        controls.prepend(driveRow, driveTelemetryEl, padAudioEl);
         trackedRows.push({ el: driveRow, label: 'enter exit drive mode no-clip free cam reset car telemetry speed gear rpm' });
       }
 

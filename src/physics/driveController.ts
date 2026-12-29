@@ -1,8 +1,13 @@
 import * as THREE from 'three';
-import { CITY_CONFIG } from '../config/cityConfig';
+import { CITY_CONFIG, type DriveCameraView, type StabilityMode } from '../config/cityConfig';
 import { type CityConfig, getCellSize } from '../world/config';
 import { createSportCoupeGeometry, createSportCoupeMaterial, SPORT_COUPE_PALETTE } from '../world/sportCoupe';
+import { VehicleAudioEngine } from '../audio/vehicleAudio';
+import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, JoltPhysicsWorld } from './joltWorld';
+
+const CAMERA_CYCLE: readonly DriveCameraView[] = ['close-chase', 'far-chase', 'hood', 'cinematic'];
+const STABILITY_CYCLE: readonly StabilityMode[] = ['dsc-on', 'mdm', 'dsc-off'];
 
 export class DriveModeController {
   readonly carGroup = new THREE.Group();
@@ -15,6 +20,8 @@ export class DriveModeController {
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly config: CityConfig;
   private readonly cellSize: number;
+  private readonly gamepad = new GamepadDriveInput();
+  readonly audio = new VehicleAudioEngine();
 
   private jolt: JoltPhysicsWorld | null = null;
   private initializing = false;
@@ -26,6 +33,12 @@ export class DriveModeController {
   private savedQuat = new THREE.Quaternion();
   private savedFov = 70;
 
+  // GTA V-style free camera orbit state
+  private orbitYaw = 0;
+  private orbitPitch = 0.14;
+  private orbitIdleSec = 0;
+  private cinematicTime = 0;
+
   // Reusable camera/car scratch objects (zero per-frame allocations)
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
@@ -34,7 +47,9 @@ export class DriveModeController {
   private readonly camCurrentPos = new THREE.Vector3();
   private readonly camCurrentLook = new THREE.Vector3();
   private readonly fwd = new THREE.Vector3();
+  private readonly right = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly orbitOffset = new THREE.Vector3();
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false };
   private smoothSteer = 0;
 
@@ -80,13 +95,19 @@ export class DriveModeController {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       this.keys.add(e.code);
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        CITY_CONFIG.audio.muted = !CITY_CONFIG.audio.muted;
+        this.audio.syncMuteState();
+        return;
+      }
       if (!this.active) return;
       if (e.code === 'KeyR') {
         e.preventDefault();
         this.resetCar();
       } else if (e.code === 'KeyB') {
         e.preventDefault();
-        CITY_CONFIG.driving.cameraView = CITY_CONFIG.driving.cameraView === 'chase' ? 'hood' : 'chase';
+        this.cycleCamera();
       }
     };
     this.onKeyUp = (e: KeyboardEvent) => {
@@ -94,6 +115,19 @@ export class DriveModeController {
     };
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  cycleCamera(): void {
+    const idx = CAMERA_CYCLE.indexOf(CITY_CONFIG.driving.cameraView);
+    CITY_CONFIG.driving.cameraView = CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length];
+    this.orbitYaw = 0;
+    this.orbitPitch = 0.14;
+    this.orbitIdleSec = 0;
+  }
+
+  cycleStability(): void {
+    const idx = STABILITY_CYCLE.indexOf(CITY_CONFIG.driving.stabilityMode);
+    CITY_CONFIG.driving.stabilityMode = STABILITY_CYCLE[(idx + 1) % STABILITY_CYCLE.length];
   }
 
   isActive(): boolean {
@@ -112,6 +146,14 @@ export class DriveModeController {
     return this.jolt?.telemetry ?? null;
   }
 
+  getGamepadState() {
+    return this.gamepad.state;
+  }
+
+  getAudioStatus() {
+    return this.audio.status;
+  }
+
   async enter(): Promise<void> {
     if (this.active || this.initializing) return;
     if (!this.jolt) {
@@ -126,6 +168,9 @@ export class DriveModeController {
     this.savedQuat.copy(this.camera.quaternion);
     this.savedFov = this.camera.fov;
     this.active = true;
+    this.orbitYaw = 0;
+    this.orbitPitch = 0.14;
+    this.orbitIdleSec = 0;
     CITY_CONFIG.driving.enabled = true;
     this.carGroup.visible = true;
     this.jolt.resetToNearestLane(this.camera.position.x, this.camera.position.z, Math.PI);
@@ -135,12 +180,15 @@ export class DriveModeController {
     this.fwd.set(0, 0, 1).applyQuaternion(this.carQuat);
     this.camCurrentPos.copy(this.carPos).addScaledVector(this.fwd, -6.2).setY(this.carPos.y + 2.2);
     this.camCurrentLook.copy(this.carPos).addScaledVector(this.fwd, 4.0).setY(this.carPos.y + 1.0);
+    this.audio.setDriveActive(true);
+    void this.audio.ensureStarted();
   }
 
   exit(): void {
     if (!this.active) return;
     this.active = false;
     CITY_CONFIG.driving.enabled = false;
+    this.audio.setDriveActive(false);
     this.carGroup.visible = false;
     this.debugCollidersGroup.visible = false;
     this.camera.position.copy(this.savedPos);
@@ -156,74 +204,136 @@ export class DriveModeController {
 
   resetCar(): void {
     this.jolt?.resetToNearestLane(this.carPos.x, this.carPos.z);
+    this.orbitYaw = 0;
+    this.orbitPitch = 0.14;
   }
 
   syncLiveTuning(): void {
     this.jolt?.syncLiveTuning();
+    this.audio.syncMuteState();
     if (this.jolt) {
       this.jolt.syncDebugColliders(this.debugCollidersGroup, this.active && CITY_CONFIG.driving.showColliders);
     }
   }
 
-  private pollInput(dt: number): void {
-    let throttle = (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ? 1 : 0;
-    let brake = (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ? 1 : 0;
+  private pollInput(dt: number): { camOrbitX: number; camOrbitY: number; lookBack: boolean } {
+    const kbThrottle = (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ? 1 : 0;
+    const kbBrake = (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ? 1 : 0;
     // Jolt SetDriverInput expects +1 = steer right, -1 = steer left.
-    let rawSteer =
+    const kbSteer =
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
-    let handbrake = this.keys.has('Space') ? 1 : 0;
+    const kbHandbrake = this.keys.has('Space') ? 1 : 0;
+    const kbHorn = this.keys.has('KeyF');
+    const kbActive = kbThrottle > 0 || kbBrake > 0 || kbSteer !== 0 || kbHandbrake > 0 || kbHorn;
 
-    // Optional Gamepad analog triggers + left stick steering (+1 = right, -1 = left).
-    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
-    const pad = pads.find((p) => p && p.connected);
-    if (pad) {
-      const stickX = pad.axes[0] ?? 0;
-      if (Math.abs(stickX) > 0.08) rawSteer = stickX;
-      const rt = pad.buttons[7]?.value ?? 0;
-      const lt = pad.buttons[6]?.value ?? 0;
-      if (rt > 0.05) throttle = Math.max(throttle, rt);
-      if (lt > 0.05) brake = Math.max(brake, lt);
-      if (pad.buttons[0]?.pressed) handbrake = 1;
-    }
+    const cfg = CITY_CONFIG.driving;
+    const gp = this.gamepad.poll(
+      dt,
+      {
+        digitalTriggerRampMs: cfg.digitalTriggerRampMs,
+        stickDeadzone: cfg.stickDeadzone,
+        invertCameraY: cfg.invertCameraY,
+      },
+      kbActive,
+    );
 
-    // Smooth steering for natural keyboard control.
-    const rate = rawSteer !== 0 ? 7.5 : 10.5;
+    if (gp.cycleCameraPressed) this.cycleCamera();
+    if (gp.cycleStabilityPressed) this.cycleStability();
+    if (gp.toggleHeadlightsPressed) cfg.headlightsOn = !cfg.headlightsOn;
+    if (gp.resetPressed) this.resetCar();
+
+    const usePad = gp.connected && gp.activeInput === 'gamepad';
+    const throttle = usePad ? gp.throttle : kbThrottle;
+    const brake = usePad ? gp.brake : kbBrake;
+    const rawSteer = usePad ? gp.steer : kbSteer;
+    const handbrake = usePad ? gp.handbrake : kbHandbrake;
+
+    // Smooth steering for natural keyboard control; snappy response on gamepad stick.
+    const rate = usePad ? 16.0 : (rawSteer !== 0 ? 7.5 : 10.5);
     this.smoothSteer += (rawSteer - this.smoothSteer) * (1 - Math.exp(-dt * rate));
 
     const speedKmh = this.jolt?.telemetry.speedKmh ?? 0;
-    const reversing = brake > 0.1 && throttle < 0.05 && speedKmh < 3.5;
+    const reversing = brake > 0.1 && throttle < 0.05 && speedKmh < 2.2;
 
     this.input.throttle = reversing ? brake : throttle;
     this.input.brake = reversing ? 0 : brake;
     this.input.reverse = reversing;
     this.input.steer = this.smoothSteer;
     this.input.handbrake = handbrake;
+
+    if (this.jolt) {
+      this.jolt.telemetry.hornActive = gp.horn || kbHorn;
+    }
+
+    return { camOrbitX: gp.camOrbitX, camOrbitY: gp.camOrbitY, lookBack: gp.lookBack };
   }
 
-  /** Steps Jolt physics, syncs visual coupe, and drives spring-damped Chase / Hood camera. */
+  /** Steps Jolt physics, syncs visual coupe & AudioWorklet, and drives GTA V chase/orbit camera. */
   update(dt: number): boolean {
-    if (!this.active || !this.jolt) return false;
+    if (!this.active || !this.jolt) {
+      this.audio.update(null, false);
+      return false;
+    }
 
-    this.pollInput(dt);
+    const { camOrbitX, camOrbitY, lookBack } = this.pollInput(dt);
     this.jolt.step(dt, this.input);
     this.jolt.getInterpolatedChassis(this.carPos, this.carQuat);
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
     this.jolt.syncDebugColliders(this.debugCollidersGroup, CITY_CONFIG.driving.showColliders);
+    this.audio.update(this.jolt.telemetry, true);
 
     this.fwd.set(0, 0, 1).applyQuaternion(this.carQuat);
-    const speedRatio = Math.min(1, this.jolt.telemetry.speedKmh / 200);
+    this.right.set(-1, 0, 0).applyQuaternion(this.carQuat);
+    const speedKmh = this.jolt.telemetry.speedKmh;
+    const speedRatio = Math.min(1, speedKmh / 200);
+    const view = CITY_CONFIG.driving.cameraView;
 
-    if (CITY_CONFIG.driving.cameraView === 'hood') {
+    if (view === 'hood') {
       this.camTargetPos.copy(this.carPos).addScaledVector(this.fwd, 0.45).addScaledVector(this.up, 0.92);
-      this.camTargetLook.copy(this.carPos).addScaledVector(this.fwd, 18.0).addScaledVector(this.up, 0.72);
+      this.camTargetLook.copy(this.carPos).addScaledVector(this.fwd, lookBack ? -18.0 : 18.0).addScaledVector(this.up, 0.72);
       this.camera.position.copy(this.camTargetPos);
       this.camera.lookAt(this.camTargetLook);
     } else {
-      const dist = 5.6 + speedRatio * 1.1;
-      const height = 2.05 + speedRatio * 0.25;
-      this.camTargetPos.copy(this.carPos).addScaledVector(this.fwd, -dist).addScaledVector(this.up, height);
+      // Right-stick free 360° orbit + clamped pitch + GTA V auto-recenter while moving.
+      if (Math.abs(camOrbitX) > 0.01 || Math.abs(camOrbitY) > 0.01) {
+        this.orbitYaw -= camOrbitX * 2.6 * dt;
+        this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + camOrbitY * 1.45 * dt, -0.05, 0.72);
+        this.orbitIdleSec = 0;
+      } else {
+        this.orbitIdleSec += dt;
+        if (speedKmh > 6 && this.orbitIdleSec >= CITY_CONFIG.driving.cameraAutoCenterDelay) {
+          const recenter = 1 - Math.exp(-dt * 4.5);
+          this.orbitYaw *= 1 - recenter;
+          this.orbitPitch += (0.14 - this.orbitPitch) * recenter;
+        }
+      }
+
+      let dist = view === 'far-chase' ? 7.4 + speedRatio * 1.4 : 5.4 + speedRatio * 1.0;
+      let height = view === 'far-chase' ? 2.55 + speedRatio * 0.35 : 1.95 + speedRatio * 0.25;
+      let yawOffset = lookBack ? Math.PI : this.orbitYaw;
+
+      if (view === 'cinematic' && !lookBack) {
+        this.cinematicTime += dt;
+        yawOffset = Math.sin(this.cinematicTime * 0.45) * 0.55;
+        dist = 6.2 + Math.cos(this.cinematicTime * 0.32) * 1.1;
+        height = 1.65 + Math.sin(this.cinematicTime * 0.28) * 0.4;
+      }
+
+      const cosP = Math.cos(this.orbitPitch);
+      const sinP = Math.sin(this.orbitPitch);
+      const sinY = Math.sin(yawOffset);
+      const cosY = Math.cos(yawOffset);
+      // Local orbit direction around car rear (-fwd)
+      this.orbitOffset
+        .set(0, 0, 0)
+        .addScaledVector(this.fwd, -cosY * cosP * dist)
+        .addScaledVector(this.right, sinY * cosP * dist)
+        .addScaledVector(this.up, height + sinP * dist * 0.55);
+
+      this.camTargetPos.copy(this.carPos).add(this.orbitOffset);
+
       // Clamp against nearby building box bounds so chase camera never clips inside walls.
       const half = this.config.buildingSize * 0.5 + 0.55;
       const bx = Math.round(this.camTargetPos.x / this.cellSize) * this.cellSize;
@@ -237,8 +347,13 @@ export class DriveModeController {
           this.camTargetPos.z = bz + Math.sign(dz || 1) * half;
         }
       }
-      this.camTargetLook.copy(this.carPos).addScaledVector(this.fwd, 4.5).addScaledVector(this.up, 0.85);
-      const damp = 1 - Math.exp(-dt * 9.0);
+
+      this.camTargetLook
+        .copy(this.carPos)
+        .addScaledVector(this.fwd, lookBack ? -4.5 : 4.2)
+        .addScaledVector(this.up, 0.85);
+
+      const damp = lookBack ? 1.0 : 1 - Math.exp(-dt * 9.5);
       this.camCurrentPos.lerp(this.camTargetPos, damp);
       this.camCurrentLook.lerp(this.camTargetLook, damp);
       this.camera.position.copy(this.camCurrentPos);
@@ -258,6 +373,7 @@ export class DriveModeController {
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    this.audio.dispose();
     this.jolt?.dispose();
     this.jolt = null;
     this.scene.remove(this.carGroup, this.debugCollidersGroup);

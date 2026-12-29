@@ -4,7 +4,7 @@ export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
 export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
 
 export type StabilityMode = 'dsc-on' | 'mdm' | 'dsc-off';
-export type DriveCameraView = 'chase' | 'hood';
+export type DriveCameraView = 'close-chase' | 'far-chase' | 'hood' | 'cinematic';
 
 export interface CityRuntimeConfig {
   crowns: {
@@ -208,6 +208,21 @@ export interface CityRuntimeConfig {
     speedSteerCurve: number;
     showColliders: boolean;
     showHud: boolean;
+    headlightsOn: boolean;
+    digitalTriggerRampMs: number;
+    stickDeadzone: number;
+    cameraAutoCenterDelay: number;
+    invertCameraY: boolean;
+  };
+  audio: {
+    muted: boolean;
+    masterVolume: number;
+    engineMix: number;
+    exhaustMix: number;
+    turboMix: number;
+    tyreMix: number;
+    brakeMix: number;
+    canyonMix: number;
   };
   streaming: {
     lockLoadRadiusToFog: boolean;
@@ -464,7 +479,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     driving: {
       enabled: false,
       stabilityMode: 'mdm',
-      cameraView: 'chase',
+      cameraView: 'close-chase',
       tireGripScale: 1.05,
       suspensionFrequency: 2.4,
       suspensionDamping: 0.8,
@@ -473,6 +488,21 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       speedSteerCurve: 1.0,
       showColliders: false,
       showHud: true,
+      headlightsOn: false,
+      digitalTriggerRampMs: 220,
+      stickDeadzone: 0.09,
+      cameraAutoCenterDelay: 1.5,
+      invertCameraY: false,
+    },
+    audio: {
+      muted: false,
+      masterVolume: 0.72,
+      engineMix: 0.85,
+      exhaustMix: 0.82,
+      turboMix: 0.55,
+      tyreMix: 0.75,
+      brakeMix: 0.65,
+      canyonMix: 0.52,
     },
     streaming: {
       lockLoadRadiusToFog: true,

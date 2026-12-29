@@ -198,8 +198,8 @@ const updateHudHints = (driving: boolean): void => {
   if (!hudHintsElement || lastHudDriveActive === driving) return;
   lastHudDriveActive = driving;
   hudHintsElement.innerHTML = driving
-    ? '<div>Drive Mode: WASD / Arrows: Throttle / Steer &nbsp;•&nbsp; Space: Handbrake &nbsp;•&nbsp; R: Reset Car</div>' +
-      '<div>B: Chase / Hood Cam &nbsp;•&nbsp; V: Exit to No-Clip &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>'
+    ? '<div>Drive Mode: WASD / Arrows or ZR/ZL + L-Stick &nbsp;•&nbsp; Space / R / B: Handbrake &nbsp;•&nbsp; F / L3: Horn &nbsp;•&nbsp; R / +: Reset</div>' +
+      '<div>B / -: Cam &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit to No-Clip &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>'
     : '<div>No-Clip: WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; Q: Down &nbsp;•&nbsp; Shift: Fast</div>' +
       '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
 };
@@ -440,7 +440,7 @@ const debugMenu = new DebugMenu({
       refreshTextureAnisotropy();
     }
     if (section === 'diagnostics' && key === 'wireframeMode') syncWireframeMode();
-    if (section === 'driving') {
+    if (section === 'driving' || section === 'audio') {
       driveController.syncLiveTuning();
       if (key === 'enabled') {
         if (CITY_CONFIG.driving.enabled && !driveController.isActive()) {
@@ -584,6 +584,8 @@ const debugMenu = new DebugMenu({
     active: driveController.isActive(),
     loading: driveController.isLoading(),
     stats: driveController.getTelemetry(),
+    gamepad: driveController.getGamepadState(),
+    audio: driveController.getAudioStatus(),
   }),
   onAutoBalance: () =>
     autoBalanceCurrentLighting({
