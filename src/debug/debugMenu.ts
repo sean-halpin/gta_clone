@@ -59,6 +59,7 @@ export interface DebugMenuCallbacks {
       physicsStepMs: number;
       activeChunks: number;
       activeColliders: number;
+      simSpeedRatio?: number;
     } | null;
     gamepad?: {
       connected: boolean;
@@ -603,7 +604,19 @@ const SECTIONS: SectionDef[] = [
     id: 'diagnostics',
     persistId: 'diagnostics.profiling',
     title: 'Performance & Profiling',
-    controls: [],
+    controls: [
+      {
+        kind: 'select',
+        key: 'debugFpsCap',
+        label: 'Debug FPS Cap',
+        options: [
+          { value: 'uncapped', label: 'Uncapped' },
+          { value: '60', label: '60 FPS' },
+          { value: '30', label: '30 FPS (Low Power)' },
+          { value: '20', label: '20 FPS (Stress)' },
+        ],
+      },
+    ],
     hasPerfAuditButtons: true,
   },
 ];
@@ -1893,9 +1906,10 @@ export class DebugMenu {
           } else {
             const s = dt.stats;
             const gearLabel = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
+            const ratioTxt = s.simSpeedRatio === undefined ? '1.00x' : `${s.simSpeedRatio.toFixed(2)}x`;
             lastDriveTxt = setTxt(
               driveTelemetryEl,
-              `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`,
+              `${Math.round(s.speedKmh)} km/h · G${gearLabel} · ${Math.round(s.rpm)} rpm · Slip ${s.slipAngleDeg.toFixed(1)}° · Sim ${ratioTxt} · Phys ${s.physicsStepMs.toFixed(2)}ms · ${s.activeChunks}ch/${s.activeColliders}col`,
               lastDriveTxt,
             );
           }

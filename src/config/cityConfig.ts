@@ -176,6 +176,7 @@ export interface CityRuntimeConfig {
     unifiedCorners: boolean;
     seamCalibrationMode: boolean;
     wireframeMode: boolean;
+    debugFpsCap: 'uncapped' | '60' | '30' | '20';
   };
   flyby: {
     durationSeconds: number;
@@ -505,6 +506,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       unifiedCorners: true,
       seamCalibrationMode: false,
       wireframeMode: false,
+      debugFpsCap: 'uncapped',
     },
     flyby: {
       durationSeconds: 32,

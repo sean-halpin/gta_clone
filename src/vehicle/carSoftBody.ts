@@ -64,6 +64,7 @@ export class CarSoftBody {
 
   private isActive = false;
   private activeFrames = 0;
+  private substepAcc = 0;
   private activeCapBoost = 1.0;
   private activeYieldScale = 1.0;
   private debugGroup: THREE.Group | null = null;
@@ -349,10 +350,11 @@ export class CarSoftBody {
     }
   }
 
-  /** Advances the 45-node elasto-plastic solver (0.00 ms when asleep!). */
+  /** Advances the 45-node elasto-plastic solver using fixed 1/120 s substeps (0.00 ms when asleep!). */
   step(rawDt: number): boolean {
     const cfg = CITY_CONFIG.softBody;
     if (!cfg.enabled || !this.isActive) {
+      this.substepAcc = 0;
       this.telemetry.active = false;
       this.telemetry.stepMs = 0;
       this.telemetry.activeNodes = 0;
@@ -360,7 +362,10 @@ export class CarSoftBody {
     }
 
     const t0 = performance.now();
-    const dt = Math.min(0.033, Math.max(0.0001, rawDt));
+    const frameDt = Math.min(0.08, Math.max(0, rawDt));
+    const fixedDt = 1 / 120;
+    this.substepAcc += frameDt;
+    const maxSubsteps = 10;
     const kSpring = cfg.springStiffness;
     const cDamp = cfg.springDamping;
     const yieldThr = cfg.yieldThreshold * this.activeYieldScale;
@@ -368,79 +373,99 @@ export class CarSoftBody {
     const coupling = cfg.neighborCoupling;
     const sleepEps = cfg.sleepEpsilon;
 
-    // 1. Elastic spring-damper integration + transient neighbor buckling coupling
-    // Couple elasticOffset only (never permanent plasticOffset) so settled dents can sleep at 0.00 ms.
-    for (let l = 0; l < this.linksA.length; l++) {
-      const a = this.linksA[l] * 3;
-      const b = this.linksB[l] * 3;
-      for (let c = 0; c < 3; c++) {
-        const diff = this.elasticOffset[b + c] - this.elasticOffset[a + c];
-        const f = diff * coupling * dt * 28;
-        this.velocity[a + c] += f;
-        this.velocity[b + c] -= f;
-      }
-    }
-
     let maxVel = 0;
     let maxEl = 0;
     let activeNodes = 0;
     let totalDamage = 0;
     let totalCap = 0;
+    let ranSubsteps = 0;
 
-    for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
-      const i3 = n * 3;
-      const maxDent = BASE_MAX_DENT[this.zoneId[n]] * maxDentScale;
-      totalCap += maxDent;
+    while (this.substepAcc >= fixedDt && ranSubsteps < maxSubsteps) {
+      const dt = fixedDt;
+      this.substepAcc -= fixedDt;
+      ranSubsteps += 1;
 
-      for (let c = 0; c < 3; c++) {
-        const ex = this.elasticOffset[i3 + c];
-        const vx = this.velocity[i3 + c];
-        const acc = -kSpring * ex - cDamp * vx;
-        const nv = vx + acc * dt;
-        const ne = ex + nv * dt;
-        this.velocity[i3 + c] = nv;
-        this.elasticOffset[i3 + c] = ne;
+      // 1. Elastic spring-damper integration + transient neighbor buckling coupling
+      // Couple elasticOffset only (never permanent plasticOffset) so settled dents can sleep at 0.00 ms.
+      for (let l = 0; l < this.linksA.length; l++) {
+        const a = this.linksA[l] * 3;
+        const b = this.linksB[l] * 3;
+        for (let c = 0; c < 3; c++) {
+          const diff = this.elasticOffset[b + c] - this.elasticOffset[a + c];
+          const f = diff * coupling * dt * 28;
+          this.velocity[a + c] += f;
+          this.velocity[b + c] -= f;
+        }
       }
 
-      // Metallic plasticity rule: transfer excess beyond yieldThreshold permanently into plasticOffset
-      const eMag = Math.hypot(
-        this.elasticOffset[i3],
-        this.elasticOffset[i3 + 1],
-        this.elasticOffset[i3 + 2],
-      );
-      if (eMag > yieldThr) {
-        const excessRatio = (eMag - yieldThr) / eMag;
-        this.plasticOffset[i3] += this.elasticOffset[i3] * excessRatio;
-        this.plasticOffset[i3 + 1] += this.elasticOffset[i3 + 1] * excessRatio;
-        this.plasticOffset[i3 + 2] += this.elasticOffset[i3 + 2] * excessRatio;
-        const keepRatio = yieldThr / eMag;
-        this.elasticOffset[i3] *= keepRatio;
-        this.elasticOffset[i3 + 1] *= keepRatio;
-        this.elasticOffset[i3 + 2] *= keepRatio;
+      maxVel = 0;
+      maxEl = 0;
+      activeNodes = 0;
+      totalDamage = 0;
+      totalCap = 0;
+
+      for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+        const i3 = n * 3;
+        const maxDent = BASE_MAX_DENT[this.zoneId[n]] * maxDentScale;
+        totalCap += maxDent;
+
+        for (let c = 0; c < 3; c++) {
+          const ex = this.elasticOffset[i3 + c];
+          const vx = this.velocity[i3 + c];
+          const acc = -kSpring * ex - cDamp * vx;
+          const nv = vx + acc * dt;
+          const ne = ex + nv * dt;
+          this.velocity[i3 + c] = nv;
+          this.elasticOffset[i3 + c] = ne;
+        }
+
+        // Metallic plasticity rule: transfer excess beyond yieldThreshold permanently into plasticOffset
+        const eMag = Math.hypot(
+          this.elasticOffset[i3],
+          this.elasticOffset[i3 + 1],
+          this.elasticOffset[i3 + 2],
+        );
+        if (eMag > yieldThr) {
+          const excessRatio = (eMag - yieldThr) / eMag;
+          this.plasticOffset[i3] += this.elasticOffset[i3] * excessRatio;
+          this.plasticOffset[i3 + 1] += this.elasticOffset[i3 + 1] * excessRatio;
+          this.plasticOffset[i3 + 2] += this.elasticOffset[i3 + 2] * excessRatio;
+          const keepRatio = yieldThr / eMag;
+          this.elasticOffset[i3] *= keepRatio;
+          this.elasticOffset[i3 + 1] *= keepRatio;
+          this.elasticOffset[i3 + 2] *= keepRatio;
+        }
+
+        // Clamp permanent dent magnitude to per-zone cap
+        const pMag = Math.hypot(
+          this.plasticOffset[i3],
+          this.plasticOffset[i3 + 1],
+          this.plasticOffset[i3 + 2],
+        );
+        if (pMag > maxDent && pMag > 0) {
+          const s = maxDent / pMag;
+          this.plasticOffset[i3] *= s;
+          this.plasticOffset[i3 + 1] *= s;
+          this.plasticOffset[i3 + 2] *= s;
+        }
+        totalDamage += Math.min(pMag, maxDent);
+
+        const vMag = Math.hypot(this.velocity[i3], this.velocity[i3 + 1], this.velocity[i3 + 2]);
+        if (vMag > maxVel) maxVel = vMag;
+        if (eMag > maxEl) maxEl = eMag;
+        if (vMag > sleepEps || eMag > sleepEps) activeNodes++;
       }
 
-      // Clamp permanent dent magnitude to per-zone cap
-      const pMag = Math.hypot(
-        this.plasticOffset[i3],
-        this.plasticOffset[i3 + 1],
-        this.plasticOffset[i3 + 2],
-      );
-      if (pMag > maxDent && pMag > 0) {
-        const s = maxDent / pMag;
-        this.plasticOffset[i3] *= s;
-        this.plasticOffset[i3 + 1] *= s;
-        this.plasticOffset[i3 + 2] *= s;
-      }
-      totalDamage += Math.min(pMag, maxDent);
-
-      const vMag = Math.hypot(this.velocity[i3], this.velocity[i3 + 1], this.velocity[i3 + 2]);
-      if (vMag > maxVel) maxVel = vMag;
-      if (eMag > maxEl) maxEl = eMag;
-      if (vMag > sleepEps || eMag > sleepEps) activeNodes++;
+      // Enforce monotonic lattice order so high-speed crashes never invert polygons inside-out.
+      this.clampLatticeOrder();
     }
-
-    // Enforce monotonic lattice order so high-speed crashes never invert polygons inside-out.
-    this.clampLatticeOrder();
+    if (ranSubsteps === maxSubsteps && this.substepAcc >= fixedDt) {
+      this.substepAcc = this.substepAcc % fixedDt;
+    }
+    if (ranSubsteps === 0) {
+      this.telemetry.stepMs = 0;
+      return false;
+    }
 
     // 2. Skin all chassis vertices from restPos + sum(w_k * (plastic + elastic))
     const arr = this.posAttr.array as Float32Array;

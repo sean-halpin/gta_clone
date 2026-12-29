@@ -382,7 +382,7 @@ export class DriveModeController {
       hub.position.set(wd.x + shift.x, -0.02 - w.suspensionLength + shift.y, wd.z + shift.z);
       hub.rotation.y = w.steerAngle;
       // Positive X rotation rolls top of wheel forward (+Z) in RH Y-up.
-      this.wheelSpinAngle[i] += w.angularVelocity * Math.min(dt, 0.05);
+      this.wheelSpinAngle[i] += w.angularVelocity * Math.min(dt, 0.08);
       spin.rotation.x = this.wheelSpinAngle[i];
     }
 

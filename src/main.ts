@@ -820,6 +820,11 @@ let fpsElapsed = 0;
 
 function animate(now: number): void {
   rafId = requestAnimationFrame(animate);
+  const fpsCap = CITY_CONFIG.diagnostics.debugFpsCap;
+  if (fpsCap !== 'uncapped') {
+    const minFrameMs = 1000 / Number(fpsCap);
+    if (now - lastTime < minFrameMs - 0.5) return;
+  }
   const rawDt = (now - lastTime) / 1000;
   const dt = Math.min(rawDt, MAX_DT);
   lastTime = now;
@@ -862,7 +867,7 @@ function animate(now: number): void {
     }
   }
   const tFadeStart = performance.now();
-  const fadeFinished = !seamFrozen && cityStreamer.updateFade(rawDt);
+  const fadeFinished = !seamFrozen && cityStreamer.updateFade(dt);
   lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
   const chunksChanged = !seamFrozen && cityStreamer.update(focusPos.x, focusPos.z);
   lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;

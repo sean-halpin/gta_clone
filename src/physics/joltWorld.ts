@@ -10,9 +10,30 @@ export const LAYER_NON_MOVING = 0;
 export const LAYER_MOVING = 1;
 const NUM_OBJECT_LAYERS = 2;
 
-const FIXED_DT = 1 / 120;
-const MAX_FRAME_DT = 0.033;
-const MAX_SUBSTEPS = 2;
+export const FIXED_DT = 1 / 120;
+export const MAX_FRAME_DT = 0.08;
+export const MAX_SUBSTEPS = 10;
+
+/**
+ * Pure fixed-step accumulator helper guaranteeing 1.00× real-time parity across 20/30/60/120+ FPS
+ * while clamping stalled-tab spikes at `MAX_FRAME_DT`.
+ */
+export function computeAccumulatorSteps(
+  accumulator: number,
+  rawDt: number,
+): { steps: number; nextAccumulator: number; clampedDt: number } {
+  const clampedDt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
+  let acc = accumulator + clampedDt;
+  let steps = 0;
+  while (acc >= FIXED_DT && steps < MAX_SUBSTEPS) {
+    acc -= FIXED_DT;
+    steps += 1;
+  }
+  if (steps === MAX_SUBSTEPS && acc >= FIXED_DT) {
+    acc = acc % FIXED_DT;
+  }
+  return { steps, nextAccumulator: acc, clampedDt };
+}
 
 const BMW_MASS = 1680; // kg (G82 M4 RWD baseline)
 const BMW_BASE_TORQUE = 600; // Nm plateau (3.0L I6 twin-turbo)
@@ -71,6 +92,7 @@ export interface DriveTelemetry {
   bumpImpulse: number;
   hornActive: boolean;
   canyonFactor: number;
+  simSpeedRatio: number;
 }
 
 export interface DriveInput {
@@ -314,6 +336,7 @@ export class JoltPhysicsWorld {
     bumpImpulse: 0,
     hornActive: false,
     canyonFactor: 0.65,
+    simSpeedRatio: 1.0,
   };
 
   // Hooks reserved for future Jolt XPBD soft bodies & contact-impulse car deformation.
@@ -1007,7 +1030,7 @@ export class JoltPhysicsWorld {
     return rec;
   }
 
-  /** Fixed 1/120 s physics step with clamped dt, max 3 substeps, and DSC/MDM/DSC OFF stability modes. */
+  /** Fixed 1/120 s physics step with 80ms frame cap (full 1.00× real-time down to ~12.5 FPS). */
   step(rawDt: number, input: DriveInput): void {
     const dt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
     const t0 = performance.now();
@@ -1080,6 +1103,14 @@ export class JoltPhysicsWorld {
       this.currQuat.set(jq.GetX(), jq.GetY(), jq.GetZ(), jq.GetW());
       this.accumulator -= FIXED_DT;
       steps += 1;
+    }
+    if (steps === MAX_SUBSTEPS && this.accumulator >= FIXED_DT) {
+      this.accumulator = this.accumulator % FIXED_DT;
+    }
+    if (rawDt > 0.0005) {
+      const simDt = steps * FIXED_DT;
+      const instantRatio = Math.min(2.0, simDt / Math.max(0.0005, Math.min(0.25, rawDt)));
+      this.telemetry.simSpeedRatio += (instantRatio - this.telemetry.simSpeedRatio) * (1 - Math.exp(-dt * 4.0));
     }
 
     // Read velocity, slip angle, gear & RPM into cached telemetry object (zero allocations).

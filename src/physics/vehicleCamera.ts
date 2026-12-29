@@ -155,8 +155,9 @@ export class VehicleCameraRig {
         this.pitchVel = newPv;
         this.lookAheadBlend = Math.min(1, this.lookAheadBlend + dt * 2.5);
       } else {
-        this.yawVel *= 0.8;
-        this.pitchVel *= 0.8;
+        const damp = Math.exp(-dt * 12);
+        this.yawVel *= damp;
+        this.pitchVel *= damp;
       }
     }
 
