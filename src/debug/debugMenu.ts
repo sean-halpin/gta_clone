@@ -73,7 +73,12 @@ export interface DebugMenuCallbacks {
       collisionLayerOk: boolean;
       lastImpact: { category: string; point: [number, number, number]; impulse: number } | null;
     } | null;
-    wheelSkid?: ReadonlyArray<{ skidIntensity: number }>;
+    wheelSkid?: ReadonlyArray<{
+      skidIntensity: number;
+      angularVelocity: number;
+      isLocked: boolean;
+      isSpinning: boolean;
+    }>;
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
@@ -1693,8 +1698,11 @@ export class DebugMenu {
           }
           if (dt.wheelSkid && dt.wheelSkid.length === 4) {
             const p = (v: number) => `${Math.round(v * 100)}%`;
+            const wTag = (w: { angularVelocity: number; isLocked: boolean; isSpinning: boolean }) =>
+              `${w.angularVelocity.toFixed(0)}${w.isLocked ? 'L' : w.isSpinning ? 'S' : ''}`;
+            const ws = dt.wheelSkid;
             skidBarEl.textContent =
-              `Skid: FR ${p(dt.wheelSkid[0].skidIntensity)} · FL ${p(dt.wheelSkid[1].skidIntensity)} · RR ${p(dt.wheelSkid[2].skidIntensity)} · RL ${p(dt.wheelSkid[3].skidIntensity)}`;
+              `Skid: ${p(ws[0].skidIntensity)}/${p(ws[1].skidIntensity)}/${p(ws[2].skidIntensity)}/${p(ws[3].skidIntensity)} · ω: ${wTag(ws[1])}/${wTag(ws[0])}/${wTag(ws[3])}/${wTag(ws[2])} rad/s`;
           }
         };
 

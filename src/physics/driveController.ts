@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { CITY_CONFIG, type DriveCameraView, type StabilityMode } from '../config/cityConfig';
 import { type CityConfig, getCellSize } from '../world/config';
-import { createSportCoupeGeometry, createSportCoupeMaterial, SPORT_COUPE_PALETTE } from '../world/sportCoupe';
+import {
+  createSportCoupeGeometrySplit,
+  createSportCoupeMaterial,
+  SPORT_COUPE_PALETTE,
+  type SplitSportCoupeGeometries,
+} from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { SkidmarkSystem } from '../effects/skidmarks';
 import { GamepadDriveInput } from './gamepadInput';
@@ -15,7 +20,10 @@ export class DriveModeController {
   readonly debugCollidersGroup = new THREE.Group();
   private readonly carMesh: THREE.Mesh;
   private readonly shadowMesh: THREE.Mesh;
-  private readonly carGeom: THREE.BufferGeometry;
+  private readonly carSplit: SplitSportCoupeGeometries;
+  private readonly wheelHubs: THREE.Group[] = [];
+  private readonly wheelSpins: THREE.Mesh[] = [];
+  private readonly wheelSpinAngle = [0, 0, 0, 0];
   private readonly carMat: THREE.MeshStandardMaterial;
   private readonly shadowGeom: THREE.PlaneGeometry;
   private readonly shadowMat: THREE.MeshBasicMaterial;
@@ -62,12 +70,12 @@ export class DriveModeController {
     this.config = config;
     this.cellSize = getCellSize(config);
 
-    // Reuse our single PS3-era BMW coupe geometry & shader (zero extra shader programs!).
-    this.carGeom = createSportCoupeGeometry();
+    // Reuse our single PS3-era BMW coupe material (+0 shader programs!) with split 2-node wheels.
+    this.carSplit = createSportCoupeGeometrySplit();
     this.carMat = createSportCoupeMaterial();
     // Apply vibrant Portimao Blue metallic paint directly to the player's coupe.
     this.carMat.color.setHex(SPORT_COUPE_PALETTE[1]);
-    this.carMesh = new THREE.Mesh(this.carGeom, this.carMat);
+    this.carMesh = new THREE.Mesh(this.carSplit.chassis, this.carMat);
     this.carMesh.name = 'player-bmw-coupe';
     this.carMesh.castShadow = true;
     this.carMesh.receiveShadow = true;
@@ -88,6 +96,31 @@ export class DriveModeController {
 
     this.carGroup.name = 'player-vehicle-root';
     this.carGroup.add(this.carMesh, this.shadowMesh);
+
+    // 2-node wheel hierarchy: wheelHub (steer + suspension + stationary red caliper)
+    //                        -> wheelSpin (tyre + 5-spoke alloy rim + brake rotor spinning around +X)
+    const wheelNames = ['FR', 'FL', 'RR', 'RL'];
+    for (let i = 0; i < 4; i++) {
+      const wd = this.carSplit.wheels[i];
+      const hub = new THREE.Group();
+      hub.name = `wheelHub_${wheelNames[i]}`;
+      hub.position.set(wd.x, -0.36, wd.z);
+
+      const caliperMesh = new THREE.Mesh(wd.caliper, this.carMat);
+      caliperMesh.name = `wheelCaliper_${wheelNames[i]}`;
+      caliperMesh.castShadow = false;
+      caliperMesh.receiveShadow = true;
+
+      const spinMesh = new THREE.Mesh(wd.spin, this.carMat);
+      spinMesh.name = `wheelSpin_${wheelNames[i]}`;
+      spinMesh.castShadow = false;
+      spinMesh.receiveShadow = true;
+
+      hub.add(caliperMesh, spinMesh);
+      this.carGroup.add(hub);
+      this.wheelHubs.push(hub);
+      this.wheelSpins.push(spinMesh);
+    }
     this.carGroup.visible = false;
     this.debugCollidersGroup.name = 'jolt-debug-colliders';
     this.debugCollidersGroup.visible = false;
@@ -298,6 +331,21 @@ export class DriveModeController {
     this.jolt.getInterpolatedChassis(this.carPos, this.carQuat);
     this.carGroup.position.copy(this.carPos);
     this.carGroup.quaternion.copy(this.carQuat);
+
+    // Sync 2-node wheel hubs (suspension compression + steering) and continuous X-axis spin.
+    for (let i = 0; i < 4; i++) {
+      const w = this.jolt.wheelSkid[i];
+      const wd = this.carSplit.wheels[i];
+      const hub = this.wheelHubs[i];
+      const spin = this.wheelSpins[i];
+      // Hardpoint y = -0.18 in body-local space; subtract live suspension length.
+      hub.position.set(wd.x, -0.18 - w.suspensionLength, wd.z);
+      hub.rotation.y = w.steerAngle;
+      // Positive X rotation rolls top of wheel forward (+Z) in RH Y-up.
+      this.wheelSpinAngle[i] += w.angularVelocity * Math.min(dt, 0.05);
+      spin.rotation.x = this.wheelSpinAngle[i];
+    }
+
     this.jolt.syncDebugColliders(this.debugCollidersGroup, CITY_CONFIG.driving.showColliders);
     this.audio.update(this.jolt.telemetry, true);
     this.skidmarks.update(
@@ -400,7 +448,11 @@ export class DriveModeController {
     this.jolt?.dispose();
     this.jolt = null;
     this.scene.remove(this.carGroup, this.debugCollidersGroup);
-    this.carGeom.dispose();
+    this.carSplit.chassis.dispose();
+    for (const wd of this.carSplit.wheels) {
+      wd.spin.dispose();
+      wd.caliper.dispose();
+    }
     this.carMat.dispose();
     this.shadowGeom.dispose();
     this.shadowMat.dispose();

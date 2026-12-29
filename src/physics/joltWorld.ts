@@ -34,6 +34,11 @@ export interface WheelSkidTelemetry {
   skidIntensity: number;     // 0..1 unified (includes stationary burnouts)
   contactSlipSpeed: number;  // m/s
   wheelLoad: number;         // 0..2 normalized normal load
+  angularVelocity: number;   // rad/s live Jolt wheel angular velocity
+  steerAngle: number;        // rad live Jolt wheel steer angle
+  suspensionLength: number;  // m live Jolt suspension length
+  isLocked: boolean;
+  isSpinning: boolean;
   contactX: number;
   contactY: number;
   contactZ: number;
@@ -213,10 +218,10 @@ export class JoltPhysicsWorld {
   private lastCarSpeedMs = 0;
 
   readonly wheelSkid: [WheelSkidTelemetry, WheelSkidTelemetry, WheelSkidTelemetry, WheelSkidTelemetry] = [
-    { hasContact: false, isRear: false, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
-    { hasContact: false, isRear: false, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
-    { hasContact: false, isRear: true, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
-    { hasContact: false, isRear: true, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, contactX: 0, contactY: 0, contactZ: 0 },
+    { hasContact: false, isRear: false, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, angularVelocity: 0, steerAngle: 0, suspensionLength: 0.18, isLocked: false, isSpinning: false, contactX: 0, contactY: 0, contactZ: 0 },
+    { hasContact: false, isRear: false, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, angularVelocity: 0, steerAngle: 0, suspensionLength: 0.18, isLocked: false, isSpinning: false, contactX: 0, contactY: 0, contactZ: 0 },
+    { hasContact: false, isRear: true, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, angularVelocity: 0, steerAngle: 0, suspensionLength: 0.18, isLocked: false, isSpinning: false, contactX: 0, contactY: 0, contactZ: 0 },
+    { hasContact: false, isRear: true, skidIntensity: 0, contactSlipSpeed: 0, wheelLoad: 0, angularVelocity: 0, steerAngle: 0, suspensionLength: 0.18, isLocked: false, isSpinning: false, contactX: 0, contactY: 0, contactZ: 0 },
   ];
 
   readonly telemetry: DriveTelemetry = {
@@ -416,6 +421,8 @@ export class JoltPhysicsWorld {
       w.mMaxSteerAngle = steered ? THREE.MathUtils.degToRad(34) : 0;
       w.mMaxBrakeTorque = steered ? 3600 : 1700; // ~68/32 front-biased brakes
       w.mMaxHandBrakeTorque = steered ? 0 : 5200; // Rear-only strong handbrake lockup
+      w.mInertia = 1.05;
+      w.mAngularDamping = 0.14;
       wheelsArr.push_back(w);
     }
 
@@ -854,7 +861,13 @@ export class JoltPhysicsWorld {
       this.prevSuspLen[i] = len;
 
       const grounded = w.HasContact();
+      const angVel = w.GetAngularVelocity();
       wsOut.hasContact = grounded;
+      wsOut.angularVelocity = angVel;
+      wsOut.steerAngle = w.GetSteerAngle();
+      wsOut.suspensionLength = len;
+      wsOut.isLocked = curSpeedKmh > 6 && Math.abs(angVel) < 0.8;
+      wsOut.isSpinning = Math.abs(Math.abs(angVel) * WHEEL_RADIUS - Math.abs(vFwd)) > 2.2;
       if (grounded) {
         contacts += 1;
         const wLoad = Math.min(2.0, Math.abs(w.GetSuspensionLambda()) / 4200);

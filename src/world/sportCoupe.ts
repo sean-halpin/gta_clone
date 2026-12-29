@@ -586,6 +586,157 @@ export function createSportCoupeGeometry(): THREE.BufferGeometry {
   return mergeTaggedParts(parts);
 }
 
+export interface SplitSportCoupeWheel {
+  spin: THREE.BufferGeometry;
+  caliper: THREE.BufferGeometry;
+  x: number;
+  z: number;
+  outerSign: number;
+  isRear: boolean;
+}
+
+export interface SplitSportCoupeGeometries {
+  chassis: THREE.BufferGeometry;
+  wheels: SplitSportCoupeWheel[];
+}
+
+/** Split wheel assembly centered at (0,0,0) axle: spinning tyre/rim/rotor + stationary caliper. */
+function makeSplitWheel(x: number, z: number, radius = 0.335, width = 0.25): SplitSportCoupeWheel {
+  const outerSign = x < 0 ? -1 : 1;
+  const parts = makeSportWheel(0, 0, radius, width);
+  // Shift vertically down by radius so geometric axle sits at exact (0, 0, 0)
+  const spinParts: TaggedPart[] = [];
+  const caliperParts: TaggedPart[] = [];
+  for (const p of parts) {
+    // makeSportWheel placed tire at x=0, y=radius, z=0 -> translate by -radius on Y
+    p.geom.translate(0, -radius, 0);
+    if (p.partId === SPORT_COUPE_PART.CALIPER) {
+      caliperParts.push(p);
+    } else {
+      spinParts.push(p);
+    }
+  }
+  return {
+    spin: mergeTaggedParts(spinParts),
+    caliper: mergeTaggedParts(caliperParts),
+    x,
+    z,
+    outerSign,
+    isRear: z < 0,
+  };
+}
+
+/**
+ * Generates the exact same sculpted BMW coupe split into a chassis mesh plus
+ * 4 independent 2-node wheels (hub/caliper + spinning tyre/rim/rotor).
+ * Reuses the identical `createSportCoupeMaterial()` (+0 shader programs).
+ */
+export function createSportCoupeGeometrySplit(): SplitSportCoupeGeometries {
+  return {
+    chassis: mergeTaggedParts(buildChassisPartsOnly()),
+    wheels: [
+      makeSplitWheel(-0.90,  1.38), // FR (-X right, +Z front)
+      makeSplitWheel( 0.90,  1.38), // FL (+X left, +Z front)
+      makeSplitWheel(-0.90, -1.38), // RR
+      makeSplitWheel( 0.90, -1.38), // RL
+    ],
+  };
+}
+
+function buildChassisPartsOnly(): TaggedPart[] {
+  const parts: TaggedPart[] = [];
+
+  parts.push(
+    makeSculptedBody(
+      [
+        { z: -2.32, halfWBot: 0.72, halfWMid: 0.79, halfWTop: 0.69, yBot: 0.28, yMid: 0.56, yTop: 0.79, crown: 0.02 },
+        { z: -2.18, halfWBot: 0.80, halfWMid: 0.86, halfWTop: 0.76, yBot: 0.26, yMid: 0.58, yTop: 0.84, crown: 0.03 },
+        { z: -1.88, halfWBot: 0.86, halfWMid: 0.91, halfWTop: 0.81, yBot: 0.25, yMid: 0.60, yTop: 0.88, crown: 0.04 },
+        { z: -1.38, halfWBot: 0.88, halfWMid: 0.93, halfWTop: 0.82, yBot: 0.24, yMid: 0.62, yTop: 0.91, crown: 0.04 },
+        { z: -0.92, halfWBot: 0.87, halfWMid: 0.92, halfWTop: 0.82, yBot: 0.24, yMid: 0.62, yTop: 0.92, crown: 0.03 },
+        { z: -0.35, halfWBot: 0.86, halfWMid: 0.91, halfWTop: 0.82, yBot: 0.24, yMid: 0.61, yTop: 0.91, crown: 0.02 },
+        { z:  0.25, halfWBot: 0.86, halfWMid: 0.91, halfWTop: 0.82, yBot: 0.24, yMid: 0.60, yTop: 0.90, crown: 0.03 },
+        { z:  0.65, halfWBot: 0.86, halfWMid: 0.91, halfWTop: 0.83, yBot: 0.24, yMid: 0.59, yTop: 0.89, crown: 0.04 },
+        { z:  0.96, halfWBot: 0.86, halfWMid: 0.91, halfWTop: 0.83, yBot: 0.24, yMid: 0.57, yTop: 0.86, crown: 0.055 },
+        { z:  1.38, halfWBot: 0.88, halfWMid: 0.92, halfWTop: 0.83, yBot: 0.25, yMid: 0.56, yTop: 0.82, crown: 0.065 },
+        { z:  1.72, halfWBot: 0.87, halfWMid: 0.91, halfWTop: 0.81, yBot: 0.25, yMid: 0.53, yTop: 0.76, crown: 0.055 },
+        { z:  1.98, halfWBot: 0.84, halfWMid: 0.89, halfWTop: 0.78, yBot: 0.24, yMid: 0.50, yTop: 0.70, crown: 0.04 },
+        { z:  2.18, halfWBot: 0.79, halfWMid: 0.84, halfWTop: 0.72, yBot: 0.24, yMid: 0.46, yTop: 0.63, crown: 0.025 },
+        { z:  2.30, halfWBot: 0.71, halfWMid: 0.78, halfWTop: 0.65, yBot: 0.25, yMid: 0.44, yTop: 0.57, crown: 0.015 },
+        { z:  2.34, halfWBot: 0.66, halfWMid: 0.73, halfWTop: 0.60, yBot: 0.26, yMid: 0.42, yTop: 0.54, crown: 0.01 },
+      ],
+      SPORT_COUPE_PART.PAINT,
+    ),
+  );
+
+  parts.push(makeWheelWell(-0.88,  1.38));
+  parts.push(makeWheelWell( 0.88,  1.38));
+  parts.push(makeWheelWell(-0.88, -1.38));
+  parts.push(makeWheelWell( 0.88, -1.38));
+
+  parts.push(makeBox(1.42, 0.22, 1.85, 0, 0.90, -0.32, SPORT_COUPE_PART.INTERIOR, true, 0.75));
+  for (const sx of [-0.36, 0.36]) {
+    parts.push(makeBox(0.42, 0.34, 0.14, sx, 1.06, -0.45, SPORT_COUPE_PART.INTERIOR, false, 0.85, -0.18));
+    parts.push(makeBox(0.20, 0.15, 0.10, sx, 1.26, -0.51, SPORT_COUPE_PART.INTERIOR, false, 0.9, -0.12));
+  }
+  parts.push(makeBox(1.36, 0.16, 0.38, 0, 0.96, 0.58, SPORT_COUPE_PART.INTERIOR, false, 0.82));
+
+  parts.push(makeBox(1.32, 0.055, 1.06, 0, 1.355, -0.26, SPORT_COUPE_PART.PAINT, false, 1.0));
+  parts.push(makeBox(1.30, 0.032, 0.18, 0, 1.345,  0.30, SPORT_COUPE_PART.PAINT, false, 1.0, 0.18));
+  parts.push(makeBox(1.30, 0.032, 0.20, 0, 1.335, -0.82, SPORT_COUPE_PART.PAINT, false, 1.0, -0.22));
+
+  for (const sx of [-1, 1]) {
+    parts.push(makePillarStrut([sx * 0.79, 0.89, 0.86], [sx * 0.65, 1.34, 0.28], 0.068, 0.082, SPORT_COUPE_PART.PAINT));
+    parts.push(makePillarStrut([sx * 0.79, 0.90, -0.26], [sx * 0.65, 1.34, -0.24], 0.042, 0.065, SPORT_COUPE_PART.TRIM_TIRE));
+    parts.push(makePillarStrut([sx * 0.78, 0.93, -1.42], [sx * 0.65, 1.33, -0.80], 0.095, 0.16, SPORT_COUPE_PART.PAINT));
+    parts.push(makePillarStrut([sx * 0.80, 0.91, -1.04], [sx * 0.78, 0.98, -1.24], 0.065, 0.11, SPORT_COUPE_PART.PAINT));
+    parts.push(makeBox(0.032, 0.028, 1.98, sx * 0.80, 0.91, -0.18, SPORT_COUPE_PART.TRIM_TIRE, false, 0.85));
+  }
+
+  parts.push(makeBox(1.36, 0.68, 0.035, 0, 1.12, 0.56, SPORT_COUPE_PART.GLASS, false, 1.0, -0.92));
+  parts.push(makeBox(1.32, 0.74, 0.035, 0, 1.13, -1.16, SPORT_COUPE_PART.GLASS, false, 1.0, 1.02));
+  for (const sx of [-1, 1]) {
+    parts.push(makeBox(0.025, 0.42, 1.44, sx * 0.71, 1.12, -0.24, SPORT_COUPE_PART.GLASS, false, 1.0, 0, 0, sx * 0.28));
+  }
+
+  parts.push(makeBox(0.11, 0.09, 1.96, -0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
+  parts.push(makeBox(0.11, 0.09, 1.96,  0.89, 0.24, 0.0, SPORT_COUPE_PART.TRIM_TIRE, true, 0.72));
+  parts.push(makeBox(1.52, 0.048, 0.12, 0, 0.25, 2.31, SPORT_COUPE_PART.TRIM_TIRE, true, 0.7));
+  for (const sx of [-0.56, 0.56]) {
+    parts.push(makeBox(0.32, 0.14, 0.06, sx, 0.33, 2.29, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));
+  }
+
+  for (const sx of [-0.20, 0.20]) {
+    parts.push(makeBox(0.28, 0.22, 0.04, sx, 0.43, 2.325, SPORT_COUPE_PART.ALLOY, false, 0.95));
+    parts.push(makeBox(0.23, 0.18, 0.045, sx, 0.43, 2.33, SPORT_COUPE_PART.TRIM_TIRE, false, 0.6));
+  }
+
+  for (const sx of [-0.58, 0.58]) {
+    parts.push(makeBox(0.34, 0.08, 0.055, sx, 0.55, 2.28, SPORT_COUPE_PART.TRIM_TIRE, false, 0.75, 0, sx * 0.18));
+    parts.push(makeBox(0.30, 0.045, 0.04, sx, 0.55, 2.30, SPORT_COUPE_PART.HEADLIGHT, false, 1.0, 0, sx * 0.18));
+  }
+
+  parts.push(makeBox(0.14, 0.025, 0.045, -0.82, 0.92, 0.58, SPORT_COUPE_PART.TRIM_TIRE, false, 0.7));
+  parts.push(makeBox(0.14, 0.025, 0.045,  0.82, 0.92, 0.58, SPORT_COUPE_PART.TRIM_TIRE, false, 0.7));
+  parts.push(makeBox(0.16, 0.075, 0.11, -0.92, 0.95, 0.56, SPORT_COUPE_PART.PAINT, false, 1.0));
+  parts.push(makeBox(0.16, 0.075, 0.11,  0.92, 0.95, 0.56, SPORT_COUPE_PART.PAINT, false, 1.0));
+
+  parts.push(makeBox(1.30, 0.048, 0.11, 0, 0.84, -2.23, SPORT_COUPE_PART.PAINT, false, 1.0, 0.22));
+  parts.push(makeBox(1.38, 0.13, 0.08, 0, 0.30, -2.30, SPORT_COUPE_PART.TRIM_TIRE, true, 0.65));
+  for (const sx of [-0.55, -0.43, 0.43, 0.55]) {
+    const tip = new THREE.CylinderGeometry(0.040, 0.040, 0.09, 10);
+    tip.rotateX(Math.PI / 2);
+    tip.translate(sx, 0.30, -2.33);
+    parts.push({ geom: tip, partId: SPORT_COUPE_PART.ALLOY, ao: 0.95 });
+  }
+  for (const sx of [-0.58, 0.58]) {
+    parts.push(makeBox(0.36, 0.075, 0.04, sx, 0.66, -2.29, SPORT_COUPE_PART.TAILLIGHT, false, 1.0));
+    parts.push(makeBox(0.10, 0.045, 0.06, sx + Math.sign(sx) * 0.15, 0.68, -2.26, SPORT_COUPE_PART.TAILLIGHT, false, 1.0));
+  }
+
+  return parts;
+}
+
 /**
  * Single shared multi-part PBR material (`sport-coupe-v3`) with crisp metallic clearcoat,
  * bright Fresnel sky-reflective glazing over dark interior silhouettes, matte trim/rubber,

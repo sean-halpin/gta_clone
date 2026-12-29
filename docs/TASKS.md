@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Fix visual wheel rotation on drivable BMW coupe (`src/world/sportCoupe.ts`, `src/physics/driveController.ts`, `src/physics/joltWorld.ts`, `src/debug/debugMenu.ts`): added `createSportCoupeGeometrySplit()` separating chassis from 4 independent 2-node wheel hierarchies (`wheelHub_{FR,FL,RR,RL}` with steering/suspension/stationary red brake caliper → `wheelSpin_{FR,FL,RR,RL}` with tyre/twin-5-spoke alloy rim/rotor rotating around local `+X`), continuous unwrapped `angularVelocity` spin integration, `mInertia = 1.05` / `mAngularDamping = 0.14`, and live 4-wheel `ω` (`rad/s` + `L`/`S` flags) telemetry in Debug Menu (`+0` shader programs).
+
 - [x] Persist all debug settings (`CITY_CONFIG`) and free-cam pose (`position`, `quaternion`, `fov`) across sessions via `localStorage` (`src/config/persistence.ts`): dirty-flagged 3-second interval saver (zero per-frame overhead), automatic flush on `pagehide`/`beforeunload`, safe restore before scene init, and cleared on Debug Menu `Reset`.
 
 - [x] Implement JoltPhysics.js combined-slip rear-end breakaway (`WheeledVehicleControllerCallbacksJS` friction circle, handbrake rear lateral grip cap `0.26×`, progressive M-Sport `LinearCurve` tire curves, distinct `DSC ON`/`MDM`/`DSC OFF`), unified per-wheel `skidIntensity` telemetry (including stationary burnouts), 1-draw-call ring-buffer skidmarks (`src/effects/skidmarks.ts`), restrained AudioWorklet tyre scrub/squeal tuning (`450–850 Hz` scrub, `950–1,650 Hz` `pow(norm, 1.6)` squeal w/ `40ms`/`180ms` env), and Debug Menu controls (`Handbrake Rear Grip`, `Combined Slip (k)`, `Rear Grip Scale`, `Skidmarks On/Off`, `Opacity`, `Clear Skidmarks`, live 4-wheel `Skid Intensity`).
