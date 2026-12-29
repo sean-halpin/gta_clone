@@ -76,6 +76,7 @@ export class CityCellBuilder {
       for (const batch of styleBatches.values()) {
         const mesh = batch.finalize();
         if (mesh) {
+          mesh.userData.cellKey = cell.key;
           group.add(mesh);
         }
         // Only clears batch arrays; shared geometry/material/texture stay alive.
@@ -126,16 +127,6 @@ export class CityCellBuilder {
     }
     this.streetscape.applyLiveConfig();
     this.buildingGenerator.applyLiveConfig();
-  }
-
-  /** Updates screen-space Bayer dither dissolve fade uniform (0.0 -> 1.0). */
-  setChunkFade(fade: number): void {
-    const clamped = Math.max(0, Math.min(1, fade));
-    const enabled = CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0;
-    for (const assets of this.windowAssets.values()) {
-      assets.material.uniforms.uChunkFade.value = clamped;
-      assets.material.uniforms.uDitherFadeEnabled.value = enabled;
-    }
   }
 
   dispose(): void {

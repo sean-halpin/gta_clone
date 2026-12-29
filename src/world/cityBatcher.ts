@@ -11,6 +11,8 @@ interface BatchBucket {
   hasColors: boolean;
   blindHeights: number[];
   lightStates: number[];
+  chunkFades: number[];
+  cellKeys: string[];
   hasWindowAttrs: boolean;
 }
 
@@ -25,6 +27,7 @@ interface BatchBucket {
  */
 export function buildGlobalInstancedBatches(
   cells: Iterable<THREE.Group>,
+  cellFades?: ReadonlyMap<string, number>,
 ): THREE.Group {
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
@@ -65,6 +68,8 @@ export function buildGlobalInstancedBatches(
           hasColors: false,
           blindHeights: [],
           lightStates: [],
+          chunkFades: [],
+          cellKeys: [],
           hasWindowAttrs: isWindow,
         };
         buckets.set(key, bucket);
@@ -93,8 +98,12 @@ export function buildGlobalInstancedBatches(
           }
 
           if (isWindow) {
+            const ownerKey = String(obj.userData.cellKey ?? cell.userData.cellKey ?? '');
+            const fadeVal = cellFades?.get(ownerKey) ?? 1.0;
             bucket.blindHeights.push(blindAttr ? blindAttr.getX(i) : 0);
             bucket.lightStates.push(lightAttr ? lightAttr.getX(i) : 0);
+            bucket.chunkFades.push(fadeVal);
+            bucket.cellKeys.push(ownerKey);
           }
         }
       } else {
@@ -127,10 +136,16 @@ export function buildGlobalInstancedBatches(
         new Float32Array(bucket.lightStates),
         1,
       );
+      const fadeAttr = new THREE.InstancedBufferAttribute(
+        new Float32Array(bucket.chunkFades),
+        1,
+      );
       blindAttr.needsUpdate = true;
       lightAttr.needsUpdate = true;
+      fadeAttr.needsUpdate = true;
       winGeom.setAttribute('aBlindHeight', blindAttr);
       winGeom.setAttribute('aLightState', lightAttr);
+      winGeom.setAttribute('aChunkFade', fadeAttr);
       geometry = winGeom;
     }
 
@@ -138,6 +153,9 @@ export function buildGlobalInstancedBatches(
     mesh.name = bucket.name;
     mesh.castShadow = bucket.castShadow;
     mesh.receiveShadow = bucket.receiveShadow;
+    if (bucket.hasWindowAttrs) {
+      mesh.userData.cellKeys = bucket.cellKeys;
+    }
 
     for (let i = 0; i < count; i++) {
       mesh.setMatrixAt(i, bucket.matrices[i]);

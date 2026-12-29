@@ -74,6 +74,7 @@ const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
 const VERTEX_SHADER = /* glsl */ `
   attribute float aBlindHeight;
   attribute float aLightState;
+  attribute float aChunkFade;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -81,6 +82,7 @@ const VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
   varying float vBlindHeight;
   varying float vLightState;
+  varying float vChunkFade;
   varying float vPaneSeed;
 
   #include <fog_pars_vertex>
@@ -89,6 +91,7 @@ const VERTEX_SHADER = /* glsl */ `
     vUv = uv;
     vBlindHeight = aBlindHeight;
     vLightState = aLightState;
+    vChunkFade = aChunkFade;
 
     mat4 instMat = modelMatrix * instanceMatrix;
     vec4 worldPosition = instMat * vec4(position, 1.0);
@@ -126,7 +129,6 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uNightFactor;
   uniform float uLitBrightness;
   uniform float uUnlitBrightness;
-  uniform float uChunkFade;
   uniform float uDitherFadeEnabled;
 
   varying vec2 vUv;
@@ -135,13 +137,14 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
   varying float vBlindHeight;
   varying float vLightState;
+  varying float vChunkFade;
   varying float vPaneSeed;
 
   #include <fog_pars_fragment>
   ${BAYER_4X4_GLSL}
 
   void main() {
-    if (uDitherFadeEnabled > 0.5 && uChunkFade < 0.999 && uChunkFade < bayer4x4(gl_FragCoord.xy)) {
+    if (uDitherFadeEnabled > 0.5 && vChunkFade < 0.999 && vChunkFade < bayer4x4(gl_FragCoord.xy)) {
       discard;
     }
 
@@ -414,7 +417,6 @@ export function createInteriorWindowMaterial(
       uNightFactor: { value: 0.0 },
       uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
-      uChunkFade: { value: 1.0 },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
     },
   ]);
@@ -537,10 +539,15 @@ export class StyleWindowBatch {
 
     const blindAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.blindHeights), 1);
     const lightAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.lightStates), 1);
+    const fadeArr = new Float32Array(count);
+    fadeArr.fill(1.0);
+    const fadeAttr = new THREE.InstancedBufferAttribute(fadeArr, 1);
     blindAttr.needsUpdate = true;
     lightAttr.needsUpdate = true;
+    fadeAttr.needsUpdate = true;
     meshGeometry.setAttribute('aBlindHeight', blindAttr);
     meshGeometry.setAttribute('aLightState', lightAttr);
+    meshGeometry.setAttribute('aChunkFade', fadeAttr);
 
     const mesh = new THREE.InstancedMesh(meshGeometry, this.material, count);
     mesh.name = `interior-windows-${this.style}`;
@@ -719,7 +726,6 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
       uNightFactor: { value: 0.0 },
       uLitBrightness: { value: CITY_CONFIG.interiors.litWindowBrightness },
       uUnlitBrightness: { value: CITY_CONFIG.interiors.unlitWindowBrightness },
-      uChunkFade: { value: 1.0 },
       uDitherFadeEnabled: { value: CITY_CONFIG.streaming.ditherFadeEnabled ? 1.0 : 0.0 },
     },
   ]);

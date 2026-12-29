@@ -19,9 +19,9 @@ export class CityStreamer {
   private readonly config: CityConfig;
   private readonly builder: CityCellBuilder;
   private readonly activeCells = new Map<string, THREE.Group>();
+  private readonly cellFades = new Map<string, number>();
   private batchGroup: THREE.Group | null = null;
   private lastCenterKey: string | null = null;
-  private chunkFade = 1.0;
 
   constructor(config: CityConfig) {
     this.config = config;
@@ -75,42 +75,65 @@ export class CityStreamer {
       if (cellGroup) {
         this.builder.disposeCell(cellGroup);
         this.activeCells.delete(key);
+        this.cellFades.delete(key);
       }
     }
 
+    const isInitialLoad = this.activeCells.size === 0;
     for (const coord of toAdd) {
       const cellData = generateCell(coord.cx, coord.cz, this.config);
       const cellGroup = this.builder.build(cellData);
+      cellGroup.userData.cellKey = cellData.key;
       this.activeCells.set(cellData.key, cellGroup);
+      // Only newly entered perimeter chunks animate from 0.0 -> 1.0; existing chunks NEVER reset.
+      const startFade = !isInitialLoad && CITY_CONFIG.streaming.ditherFadeEnabled ? 0.0 : 1.0;
+      this.cellFades.set(cellData.key, startFade);
     }
 
     if (toAdd.length > 0 || toRemove.length > 0) {
-      if (toAdd.length > 0 && CITY_CONFIG.streaming.ditherFadeEnabled) {
-        this.chunkFade = 0.0;
-      } else {
-        this.chunkFade = 1.0;
-      }
       this.rebuildGlobalBatches();
-      this.builder.setChunkFade(this.chunkFade);
       return true;
     }
 
     return false;
   }
 
-  /** Smoothly animates the screen-space Bayer dither dissolve uniform (`0.0 -> 1.0`). */
+  /** Smoothly animates ONLY newly mounted perimeter chunks (`0.0 -> 1.0`). Already-mounted chunks stay locked at `1.0`. */
   updateFade(dt: number): void {
-    if (!CITY_CONFIG.streaming.ditherFadeEnabled) {
-      if (this.chunkFade < 1.0) {
-        this.chunkFade = 1.0;
-        this.builder.setChunkFade(1.0);
-      }
-      return;
-    }
-    if (this.chunkFade >= 1.0 || dt <= 0) return;
+    if (!this.batchGroup || dt <= 0) return;
     const duration = Math.max(0.05, CITY_CONFIG.streaming.fadeDurationSeconds);
-    this.chunkFade = Math.min(1.0, this.chunkFade + dt / duration);
-    this.builder.setChunkFade(this.chunkFade);
+    const fadeEnabled = CITY_CONFIG.streaming.ditherFadeEnabled;
+    let anyChanged = false;
+
+    for (const [key, fade] of this.cellFades.entries()) {
+      if (fade >= 1.0) continue;
+      const next = fadeEnabled ? Math.min(1.0, fade + dt / duration) : 1.0;
+      this.cellFades.set(key, next >= 0.999 ? 1.0 : next);
+      anyChanged = true;
+    }
+
+    if (!anyChanged) return;
+
+    this.batchGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.InstancedMesh) || !obj.name.startsWith('interior-windows-')) return;
+      const fadeAttr = obj.geometry.getAttribute(
+        'aChunkFade',
+      ) as THREE.InstancedBufferAttribute | undefined;
+      const cellKeys = obj.userData.cellKeys as string[] | undefined;
+      if (!fadeAttr || !cellKeys) return;
+
+      let dirty = false;
+      for (let i = 0; i < cellKeys.length; i++) {
+        const target = this.cellFades.get(cellKeys[i]) ?? 1.0;
+        if (fadeAttr.getX(i) !== target) {
+          fadeAttr.setX(i, target);
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        fadeAttr.needsUpdate = true;
+      }
+    });
   }
 
   getActiveCellCount(): number {
@@ -182,6 +205,7 @@ export class CityStreamer {
       this.builder.disposeCell(cellGroup);
     }
     this.activeCells.clear();
+    this.cellFades.clear();
     this.lastCenterKey = null;
     this.update(worldX, worldZ);
     this.applyLiveConfig();
@@ -197,6 +221,7 @@ export class CityStreamer {
       this.builder.disposeCell(cellGroup);
     }
     this.activeCells.clear();
+    this.cellFades.clear();
     this.builder.dispose();
   }
 
@@ -205,7 +230,7 @@ export class CityStreamer {
       this.group.remove(this.batchGroup);
       disposeGlobalInstancedBatches(this.batchGroup);
     }
-    this.batchGroup = buildGlobalInstancedBatches(this.activeCells.values());
+    this.batchGroup = buildGlobalInstancedBatches(this.activeCells.values(), this.cellFades);
     this.group.add(this.batchGroup);
     this.applyLiveConfig();
   }

@@ -132,7 +132,10 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 ## Streaming & Stateless Determinism Standards
 
 - **Stateless World-Space Determinism:** Never use `Math.random()` or sequential PRNG counters to assign per-window lights, blind heights, or building variations. All procedural traits must derive from a pure `spatialHash(worldX, worldY, worldZ, salt)` (`src/utils/spatialHash.ts`) so chunk reloads and LOD transitions never alter existing buildings.
-- **Fog-Synced Chunk Horizon:** `chunkLoadRadius` must always exceed `fogFar + chunkSize` with hysteresis on unload, paired with opaque screen-space Bayer dithering (`uChunkFade`) so distant geometry dissolves smoothly out of the fog without popping.
+- **Fog-Synced Chunk Horizon:** `chunkLoadRadius` must always exceed `fogFar + chunkSize` with hysteresis on unload, paired with opaque screen-space Bayer dithering (`aChunkFade`) so distant geometry dissolves smoothly out of the fog without popping.
+- **Immutable Active Chunks:** Moving across chunk boundaries must **never** rebuild, re-instance, or reset `aChunkFade` on already-mounted chunks. Only newly entered perimeter chunks may animate `aChunkFade` from `0.0 -> 1.0`, locking permanently at `1.0` upon completion.
+- **Strict Chunk Spatial Ownership:** Every procedural mesh/instance generated for chunk `(cx, cz)` must lie strictly within that chunk's `[minX, maxX) × [minZ, maxZ)` bounds so adjacent chunks never overlap or Z-fight at seams.
+- **Hysteresis Buffer (`>= 1.5 × chunkSize`):** `chunkUnloadRadius` must always exceed `chunkLoadRadius` by at least `1.5 × chunkSize` to prevent boundary thrashing.
 
 ## Documentation Index
 
