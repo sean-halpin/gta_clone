@@ -35,6 +35,21 @@ export interface DebugMenuCallbacks {
   onSeekFlyby?: (progress: number) => void;
   getFlybyState?: () => { active: boolean; paused: boolean; progress: number; actName: string };
   onRecordFlyby: () => void;
+  onToggleDriveMode?: () => Promise<void>;
+  onResetCar?: () => void;
+  getDriveTelemetry?: () => {
+    active: boolean;
+    loading: boolean;
+    stats: {
+      speedKmh: number;
+      gear: number;
+      rpm: number;
+      slipAngleDeg: number;
+      physicsStepMs: number;
+      activeChunks: number;
+      activeColliders: number;
+    } | null;
+  };
   onAutoBalance: () => Promise<AutoBalanceResult>;
 }
 
@@ -407,6 +422,39 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'maxMidFogOpacity', label: 'Max Mid-Fog Opacity', min: 0.2, max: 1.0, step: 0.02 },
       { kind: 'range', key: 'outerHorizonFadeStart', label: 'Horizon Fade Start (m)', min: 800, max: 2000, step: 25 },
       { kind: 'range', key: 'outerHorizonFadeEnd', label: 'Horizon Fade End (m)', min: 1000, max: 2500, step: 25 },
+    ],
+  },
+  {
+    id: 'driving',
+    title: 'Driving & Physics (Jolt BMW)',
+    toggleKey: 'enabled',
+    controls: [
+      {
+        kind: 'select',
+        key: 'stabilityMode',
+        label: 'Stability Mode',
+        options: [
+          { value: 'dsc-on', label: 'DSC ON' },
+          { value: 'mdm', label: 'MDM (M Dynamic)' },
+          { value: 'dsc-off', label: 'DSC OFF' },
+        ],
+      },
+      {
+        kind: 'select',
+        key: 'cameraView',
+        label: 'Camera View (B)',
+        options: [
+          { value: 'chase', label: 'Chase' },
+          { value: 'hood', label: 'Hood' },
+        ],
+      },
+      { kind: 'range', key: 'tireGripScale', label: 'Tire Grip Scale', min: 0.5, max: 1.6, step: 0.05 },
+      { kind: 'range', key: 'suspensionFrequency', label: 'Suspension Stiffness (Hz)', min: 1.2, max: 3.8, step: 0.1 },
+      { kind: 'range', key: 'suspensionDamping', label: 'Suspension Damping', min: 0.3, max: 1.2, step: 0.05 },
+      { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1 },
+      { kind: 'range', key: 'engineTorqueScale', label: 'Engine Torque Scale', min: 0.5, max: 1.8, step: 0.05 },
+      { kind: 'range', key: 'speedSteerCurve', label: 'Speed-Steer Curve', min: 0.2, max: 1.5, step: 0.05 },
+      { kind: 'bool', key: 'showColliders', label: 'Show Physics Colliders' },
     ],
   },
   {

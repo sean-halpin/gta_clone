@@ -3,6 +3,9 @@ export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
 
 export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
 
+export type StabilityMode = 'dsc-on' | 'mdm' | 'dsc-off';
+export type DriveCameraView = 'chase' | 'hood';
+
 export interface CityRuntimeConfig {
   crowns: {
     enabled: boolean;
@@ -192,6 +195,18 @@ export interface CityRuntimeConfig {
     reelsFov: number;
     recordFps: number;
     videoBitrateMbps: number;
+  };
+  driving: {
+    enabled: boolean;
+    stabilityMode: StabilityMode;
+    cameraView: DriveCameraView;
+    tireGripScale: number;
+    suspensionFrequency: number;
+    suspensionDamping: number;
+    antiRollStiffness: number;
+    engineTorqueScale: number;
+    speedSteerCurve: number;
+    showColliders: boolean;
   };
   streaming: {
     lockLoadRadiusToFog: boolean;
@@ -444,6 +459,18 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       reelsFov: 68,
       recordFps: 60,
       videoBitrateMbps: 16,
+    },
+    driving: {
+      enabled: false,
+      stabilityMode: 'mdm',
+      cameraView: 'chase',
+      tireGripScale: 1.05,
+      suspensionFrequency: 2.4,
+      suspensionDamping: 0.8,
+      antiRollStiffness: 1.0,
+      engineTorqueScale: 1.0,
+      speedSteerCurve: 1.0,
+      showColliders: false,
     },
     streaming: {
       lockLoadRadiusToFog: true,

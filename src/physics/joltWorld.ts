@@ -1,0 +1,696 @@
+import * as THREE from 'three';
+import initJolt from 'jolt-physics/wasm-compat';
+import type JoltNS from 'jolt-physics';
+import { CITY_CONFIG } from '../config/cityConfig';
+import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
+import { type CityConfig, getCellSize } from '../world/config';
+import { createSeededRandom } from '../world/manhattan/types';
+
+export const LAYER_NON_MOVING = 0;
+export const LAYER_MOVING = 1;
+const NUM_OBJECT_LAYERS = 2;
+
+const FIXED_DT = 1 / 120;
+const MAX_FRAME_DT = 0.05;
+const MAX_SUBSTEPS = 3;
+
+const BMW_MASS = 1680; // kg (G82 M4 / M340i baseline)
+const BMW_BASE_TORQUE = 620; // Nm plateau (3.0L I6 twin-turbo)
+const BMW_GEAR_RATIOS = [5.25, 3.36, 2.17, 1.72, 1.32, 1.0, 0.82, 0.64];
+const BMW_DIFF_RATIO = 3.15;
+const WHEEL_RADIUS = 0.335;
+const WHEEL_WIDTH = 0.25;
+const WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> = [
+  [-0.86, 0.42,  1.38, true],  // FL (steered)
+  [ 0.86, 0.42,  1.38, true],  // FR (steered)
+  [-0.86, 0.42, -1.38, false], // RL (driven)
+  [ 0.86, 0.42, -1.38, false], // RR (driven)
+];
+
+export interface DriveTelemetry {
+  speedKmh: number;
+  gear: number;
+  rpm: number;
+  slipAngleDeg: number;
+  physicsStepMs: number;
+  activeChunks: number;
+  activeColliders: number;
+  isBraking: boolean;
+  isReversing: boolean;
+}
+
+export interface DriveInput {
+  throttle: number;  // 0..1
+  brake: number;     // 0..1
+  steer: number;     // -1 (left) .. +1 (right)
+  handbrake: number; // 0..1
+  reverse: boolean;
+}
+
+export interface DebugColliderBox {
+  cx: number;
+  cy: number;
+  cz: number;
+  hx: number;
+  hy: number;
+  hz: number;
+  rotY: number;
+  color: number;
+}
+
+interface ChunkColliderRecord {
+  key: string;
+  bodyIds: JoltNS.BodyID[];
+  debugBoxes: DebugColliderBox[];
+}
+
+export class JoltPhysicsWorld {
+  private readonly Jolt: typeof JoltNS;
+  private readonly joltInterface: JoltNS.JoltInterface;
+  private readonly physicsSystem: JoltNS.PhysicsSystem;
+  private readonly bodyInterface: JoltNS.BodyInterface;
+  private readonly config: CityConfig;
+  private readonly cellSize: number;
+
+  // Vehicle & constraint
+  private readonly carBody: JoltNS.Body;
+  private readonly carBodyId: JoltNS.BodyID;
+  private readonly vehicleConstraint: JoltNS.VehicleConstraint;
+  private readonly vehicleStepListener: JoltNS.VehicleConstraintStepListener;
+  private readonly controller: JoltNS.WheeledVehicleController;
+  private readonly collisionTester: JoltNS.VehicleCollisionTesterCastCylinder;
+  private readonly wheelRight: JoltNS.Vec3;
+  private readonly wheelUp: JoltNS.Vec3;
+
+  // Pre-allocated scratch math objects (zero per-frame allocations)
+  private readonly scratchRVec: JoltNS.RVec3;
+  private readonly scratchVec: JoltNS.Vec3;
+  private readonly scratchQuat: JoltNS.Quat;
+  private readonly prevPos = new THREE.Vector3();
+  private readonly currPos = new THREE.Vector3();
+  private readonly prevQuat = new THREE.Quaternion();
+  private readonly currQuat = new THREE.Quaternion();
+  private readonly tmpVel = new THREE.Vector3();
+  private readonly tmpFwd = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpMat4 = new THREE.Matrix4();
+  private readonly wheelLocalPos = [
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+  ];
+  private readonly wheelLocalQuat = [
+    new THREE.Quaternion(),
+    new THREE.Quaternion(),
+    new THREE.Quaternion(),
+    new THREE.Quaternion(),
+  ];
+
+  // Ground + sliding 3x3 chunk collider state
+  private readonly groundBodyId: JoltNS.BodyID;
+  private readonly chunks = new Map<string, ChunkColliderRecord>();
+  private lastCenterKey = '';
+  private spawnPos = new THREE.Vector3(19, 0.52, 32);
+  private spawnYaw = Math.PI; // Facing down -Z avenue
+  private accumulator = 0;
+  private disposed = false;
+
+  // Cached telemetry (updated in place)
+  readonly telemetry: DriveTelemetry = {
+    speedKmh: 0,
+    gear: 1,
+    rpm: 900,
+    slipAngleDeg: 0,
+    physicsStepMs: 0,
+    activeChunks: 0,
+    activeColliders: 0,
+    isBraking: false,
+    isReversing: false,
+  };
+
+  // Hooks reserved for future Jolt XPBD soft bodies & contact-impulse car deformation.
+  onContactImpulse?: (impulseNs: number, worldPos: THREE.Vector3) => void;
+
+  private debugDirty = true;
+
+  static async create(config: CityConfig): Promise<JoltPhysicsWorld> {
+    const Jolt = await initJolt();
+    return new JoltPhysicsWorld(Jolt, config);
+  }
+
+  private constructor(Jolt: typeof JoltNS, config: CityConfig) {
+    this.Jolt = Jolt;
+    this.config = config;
+    this.cellSize = getCellSize(config);
+
+    // 1. Setup Jolt object & broad-phase layers (NON_MOVING static city vs MOVING vehicles).
+    const settings = new Jolt.JoltSettings();
+    const objectFilter = new Jolt.ObjectLayerPairFilterTable(NUM_OBJECT_LAYERS);
+    objectFilter.EnableCollision(LAYER_NON_MOVING, LAYER_MOVING);
+    objectFilter.EnableCollision(LAYER_MOVING, LAYER_MOVING);
+
+    const bpInterface = new Jolt.BroadPhaseLayerInterfaceTable(NUM_OBJECT_LAYERS, 2);
+    bpInterface.MapObjectToBroadPhaseLayer(LAYER_NON_MOVING, new Jolt.BroadPhaseLayer(0));
+    bpInterface.MapObjectToBroadPhaseLayer(LAYER_MOVING, new Jolt.BroadPhaseLayer(1));
+
+    settings.mObjectLayerPairFilter = objectFilter;
+    settings.mBroadPhaseLayerInterface = bpInterface;
+    settings.mObjectVsBroadPhaseLayerFilter = new Jolt.ObjectVsBroadPhaseLayerFilterTable(
+      settings.mBroadPhaseLayerInterface,
+      2,
+      settings.mObjectLayerPairFilter,
+      NUM_OBJECT_LAYERS,
+    );
+    settings.mMaxBodies = 4096;
+    settings.mMaxBodyPairs = 4096;
+    settings.mMaxContactConstraints = 2048;
+
+    this.joltInterface = new Jolt.JoltInterface(settings);
+    Jolt.destroy(settings);
+
+    this.physicsSystem = this.joltInterface.GetPhysicsSystem();
+    this.bodyInterface = this.physicsSystem.GetBodyInterface();
+    this.physicsSystem.SetGravity(new Jolt.Vec3(0, -9.81, 0));
+
+    // Reusable scratch math objects.
+    this.scratchRVec = new Jolt.RVec3(0, 0, 0);
+    this.scratchVec = new Jolt.Vec3(0, 0, 0);
+    this.scratchQuat = new Jolt.Quat(0, 0, 0, 1);
+    this.wheelRight = new Jolt.Vec3(1, 0, 0);
+    this.wheelUp = new Jolt.Vec3(0, 1, 0);
+
+    // 2. Infinite roadbed ground slab at y = 0.0m (top surface flush at y = 0.0).
+    const groundShape = new Jolt.BoxShape(new Jolt.Vec3(4000, 1.0, 4000));
+    const groundSettings = new Jolt.BodyCreationSettings(
+      groundShape,
+      new Jolt.RVec3(0, -1.0, 0),
+      new Jolt.Quat(0, 0, 0, 1),
+      Jolt.EMotionType_Static,
+      LAYER_NON_MOVING,
+    );
+    groundSettings.mFriction = 0.95;
+    groundSettings.mRestitution = 0.0;
+    const groundBody = this.bodyInterface.CreateBody(groundSettings);
+    this.groundBodyId = groundBody.GetID();
+    this.bodyInterface.AddBody(this.groundBodyId, Jolt.EActivation_DontActivate);
+    Jolt.destroy(groundSettings);
+
+    // 3. Build BMW M-Sport vehicle chassis (raised lower skid clearance ~24 cm, low-friction flanks).
+    const hullBoxSettings = new Jolt.BoxShapeSettings(new Jolt.Vec3(0.93, 0.56, 2.34));
+    const comShapeSettings = new Jolt.OffsetCenterOfMassShapeSettings(
+      new Jolt.Vec3(0, -0.34, 0.02), // CoM ~0.50 m above road, ~50:50 weight distribution
+      hullBoxSettings,
+    );
+    const carShapeResult = comShapeSettings.Create();
+    const carShape = carShapeResult.Get();
+    Jolt.destroy(comShapeSettings);
+    Jolt.destroy(hullBoxSettings);
+
+    const spawnQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.spawnYaw);
+    const carSettings = new Jolt.BodyCreationSettings(
+      carShape,
+      new Jolt.RVec3(this.spawnPos.x, this.spawnPos.y, this.spawnPos.z),
+      new Jolt.Quat(spawnQuat.x, spawnQuat.y, spawnQuat.z, spawnQuat.w),
+      Jolt.EMotionType_Dynamic,
+      LAYER_MOVING,
+    );
+    carSettings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
+    carSettings.mMassPropertiesOverride.mMass = BMW_MASS;
+    carSettings.mMotionQuality = Jolt.EMotionQuality_LinearCast; // CCD against thin poles at 200+ km/h
+    carSettings.mFriction = 0.08; // Low-friction flank scrapes slide cleanly instead of snagging
+    carSettings.mRestitution = 0.05;
+    carSettings.mLinearDamping = 0.04;
+    carSettings.mAngularDamping = 0.12;
+    this.carBody = this.bodyInterface.CreateBody(carSettings);
+    this.carBodyId = this.carBody.GetID();
+    this.bodyInterface.AddBody(this.carBodyId, Jolt.EActivation_Activate);
+    Jolt.destroy(carSettings);
+
+    // 4. Configure Jolt VehicleConstraint + WheeledVehicleControllerSettings (G82 M4 / M340i).
+    const vehicleSettings = new Jolt.VehicleConstraintSettings();
+    vehicleSettings.mUp = new Jolt.Vec3(0, 1, 0);
+    vehicleSettings.mForward = new Jolt.Vec3(0, 0, 1);
+    vehicleSettings.mMaxPitchRollAngle = THREE.MathUtils.degToRad(58);
+
+    const controllerSettings = new Jolt.WheeledVehicleControllerSettings();
+    const engine = controllerSettings.mEngine;
+    engine.mMaxTorque = BMW_BASE_TORQUE * CITY_CONFIG.driving.engineTorqueScale;
+    engine.mMinRPM = 900;
+    engine.mMaxRPM = 7200;
+
+    const transmission = controllerSettings.mTransmission;
+    transmission.mMode = Jolt.ETransmissionMode_Auto;
+    transmission.mSwitchTime = 0.12;
+    transmission.mClutchStrength = 10.0;
+    transmission.mShiftUpRPM = 6300;
+    transmission.mShiftDownRPM = 2300;
+    const gears = transmission.mGearRatios;
+    gears.clear();
+    for (const r of BMW_GEAR_RATIOS) gears.push_back(r);
+    const revGears = transmission.mReverseGearRatios;
+    revGears.clear();
+    revGears.push_back(-3.3);
+
+    // RWD with Active M Differential (limited-slip ratio ~1.6 under power).
+    const diffs = controllerSettings.mDifferentials;
+    diffs.clear();
+    const rwdDiff = new Jolt.VehicleDifferentialSettings();
+    rwdDiff.mLeftWheel = 2;
+    rwdDiff.mRightWheel = 3;
+    rwdDiff.mDifferentialRatio = BMW_DIFF_RATIO;
+    rwdDiff.mLimitedSlipRatio = 1.6;
+    rwdDiff.mEngineTorqueRatio = 1.0;
+    diffs.push_back(rwdDiff);
+
+    // Wheels (cylinder-cast collision tester climbs beveled curbs smoothly without snagging).
+    const wheelsArr = vehicleSettings.mWheels;
+    wheelsArr.clear();
+    for (let i = 0; i < 4; i++) {
+      const [wx, wy, wz, steered] = WHEEL_POSITIONS[i];
+      const w = new Jolt.WheelSettingsWV();
+      w.mPosition = new Jolt.Vec3(wx, wy, wz);
+      w.mSuspensionDirection = new Jolt.Vec3(0, -1, 0);
+      w.mSteeringAxis = new Jolt.Vec3(0, 1, 0);
+      w.mWheelUp = new Jolt.Vec3(0, 1, 0);
+      w.mWheelForward = new Jolt.Vec3(0, 0, 1);
+      w.mRadius = WHEEL_RADIUS;
+      w.mWidth = WHEEL_WIDTH;
+      w.mSuspensionMinLength = 0.14;
+      w.mSuspensionMaxLength = 0.34;
+      w.mSuspensionPreloadLength = 0.04;
+      w.mSuspensionSpring.mFrequency = CITY_CONFIG.driving.suspensionFrequency;
+      w.mSuspensionSpring.mDamping = CITY_CONFIG.driving.suspensionDamping;
+      w.mMaxSteerAngle = steered ? THREE.MathUtils.degToRad(34) : 0;
+      w.mMaxBrakeTorque = steered ? 3600 : 1700; // ~68/32 front-biased brakes
+      w.mMaxHandBrakeTorque = steered ? 0 : 4200;
+      wheelsArr.push_back(w);
+    }
+
+    // Front & rear anti-roll bars (~2–3° max roll).
+    const arbArr = vehicleSettings.mAntiRollBars;
+    arbArr.clear();
+    const frontArb = new Jolt.VehicleAntiRollBar();
+    frontArb.mLeftWheel = 0;
+    frontArb.mRightWheel = 1;
+    frontArb.mStiffness = 6500 * CITY_CONFIG.driving.antiRollStiffness;
+    arbArr.push_back(frontArb);
+    const rearArb = new Jolt.VehicleAntiRollBar();
+    rearArb.mLeftWheel = 2;
+    rearArb.mRightWheel = 3;
+    rearArb.mStiffness = 5800 * CITY_CONFIG.driving.antiRollStiffness;
+    arbArr.push_back(rearArb);
+
+    vehicleSettings.mController = controllerSettings;
+    this.vehicleConstraint = new Jolt.VehicleConstraint(this.carBody, vehicleSettings);
+    this.collisionTester = new Jolt.VehicleCollisionTesterCastCylinder(LAYER_MOVING, 0.05);
+    this.vehicleConstraint.SetVehicleCollisionTester(this.collisionTester);
+    this.physicsSystem.AddConstraint(this.vehicleConstraint);
+    this.vehicleStepListener = new Jolt.VehicleConstraintStepListener(this.vehicleConstraint);
+    this.physicsSystem.AddStepListener(this.vehicleStepListener);
+    this.controller = Jolt.castObject(
+      this.vehicleConstraint.GetController(),
+      Jolt.WheeledVehicleController,
+    );
+    Jolt.destroy(vehicleSettings);
+
+    this.prevPos.copy(this.spawnPos);
+    this.currPos.copy(this.spawnPos);
+    this.prevQuat.copy(spawnQuat);
+    this.currQuat.copy(spawnQuat);
+
+    this.syncLiveTuning();
+    this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z);
+  }
+
+  /** Applies live Debug Menu tunables directly to the Jolt vehicle (zero rebuilds). */
+  syncLiveTuning(): void {
+    const cfg = CITY_CONFIG.driving;
+    this.controller.GetEngine().mMaxTorque = BMW_BASE_TORQUE * cfg.engineTorqueScale;
+
+    for (let i = 0; i < 4; i++) {
+      const ws = this.Jolt.castObject(this.vehicleConstraint.GetWheel(i).GetSettings(), this.Jolt.WheelSettingsWV);
+      ws.mSuspensionSpring.mFrequency = cfg.suspensionFrequency;
+      ws.mSuspensionSpring.mDamping = cfg.suspensionDamping;
+    }
+
+    const arbs = this.vehicleConstraint.GetAntiRollBars();
+    if (arbs.size() >= 2) {
+      arbs.at(0).mStiffness = 6500 * cfg.antiRollStiffness;
+      arbs.at(1).mStiffness = 5800 * cfg.antiRollStiffness;
+    }
+  }
+
+  /** Places the car cleanly in an open avenue lane near (worldX, worldZ). */
+  resetToNearestLane(worldX = this.currPos.x, worldZ = this.currPos.z, yaw = this.spawnYaw): void {
+    const aveX = (Math.floor(worldX / this.cellSize) + 0.5) * this.cellSize;
+    this.spawnPos.set(aveX + 2.6, 0.58, worldZ);
+    this.spawnYaw = yaw;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+
+    this.scratchRVec.Set(this.spawnPos.x, this.spawnPos.y, this.spawnPos.z);
+    this.scratchQuat.Set(q.x, q.y, q.z, q.w);
+    this.bodyInterface.SetPositionAndRotation(
+      this.carBodyId,
+      this.scratchRVec,
+      this.scratchQuat,
+      this.Jolt.EActivation_Activate,
+    );
+    this.scratchVec.Set(0, 0, 0);
+    this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
+    this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
+    this.controller.SetDriverInput(0, 0, 0, 0);
+    this.prevPos.copy(this.spawnPos);
+    this.currPos.copy(this.spawnPos);
+    this.prevQuat.copy(q);
+    this.currQuat.copy(q);
+    this.updateChunkColliders(this.spawnPos.x, this.spawnPos.z);
+  }
+
+  /** Maintains a sliding 3×3 window of static blueprint colliders around the player car. */
+  updateChunkColliders(worldX: number, worldZ: number): void {
+    const center = worldToCell(worldX, worldZ, this.config);
+    const cKey = cellKey(center.cx, center.cz);
+    if (cKey === this.lastCenterKey) return;
+    this.lastCenterKey = cKey;
+
+    const desired = new Set<string>();
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        desired.add(cellKey(center.cx + dx, center.cz + dz));
+      }
+    }
+
+    // Detach & destroy exiting chunks cleanly (zero WASM heap leak).
+    for (const [key, rec] of this.chunks.entries()) {
+      if (!desired.has(key)) {
+        for (const id of rec.bodyIds) {
+          this.bodyInterface.RemoveBody(id);
+          this.bodyInterface.DestroyBody(id);
+        }
+        this.chunks.delete(key);
+        this.debugDirty = true;
+      }
+    }
+
+    // Add newly entered chunks deterministically from generateCell().
+    for (const key of desired) {
+      if (this.chunks.has(key)) continue;
+      const { cx, cz } = parseCellKey(key);
+      const cell = generateCell(cx, cz, this.config);
+      const rec = this.buildChunkRecord(cell);
+      this.chunks.set(key, rec);
+      this.debugDirty = true;
+    }
+
+    let total = 0;
+    for (const rec of this.chunks.values()) total += rec.bodyIds.length;
+    this.telemetry.activeChunks = this.chunks.size;
+    this.telemetry.activeColliders = total;
+  }
+
+  private addStaticBox(
+    rec: ChunkColliderRecord,
+    cx: number,
+    cy: number,
+    cz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    rotY = 0,
+    rotX = 0,
+    rotZ = 0,
+    friction = 0.55,
+    color = 0x22d3ee,
+  ): void {
+    const { Jolt } = this;
+    const shape = new Jolt.BoxShape(new Jolt.Vec3(hx, hy, hz));
+    const e = new THREE.Euler(rotX, rotY, rotZ, 'YXZ');
+    const q = new THREE.Quaternion().setFromEuler(e);
+    const settings = new Jolt.BodyCreationSettings(
+      shape,
+      new Jolt.RVec3(cx, cy, cz),
+      new Jolt.Quat(q.x, q.y, q.z, q.w),
+      Jolt.EMotionType_Static,
+      LAYER_NON_MOVING,
+    );
+    settings.mFriction = friction;
+    settings.mRestitution = 0.0;
+    const body = this.bodyInterface.CreateBody(settings);
+    const id = body.GetID();
+    this.bodyInterface.AddBody(id, Jolt.EActivation_DontActivate);
+    Jolt.destroy(settings);
+    rec.bodyIds.push(id);
+    rec.debugBoxes.push({ cx, cy, cz, hx, hy, hz, rotY, color });
+  }
+
+  private addStaticCylinder(
+    rec: ChunkColliderRecord,
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    halfH: number,
+    color = 0xf59e0b,
+  ): void {
+    const { Jolt } = this;
+    const shape = new Jolt.CylinderShape(halfH, radius, Math.min(0.02, radius * 0.25));
+    const settings = new Jolt.BodyCreationSettings(
+      shape,
+      new Jolt.RVec3(cx, cy, cz),
+      new Jolt.Quat(0, 0, 0, 1),
+      Jolt.EMotionType_Static,
+      LAYER_NON_MOVING,
+    );
+    settings.mFriction = 0.15;
+    settings.mRestitution = 0.0;
+    const body = this.bodyInterface.CreateBody(settings);
+    const id = body.GetID();
+    this.bodyInterface.AddBody(id, Jolt.EActivation_DontActivate);
+    Jolt.destroy(settings);
+    rec.bodyIds.push(id);
+    rec.debugBoxes.push({ cx, cy, cz, hx: radius, hy: halfH, hz: radius, rotY: 0, color });
+  }
+
+  private buildChunkRecord(cell: ReturnType<typeof generateCell>): ChunkColliderRecord {
+    const rec: ChunkColliderRecord = { key: cell.key, bodyIds: [], debugBoxes: [] };
+    const bx = cell.centerX;
+    const bz = cell.centerZ;
+    const sy = CITY_CONFIG.streetscape.sidewalkHeight; // 0.15m
+    const swHalf = this.config.buildingSize * 0.5 + 2.5;
+
+    // 1. Sidewalk slab (top flush at y = sidewalkHeight).
+    this.addStaticBox(rec, bx, sy * 0.5, bz, swHalf - 0.12, sy * 0.5, swHalf - 0.12, 0, 0, 0, 0.85, 0x84cc16);
+    // 2. 45° beveled curb ramps along all 4 sides so cylinder-cast wheels climb curbs smoothly.
+    const curbR = sy * 0.72;
+    this.addStaticBox(rec, bx, 0, bz + swHalf - 0.04, swHalf - 0.1, curbR, curbR, 0, Math.PI / 4, 0, 0.75, 0xa3e635);
+    this.addStaticBox(rec, bx, 0, bz - swHalf + 0.04, swHalf - 0.1, curbR, curbR, 0, Math.PI / 4, 0, 0.75, 0xa3e635);
+    this.addStaticBox(rec, bx + swHalf - 0.04, 0, bz, curbR, curbR, swHalf - 0.1, 0, 0, Math.PI / 4, 0.75, 0xa3e635);
+    this.addStaticBox(rec, bx - swHalf + 0.04, 0, bz, curbR, curbR, swHalf - 0.1, 0, 0, Math.PI / 4, 0.75, 0xa3e635);
+
+    // 3. Solid building footprint or park perimeter walls.
+    if (cell.isPark) {
+      const half = this.config.buildingSize * 0.5;
+      const wallH = 0.45;
+      this.addStaticBox(rec, bx, sy + wallH, bz + half - 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1, 0x22c55e);
+      this.addStaticBox(rec, bx, sy + wallH, bz - half + 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1, 0x22c55e);
+    } else {
+      const bHalf = this.config.buildingSize * 0.5;
+      const bH = Math.max(12, cell.building.floorCount * 3.5);
+      this.addStaticBox(rec, bx, sy + bH * 0.5, bz, bHalf, bH * 0.5, bHalf, 0, 0, 0, 0.08, 0x22d3ee);
+    }
+
+    // 4. Corner streetlamps, hydrants & trees (cylinders matching blueprint offsets).
+    const lampEdge = swHalf - 0.45;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.addStaticCylinder(rec, bx + sx * lampEdge, sy + 2.5, bz + sz * (lampEdge - 2.2), 0.12, 2.5, 0xf59e0b);
+      }
+    }
+    if (CITY_CONFIG.streetscape.treesEnabled) {
+      this.addStaticCylinder(rec, bx + lampEdge - 0.6, sy + 1.8, bz, 0.18, 1.8, 0x10b981);
+      this.addStaticCylinder(rec, bx - lampEdge + 0.6, sy + 1.8, bz, 0.18, 1.8, 0x10b981);
+    }
+
+    // 5. Parked BMW coupe collider (max 1/street, exact deterministic seed match).
+    const rand = createSeededRandom(cell.building.seed ^ 0x41c64e6d);
+    if (
+      CITY_CONFIG.streetscape.parkedCarsEnabled &&
+      CITY_CONFIG.streetscape.carSpawnChance > 0 &&
+      rand() < CITY_CONFIG.streetscape.carSpawnChance
+    ) {
+      const laneOff = swHalf + 0.35 + 1.85 * 0.5;
+      const cands: Array<[number, number, number]> = [
+        [3.5, laneOff, Math.PI / 2],
+        [-3.5, laneOff, Math.PI / 2],
+        [3.5, -laneOff, -Math.PI / 2],
+        [-3.5, -laneOff, -Math.PI / 2],
+        [laneOff, -3.2, Math.PI],
+        [-laneOff, 3.2, 0],
+      ];
+      const [ox, oz, rotY] = cands[Math.floor(rand() * cands.length)];
+      const px = bx + ox;
+      const pz = bz + oz;
+      if (Math.hypot(px - this.spawnPos.x, pz - this.spawnPos.z) > 4.5) {
+        this.addStaticBox(rec, px, 0.72, pz, 0.92, 0.62, 2.30, rotY, 0, 0, 0.12, 0xec4899);
+      }
+    }
+
+    return rec;
+  }
+
+  /** Fixed 1/120 s physics step with clamped dt, max 3 substeps, and DSC/MDM/DSC OFF stability modes. */
+  step(rawDt: number, input: DriveInput): void {
+    const dt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
+    const t0 = performance.now();
+
+    // Update sliding 3×3 chunks around the car.
+    this.updateChunkColliders(this.currPos.x, this.currPos.z);
+
+    // Apply BMW stability mode (DSC ON / MDM / DSC OFF) + speed-sensitive steering.
+    const speedMs = this.tmpVel.length();
+    const speedKmh = speedMs * 3.6;
+    const mode = CITY_CONFIG.driving.stabilityMode;
+    const steerCurve = CITY_CONFIG.driving.speedSteerCurve;
+    const highSpeedCut =
+      mode === 'dsc-on' ? 0.78 : mode === 'mdm' ? 0.62 : 0.42;
+    const steerScale = 1 - Math.min(highSpeedCut, (speedKmh / 180) * highSpeedCut * steerCurve);
+
+    let forward = input.reverse ? -input.throttle : input.throttle;
+    let steer = input.steer * steerScale;
+    const slipAbs = Math.abs(this.telemetry.slipAngleDeg);
+
+    if (mode === 'dsc-on' && slipAbs > 8 && speedKmh > 18) {
+      forward *= Math.max(0.25, 1 - (slipAbs - 8) / 20);
+      steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.35, (slipAbs - 8) * 0.025);
+    } else if (mode === 'mdm' && slipAbs > 18 && speedKmh > 25) {
+      forward *= Math.max(0.45, 1 - (slipAbs - 18) / 28);
+      steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.22, (slipAbs - 18) * 0.018);
+    }
+
+    this.controller.SetDriverInput(
+      THREE.MathUtils.clamp(forward, -1, 1),
+      THREE.MathUtils.clamp(steer, -1, 1),
+      THREE.MathUtils.clamp(input.brake, 0, 1),
+      THREE.MathUtils.clamp(input.handbrake, 0, 1),
+    );
+    if (Math.abs(forward) > 0.01 || input.brake > 0.01 || input.handbrake > 0.01) {
+      this.bodyInterface.ActivateBody(this.carBodyId);
+    }
+
+    this.accumulator += dt;
+    let steps = 0;
+    while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
+      this.prevPos.copy(this.currPos);
+      this.prevQuat.copy(this.currQuat);
+      this.joltInterface.Step(FIXED_DT, 1);
+
+      const jp = this.carBody.GetPosition();
+      const jq = this.carBody.GetRotation();
+      this.currPos.set(jp.GetX(), jp.GetY(), jp.GetZ());
+      this.currQuat.set(jq.GetX(), jq.GetY(), jq.GetZ(), jq.GetW());
+      this.accumulator -= FIXED_DT;
+      steps += 1;
+    }
+
+    // Read velocity, slip angle, gear & RPM into cached telemetry object (zero allocations).
+    const jv = this.carBody.GetLinearVelocity();
+    this.tmpVel.set(jv.GetX(), jv.GetY(), jv.GetZ());
+    this.tmpFwd.set(0, 0, 1).applyQuaternion(this.currQuat);
+    this.tmpRight.set(1, 0, 0).applyQuaternion(this.currQuat);
+
+    const vFwd = this.tmpVel.dot(this.tmpFwd);
+    const vRight = this.tmpVel.dot(this.tmpRight);
+    const slipRad = this.tmpVel.length() > 2.5 ? Math.atan2(vRight, Math.max(0.5, Math.abs(vFwd))) : 0;
+
+    this.telemetry.speedKmh = this.tmpVel.length() * 3.6;
+    this.telemetry.slipAngleDeg = THREE.MathUtils.radToDeg(slipRad);
+    this.telemetry.gear = this.controller.GetTransmission().GetCurrentGear();
+    this.telemetry.rpm = this.controller.GetEngine().GetCurrentRPM();
+    this.telemetry.isBraking = input.brake > 0.05 || input.handbrake > 0.05;
+    this.telemetry.isReversing = this.telemetry.gear < 0;
+    this.telemetry.physicsStepMs = performance.now() - t0;
+  }
+
+  /** Copies interpolated chassis world position & quaternion into caller-provided objects. */
+  getInterpolatedChassis(outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
+    const alpha = THREE.MathUtils.clamp(this.accumulator / FIXED_DT, 0, 1);
+    outPos.lerpVectors(this.prevPos, this.currPos, alpha);
+    outQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
+  }
+
+  /** Copies wheel local position/quaternion from Jolt's GetWheelLocalTransform (zero allocations). */
+  getWheelLocalTransform(index: number, outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
+    const mat44 = this.vehicleConstraint.GetWheelLocalTransform(index, this.wheelRight, this.wheelUp);
+    const c0 = mat44.GetColumn4(0);
+    const c1 = mat44.GetColumn4(1);
+    const c2 = mat44.GetColumn4(2);
+    const c3 = mat44.GetColumn4(3);
+    this.tmpMat4.set(
+      c0.GetX(), c1.GetX(), c2.GetX(), c3.GetX(),
+      c0.GetY(), c1.GetY(), c2.GetY(), c3.GetY(),
+      c0.GetZ(), c1.GetZ(), c2.GetZ(), c3.GetZ(),
+      0, 0, 0, 1,
+    );
+    this.tmpMat4.decompose(this.wheelLocalPos[index], this.wheelLocalQuat[index], this.tmpFwd);
+    outPos.copy(this.wheelLocalPos[index]);
+    outQuat.copy(this.wheelLocalQuat[index]);
+  }
+
+  /** Rebuilds wireframe collider visualization group only when chunks change and toggle is active. */
+  syncDebugColliders(group: THREE.Group, enabled: boolean): void {
+    group.visible = enabled;
+    if (!enabled || !this.debugDirty) return;
+    this.debugDirty = false;
+    while (group.children.length > 0) {
+      const child = group.children.pop() as THREE.Mesh;
+      child.geometry.dispose();
+      (child.material as THREE.Material).dispose();
+    }
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const mats = new Map<number, THREE.MeshBasicMaterial>();
+    for (const rec of this.chunks.values()) {
+      for (const b of rec.debugBoxes) {
+        let m = mats.get(b.color);
+        if (!m) {
+          m = new THREE.MeshBasicMaterial({ color: b.color, wireframe: true, transparent: true, opacity: 0.45 });
+          mats.set(b.color, m);
+        }
+        const mesh = new THREE.Mesh(unitBox, m);
+        mesh.position.set(b.cx, b.cy, b.cz);
+        mesh.scale.set(b.hx * 2, b.hy * 2, b.hz * 2);
+        mesh.rotation.y = b.rotY;
+        group.add(mesh);
+      }
+    }
+    unitBox.dispose();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    const { Jolt } = this;
+    for (const rec of this.chunks.values()) {
+      for (const id of rec.bodyIds) {
+        this.bodyInterface.RemoveBody(id);
+        this.bodyInterface.DestroyBody(id);
+      }
+    }
+    this.chunks.clear();
+    this.physicsSystem.RemoveStepListener(this.vehicleStepListener);
+    this.physicsSystem.RemoveConstraint(this.vehicleConstraint);
+    Jolt.destroy(this.vehicleStepListener);
+    Jolt.destroy(this.collisionTester);
+    Jolt.destroy(this.vehicleConstraint);
+    this.bodyInterface.RemoveBody(this.carBodyId);
+    this.bodyInterface.DestroyBody(this.carBodyId);
+    this.bodyInterface.RemoveBody(this.groundBodyId);
+    this.bodyInterface.DestroyBody(this.groundBodyId);
+    Jolt.destroy(this.wheelRight);
+    Jolt.destroy(this.wheelUp);
+    Jolt.destroy(this.scratchRVec);
+    Jolt.destroy(this.scratchVec);
+    Jolt.destroy(this.scratchQuat);
+    Jolt.destroy(this.joltInterface);
+  }
+}

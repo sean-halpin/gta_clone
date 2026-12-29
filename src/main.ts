@@ -29,6 +29,7 @@ import { CityStreamer } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
 import { InfiniteGroundPlane } from './world/infiniteGround';
 import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from './world/textureQuality';
+import { DriveModeController } from './physics/driveController';
 
 const container = document.getElementById('app');
 if (!container) {
@@ -186,6 +187,7 @@ if (useBloom()) {
 }
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
+const driveController = new DriveModeController(scene, camera, config);
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
 
@@ -287,7 +289,12 @@ const onFlybyKey = (event: KeyboardEvent) => {
     hudElement.style.display = hudElement.style.display === 'none' ? '' : 'none';
   } else if (event.code === 'KeyC') {
     event.preventDefault();
+    if (driveController.isActive()) driveController.exit();
     flyby.toggle();
+  } else if (event.code === 'KeyV') {
+    event.preventDefault();
+    if (flyby.isActive()) flyby.stop();
+    void driveController.toggle();
   } else if (event.code === 'Escape' && flyby.isActive()) {
     flyby.stop();
   }
@@ -420,6 +427,17 @@ const debugMenu = new DebugMenu({
       refreshTextureAnisotropy();
     }
     if (section === 'diagnostics' && key === 'wireframeMode') syncWireframeMode();
+    if (section === 'driving') {
+      driveController.syncLiveTuning();
+      if (key === 'enabled') {
+        if (CITY_CONFIG.driving.enabled && !driveController.isActive()) {
+          if (flyby.isActive()) flyby.stop();
+          void driveController.enter();
+        } else if (!CITY_CONFIG.driving.enabled && driveController.isActive()) {
+          driveController.exit();
+        }
+      }
+    }
     if (key === 'load-json' || key === '*') {
       applyCameraNear();
       syncWireframeMode();
@@ -544,6 +562,16 @@ const debugMenu = new DebugMenu({
     actName: flyby.getCurrentAct().name,
   }),
   onRecordFlyby: () => flyby.start(true),
+  onToggleDriveMode: () => {
+    if (flyby.isActive()) flyby.stop();
+    return driveController.toggle();
+  },
+  onResetCar: () => driveController.resetCar(),
+  getDriveTelemetry: () => ({
+    active: driveController.isActive(),
+    loading: driveController.isLoading(),
+    stats: driveController.getTelemetry(),
+  }),
   onAutoBalance: () =>
     autoBalanceCurrentLighting({
       canvas: renderer.domElement,
@@ -758,9 +786,11 @@ function animate(now: number): void {
     fpsElapsed = 0;
   }
 
-  if (!flyby.update(dt)) {
+  const drivingActive = driveController.update(dt);
+  if (!drivingActive && !flyby.update(dt)) {
     flyCamera.update(dt);
   }
+  const focusPos = drivingActive ? driveController.getCarPosition() : camera.position;
   const tod = timeOfDayController.update(dt);
   if (tod.updated) {
     environment.applyLiveConfig(renderer);
@@ -775,25 +805,25 @@ function animate(now: number): void {
   const tFadeStart = performance.now();
   const fadeFinished = !seamFrozen && cityStreamer.updateFade(rawDt);
   lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
-  const chunksChanged = !seamFrozen && cityStreamer.update(camera.position.x, camera.position.z);
+  const chunksChanged = !seamFrozen && cityStreamer.update(focusPos.x, focusPos.z);
   lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;
   lastPassTimings.batchRebuildMs = cityStreamer.lastBatchRebuildMs;
   cityStreamer.updateFrustum(camera);
-  if (!seamFrozen) infiniteGround.update(camera.position.x, camera.position.z);
+  if (!seamFrozen) infiniteGround.update(focusPos.x, focusPos.z);
   const tImpostorStart = performance.now();
   if (chunksChanged || fadeFinished) {
     horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
-  } else if (!seamFrozen && !rebuiltSinceRender && horizonImpostors.needsRecenter(camera.position.x, camera.position.z)) {
+  } else if (!seamFrozen && !rebuiltSinceRender && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
     // Repack the padded impostor ring separately from the detailed chunk upload.
     rebuiltSinceRender = horizonImpostors.update(
-      camera.position.x,
-      camera.position.z,
+      focusPos.x,
+      focusPos.z,
       cityStreamer.getActiveCellKeys(),
     );
   }
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
-  const sunMoved = !seamFrozen && environment.updateShadowTarget(camera.position.x, camera.position.z);
+  const sunMoved = !seamFrozen && environment.updateShadowTarget(focusPos.x, focusPos.z);
   if (chunksChanged || sunMoved) {
     renderer.shadowMap.needsUpdate = true;
   }
@@ -934,6 +964,7 @@ window.addEventListener('beforeunload', () => {
   window.removeEventListener('keydown', onFlybyKey);
   flyby.dispose();
   debugMenu.dispose();
+  driveController.dispose();
   flyCamera.dispose();
   infiniteGround.dispose();
   horizonImpostors.dispose();
