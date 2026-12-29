@@ -139,10 +139,19 @@ const countShadowCasters = (): number => {
 };
 
 const debugMenu = new DebugMenu({
-  onLiveUpdate: () => {
+  onLiveUpdate: (_section, key) => {
     environment.applyLiveConfig(renderer);
     cityStreamer.applyLiveConfig();
     syncBloomConfig();
+    if (
+      key.startsWith('preset:') ||
+      key === 'load-json' ||
+      key === 'sunAzimuth' ||
+      key === 'sunElevation' ||
+      key === 'shadowsEnabled'
+    ) {
+      renderer.shadowMap.needsUpdate = true;
+    }
   },
   onRebuildCity: () => {
     cityStreamer.rebuildAll(camera.position.x, camera.position.z);

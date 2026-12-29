@@ -48,7 +48,9 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **No Crushed Black Shadows (`#000000`):** Night presets must always pair cool twilight `HemisphereLight` sky fill (`#2d4d7c`) with warm amber urban ground bounce (`#52351a`, `hemiIntensity >= 0.45`) and moonlight (`>= 0.40`) so architectural masonry and normal maps stay readable.
 - **Non-Emissive Road Markings:** Road paint materials must never use emissive colors or pure `#ffffff` albedo; use lit `MeshStandardMaterial` with diffuse albedo `<= #b8bec4` so markings darken naturally at night.
 - **Adaptive Glass Fresnel (`uFresnelStrength` & `uNightFactor`):** Suppress Fresnel sky reflections (`<= 0.10`, `#050a14`) and unlit ambient (`~0.03`) via `uNightFactor` at night so unlit glass looks genuinely dark and never brighter than surrounding masonry.
-- **Canyon Ambient Floor at Night:** Night presets must include a twilight `AmbientLight` fill (`~0.28`, `#364f78`) alongside `HemisphereLight` so shadowed skyscraper canyons never crush to `#000000`.
+- **Canyon Ambient Floor at Night:** Night presets must include a twilight `AmbientLight` fill (`#364f78`) alongside `HemisphereLight` so shadowed skyscraper canyons never crush to `#000000`.
+- **Verified Night Preset Baseline:** The canonical `Dusk / Night` preset (`NIGHT_PRESET` in `src/config/cityConfig.ts`) locks in `sunElevation: 85`, `sunColor: '#8e650b'`, `sunIntensity: 2.3`, `ambientIntensity: 1.5`, `hemiIntensity: 1.34`, `envMapIntensity: 1.4`, `exposure: 1.62`, `litWindowBrightness: 0.75`, and `bloom: { strength: 0.94, threshold: 0.94, radius: 0.94 }`.
+- **Shadow Map Refresh on Preset Change:** Whenever a mood preset or live control modifies `sunAzimuth`, `sunElevation`, or `shadowsEnabled`, flag `renderer.shadowMap.needsUpdate = true` once so building canyon shadows update to the new light angle without enabling per-frame `autoUpdate`.
 
 ## Procedural Materials & Vertex AO Standards
 

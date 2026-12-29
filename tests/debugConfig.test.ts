@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CITY_CONFIG,
   MOOD_PRESETS,
+  NIGHT_PRESET,
   applyMoodPreset,
   createDefaultCityConfig,
   loadCityConfigFromJson,
@@ -53,19 +54,35 @@ describe('CITY_CONFIG', () => {
     ]);
 
     applyMoodPreset('dusk-night');
-    expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.55);
-    expect(CITY_CONFIG.lighting.hemiIntensity).toBe(0.65);
+    expect(CITY_CONFIG.lighting.sunColor).toBe(NIGHT_PRESET.lighting.sunColor);
+    expect(CITY_CONFIG.lighting.sunIntensity).toBe(2.3);
+    expect(CITY_CONFIG.lighting.sunElevation).toBe(85);
+    expect(CITY_CONFIG.lighting.hemiIntensity).toBe(1.34);
     expect(CITY_CONFIG.lighting.hemiGroundColor).toBe('#5e3d1e');
-    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.28);
+    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(1.5);
     expect(CITY_CONFIG.lighting.ambientColor).toBe('#364f78');
-    expect(CITY_CONFIG.lighting.envMapIntensity).toBe(0.35);
+    expect(CITY_CONFIG.lighting.envMapIntensity).toBe(1.4);
+    expect(CITY_CONFIG.lighting.exposure).toBe(1.62);
+    expect(CITY_CONFIG.fogSync.fogNear).toBe(95);
+    expect(CITY_CONFIG.fogSync.fogFar).toBe(480);
     expect(CITY_CONFIG.interiors.litRatioUpper).toBe(0.75);
     expect(CITY_CONFIG.interiors.litRatioStorefront).toBe(0.95);
+    expect(CITY_CONFIG.interiors.litWindowBrightness).toBe(0.75);
     expect(CITY_CONFIG.interiors.fresnelReflection).toBe(0.1);
-    expect(CITY_CONFIG.bloom.strength).toBe(0.55);
+    expect(CITY_CONFIG.interiors.glassReflection).toBe(0.1);
+    expect(CITY_CONFIG.bloom.strength).toBe(0.94);
+    expect(CITY_CONFIG.bloom.threshold).toBe(0.94);
+    expect(CITY_CONFIG.bloom.radius).toBe(0.94);
+    expect(CITY_CONFIG.ultraRealism.glassWarping).toBe(0.038);
 
     const parsed = JSON.parse(serializeCityConfig());
-    expect(parsed.lighting.sunColor).toBe('#7aa4e8');
+    expect(parsed.lighting.sunColor).toBe('#8e650b');
+
+    applyMoodPreset('crisp-morning');
+    expect(CITY_CONFIG.lighting.sunElevation).toBe(32);
+    expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.05);
+    expect(CITY_CONFIG.lighting.exposure).toBe(1.05);
+    expect(CITY_CONFIG.bloom.strength).toBe(0.35);
 
     applyMoodPreset('overcast-rainy');
     expect(CITY_CONFIG.ultraRealism.asphaltWetness).toBe(0.85);

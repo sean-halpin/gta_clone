@@ -197,6 +197,62 @@ export interface MoodPreset {
   apply: (cfg: CityRuntimeConfig) => void;
 }
 
+export const NIGHT_PRESET = {
+  interiors: {
+    litRatioUpper: 0.75,
+    litRatioStorefront: 0.95,
+    blindClosedRatio: 0.2,
+    fresnelReflection: 0.1,
+    litWindowBrightness: 0.75,
+    unlitWindowBrightness: 0.04,
+    glassReflection: 0.1,
+  },
+  fogSync: {
+    enabled: true,
+    fogColor: '#142238',
+    fogNear: 95,
+    fogFar: 480,
+  },
+  lighting: {
+    enabled: true,
+    sunColor: '#8e650b',
+    sunIntensity: 2.3,
+    sunAzimuth: 35,
+    sunElevation: 85,
+    hemiIntensity: 1.34,
+    hemiSkyColor: '#3a5f96',
+    hemiGroundColor: '#5e3d1e',
+    ambientIntensity: 1.5,
+    ambientColor: '#364f78',
+    envMapIntensity: 1.4,
+    exposure: 1.62,
+  },
+  streetscape: {
+    lightPoolsEnabled: true,
+    lightPoolIntensity: 1.45,
+    headlightIntensity: 1.8,
+    tireTrackContrast: 0.55,
+    markingWear: 0.25,
+  },
+  skyDome: {
+    enabled: true,
+    zenithColor: '#0d1829',
+    horizonColor: '#142238',
+  },
+  bloom: {
+    enabled: true,
+    strength: 0.94,
+    threshold: 0.94,
+    radius: 0.94,
+  },
+  ultraRealism: {
+    normalMaps: true,
+    asphaltWetness: 0.6,
+    glassWarping: 0.038,
+    carContactShadows: true,
+  },
+} as const;
+
 export const MOOD_PRESETS: readonly MoodPreset[] = [
   {
     id: 'crisp-morning',
@@ -204,6 +260,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.sunColor = '#fff2dc';
+      c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 32;
       c.lighting.sunIntensity = 2.5;
       c.lighting.hemiIntensity = 0.8;
@@ -216,13 +273,20 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.skyDome.zenithColor = '#4a7fb5';
       c.skyDome.horizonColor = '#87b8de';
       c.fogSync.fogColor = '#87b8de';
+      c.fogSync.fogNear = 80;
+      c.fogSync.fogFar = 380;
       c.interiors.litRatioUpper = 0.35;
       c.interiors.litRatioStorefront = 0.85;
       c.interiors.fresnelReflection = 0.45;
       c.interiors.glassReflection = 0.45;
+      c.interiors.litWindowBrightness = 0.75;
+      c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.65;
       c.ultraRealism.asphaltWetness = 0.45;
+      c.ultraRealism.glassWarping = 0.025;
       c.bloom.strength = 0.35;
+      c.bloom.threshold = 0.88;
+      c.bloom.radius = 0.55;
     },
   },
   {
@@ -231,6 +295,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.sunColor = '#ffaa5e';
+      c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 14;
       c.lighting.sunIntensity = 3.0;
       c.lighting.hemiIntensity = 0.55;
@@ -243,9 +308,16 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.skyDome.zenithColor = '#3f5f8c';
       c.skyDome.horizonColor = '#d9a077';
       c.fogSync.fogColor = '#d9a077';
+      c.fogSync.fogNear = 80;
+      c.fogSync.fogFar = 380;
+      c.interiors.litWindowBrightness = 0.75;
+      c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.78;
       c.ultraRealism.asphaltWetness = 0.52;
+      c.ultraRealism.glassWarping = 0.025;
       c.bloom.strength = 0.48;
+      c.bloom.threshold = 0.88;
+      c.bloom.radius = 0.55;
     },
   },
   {
@@ -253,26 +325,13 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     label: 'Dusk / Night',
     requiresRebuild: false,
     apply: (c) => {
-      c.lighting.sunColor = '#7aa4e8';
-      c.lighting.sunElevation = 18;
-      c.lighting.sunIntensity = 0.55;
-      c.lighting.hemiIntensity = 0.65;
-      c.lighting.hemiSkyColor = '#3a5f96';
-      c.lighting.hemiGroundColor = '#5e3d1e';
-      c.lighting.ambientIntensity = 0.28;
-      c.lighting.ambientColor = '#364f78';
-      c.lighting.envMapIntensity = 0.35;
-      c.lighting.exposure = 1.05;
-      c.skyDome.zenithColor = '#0d1829';
-      c.skyDome.horizonColor = '#142238';
-      c.fogSync.fogColor = '#142238';
-      c.interiors.litRatioUpper = 0.75;
-      c.interiors.litRatioStorefront = 0.95;
-      c.interiors.fresnelReflection = 0.1;
-      c.interiors.glassReflection = 0.1;
-      c.streetscape.lightPoolIntensity = 1.45;
-      c.ultraRealism.asphaltWetness = 0.6;
-      c.bloom.strength = 0.55;
+      Object.assign(c.interiors, NIGHT_PRESET.interiors);
+      Object.assign(c.fogSync, NIGHT_PRESET.fogSync);
+      Object.assign(c.lighting, NIGHT_PRESET.lighting);
+      Object.assign(c.streetscape, NIGHT_PRESET.streetscape);
+      Object.assign(c.skyDome, NIGHT_PRESET.skyDome);
+      Object.assign(c.bloom, NIGHT_PRESET.bloom);
+      Object.assign(c.ultraRealism, NIGHT_PRESET.ultraRealism);
     },
   },
   {
@@ -281,6 +340,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
     requiresRebuild: false,
     apply: (c) => {
       c.lighting.sunColor = '#d8e2eb';
+      c.lighting.sunAzimuth = 35;
       c.lighting.sunElevation = 48;
       c.lighting.sunIntensity = 1.1;
       c.lighting.hemiIntensity = 0.65;
@@ -293,9 +353,16 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.skyDome.zenithColor = '#54606b';
       c.skyDome.horizonColor = '#6e7b85';
       c.fogSync.fogColor = '#6e7b85';
+      c.fogSync.fogNear = 80;
+      c.fogSync.fogFar = 380;
+      c.interiors.litWindowBrightness = 0.75;
+      c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.85;
       c.ultraRealism.asphaltWetness = 0.85;
+      c.ultraRealism.glassWarping = 0.025;
       c.bloom.strength = 0.38;
+      c.bloom.threshold = 0.88;
+      c.bloom.radius = 0.55;
     },
   },
 ];
