@@ -21,6 +21,7 @@ import {
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG } from './world/config';
 import { CityStreamer } from './world/cityStreamer';
+import { HorizonImpostorManager } from './world/horizonImpostors';
 
 const container = document.getElementById('app');
 if (!container) {
@@ -37,7 +38,7 @@ const camera = new THREE.PerspectiveCamera(
   70,
   window.innerWidth / window.innerHeight,
   0.5,
-  500,
+  3000,
 );
 // Start floating down an avenue looking straight at the Art Deco, Beaux-Arts & International hero blocks.
 camera.position.set(19, 26, 48);
@@ -101,6 +102,11 @@ scene.add(cityStreamer.group);
 cityStreamer.update(camera.position.x, camera.position.z);
 updateAnalyticNightUniforms();
 
+const horizonImpostors = new HorizonImpostorManager(config);
+scene.add(horizonImpostors.mesh);
+horizonImpostors.applyLiveConfig();
+horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true);
+
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
@@ -161,6 +167,15 @@ const debugMenu = new DebugMenu({
     }
     environment.applyLiveConfig(renderer);
     cityStreamer.applyLiveConfig();
+    horizonImpostors.applyLiveConfig();
+    if (key === 'horizonRadius' || key === 'horizonImpostorsEnabled') {
+      horizonImpostors.update(
+        camera.position.x,
+        camera.position.z,
+        cityStreamer.getActiveCellKeys(),
+        true,
+      );
+    }
     syncBloomConfig();
     if (
       key.startsWith('preset:') ||
@@ -176,6 +191,13 @@ const debugMenu = new DebugMenu({
   onRebuildCity: () => {
     cityStreamer.rebuildAll(camera.position.x, camera.position.z);
     environment.applyLiveConfig(renderer);
+    horizonImpostors.applyLiveConfig();
+    horizonImpostors.update(
+      camera.position.x,
+      camera.position.z,
+      cityStreamer.getActiveCellKeys(),
+      true,
+    );
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
   },
@@ -328,6 +350,7 @@ function animate(now: number): void {
   if (tod.updated) {
     environment.applyLiveConfig(renderer);
     cityStreamer.applyLiveConfig();
+    horizonImpostors.applyLiveConfig();
     syncBloomConfig();
     if (tod.sunMoved) {
       renderer.shadowMap.needsUpdate = true;
@@ -336,6 +359,9 @@ function animate(now: number): void {
   const chunksChanged = cityStreamer.update(camera.position.x, camera.position.z);
   cityStreamer.updateFade(dt);
   cityStreamer.updateFrustum(camera);
+  if (chunksChanged) {
+    horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys());
+  }
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const sunMoved = environment.updateShadowTarget(camera.position.x, camera.position.z);
   if (chunksChanged || sunMoved) {
@@ -361,6 +387,7 @@ window.addEventListener('beforeunload', () => {
   flyby.dispose();
   debugMenu.dispose();
   flyCamera.dispose();
+  horizonImpostors.dispose();
   cityStreamer.dispose();
   environment.dispose();
   composer.dispose();

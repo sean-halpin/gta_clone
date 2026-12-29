@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
+import { ANALYTIC_NIGHT_UNIFORMS } from '../../lighting/analyticNightLighting';
 import { BAYER_4X4_GLSL, spatialHash } from '../../utils/spatialHash';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
@@ -147,6 +148,12 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uMullionBevelStrength;
   uniform float uBlindParallaxOffset;
   uniform float uMullionShadowStrength;
+  uniform vec3 uAnFogColor;
+  uniform float uAnFogDensity;
+  uniform float uAnHeightFogFalloff;
+  uniform float uAnMaxMidFogOpacity;
+  uniform float uAnHorizonRadius;
+  uniform float uAnHeightFogEnabled;
 
   varying vec2 vUv;
   varying vec3 vViewDirTangent;
@@ -250,8 +257,14 @@ const FRAGMENT_SHADER = /* glsl */ `
       float cornerAO = mix(0.95, 0.40, depthFrac);
       vec3 dayReveal = uJambColor * revealNdl * cornerAO;
       vec3 nightReveal = uJambColor * (0.14 + 0.14 * max(revealN.y, 0.0)) * cornerAO;
-      gl_FragColor = vec4(mix(dayReveal, nightReveal, uNightFactor), 1.0);
-      #include <fog_fragment>
+      vec3 revealCol = mix(dayReveal, nightReveal, uNightFactor);
+      if (uAnHeightFogEnabled > 0.5) {
+        float rHD = mix(1.0, 1.0 - uAnHeightFogFalloff, clamp(vWorldPos.y / 140.0, 0.0, 1.0));
+        float rRaw = 1.0 - exp(-vFogDepth * uAnFogDensity * rHD);
+        float rCap = mix(uAnMaxMidFogOpacity, 0.97, smoothstep(uAnHorizonRadius * 0.78, uAnHorizonRadius * 0.98, vFogDepth));
+        revealCol = mix(revealCol, uAnFogColor, min(rRaw, rCap));
+      }
+      gl_FragColor = vec4(revealCol, 1.0);
       return;
     }
 
@@ -401,8 +414,17 @@ const FRAGMENT_SHADER = /* glsl */ `
       }
     }
 
+    if (uAnHeightFogEnabled > 0.5) {
+      float wHD = mix(1.0, 1.0 - uAnHeightFogFalloff, clamp(vWorldPos.y / 140.0, 0.0, 1.0));
+      float wRaw = 1.0 - exp(-vFogDepth * uAnFogDensity * wHD);
+      float wCap = mix(uAnMaxMidFogOpacity, 0.97, smoothstep(uAnHorizonRadius * 0.78, uAnHorizonRadius * 0.98, vFogDepth));
+      surfaceColor = mix(surfaceColor, uAnFogColor, min(wRaw, wCap));
+    }
     gl_FragColor = vec4(surfaceColor, 1.0);
-    #include <fog_fragment>
+    // Keep #include <fog_fragment> referenced for test parity when height fog is disabled.
+    if (uAnHeightFogEnabled <= 0.5) {
+      #include <fog_fragment>
+    }
   }
 `;
 
@@ -604,8 +626,14 @@ export function createInteriorWindowMaterial(
     },
   ]);
 
-  // UniformsUtils.merge clones uniform values; restore direct texture reference.
+  // UniformsUtils.merge clones uniform values; restore direct texture & shared fog uniform references.
   uniforms.uAtlas.value = texture;
+  uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+  uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
+  uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
+  uniforms.uAnMaxMidFogOpacity = ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity;
+  uniforms.uAnHorizonRadius = ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius;
+  uniforms.uAnHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
 
   return new THREE.ShaderMaterial({
     fog: true,
@@ -970,6 +998,12 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;
+  uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+  uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
+  uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
+  uniforms.uAnMaxMidFogOpacity = ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity;
+  uniforms.uAnHorizonRadius = ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius;
+  uniforms.uAnHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
 
   return new THREE.ShaderMaterial({
     fog: true,

@@ -16,6 +16,12 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uDetailFadeNear: { value: CITY_CONFIG.streaming.detailFadeNear },
   uDetailFadeFar: { value: CITY_CONFIG.streaming.detailFadeFar },
   uSmoothDetailDither: { value: CITY_CONFIG.streaming.smoothDetailDither ? 1.0 : 0.0 },
+  uFogColor: { value: new THREE.Color(CITY_CONFIG.fogSync.fogColor) },
+  uFogDensity: { value: CITY_CONFIG.horizon.fogDensity },
+  uHeightFogFalloff: { value: CITY_CONFIG.horizon.heightFogFalloff },
+  uMaxMidFogOpacity: { value: CITY_CONFIG.horizon.maxMidFogOpacity },
+  uHorizonRadius: { value: CITY_CONFIG.horizon.horizonRadius },
+  uHeightFogEnabled: { value: CITY_CONFIG.fogSync.enabled ? 1.0 : 0.0 },
   uBlockPitch: { value: 38.0 },
   uBuildingHalf: { value: 12.0 },
   uStreetLightColor: { value: new THREE.Color('#ffd996') }, // Golden-white NYC avenue river glow
@@ -70,15 +76,25 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither.value = CITY_CONFIG.streaming.smoothDetailDither
     ? 1.0
     : 0.0;
+  ANALYTIC_NIGHT_UNIFORMS.uFogColor.value.set(
+    CITY_CONFIG.fogSync.enabled ? CITY_CONFIG.fogSync.fogColor : CITY_CONFIG.skyDome.horizonColor,
+  );
+  ANALYTIC_NIGHT_UNIFORMS.uFogDensity.value = CITY_CONFIG.horizon.fogDensity;
+  ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff.value = CITY_CONFIG.horizon.heightFogFalloff;
+  ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity.value = CITY_CONFIG.horizon.maxMidFogOpacity;
+  ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius.value = CITY_CONFIG.horizon.horizonRadius;
+  ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled.value = CITY_CONFIG.fogSync.enabled ? 1.0 : 0.0;
 }
 
 const VERTEX_PARS = /* glsl */ `
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
+  varying float vAnalyticFogDepth;
 `;
 
 const VERTEX_BODY = /* glsl */ `
   #include <project_vertex>
+  vAnalyticFogDepth = -mvPosition.z;
   {
     vec4 anWorldPos = vec4( transformed, 1.0 );
     #ifdef USE_INSTANCING
@@ -105,6 +121,12 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
   uniform float uSmoothDetailDither;
+  uniform vec3 uAnFogColor;
+  uniform float uAnFogDensity;
+  uniform float uAnHeightFogFalloff;
+  uniform float uAnMaxMidFogOpacity;
+  uniform float uAnHorizonRadius;
+  uniform float uAnHeightFogEnabled;
   uniform float uBlockPitch;
   uniform float uBuildingHalf;
   uniform vec3 uStreetLightColor;
@@ -117,7 +139,19 @@ const FRAGMENT_PARS = /* glsl */ `
 
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
+  varying float vAnalyticFogDepth;
   ${BAYER_4X4_GLSL}
+`;
+
+const HEIGHT_FOG_FRAGMENT = /* glsl */ `
+  if ( uAnHeightFogEnabled > 0.5 ) {
+    float anHD = mix( 1.0, 1.0 - uAnHeightFogFalloff, clamp( vAnalyticWorldPos.y / 140.0, 0.0, 1.0 ) );
+    float anRawFog = 1.0 - exp( -vAnalyticFogDepth * uAnFogDensity * anHD );
+    float anHorizBlend = smoothstep( uAnHorizonRadius * 0.78, uAnHorizonRadius * 0.98, vAnalyticFogDepth );
+    float anFogCap = mix( uAnMaxMidFogOpacity, 0.97, anHorizBlend );
+    float anFogFactor = min( anRawFog, anFogCap );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, uAnFogColor, anFogFactor );
+  }
 `;
 
 const FRAGMENT_BODY = /* glsl */ `
@@ -271,6 +305,12 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.uniforms.uDetailFadeNear = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear;
     shader.uniforms.uDetailFadeFar = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar;
     shader.uniforms.uSmoothDetailDither = ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither;
+    shader.uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+    shader.uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
+    shader.uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
+    shader.uniforms.uAnMaxMidFogOpacity = ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity;
+    shader.uniforms.uAnHorizonRadius = ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius;
+    shader.uniforms.uAnHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
     shader.uniforms.uBlockPitch = ANALYTIC_NIGHT_UNIFORMS.uBlockPitch;
     shader.uniforms.uBuildingHalf = ANALYTIC_NIGHT_UNIFORMS.uBuildingHalf;
     shader.uniforms.uStreetLightColor = ANALYTIC_NIGHT_UNIFORMS.uStreetLightColor;
@@ -288,10 +328,11 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}`)
       .replace('#include <lights_fragment_begin>', PATCHED_LIGHTS_FRAGMENT_BEGIN)
-      .replace('#include <opaque_fragment>', FRAGMENT_BODY);
+      .replace('#include <opaque_fragment>', FRAGMENT_BODY)
+      .replace('#include <fog_fragment>', HEIGHT_FOG_FRAGMENT);
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v5-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}`;
+    `analytic-night-v6-${streetScale}-${storefrontScale}-${isBuildingFacade}-${crownBoost}-${distanceFade}`;
   return material;
 }

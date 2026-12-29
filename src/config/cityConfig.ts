@@ -126,6 +126,13 @@ export interface CityRuntimeConfig {
     detailFadeFar: number;
     smoothDetailDither: boolean;
   };
+  horizon: {
+    horizonImpostorsEnabled: boolean;
+    horizonRadius: number;
+    fogDensity: number;
+    heightFogFalloff: number;
+    maxMidFogOpacity: number;
+  };
 }
 
 export type CityConfigSection = keyof CityRuntimeConfig;
@@ -258,6 +265,13 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       detailFadeNear: 95,
       detailFadeFar: 135,
       smoothDetailDither: true,
+    },
+    horizon: {
+      horizonImpostorsEnabled: true,
+      horizonRadius: 2000,
+      fogDensity: 0.0018,
+      heightFogFalloff: 0.65,
+      maxMidFogOpacity: 0.82,
     },
   };
 }

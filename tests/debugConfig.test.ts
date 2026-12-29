@@ -26,6 +26,11 @@ describe('CITY_CONFIG', () => {
     expect(defaults.streetscape.sidewalkHeight).toBe(0.15);
     expect(defaults.diagnostics.unifiedCorners).toBe(true);
     expect(defaults.bloom.threshold).toBeGreaterThanOrEqual(0.85);
+    expect(defaults.horizon.horizonImpostorsEnabled).toBe(true);
+    expect(defaults.horizon.horizonRadius).toBe(2000);
+    expect(defaults.horizon.fogDensity).toBe(0.0018);
+    expect(defaults.horizon.heightFogFalloff).toBe(0.65);
+    expect(defaults.horizon.maxMidFogOpacity).toBe(0.82);
   });
 
   it('serializes cleanly to formatted JSON and notifies subscribers on change', () => {

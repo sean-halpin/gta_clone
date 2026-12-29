@@ -152,6 +152,8 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Immutable Active Chunks:** Moving across chunk boundaries must **never** rebuild, re-instance, or reset `aChunkFade` on already-mounted chunks. Only newly entered perimeter chunks may animate `aChunkFade` from `0.0 -> 1.0`, locking permanently at `1.0` upon completion.
 - **Strict Chunk Spatial Ownership:** Every procedural mesh/instance generated for chunk `(cx, cz)` must lie strictly within that chunk's `[minX, maxX) × [minZ, maxZ)` bounds so adjacent chunks never overlap or Z-fight at seams.
 - **Hysteresis Buffer (`>= 1.5 × chunkSize`):** `chunkUnloadRadius` must always exceed `chunkLoadRadius` by at least `1.5 × chunkSize` to prevent boundary thrashing.
+- **Two-Tier Horizon Architecture:** Never extend full-detail chunk loading past `~380m` to extend view distance. Always render distant blocks (`350m–2200m`) via the 1-draw-call `HorizonImpostorManager` (`src/world/horizonImpostors.ts`, `BoxGeometry` instances matching deterministic `generateCell` / `computeTierLayout` bounds) with atomic handoff when full chunks mount.
+- **Asymptotic Height-Aware Atmospheric Haze:** Never use 100%-opaque short-range linear fog that turns mid-ground skyscrapers into flat untextured silhouettes; use elevation-attenuated exponential haze (`camera.far >= 3000`, `CITY_CONFIG.horizon.fogDensity`, `heightFogFalloff`, `maxMidFogOpacity`) synchronized identically across building shells, windows, and horizon impostors.
 
 ## Night-Time Photorealism Standards
 

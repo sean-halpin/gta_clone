@@ -160,6 +160,10 @@ export class CityStreamer {
     return this.activeCells.size;
   }
 
+  getActiveCellKeys(): ReadonlySet<string> {
+    return new Set(this.activeCells.keys());
+  }
+
   getChunkStats(): { visible: number; total: number } {
     const total = this.activeCells.size;
     return {

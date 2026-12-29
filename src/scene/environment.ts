@@ -91,8 +91,8 @@ export function setupEnvironment(
   const maxViewDistance = config.viewRadius * cellSize;
   scene.fog = new THREE.Fog(skyColor, maxViewDistance * 0.45, maxViewDistance * 0.98);
 
-  // 0. Lightweight vertical gradient sky dome matching scene.fog.color at the horizon.
-  const skyDomeGeom = new THREE.SphereGeometry(420, 24, 16);
+  // 0. Lightweight vertical gradient sky dome enclosing the 2.2 km far-horizon impostor ring.
+  const skyDomeGeom = new THREE.SphereGeometry(2650, 24, 16);
   const skyDomeMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
