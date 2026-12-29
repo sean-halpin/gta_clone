@@ -709,17 +709,35 @@ export class JoltPhysicsWorld {
       isPersisted: boolean,
     ) => {
       try {
-        const b1 = Jolt.wrapPointer(inBody1Ptr, Jolt.Body);
-        const b2 = Jolt.wrapPointer(inBody2Ptr, Jolt.Body);
-        const idx1 = b1.GetID().GetIndex();
-        const idx2 = b2.GetID().GetIndex();
+        // CRITICAL: Emscripten `Jolt.wrapPointer(ptr, Jolt.Body)` returns a SINGLE cached wrapper!
+        // Read ALL values from body1 into plain JS numbers BEFORE wrapping body2.
         const carIdx = this.carBodyId.GetIndex();
+        const b1 = Jolt.wrapPointer(inBody1Ptr, Jolt.Body);
+        const idx1 = b1.GetID().GetIndex();
+        const b1Pos = b1.GetPosition();
+        const b1PosX = b1Pos.GetX(), b1PosY = b1Pos.GetY(), b1PosZ = b1Pos.GetZ();
+        const b1Rot = b1.GetRotation();
+        const b1RotX = b1Rot.GetX(), b1RotY = b1Rot.GetY(), b1RotZ = b1Rot.GetZ(), b1RotW = b1Rot.GetW();
+        const b1Vel = b1.GetLinearVelocity();
+        const b1VelX = b1Vel.GetX(), b1VelY = b1Vel.GetY(), b1VelZ = b1Vel.GetZ();
+        const b1Ang = b1.GetAngularVelocity();
+        const b1AngX = b1Ang.GetX(), b1AngY = b1Ang.GetY(), b1AngZ = b1Ang.GetZ();
+
+        const b2 = Jolt.wrapPointer(inBody2Ptr, Jolt.Body);
+        const idx2 = b2.GetID().GetIndex();
         if (idx1 !== carIdx && idx2 !== carIdx) return;
 
+        const b2Pos = b2.GetPosition();
+        const b2PosX = b2Pos.GetX(), b2PosY = b2Pos.GetY(), b2PosZ = b2Pos.GetZ();
+        const b2Rot = b2.GetRotation();
+        const b2RotX = b2Rot.GetX(), b2RotY = b2Rot.GetY(), b2RotZ = b2Rot.GetZ(), b2RotW = b2Rot.GetW();
+        const b2Vel = b2.GetLinearVelocity();
+        const b2VelX = b2Vel.GetX(), b2VelY = b2Vel.GetY(), b2VelZ = b2Vel.GetZ();
+        const b2Ang = b2.GetAngularVelocity();
+        const b2AngX = b2Ang.GetX(), b2AngY = b2Ang.GetY(), b2AngZ = b2Ang.GetZ();
+
         const carIsBody1 = idx1 === carIdx;
-        const carB = carIsBody1 ? b1 : b2;
-        const othB = carIsBody1 ? b2 : b1;
-        const otherIdx = othB.GetID().GetIndex();
+        const otherIdx = carIsBody1 ? idx2 : idx1;
 
         // Breakable props queue (only on initial contact)
         if (!isPersisted) {
@@ -732,13 +750,6 @@ export class JoltPhysicsWorld {
         const manifold = Jolt.wrapPointer(inManifoldPtr, Jolt.ContactManifold);
         const wn = manifold.get_mWorldSpaceNormal();
         const cp = manifold.GetWorldSpaceContactPointOn1(0);
-        const cPos = carB.GetPosition();
-        const cRot = carB.GetRotation();
-        const cVel = carB.GetLinearVelocity();
-        const cAng = carB.GetAngularVelocity();
-        const oPos = othB.GetPosition();
-        const oVel = othB.GetLinearVelocity();
-        const oAng = othB.GetAngularVelocity();
 
         const imp = computeOmniDirectionalImpact({
           carIsBody1,
@@ -748,28 +759,28 @@ export class JoltPhysicsWorld {
           contactX: cp.GetX(),
           contactY: cp.GetY(),
           contactZ: cp.GetZ(),
-          carPosX: cPos.GetX(),
-          carPosY: cPos.GetY(),
-          carPosZ: cPos.GetZ(),
-          carQuatX: cRot.GetX(),
-          carQuatY: cRot.GetY(),
-          carQuatZ: cRot.GetZ(),
-          carQuatW: cRot.GetW(),
-          carLinVelX: cVel.GetX(),
-          carLinVelY: cVel.GetY(),
-          carLinVelZ: cVel.GetZ(),
-          carAngVelX: cAng.GetX(),
-          carAngVelY: cAng.GetY(),
-          carAngVelZ: cAng.GetZ(),
-          otherPosX: oPos.GetX(),
-          otherPosY: oPos.GetY(),
-          otherPosZ: oPos.GetZ(),
-          otherLinVelX: oVel.GetX(),
-          otherLinVelY: oVel.GetY(),
-          otherLinVelZ: oVel.GetZ(),
-          otherAngVelX: oAng.GetX(),
-          otherAngVelY: oAng.GetY(),
-          otherAngVelZ: oAng.GetZ(),
+          carPosX: carIsBody1 ? b1PosX : b2PosX,
+          carPosY: carIsBody1 ? b1PosY : b2PosY,
+          carPosZ: carIsBody1 ? b1PosZ : b2PosZ,
+          carQuatX: carIsBody1 ? b1RotX : b2RotX,
+          carQuatY: carIsBody1 ? b1RotY : b2RotY,
+          carQuatZ: carIsBody1 ? b1RotZ : b2RotZ,
+          carQuatW: carIsBody1 ? b1RotW : b2RotW,
+          carLinVelX: carIsBody1 ? b1VelX : b2VelX,
+          carLinVelY: carIsBody1 ? b1VelY : b2VelY,
+          carLinVelZ: carIsBody1 ? b1VelZ : b2VelZ,
+          carAngVelX: carIsBody1 ? b1AngX : b2AngX,
+          carAngVelY: carIsBody1 ? b1AngY : b2AngY,
+          carAngVelZ: carIsBody1 ? b1AngZ : b2AngZ,
+          otherPosX: carIsBody1 ? b2PosX : b1PosX,
+          otherPosY: carIsBody1 ? b2PosY : b1PosY,
+          otherPosZ: carIsBody1 ? b2PosZ : b1PosZ,
+          otherLinVelX: carIsBody1 ? b2VelX : b1VelX,
+          otherLinVelY: carIsBody1 ? b2VelY : b1VelY,
+          otherLinVelZ: carIsBody1 ? b2VelZ : b1VelZ,
+          otherAngVelX: carIsBody1 ? b2AngX : b1AngX,
+          otherAngVelY: carIsBody1 ? b2AngY : b1AngY,
+          otherAngVelZ: carIsBody1 ? b2AngZ : b1AngZ,
         });
 
         const isGround = otherIdx === this.groundBodyId.GetIndex();
@@ -812,8 +823,9 @@ export class JoltPhysicsWorld {
             closingSpeedKmh: imp.closingSpeedKmh,
           });
         }
-      } catch {
+      } catch (err) {
         // Never allow JS exceptions to escape Emscripten WASM trampoline.
+        console.error('[JoltContact] Error inside handleCarContact:', err);
       }
     };
 
@@ -1937,7 +1949,6 @@ export class JoltPhysicsWorld {
     Jolt.destroy(this.vehicleStepListener);
     Jolt.destroy(this.tireCallbacks);
     Jolt.destroy(this.collisionTester);
-    Jolt.destroy(this.vehicleConstraint);
     this.bodyInterface.RemoveBody(this.carBodyId);
     this.bodyInterface.DestroyBody(this.carBodyId);
     this.bodyInterface.RemoveBody(this.groundBodyId);
