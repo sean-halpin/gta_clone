@@ -21,10 +21,10 @@ const BMW_DIFF_RATIO = 3.15;
 const WHEEL_RADIUS = 0.335;
 const WHEEL_WIDTH = 0.25;
 const WHEEL_POSITIONS: ReadonlyArray<[number, number, number, boolean]> = [
-  [-0.86, 0.42,  1.38, true],  // FL (steered)
-  [ 0.86, 0.42,  1.38, true],  // FR (steered)
-  [-0.86, 0.42, -1.38, false], // RL (driven)
-  [ 0.86, 0.42, -1.38, false], // RR (driven)
+  [-0.86, -0.18,  1.38, true],  // FL (steered)
+  [ 0.86, -0.18,  1.38, true],  // FR (steered)
+  [-0.86, -0.18, -1.38, false], // RL (driven)
+  [ 0.86, -0.18, -1.38, false], // RR (driven)
 ];
 
 export interface DriveTelemetry {
@@ -111,7 +111,7 @@ export class JoltPhysicsWorld {
   private readonly groundBodyId: JoltNS.BodyID;
   private readonly chunks = new Map<string, ChunkColliderRecord>();
   private lastCenterKey = '';
-  private spawnPos = new THREE.Vector3(19, 0.52, 32);
+  private spawnPos = new THREE.Vector3(19, 0.80, 32);
   private spawnYaw = Math.PI; // Facing down -Z avenue
   private accumulator = 0;
   private disposed = false;
@@ -197,15 +197,13 @@ export class JoltPhysicsWorld {
     Jolt.destroy(groundSettings);
 
     // 3. Build BMW M-Sport vehicle chassis (raised lower skid clearance ~24 cm, low-friction flanks).
-    const hullBoxSettings = new Jolt.BoxShapeSettings(new Jolt.Vec3(0.93, 0.56, 2.34));
+    const hullBoxSettings = new Jolt.BoxShapeSettings(new Jolt.Vec3(0.93, 0.46, 2.34));
     const comShapeSettings = new Jolt.OffsetCenterOfMassShapeSettings(
-      new Jolt.Vec3(0, -0.34, 0.02), // CoM ~0.50 m above road, ~50:50 weight distribution
+      new Jolt.Vec3(0, -0.22, 0.02), // CoM ~0.55 m above road, ~50:50 weight distribution
       hullBoxSettings,
     );
     const carShapeResult = comShapeSettings.Create();
     const carShape = carShapeResult.Get();
-    Jolt.destroy(comShapeSettings);
-    Jolt.destroy(hullBoxSettings);
 
     const spawnQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.spawnYaw);
     const carSettings = new Jolt.BodyCreationSettings(
@@ -226,6 +224,8 @@ export class JoltPhysicsWorld {
     this.carBodyId = this.carBody.GetID();
     this.bodyInterface.AddBody(this.carBodyId, Jolt.EActivation_Activate);
     Jolt.destroy(carSettings);
+    // Destroy shape settings only AFTER CreateBody takes ownership of the Shape ref.
+    Jolt.destroy(comShapeSettings);
 
     // 4. Configure Jolt VehicleConstraint + WheeledVehicleControllerSettings (G82 M4 / M340i).
     const vehicleSettings = new Jolt.VehicleConstraintSettings();
@@ -276,9 +276,9 @@ export class JoltPhysicsWorld {
       w.mWheelForward = new Jolt.Vec3(0, 0, 1);
       w.mRadius = WHEEL_RADIUS;
       w.mWidth = WHEEL_WIDTH;
-      w.mSuspensionMinLength = 0.14;
-      w.mSuspensionMaxLength = 0.34;
-      w.mSuspensionPreloadLength = 0.04;
+      w.mSuspensionMinLength = 0.08;
+      w.mSuspensionMaxLength = 0.28;
+      w.mSuspensionPreloadLength = 0.06;
       w.mSuspensionSpring.mFrequency = CITY_CONFIG.driving.suspensionFrequency;
       w.mSuspensionSpring.mDamping = CITY_CONFIG.driving.suspensionDamping;
       w.mMaxSteerAngle = steered ? THREE.MathUtils.degToRad(34) : 0;
@@ -344,7 +344,7 @@ export class JoltPhysicsWorld {
   /** Places the car cleanly in an open avenue lane near (worldX, worldZ). */
   resetToNearestLane(worldX = this.currPos.x, worldZ = this.currPos.z, yaw = this.spawnYaw): void {
     const aveX = (Math.floor(worldX / this.cellSize) + 0.5) * this.cellSize;
-    this.spawnPos.set(aveX + 2.6, 0.58, worldZ);
+    this.spawnPos.set(aveX + 2.6, 0.80, worldZ);
     this.spawnYaw = yaw;
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
 

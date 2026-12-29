@@ -54,8 +54,8 @@ export class DriveModeController {
     this.carMesh.name = 'player-bmw-coupe';
     this.carMesh.castShadow = true;
     this.carMesh.receiveShadow = true;
-    // Offset vertically down by chassis box center height so tires rest flush at y = 0.0.
-    this.carMesh.position.y = -0.32;
+    // Offset vertically down by ride height so tires rest flush at y = 0.0.
+    this.carMesh.position.y = -0.795;
 
     this.shadowGeom = new THREE.PlaneGeometry(2.25, 4.95);
     this.shadowGeom.rotateX(-Math.PI / 2);
@@ -67,7 +67,7 @@ export class DriveModeController {
     });
     this.shadowMesh = new THREE.Mesh(this.shadowGeom, this.shadowMat);
     this.shadowMesh.name = 'player-car-contact-shadow';
-    this.shadowMesh.position.y = -0.312;
+    this.shadowMesh.position.y = -0.787;
 
     this.carGroup.name = 'player-vehicle-root';
     this.carGroup.add(this.carMesh, this.shadowMesh);

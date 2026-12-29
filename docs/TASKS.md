@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Fix Drive Mode (`V`) Jolt WASM crash and stuck wheels (`src/physics/joltWorld.ts`, `src/physics/driveController.ts`): deferred `Jolt.destroy(comShapeSettings)` until after `CreateBody()` (fixes `RuntimeError: memory access out of bounds`) and lowered `WHEEL_POSITIONS` attach `y` from `+0.42` to `-0.18` with `0.46m` hull half-height and `0.795m` ride-height offset so tires grip the asphalt (`46 km/h · G2 · 3806 rpm · Phys 0.10ms · 9ch/116col`, `0` errors in Chrome Metal).
+
 - [x] Update on-screen HUD hints (`index.html`, dynamic mode switch in `src/main.ts`), fix stale `flyCamera.ts` comment (`Q` down, `C` flyby), wire clickable `Enter / Exit Drive Mode [V]` + `Reset Car [R]` buttons and live driving telemetry in `src/debug/debugMenu.ts`, and add standing rule to keep HUD hints & debug UI up to date and functional (`AGENTS.md`, `docs/CONVENTIONS.md`).
 
 - [x] Calibrate real-building and horizon-impostor lighting with shared room hashes, window palettes and pane metrics; add ornamental-crown flags, Dusk/Night ambient and glass-area tuning, frozen raw Seam Calibration Mode, and the mandatory four-preset parity contract. See `docs/EXPERIMENTS.md`.
