@@ -894,7 +894,25 @@ export class JoltPhysicsWorld {
     }
   }
 
-  /** Places the car cleanly in an open avenue lane near (worldX, worldZ). */
+  /** Applies a scaled directional impact impulse to the player chassis in car-local space (zero allocs). */
+  applyLocalImpulse(
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    speedKmh: number,
+  ): void {
+    this.tmpFwd.set(dirX, dirY, dirZ).applyQuaternion(this.currQuat);
+    const impulseMag = Math.min(24000, BMW_MASS * (speedKmh / 3.6) * 0.28);
+    this.scratchVec.Set(
+      this.tmpFwd.x * impulseMag,
+      this.tmpFwd.y * impulseMag + Math.abs(dirY) * 1800,
+      this.tmpFwd.z * impulseMag,
+    );
+    this.bodyInterface.AddImpulse(this.carBodyId, this.scratchVec);
+    this.bodyInterface.ActivateBody(this.carBodyId);
+  }
+
+  /** Re-centers the car on the nearest road lane. */
   resetToNearestLane(worldX = this.currPos.x, worldZ = this.currPos.z, yaw = this.spawnYaw): void {
     const aveX = (Math.floor(worldX / this.cellSize) + 0.5) * this.cellSize;
     this.spawnPos.set(aveX + 2.6, 0.80, worldZ);

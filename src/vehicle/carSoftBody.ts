@@ -15,6 +15,86 @@ const BASE_MAX_DENT: readonly number[] = [0.34, 0.24, 0.18, 0.20];
 
 export type TestImpactFace = 'front' | 'rear' | 'left' | 'right' | 'roof' | 'bottom';
 
+export const STRIKE_PROFILE_MULT = {
+  pole: 0.65,
+  car: 1.0,
+  wall: 1.45,
+} as const;
+
+export interface DirectionalImpactRay {
+  contactX: number;
+  contactY: number;
+  contactZ: number;
+  inwardX: number;
+  inwardY: number;
+  inwardZ: number;
+  fromX: number;
+  fromY: number;
+  fromZ: number;
+}
+
+/**
+ * Pure spherical `(azimuthDeg, elevationDeg, longOffsetM)` -> exact hull surface contact ray.
+ * `0°` az = front (+Z), `+90°` = right (-X), `-90°` = left (+X), `±180°` = rear (-Z).
+ * `0°` el = horizontal, `+90°` = straight down onto roof, `-90°` = straight up into underbody.
+ */
+export function computeDirectionalImpactRay(
+  azimuthDeg: number,
+  elevationDeg: number,
+  longOffsetM = 0,
+): DirectionalImpactRay {
+  const az = THREE.MathUtils.degToRad(azimuthDeg);
+  const el = THREE.MathUtils.degToRad(elevationDeg);
+  const cosEl = Math.cos(el);
+  const fromX = -Math.sin(az) * cosEl;
+  const fromY = Math.sin(el);
+  const fromZ = Math.cos(az) * cosEl;
+  const inwardX = -fromX;
+  const inwardY = -fromY;
+  const inwardZ = -fromZ;
+
+  // BMW cage AABB in carMesh local space
+  const minX = -0.90, maxX = 0.90;
+  const minY = 0.22, maxY = 1.34;
+  const minZ = -2.34, maxZ = 2.34;
+
+  const targetZ = THREE.MathUtils.clamp(longOffsetM, -1.8, 1.8);
+  const targetY = 0.78;
+  const distStart = 6.0;
+  const ox = fromX * distStart;
+  const oy = targetY + fromY * distStart;
+  const oz = targetZ + fromZ * distStart;
+
+  let tMin = 0;
+  let tMax = 12;
+  const slab = (o: number, d: number, mn: number, mx: number): void => {
+    if (Math.abs(d) < 1e-6) {
+      if (o < mn || o > mx) tMin = tMax + 1;
+      return;
+    }
+    const t1 = (mn - o) / d;
+    const t2 = (mx - o) / d;
+    tMin = Math.max(tMin, Math.min(t1, t2));
+    tMax = Math.min(tMax, Math.max(t1, t2));
+  };
+  slab(ox, inwardX, minX, maxX);
+  slab(oy, inwardY, minY, maxY);
+  slab(oz, inwardZ, minZ, maxZ);
+
+  const hitT = tMin <= tMax ? Math.max(0, tMin) : distStart;
+  return {
+    contactX: THREE.MathUtils.clamp(ox + inwardX * hitT, minX, maxX),
+    contactY: THREE.MathUtils.clamp(oy + inwardY * hitT, minY, maxY),
+    contactZ: THREE.MathUtils.clamp(oz + inwardZ * hitT, minZ, maxZ),
+    inwardX,
+    inwardY,
+    inwardZ,
+    fromX,
+    fromY,
+    fromZ,
+  };
+}
+
 export function classifyImpactFace(inwardX: number, inwardY: number, inwardZ: number): string {
   const ax = Math.abs(inwardX);
   const ay = Math.abs(inwardY);
@@ -88,6 +168,9 @@ export class CarSoftBody {
   private debugGroup: THREE.Group | null = null;
   private debugNodesMesh: THREE.InstancedMesh | null = null;
   private debugLinksMesh: THREE.LineSegments | null = null;
+  private previewGroup: THREE.Group | null = null;
+  private previewLine: THREE.Line | null = null;
+  private previewHead: THREE.Mesh | null = null;
   private readonly tmpMat = new THREE.Matrix4();
   private readonly tmpColor = new THREE.Color();
 
@@ -234,6 +317,7 @@ export class CarSoftBody {
     dirY: number,
     dirZ: number,
     speedKmh: number,
+    radiusMult = 1.0,
   ): void {
     const cfg = CITY_CONFIG.softBody;
     const face = classifyImpactFace(dirX, dirY, dirZ);
@@ -258,7 +342,7 @@ export class CarSoftBody {
     const hsT = Math.max(0, Math.min(1, (speedKmh - 60) / 110));
     const radiusBoost = 1 + hsT * (cfg.highSpeedRadiusBoost - 1);
     const capBoost = 1 + hsT * (cfg.highSpeedDentCapBoost - 1);
-    const radius = (0.55 + Math.min(1.0, normSpeed) * 0.7) * cfg.impactRadiusScale * radiusBoost;
+    const radius = (0.55 + Math.min(1.0, normSpeed) * 0.7) * cfg.impactRadiusScale * radiusBoost * radiusMult;
     const impulseMag = Math.min(28, energyFactor * 3.1 * cfg.deformationScale);
     const isLongitudinal = Math.abs(dirZ) > Math.abs(dirX) * 0.9;
 
@@ -642,6 +726,71 @@ export class CarSoftBody {
     this.telemetry.lastImpact = null;
   }
 
+  /** Updates the pre-allocated 3D directional impact preview arrow (0 new shaders, 0 per-frame allocs). */
+  syncImpactPreviewArrow(parent: THREE.Object3D, enabled: boolean): void {
+    if (!enabled) {
+      if (this.previewGroup) this.previewGroup.visible = false;
+      return;
+    }
+    if (!this.previewGroup) {
+      this.previewGroup = new THREE.Group();
+      this.previewGroup.name = 'softbody-impact-preview';
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3).setUsage(THREE.DynamicDrawUsage));
+      this.previewLine = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0xf97316 }));
+      this.previewHead = new THREE.Mesh(
+        new THREE.ConeGeometry(0.11, 0.28, 8),
+        new THREE.MeshBasicMaterial({ color: 0xf97316 }),
+      );
+      this.previewGroup.position.y = -0.735;
+      this.previewGroup.add(this.previewLine, this.previewHead);
+      parent.add(this.previewGroup);
+    }
+    this.previewGroup.visible = true;
+    const t = CITY_CONFIG.softBody.tester;
+    const ray = computeDirectionalImpactRay(t.azimuthDeg, t.elevationDeg, t.longOffsetM);
+    const tailLen = 1.65;
+    const sx = ray.contactX + ray.fromX * tailLen;
+    const sy = ray.contactY + ray.fromY * tailLen;
+    const sz = ray.contactZ + ray.fromZ * tailLen;
+    if (this.previewLine) {
+      const p = this.previewLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const a = p.array as Float32Array;
+      a[0] = sx; a[1] = sy; a[2] = sz;
+      a[3] = ray.contactX; a[4] = ray.contactY; a[5] = ray.contactZ;
+      p.needsUpdate = true;
+    }
+    if (this.previewHead) {
+      this.previewHead.position.set(
+        ray.contactX + ray.fromX * 0.14,
+        ray.contactY + ray.fromY * 0.14,
+        ray.contactZ + ray.fromZ * 0.14,
+      );
+      this.previewHead.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(ray.inwardX, ray.inwardY, ray.inwardZ),
+      );
+    }
+  }
+
+  /** Fires the configured Directional Impact Tester shot through the exact same `injectImpact()` path. */
+  injectDirectionalTesterImpact(): DirectionalImpactRay {
+    const t = CITY_CONFIG.softBody.tester;
+    const ray = computeDirectionalImpactRay(t.azimuthDeg, t.elevationDeg, t.longOffsetM);
+    const mult = STRIKE_PROFILE_MULT[t.strikeProfile];
+    this.injectImpact(
+      ray.contactX,
+      ray.contactY,
+      ray.contactZ,
+      ray.inwardX,
+      ray.inwardY,
+      ray.inwardZ,
+      t.speedKmh,
+      mult,
+    );
+    return ray;
+  }
+
   /** Optional cage debug visualizer (zero cost when off). */
   syncDebugCage(parent: THREE.Object3D, enabled: boolean): void {
     if (!enabled) {
@@ -706,6 +855,16 @@ export class CarSoftBody {
   }
 
   dispose(): void {
+    if (this.previewGroup) {
+      this.previewLine?.geometry.dispose();
+      (this.previewLine?.material as THREE.Material | undefined)?.dispose();
+      this.previewHead?.geometry.dispose();
+      (this.previewHead?.material as THREE.Material | undefined)?.dispose();
+      this.previewGroup.removeFromParent();
+      this.previewGroup = null;
+      this.previewLine = null;
+      this.previewHead = null;
+    }
     if (this.debugGroup) {
       this.debugNodesMesh?.geometry.dispose();
       (this.debugNodesMesh?.material as THREE.Material | undefined)?.dispose();

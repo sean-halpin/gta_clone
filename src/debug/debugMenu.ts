@@ -16,8 +16,12 @@ import {
   serializeCityConfig,
 } from '../config/cityConfig';
 import { clearPersistedConfig } from '../config/persistence';
-import { loadCollapsibleStates, saveCollapsibleStates } from './collapsibleState';
-import type { TestImpactFace } from '../vehicle/carSoftBody';
+import {
+  loadCollapsibleStates,
+  pruneCollapsibleStates,
+  saveCollapsibleStates,
+} from './collapsibleState';
+import type { StrikeProfileId } from '../config/cityConfig';
 import {
   HANDLING_PRESETS,
   type HandlingPresetId,
@@ -52,9 +56,7 @@ export interface DebugMenuCallbacks {
   onClearSkidmarks?: () => void;
   onResetStreetProps?: () => void;
   onRepairCar?: () => void;
-  onTestCornerImpact?: () => void;
-  onTestHighSpeedImpact?: () => void;
-  onTestFaceImpact?: (face: TestImpactFace) => void;
+  onFireDirectionalImpact?: () => void;
   onRebakeSoftBody?: () => void;
   getDriveTelemetry?: () => {
     active: boolean;
@@ -577,25 +579,7 @@ const SECTIONS: SectionDef[] = [
         ],
       },
       { kind: 'bool', key: 'repairOnReset', label: 'Repair on Reset [R]' },
-      { kind: 'range', key: 'minImpactSpeedKmh', label: 'Min Impact Speed (km/h)', min: 2, max: 45, step: 1 },
-      { kind: 'range', key: 'deformationScale', label: 'Deformation Scale', min: 0.2, max: 2.5, step: 0.05 },
-      { kind: 'range', key: 'speedExponent', label: 'Speed Exponent (KE)', min: 1.0, max: 2.2, step: 0.05 },
-      { kind: 'range', key: 'highSpeedDentCapBoost', label: 'HS Dent Cap Boost', min: 1.0, max: 2.5, step: 0.05 },
-      { kind: 'range', key: 'highSpeedRadiusBoost', label: 'HS Radius Boost', min: 1.0, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'impactRadiusScale', label: 'Impact Radius Scale', min: 0.5, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'yieldThreshold', label: 'Yield Threshold (m)', min: 0.005, max: 0.08, step: 0.002 },
-      { kind: 'range', key: 'maxDentScale', label: 'Max Dent Scale', min: 0.2, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'bucklingLiftBias', label: 'Buckling Lift Bias', min: 0.0, max: 0.6, step: 0.02 },
-      { kind: 'range', key: 'springStiffness', label: 'Spring Stiffness', min: 40, max: 400, step: 5 },
-      { kind: 'range', key: 'springDamping', label: 'Spring Damping', min: 4, max: 45, step: 1 },
-      { kind: 'range', key: 'neighborCoupling', label: 'Neighbor Coupling', min: 0.0, max: 0.6, step: 0.02 },
-      { kind: 'range', key: 'sleepEpsilon', label: 'Sleep Epsilon (m)', min: 0.0002, max: 0.01, step: 0.0002 },
-      { kind: 'range', key: 'wheelWellGuard', label: 'Wheel-Well Guard', min: 0.05, max: 1.0, step: 0.05, repack: true },
-      { kind: 'range', key: 'wheelDisplacementScale', label: 'Wheel Displacement', min: 0.0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'maxWheelShift', label: 'Max Wheel Shift (m)', min: 0.0, max: 0.40, step: 0.01 },
-      { kind: 'range', key: 'normalRecomputeInterval', label: 'Normal Update Interval', min: 1, max: 8, step: 1 },
-      { kind: 'range', key: 'lightBreakThreshold', label: 'Light Break Threshold (m)', min: 0.04, max: 0.4, step: 0.01 },
-      { kind: 'bool', key: 'showCageDebug', label: 'Show 45-Node Cage Debug' },
+      { kind: 'bool', key: 'showCageDebug', label: 'Show Cage Nodes' },
     ],
   },
   {
@@ -1324,7 +1308,16 @@ export class DebugMenu {
 
   private buildDOM(): void {
     // Load saved collapsible states once before creating any cards (zero flicker).
-    const collapsibleStates = loadCollapsibleStates();
+    // Silently prune obsolete collapsible IDs from older versions.
+    const validPersistKeys = new Set<string>([
+      ...SECTIONS.map((s) => s.persistId ?? s.id),
+      'driving.softBody.tester',
+      'driving.softBody.advanced',
+      'driving.softBody.zones',
+    ]);
+    const loadedStates = loadCollapsibleStates();
+    const { pruned: collapsibleStates, removedCount } = pruneCollapsibleStates(loadedStates, validPersistKeys);
+    if (removedCount > 0) saveCollapsibleStates(collapsibleStates);
 
     // Vertical pull-tab on left edge
     const tab = document.createElement('button');
@@ -2013,8 +2006,118 @@ export class DebugMenu {
       }
 
       if (section.hasSoftBodyControls) {
+        const mkSubCard = (key: string, label: string, defaultOpen: boolean) => {
+          const exp = Object.prototype.hasOwnProperty.call(collapsibleStates, key)
+            ? Boolean(collapsibleStates[key])
+            : defaultOpen;
+          const sc = document.createElement('div');
+          sc.className = exp ? 'dd-section expanded' : 'dd-section';
+          sc.style.marginTop = '4px';
+          const sh = document.createElement('div');
+          sh.className = 'dd-section-header';
+          sh.style.minHeight = '28px';
+          const chev = document.createElement('span');
+          chev.className = 'dd-chevron';
+          chev.textContent = exp ? '▾' : '▸';
+          const ttl = document.createElement('span');
+          ttl.className = 'dd-section-title';
+          ttl.style.fontSize = '11px';
+          ttl.textContent = label;
+          sh.append(chev, ttl);
+          sh.addEventListener('click', () => {
+            const next = sc.classList.toggle('expanded');
+            chev.textContent = next ? '▾' : '▸';
+            collapsibleStates[key] = next;
+            saveCollapsibleStates(collapsibleStates);
+          });
+          const bodyEl = document.createElement('div');
+          bodyEl.className = 'dd-controls';
+          sc.append(sh, bodyEl);
+          return { card: sc, body: bodyEl };
+        };
+
+        const mkRange = (
+          parent: HTMLElement,
+          label: string,
+          min: number,
+          max: number,
+          step: number,
+          getVal: () => number,
+          setVal: (v: number) => void,
+          isCustomTrigger = false,
+        ) => {
+          const row = document.createElement('div');
+          row.className = 'dd-row';
+          const ll = document.createElement('div');
+          ll.className = 'dd-label-line';
+          const left = document.createElement('span');
+          left.className = 'dd-label-left';
+          const lbl = document.createElement('span');
+          lbl.className = 'dd-label';
+          lbl.textContent = label;
+          left.append(lbl, this.makeBadge(false, false));
+
+          const slider = document.createElement('input');
+          slider.type = 'range';
+          slider.min = String(min);
+          slider.max = String(max);
+          slider.step = String(step);
+          slider.value = String(getVal());
+
+          const num = document.createElement('input');
+          num.type = 'number';
+          num.className = 'dd-num';
+          num.min = String(min);
+          num.max = String(max);
+          num.step = String(step);
+          num.value = String(getVal());
+
+          const sync = (raw: string) => {
+            const p = Number(raw);
+            if (!Number.isFinite(p)) return;
+            setVal(p);
+            slider.value = String(p);
+            num.value = String(p);
+            if (isCustomTrigger && CITY_CONFIG.softBody.softnessPreset !== 'custom') {
+              CITY_CONFIG.softBody.softnessPreset = 'custom';
+              for (const refresh of this.refreshers) refresh();
+            }
+          };
+          slider.addEventListener('input', () => sync(slider.value));
+          num.addEventListener('change', () => sync(num.value));
+          this.refreshers.push(() => {
+            if (document.activeElement !== slider && document.activeElement !== num) {
+              const cur = getVal();
+              slider.value = String(cur);
+              num.value = String(cur);
+            }
+            const dis = !CITY_CONFIG.softBody.enabled;
+            slider.disabled = dis;
+            num.disabled = dis;
+            row.classList.toggle('dd-row-disabled', dis);
+          });
+          const wrap = document.createElement('div');
+          wrap.className = 'dd-range-wrap';
+          wrap.append(slider);
+          ll.append(left, num);
+          row.append(ll, wrap);
+          parent.appendChild(row);
+          trackedRows.push({ el: row, label });
+        };
+
+        // Block 1 (Core): Fire Impact + Repair Car + single-line telemetry
         const actionRow = document.createElement('div');
         actionRow.className = 'dd-footer-row';
+
+        const fireBtn = document.createElement('button');
+        fireBtn.type = 'button';
+        fireBtn.className = 'dd-btn dd-btn-primary';
+        fireBtn.style.flex = '1';
+        fireBtn.textContent = 'Fire Impact';
+        fireBtn.addEventListener('click', () => {
+          this.callbacks.onFireDirectionalImpact?.();
+          for (const refresh of this.refreshers) refresh();
+        });
 
         const repairBtn = document.createElement('button');
         repairBtn.type = 'button';
@@ -2025,71 +2128,19 @@ export class DebugMenu {
           this.callbacks.onRepairCar?.();
           for (const refresh of this.refreshers) refresh();
         });
-
-        const testBtn = document.createElement('button');
-        testBtn.type = 'button';
-        testBtn.className = 'dd-btn dd-btn-primary';
-        testBtn.style.flex = '1';
-        testBtn.textContent = 'Test 65 km/h';
-        testBtn.addEventListener('click', () => {
-          this.callbacks.onTestCornerImpact?.();
-          for (const refresh of this.refreshers) refresh();
-        });
-
-        const testHsBtn = document.createElement('button');
-        testHsBtn.type = 'button';
-        testHsBtn.className = 'dd-btn dd-btn-primary';
-        testHsBtn.style.flex = '1';
-        testHsBtn.textContent = 'Test 140 km/h';
-        testHsBtn.addEventListener('click', () => {
-          this.callbacks.onTestHighSpeedImpact?.();
-          for (const refresh of this.refreshers) refresh();
-        });
-
-        actionRow.append(repairBtn, testBtn, testHsBtn);
-
-        // 6-Face Test Impact Selector + Trigger button
-        const faceRow = document.createElement('div');
-        faceRow.className = 'dd-footer-row';
-        const faceSelect = document.createElement('select');
-        faceSelect.className = 'dd-search';
-        faceSelect.style.flex = '1';
-        const faces: Array<[TestImpactFace, string]> = [
-          ['front', 'Front Corner'],
-          ['rear', 'Rear'],
-          ['left', 'Left Side'],
-          ['right', 'Right Side'],
-          ['roof', 'Roof Rollover'],
-          ['bottom', 'Underbody Slam'],
-        ];
-        for (const [val, lbl] of faces) {
-          const opt = document.createElement('option');
-          opt.value = val;
-          opt.textContent = lbl;
-          faceSelect.appendChild(opt);
-        }
-        const faceBtn = document.createElement('button');
-        faceBtn.type = 'button';
-        faceBtn.className = 'dd-btn dd-btn-primary';
-        faceBtn.textContent = 'Trigger Face';
-        faceBtn.addEventListener('click', () => {
-          this.callbacks.onTestFaceImpact?.(faceSelect.value as TestImpactFace);
-          for (const refresh of this.refreshers) refresh();
-        });
-        faceRow.append(faceSelect, faceBtn);
+        actionRow.append(fireBtn, repairBtn);
 
         const sbReadoutEl = document.createElement('div');
         sbReadoutEl.className = 'dd-status';
         sbReadoutEl.style.fontSize = '10px';
         sbReadoutEl.style.color = '#94a3b8';
-        sbReadoutEl.style.marginBottom = '2px';
-        sbReadoutEl.textContent = 'Damage: 0.0% · SLEEPING · 0.00 ms · Nodes: 0 · Lights: OK';
+        sbReadoutEl.textContent = 'Damage: — (enter Drive Mode) · SLEEPING';
 
         const lastImpEl = document.createElement('div');
         lastImpEl.className = 'dd-status';
         lastImpEl.style.fontSize = '10px';
         lastImpEl.style.color = '#cbd5e1';
-        lastImpEl.style.marginBottom = '4px';
+        lastImpEl.style.marginBottom = '2px';
         lastImpEl.textContent = 'Last Impact: none';
 
         let lastSbTxt = '';
@@ -2106,8 +2157,7 @@ export class DebugMenu {
             const stateTxt = sb.active ? 'ACTIVE' : 'SLEEPING';
             const l = sb.lightsIntact;
             const lightsTxt = `FL:${l[0] ? '●' : '×'} FR:${l[1] ? '●' : '×'} RL:${l[2] ? '●' : '×'} RR:${l[3] ? '●' : '×'}`;
-            next =
-              `Damage: ${sb.damagePct.toFixed(1)}% · ${stateTxt} · ${sb.stepMs.toFixed(2)}ms · Nodes:${sb.activeNodes} · ${lightsTxt}`;
+            next = `Damage: ${sb.damagePct.toFixed(1)}% · ${stateTxt} · ${sb.stepMs.toFixed(2)}ms · Nodes:${sb.activeNodes} · ${lightsTxt}`;
             const li = sb.lastImpact;
             nextImp = li
               ? `Last: ${li.face} | ${li.speedKmh.toFixed(1)} km/h | ${li.accepted ? 'ACCEPTED' : `REJECT (${li.reason})`} | Peak ${li.peakDentCm.toFixed(1)} cm`
@@ -2126,102 +2176,109 @@ export class DebugMenu {
         this.sectionRefreshers.push({ card, fn: syncSoftBodyUI });
         syncSoftBodyUI();
 
-        // Nested collapsible Zone Compliance subsection
-        const zonePersistKey = 'driving.softBody.zones';
-        const zoneExpanded = Object.prototype.hasOwnProperty.call(collapsibleStates, zonePersistKey)
-          ? Boolean(collapsibleStates[zonePersistKey])
-          : false;
-        const zoneCard = document.createElement('div');
-        zoneCard.className = zoneExpanded ? 'dd-section expanded' : 'dd-section';
-        zoneCard.style.marginTop = '4px';
+        // Block 2: Collapsible Directional Impact Tester
+        const testerSub = mkSubCard('driving.softBody.tester', 'Directional Impact Tester', true);
+        const t = CITY_CONFIG.softBody.tester;
 
-        const zoneHeader = document.createElement('div');
-        zoneHeader.className = 'dd-section-header';
-        zoneHeader.style.minHeight = '28px';
-        const zoneChev = document.createElement('span');
-        zoneChev.className = 'dd-chevron';
-        zoneChev.textContent = zoneExpanded ? '▾' : '▸';
-        const zoneTitle = document.createElement('span');
-        zoneTitle.className = 'dd-section-title';
-        zoneTitle.style.fontSize = '11px';
-        zoneTitle.textContent = 'Zone Compliance';
-        zoneHeader.append(zoneChev, zoneTitle);
-        zoneHeader.addEventListener('click', () => {
-          const exp = zoneCard.classList.toggle('expanded');
-          zoneChev.textContent = exp ? '▾' : '▸';
-          collapsibleStates[zonePersistKey] = exp;
-          saveCollapsibleStates(collapsibleStates);
-        });
-
-        const zoneControls = document.createElement('div');
-        zoneControls.className = 'dd-controls';
-        const zones: Array<[keyof typeof CITY_CONFIG.softBody.zoneCompliance, string]> = [
-          ['bumper', 'Front / Rear Bumper'],
-          ['hoodFender', 'Hood / Trunk / Fender'],
-          ['doorSill', 'Side Doors / Sills'],
-          ['cabinPillar', 'Cabin Roof / Pillars'],
+        // Compact 1-row quick-snap direction chips (does NOT fire until clicked!)
+        const snapRow = document.createElement('div');
+        snapRow.style.display = 'grid';
+        snapRow.style.gridTemplateColumns = 'repeat(4, 1fr)';
+        snapRow.style.gap = '3px';
+        snapRow.style.marginBottom = '6px';
+        const snaps: Array<[string, number, number, number]> = [
+          ['Front', 0, 0, 0.0],
+          ['FL', -35, 0, 1.2],
+          ['FR', 35, 0, 1.2],
+          ['Left', -90, 0, 0.0],
+          ['Right', 90, 0, 0.0],
+          ['Rear', 180, 0, 0.0],
+          ['Roof', 0, 90, -0.1],
+          ['Bottom', 0, -90, 0.2],
         ];
-        for (const [zKey, zLabel] of zones) {
-          const row = document.createElement('div');
-          row.className = 'dd-row';
-          const labelLine = document.createElement('div');
-          labelLine.className = 'dd-label-line';
-          const left = document.createElement('span');
-          left.className = 'dd-label-left';
-          const lbl = document.createElement('span');
-          lbl.className = 'dd-label';
-          lbl.textContent = zLabel;
-          left.append(lbl, this.makeBadge(false, false));
-
-          const slider = document.createElement('input');
-          slider.type = 'range';
-          slider.min = '0.05';
-          slider.max = '1.5';
-          slider.step = '0.05';
-          slider.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
-
-          const num = document.createElement('input');
-          num.type = 'number';
-          num.className = 'dd-num';
-          num.min = '0.05';
-          num.max = '1.5';
-          num.step = '0.05';
-          num.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
-
-          const syncZone = (raw: string) => {
-            const parsed = Number(raw);
-            if (!Number.isFinite(parsed)) return;
-            CITY_CONFIG.softBody.zoneCompliance[zKey] = parsed;
-            slider.value = String(parsed);
-            num.value = String(parsed);
-            this.applyChange('softBody', `zoneCompliance.${zKey}`, false);
-          };
-          slider.addEventListener('input', () => syncZone(slider.value));
-          num.addEventListener('change', () => syncZone(num.value));
-          this.refreshers.push(() => {
-            if (document.activeElement !== slider && document.activeElement !== num) {
-              slider.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
-              num.value = String(CITY_CONFIG.softBody.zoneCompliance[zKey]);
-            }
-            const dis = !CITY_CONFIG.softBody.enabled;
-            slider.disabled = dis;
-            num.disabled = dis;
-            row.classList.toggle('dd-row-disabled', dis);
+        for (const [label, az, el, offZ] of snaps) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dd-btn';
+          b.style.padding = '3px 2px';
+          b.style.fontSize = '10px';
+          b.textContent = label;
+          b.addEventListener('click', () => {
+            t.azimuthDeg = az;
+            t.elevationDeg = el;
+            t.longOffsetM = offZ;
+            for (const refresh of this.refreshers) refresh();
           });
-
-          const wrap = document.createElement('div');
-          wrap.className = 'dd-range-wrap';
-          wrap.append(slider);
-          labelLine.append(left, num);
-          row.append(labelLine, wrap);
-          zoneControls.appendChild(row);
-          trackedRows.push({ el: row, label: `zone compliance ${zLabel}` });
+          snapRow.appendChild(b);
         }
+        testerSub.body.appendChild(snapRow);
 
-        zoneCard.append(zoneHeader, zoneControls);
-        controls.prepend(actionRow, faceRow, sbReadoutEl, lastImpEl);
-        controls.appendChild(zoneCard);
-        trackedRows.push({ el: actionRow, label: 'repair car test corner impact soft body damage lights' });
+        mkRange(testerSub.body, 'Azimuth (°)', -180, 180, 5, () => t.azimuthDeg, (v) => { t.azimuthDeg = v; });
+        mkRange(testerSub.body, 'Elevation (°)', -90, 90, 5, () => t.elevationDeg, (v) => { t.elevationDeg = v; });
+        mkRange(testerSub.body, 'Impact Speed (km/h)', 15, 240, 5, () => t.speedKmh, (v) => { t.speedKmh = v; });
+        mkRange(testerSub.body, 'Longitudinal Offset (m)', -1.8, 1.8, 0.1, () => t.longOffsetM, (v) => { t.longOffsetM = v; });
+
+        const profRow = document.createElement('div');
+        profRow.className = 'dd-row';
+        const profLbl = document.createElement('span');
+        profLbl.className = 'dd-label';
+        profLbl.textContent = 'Strike Profile';
+        const profSel = document.createElement('select');
+        profSel.className = 'dd-search';
+        profSel.style.marginTop = '3px';
+        for (const [v, l] of [['pole', 'Pole (Narrow 0.65×)'], ['car', 'Car (Medium 1.0×)'], ['wall', 'Wall (Wide 1.45×)']] as const) {
+          const opt = document.createElement('option');
+          opt.value = v;
+          opt.textContent = l;
+          profSel.appendChild(opt);
+        }
+        profSel.value = t.strikeProfile;
+        profSel.addEventListener('change', () => { t.strikeProfile = profSel.value as StrikeProfileId; });
+        this.refreshers.push(() => { if (document.activeElement !== profSel) profSel.value = t.strikeProfile; });
+        profRow.append(profLbl, profSel);
+        testerSub.body.appendChild(profRow);
+
+        const mkToggle = (parent: HTMLElement, label: string, getV: () => boolean, setV: (v: boolean) => void) => {
+          const row = document.createElement('label');
+          row.className = 'dd-row-inline dd-label';
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.checked = getV();
+          chk.addEventListener('change', () => setV(chk.checked));
+          this.refreshers.push(() => { if (document.activeElement !== chk) chk.checked = getV(); });
+          row.append(document.createTextNode(label), chk);
+          parent.appendChild(row);
+        };
+        mkToggle(testerSub.body, 'Apply Physics Impulse', () => t.applyPhysicsImpulse, (v) => { t.applyPhysicsImpulse = v; });
+        mkToggle(testerSub.body, 'Preview Impact Vector', () => t.previewVector, (v) => { t.previewVector = v; });
+
+        // Block 3: Collapsible Advanced Soft-Body Tuning (default collapsed)
+        const advSub = mkSubCard('driving.softBody.advanced', 'Advanced Soft-Body Tuning', false);
+        const sbCfg = CITY_CONFIG.softBody;
+        mkRange(advSub.body, 'Deformation Scale', 0.2, 2.5, 0.05, () => sbCfg.deformationScale, (v) => { sbCfg.deformationScale = v; }, true);
+        mkRange(advSub.body, 'Speed Exponent (KE)', 1.0, 2.2, 0.05, () => sbCfg.speedExponent, (v) => { sbCfg.speedExponent = v; }, true);
+        mkRange(advSub.body, 'HS Dent Cap Boost', 1.0, 2.5, 0.05, () => sbCfg.highSpeedDentCapBoost, (v) => { sbCfg.highSpeedDentCapBoost = v; }, true);
+        mkRange(advSub.body, 'HS Radius Boost', 1.0, 2.0, 0.05, () => sbCfg.highSpeedRadiusBoost, (v) => { sbCfg.highSpeedRadiusBoost = v; }, true);
+        mkRange(advSub.body, 'Yield Threshold (m)', 0.005, 0.08, 0.002, () => sbCfg.yieldThreshold, (v) => { sbCfg.yieldThreshold = v; }, true);
+        mkRange(advSub.body, 'Max Dent Scale', 0.2, 2.0, 0.05, () => sbCfg.maxDentScale, (v) => { sbCfg.maxDentScale = v; }, true);
+        mkRange(advSub.body, 'Buckling Lift Bias', 0.0, 0.6, 0.02, () => sbCfg.bucklingLiftBias, (v) => { sbCfg.bucklingLiftBias = v; }, true);
+        mkRange(advSub.body, 'Spring Stiffness', 40, 400, 5, () => sbCfg.springStiffness, (v) => { sbCfg.springStiffness = v; }, true);
+        mkRange(advSub.body, 'Spring Damping', 4, 45, 1, () => sbCfg.springDamping, (v) => { sbCfg.springDamping = v; }, true);
+        mkRange(advSub.body, 'Neighbor Coupling', 0.0, 0.6, 0.02, () => sbCfg.neighborCoupling, (v) => { sbCfg.neighborCoupling = v; }, true);
+        mkRange(advSub.body, 'Wheel Shift Scale', 0.0, 1.5, 0.05, () => sbCfg.wheelDisplacementScale, (v) => { sbCfg.wheelDisplacementScale = v; }, true);
+        mkRange(advSub.body, 'Max Wheel Shift (m)', 0.0, 0.40, 0.01, () => sbCfg.maxWheelShift, (v) => { sbCfg.maxWheelShift = v; }, true);
+        mkRange(advSub.body, 'Light Break Threshold (m)', 0.04, 0.4, 0.01, () => sbCfg.lightBreakThreshold, (v) => { sbCfg.lightBreakThreshold = v; }, true);
+
+        const zoneSub = mkSubCard('driving.softBody.zones', 'Zone Compliance', false);
+        mkRange(zoneSub.body, 'Front / Rear Bumper', 0.05, 1.5, 0.05, () => sbCfg.zoneCompliance.bumper, (v) => { sbCfg.zoneCompliance.bumper = v; }, true);
+        mkRange(zoneSub.body, 'Hood / Trunk / Fender', 0.05, 1.5, 0.05, () => sbCfg.zoneCompliance.hoodFender, (v) => { sbCfg.zoneCompliance.hoodFender = v; }, true);
+        mkRange(zoneSub.body, 'Side Doors / Sills', 0.05, 1.5, 0.05, () => sbCfg.zoneCompliance.doorSill, (v) => { sbCfg.zoneCompliance.doorSill = v; }, true);
+        mkRange(zoneSub.body, 'Cabin Roof / Pillars', 0.05, 1.5, 0.05, () => sbCfg.zoneCompliance.cabinPillar, (v) => { sbCfg.zoneCompliance.cabinPillar = v; }, true);
+        advSub.body.appendChild(zoneSub.card);
+
+        controls.prepend(actionRow, sbReadoutEl, lastImpEl);
+        controls.append(testerSub.card, advSub.card);
+        trackedRows.push({ el: actionRow, label: 'fire impact repair car directional tester soft body damage lights' });
       }
 
       if (section.hasOverlapButton) {

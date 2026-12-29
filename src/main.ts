@@ -593,9 +593,7 @@ const debugMenu = new DebugMenu({
   onClearSkidmarks: () => driveController.clearSkidmarks(),
   onResetStreetProps: () => driveController.resetStreetProps(),
   onRepairCar: () => driveController.repairCar(),
-  onTestCornerImpact: () => driveController.testCornerImpact(),
-  onTestHighSpeedImpact: () => driveController.testHighSpeedImpact(),
-  onTestFaceImpact: (face) => driveController.testFaceImpact(face),
+  onFireDirectionalImpact: () => driveController.fireDirectionalImpact(),
   onRebakeSoftBody: () => driveController.rebakeSoftBodyWeights(),
   getDriveTelemetry: () => ({
     active: driveController.isActive(),

@@ -1,11 +1,17 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import * as THREE from 'three';
-import { CarSoftBody, SOFT_BODY_NODE_COUNT, type TestImpactFace } from '../src/vehicle/carSoftBody';
+import {
+  CarSoftBody,
+  SOFT_BODY_NODE_COUNT,
+  computeDirectionalImpactRay,
+  type TestImpactFace,
+} from '../src/vehicle/carSoftBody';
 import { computeOmniDirectionalImpact } from '../src/physics/joltWorld';
 import { CITY_CONFIG, SOFTNESS_PRESETS, applySoftnessPreset, resetCityConfig } from '../src/config/cityConfig';
 import {
   COLLAPSIBLES_STORAGE_KEY,
   loadCollapsibleStates,
+  pruneCollapsibleStates,
   saveCollapsibleStates,
 } from '../src/debug/collapsibleState';
 
@@ -349,5 +355,43 @@ describe('Debug Menu collapsibleState persistence', () => {
     };
     expect(loadCollapsibleStates(throwingStore)).toEqual({});
     expect(() => saveCollapsibleStates({ lighting: true }, throwingStore)).not.toThrow();
+  });
+
+  it('prunes obsolete collapsible IDs silently while preserving valid keys', () => {
+    const valid = new Set(['lighting', 'softBody', 'driving.softBody.tester']);
+    const { pruned, removedCount } = pruneCollapsibleStates(
+      { lighting: true, oldRemovedPanel: true, 'driving.softBody.tester': false, staleKey: false },
+      valid,
+    );
+    expect(removedCount).toBe(2);
+    expect(pruned).toEqual({ lighting: true, 'driving.softBody.tester': false });
+  });
+
+  it('projects spherical azimuth/elevation rays onto the exact outer hull surface', () => {
+    const front = computeDirectionalImpactRay(0, 0, 0);
+    expect(front.contactZ).toBeCloseTo(2.34, 3);
+    expect(front.inwardZ).toBeCloseTo(-1, 4);
+
+    const rear = computeDirectionalImpactRay(180, 0, 0);
+    expect(rear.contactZ).toBeCloseTo(-2.34, 3);
+    expect(rear.inwardZ).toBeCloseTo(1, 4);
+
+    const right = computeDirectionalImpactRay(90, 0, 1.1);
+    expect(right.contactX).toBeCloseTo(-0.90, 3);
+    expect(right.contactZ).toBeCloseTo(1.1, 3);
+    expect(right.inwardX).toBeCloseTo(1, 4);
+
+    const left = computeDirectionalImpactRay(-90, 0, -1.0);
+    expect(left.contactX).toBeCloseTo(0.90, 3);
+    expect(left.contactZ).toBeCloseTo(-1.0, 3);
+    expect(left.inwardX).toBeCloseTo(-1, 4);
+
+    const roof = computeDirectionalImpactRay(0, 90, -0.1);
+    expect(roof.contactY).toBeCloseTo(1.34, 3);
+    expect(roof.inwardY).toBeCloseTo(-1, 4);
+
+    const bottom = computeDirectionalImpactRay(0, -90, 0.2);
+    expect(bottom.contactY).toBeCloseTo(0.22, 3);
+    expect(bottom.inwardY).toBeCloseTo(1, 4);
   });
 });

@@ -12,6 +12,7 @@ export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
 export type StabilityMode = 'dsc-on' | 'mdm' | 'dsc-off';
 export type DriveCameraView = 'close-chase' | 'far-chase' | 'hood' | 'cinematic';
 export type SoftnessPresetId = 'stiff' | 'realistic' | 'soft' | 'tin-can' | 'custom';
+export type StrikeProfileId = 'pole' | 'car' | 'wall';
 
 export interface CityRuntimeConfig {
   crowns: {
@@ -271,6 +272,15 @@ export interface CityRuntimeConfig {
     normalRecomputeInterval: number;
     lightBreakThreshold: number;
     showCageDebug: boolean;
+    tester: {
+      azimuthDeg: number;
+      elevationDeg: number;
+      speedKmh: number;
+      strikeProfile: StrikeProfileId;
+      longOffsetM: number;
+      applyPhysicsImpulse: boolean;
+      previewVector: boolean;
+    };
   };
   audio: {
     muted: boolean;
@@ -602,6 +612,15 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       normalRecomputeInterval: 2,
       lightBreakThreshold: 0.16,
       showCageDebug: false,
+      tester: {
+        azimuthDeg: 35,
+        elevationDeg: 0,
+        speedKmh: 95,
+        strikeProfile: 'car',
+        longOffsetM: 0.0,
+        applyPhysicsImpulse: false,
+        previewVector: false,
+      },
     },
     audio: {
       muted: false,

@@ -45,3 +45,23 @@ export function saveCollapsibleStates(
     // Ignore quota / privacy errors cleanly.
   }
 }
+
+/**
+ * Silently removes obsolete collapsible IDs that no longer exist in the menu
+ * so upgrades never leave stale keys in `localStorage`.
+ */
+export function pruneCollapsibleStates(
+  states: Record<string, boolean>,
+  validKeys: ReadonlySet<string>,
+): { pruned: Record<string, boolean>; removedCount: number } {
+  const pruned: Record<string, boolean> = {};
+  let removedCount = 0;
+  for (const [key, val] of Object.entries(states)) {
+    if (validKeys.has(key)) {
+      pruned[key] = val;
+    } else {
+      removedCount += 1;
+    }
+  }
+  return { pruned, removedCount };
+}

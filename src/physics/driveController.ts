@@ -10,7 +10,7 @@ import {
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { VehicleContactShadowSystem } from '../effects/contactShadows';
 import { SkidmarkSystem } from '../effects/skidmarks';
-import { CarSoftBody, type TestImpactFace } from '../vehicle/carSoftBody';
+import { CarSoftBody } from '../vehicle/carSoftBody';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
 import { VehicleCameraRig } from './vehicleCamera';
@@ -279,16 +279,13 @@ export class DriveModeController {
     this.softBody.repair();
   }
 
-  testCornerImpact(): void {
-    this.softBody.injectTestCornerImpact();
-  }
-
-  testHighSpeedImpact(): void {
-    this.softBody.injectTestHighSpeedImpact();
-  }
-
-  testFaceImpact(face: TestImpactFace): void {
-    this.softBody.injectTestFaceImpact(face);
+  fireDirectionalImpact(): void {
+    const ray = this.softBody.injectDirectionalTesterImpact();
+    const t = CITY_CONFIG.softBody.tester;
+    if (t.applyPhysicsImpulse && this.jolt) {
+      this.jolt.applyLocalImpulse(ray.inwardX, ray.inwardY, ray.inwardZ, t.speedKmh);
+    }
+    this.camShakeAmp = Math.max(this.camShakeAmp, Math.min(0.28, (t.speedKmh / 140) * 0.18));
   }
 
   rebakeSoftBodyWeights(): void {
@@ -420,6 +417,7 @@ export class DriveModeController {
     }
     this.softBody.step(dt);
     this.softBody.syncDebugCage(this.carGroup, this.active && CITY_CONFIG.softBody.showCageDebug);
+    this.softBody.syncImpactPreviewArrow(this.carGroup, this.active && CITY_CONFIG.softBody.tester.previewVector);
 
     // Single-owner in-place sync: move the EXACT original InstancedMesh slot(s) directly from Jolt.
     if (this.propSink) {
