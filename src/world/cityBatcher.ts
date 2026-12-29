@@ -25,10 +25,24 @@ interface BatchBucket {
  * - Interior windows collapse to 4 draw calls total (3 styles + storefront).
  * - Streetscape props & building modules collapse from ~1,700+ calls to < 120 calls.
  */
+const OUTER_DETAIL_PREFIXES = [
+  'window-',
+  'corner-trim',
+  'crown-trim',
+  'crown-accent',
+  'pier-',
+  'belt-',
+  'setback-cap-',
+  'roof-water-tower-',
+  'roof-hvac-',
+  'facade-',
+];
+
 export function buildGlobalInstancedBatches(
   cells: Iterable<THREE.Group>,
   cellFades?: ReadonlyMap<string, number>,
   includePropsPredicate?: (cell: THREE.Group) => boolean,
+  includeOuterDetailPredicate?: (cell: THREE.Group) => boolean,
 ): THREE.Group {
   const outGroup = new THREE.Group();
   outGroup.name = 'city-global-batches';
@@ -41,6 +55,9 @@ export function buildGlobalInstancedBatches(
   for (const cell of cells) {
     cell.updateMatrixWorld(true);
     const includeProps = includePropsPredicate ? includePropsPredicate(cell) : true;
+    const includeOuterDetail = includeOuterDetailPredicate
+      ? includeOuterDetailPredicate(cell)
+      : true;
 
     cell.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -49,7 +66,8 @@ export function buildGlobalInstancedBatches(
       const geom = obj.geometry;
       const mat = obj.material;
       const name = obj.name || 'batched-mesh';
-      if (!includeProps && name.startsWith('prop-')) return;
+      if (!includeProps && (name.startsWith('prop-') || name.startsWith('storefront-') || name.startsWith('rusticated-'))) return;
+      if (!includeOuterDetail && OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p))) return;
 
       // Window geometries are per-chunk shells sharing base position/normal/uv BufferAttributes;
       // key by mesh name + material uuid so all windows of one style merge into 1 draw call.

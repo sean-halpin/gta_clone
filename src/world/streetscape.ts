@@ -506,7 +506,7 @@ function createOrganicCanopyGeometry(): THREE.BufferGeometry {
   ];
 
   const parts = clusters.map(([x, y, z, r]) => {
-    const g = new THREE.SphereGeometry(r, 6, 4);
+    const g = new THREE.IcosahedronGeometry(r, 0);
     g.translate(x, y, z);
     return g;
   });
@@ -585,7 +585,7 @@ function createParkedCarGlassGeometry(): THREE.BufferGeometry {
 function createParkedCarWheelsGeometry(): THREE.BufferGeometry {
   const r = 0.325;
   const wheel = (x: number, z: number) => {
-    const g = new THREE.CylinderGeometry(r, r, 0.24, 10);
+    const g = new THREE.CylinderGeometry(r, r, 0.24, 8);
     g.rotateZ(Math.PI / 2);
     g.translate(x, r, z);
     return g;

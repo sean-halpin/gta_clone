@@ -230,6 +230,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'bool', key: 'lockLoadRadiusToFog', label: 'Lock Load Radius to Fog' },
       { kind: 'range', key: 'chunkLoadRadius', label: 'Chunk Load Radius (m)', min: 150, max: 900, step: 10 },
       { kind: 'range', key: 'streetDetailRadius', label: 'Street Detail Radius (m)', min: 80, max: 350, step: 10, requiresRebuild: true },
+      { kind: 'range', key: 'outerDetailRadius', label: 'Outer Relief Radius (m)', min: 60, max: 300, step: 10, requiresRebuild: true },
       { kind: 'bool', key: 'frustumCullChunks', label: 'Frustum Cull Chunks' },
       { kind: 'range', key: 'fadeDurationSeconds', label: 'Dither Fade Duration (s)', min: 0.1, max: 2.0, step: 0.05 },
       { kind: 'bool', key: 'deterministicWindowHash', label: 'Deterministic Window Hash', requiresRebuild: true },
@@ -1065,15 +1066,25 @@ export class DebugMenu {
         meshAuditBtn.className = 'dd-btn';
         meshAuditBtn.style.flex = '1';
         meshAuditBtn.textContent = 'Audit Scene Meshes';
+        const auditOutput = document.createElement('div');
         meshAuditBtn.addEventListener('click', () => {
           const report = this.callbacks.onRunSceneAudit();
           console.log('[SCENE AUDIT]', report);
+          console.table(report.topConsumers);
           const warnSummary =
             report.warnings.length > 0
               ? `Warnings (${report.warnings.length}): ${report.warnings[0]}`
               : 'All budgets OK.';
           resultEl.textContent =
             `Meshes: ${report.regularMeshes} reg / ${report.instancedMeshes} inst · Casters: ${report.shadowCasters} · DPR: ${report.pixelRatio.toFixed(1)} · ${warnSummary}`;
+          const rowsHtml = report.topConsumers
+            .map(
+              (c) =>
+                `<tr><td>${c.name}</td><td>${c.trisPerInstance}</td><td>${c.instanceCount}</td><td>${formatTriangles(c.totalTriangles)}</td></tr>`,
+            )
+            .join('');
+          auditOutput.innerHTML =
+            `<table class="dd-audit-table"><thead><tr><th>Top Mesh</th><th>Tris/i</th><th>Count</th><th>Total</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
         });
 
         btnRow.append(runBtn, meshAuditBtn);
@@ -1084,8 +1095,6 @@ export class DebugMenu {
         fpsAuditBtn.className = 'dd-btn dd-btn-primary';
         fpsAuditBtn.style.width = '100%';
         fpsAuditBtn.textContent = 'Run FPS Audit';
-
-        const auditOutput = document.createElement('div');
         fpsAuditBtn.addEventListener('click', async () => {
           fpsAuditBtn.disabled = true;
           auditOutput.textContent = 'Starting FPS isolation benchmark...';

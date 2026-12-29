@@ -101,6 +101,7 @@ export interface CityRuntimeConfig {
     lockLoadRadiusToFog: boolean;
     chunkLoadRadius: number;
     streetDetailRadius: number;
+    outerDetailRadius: number;
     frustumCullChunks: boolean;
     ditherFadeEnabled: boolean;
     fadeDurationSeconds: number;
@@ -135,7 +136,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       enabled: true,
       fogColor: '#87b8de',
       fogNear: 75,
-      fogFar: 320,
+      fogFar: 280,
     },
     lighting: {
       enabled: true,
@@ -212,8 +213,9 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     streaming: {
       lockLoadRadiusToFog: true,
-      chunkLoadRadius: 380,
-      streetDetailRadius: 180,
+      chunkLoadRadius: 320,
+      streetDetailRadius: 120,
+      outerDetailRadius: 72,
       frustumCullChunks: true,
       ditherFadeEnabled: true,
       fadeDurationSeconds: 0.6,

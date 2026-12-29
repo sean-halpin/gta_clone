@@ -62,6 +62,13 @@ export class FrameStatsTracker {
   }
 }
 
+export interface TriangleConsumer {
+  name: string;
+  trisPerInstance: number;
+  instanceCount: number;
+  totalTriangles: number;
+}
+
 export interface SceneAuditReport {
   regularMeshes: number;
   instancedMeshes: number;
@@ -74,6 +81,7 @@ export interface SceneAuditReport {
   triangles: number;
   geometries: number;
   textures: number;
+  topConsumers: TriangleConsumer[];
   warnings: string[];
 }
 
@@ -103,6 +111,7 @@ export function auditScenePerformance(
   let instancedMeshes = 0;
   let shadowCasters = 0;
   const invalidShadowCasters: string[] = [];
+  const consumers: TriangleConsumer[] = [];
   let shadowMapSize = 'n/a';
   const warnings: string[] = [];
 
@@ -116,18 +125,27 @@ export function auditScenePerformance(
 
     if (!(obj instanceof THREE.Mesh)) return;
 
-    if (obj instanceof THREE.InstancedMesh) {
+    const indexCount = obj.geometry.index
+      ? obj.geometry.index.count
+      : obj.geometry.getAttribute('position')?.count ?? 0;
+    const trisPerInstance = Math.floor(indexCount / 3);
+    const isInst = obj instanceof THREE.InstancedMesh;
+    const instanceCount = isInst ? obj.count : 1;
+    const totalTriangles = trisPerInstance * instanceCount;
+
+    consumers.push({
+      name: obj.name || 'unnamed-mesh',
+      trisPerInstance,
+      instanceCount,
+      totalTriangles,
+    });
+
+    if (isInst) {
       instancedMeshes += 1;
-      if (obj.name.startsWith('prop-')) {
-        const indexCount = obj.geometry.index
-          ? obj.geometry.index.count
-          : obj.geometry.getAttribute('position')?.count ?? 0;
-        const trisPerInstance = Math.floor(indexCount / 3);
-        if (trisPerInstance > 600) {
-          warnings.push(
-            `Prop "${obj.name}" uses ${trisPerInstance} tris/instance (budget <= 500, warn > 600).`,
-          );
-        }
+      if (obj.name.startsWith('prop-') && trisPerInstance > 600) {
+        warnings.push(
+          `Prop "${obj.name}" uses ${trisPerInstance} tris/instance (budget <= 500, warn > 600).`,
+        );
       }
     } else {
       regularMeshes += 1;
@@ -167,6 +185,9 @@ export function auditScenePerformance(
     warnings.push(`${regularMeshes} non-instanced meshes detected; batch repeated parts with InstancedMesh.`);
   }
 
+  consumers.sort((a, b) => b.totalTriangles - a.totalTriangles);
+  const topConsumers = consumers.slice(0, 8);
+
   return {
     regularMeshes,
     instancedMeshes,
@@ -179,6 +200,7 @@ export function auditScenePerformance(
     triangles,
     geometries,
     textures,
+    topConsumers,
     warnings,
   };
 }

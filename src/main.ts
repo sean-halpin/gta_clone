@@ -277,6 +277,7 @@ if (import.meta.env.DEV) {
         steps,
       }),
     getConfig: () => JSON.parse(serializeCityConfig()),
+    audit: () => auditScenePerformance(scene, renderer, sceneRenderStats),
   };
 }
 

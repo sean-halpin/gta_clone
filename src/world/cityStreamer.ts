@@ -298,6 +298,7 @@ export class CityStreamer {
       disposeGlobalInstancedBatches(this.batchGroup);
     }
     const maxDistSq = Math.pow(CITY_CONFIG.streaming.streetDetailRadius, 2);
+    const maxOuterSq = Math.pow(CITY_CONFIG.streaming.outerDetailRadius, 2);
     const camX = this.lastCamX;
     const camZ = this.lastCamZ;
     this.batchGroup = buildGlobalInstancedBatches(
@@ -307,6 +308,11 @@ export class CityStreamer {
         const dx = cell.position.x - camX;
         const dz = cell.position.z - camZ;
         return dx * dx + dz * dz <= maxDistSq;
+      },
+      (cell) => {
+        const dx = cell.position.x - camX;
+        const dz = cell.position.z - camZ;
+        return dx * dx + dz * dz <= maxOuterSq;
       },
     );
     this.group.add(this.batchGroup);
