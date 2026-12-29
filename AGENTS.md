@@ -45,6 +45,9 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Fill-Rate Cap:** Clamp `renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))` (never above `2`) and cap shadow maps at `2048x2048` using `THREE.PCFShadowMap` to maintain 120 FPS.
 - **No Unscaled Daytime Reflections at Night:** Whenever sky/fog presets change, `HemisphereLight` colors/intensity, `PMREM` environment reflections (`scene.environment` re-bake + `envMapIntensity`), and custom window shader `uSkyColor` reflections must all update together so night scenes never retain daytime ambient bounce.
 - **Dynamic Window Light Ratio:** Changing `litRatioUpper` or `litRatioStorefront` in `CITY_CONFIG` must update the `aLightState` instanced buffer attribute in real time without needing a full geometry rebuild.
+- **No Crushed Black Shadows (`#000000`):** Night presets must always pair cool twilight `HemisphereLight` sky fill (`#2d4d7c`) with warm amber urban ground bounce (`#52351a`, `hemiIntensity >= 0.45`) and moonlight (`>= 0.40`) so architectural masonry and normal maps stay readable.
+- **Non-Emissive Road Markings:** Road paint materials must never use emissive colors or pure `#ffffff` albedo; use lit `MeshStandardMaterial` with diffuse albedo `<= #b8bec4` so markings darken naturally at night.
+- **Adaptive Glass Fresnel (`uFresnelStrength`):** Scale glass reflection intensity down (`~0.18`) and unlit ambient low (`~0.06`) at night so unlit windows look dark and glassy instead of hazy grey.
 
 ## Procedural Materials & Vertex AO Standards
 

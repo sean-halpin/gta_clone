@@ -202,9 +202,9 @@ function createLightPoolTexture(): THREE.Texture {
       size / 2,
       size / 2,
     );
-    grad.addColorStop(0.0, 'rgba(255, 213, 145, 0.48)');
-    grad.addColorStop(0.38, 'rgba(255, 213, 145, 0.20)');
-    grad.addColorStop(0.75, 'rgba(255, 200, 120, 0.05)');
+    grad.addColorStop(0.0, 'rgba(255, 190, 102, 0.58)');
+    grad.addColorStop(0.38, 'rgba(255, 185, 98, 0.26)');
+    grad.addColorStop(0.75, 'rgba(255, 175, 86, 0.06)');
     grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -349,8 +349,8 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
   const roadHalf = (cellSize - sidewalkExtent) / 2;
   const halfCell = cellSize / 2;
 
-  const yellow = '#e2b52e';
-  const white = '#ebeef2';
+  const yellow = '#c9a130';
+  const white = '#b4bac2';
 
   const crossBandLen = 3.0;
   const stripeW = 0.5;
@@ -623,7 +623,7 @@ export class StreetscapeLibrary {
   private sidewalkGeometry: THREE.ExtrudeGeometry;
 
   private readonly roadMaterial: THREE.MeshStandardMaterial;
-  private readonly markingsMaterial: THREE.MeshBasicMaterial;
+  private readonly markingsMaterial: THREE.MeshStandardMaterial;
   private readonly sidewalkMaterial: THREE.MeshStandardMaterial;
 
   // Streetlamp + additive ground light pool
@@ -734,10 +734,14 @@ export class StreetscapeLibrary {
       envMapIntensity: 0.85,
     });
 
-    this.markingsMaterial = new THREE.MeshBasicMaterial({
+    // Non-emissive lit road paint so markings darken naturally at night instead of glowing white.
+    this.markingsMaterial = new THREE.MeshStandardMaterial({
       map: markingsTex,
       transparent: true,
       depthWrite: false,
+      roughness: 0.88,
+      metalness: 0.0,
+      emissive: 0x000000,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -762,8 +766,8 @@ export class StreetscapeLibrary {
     // Smaller recessed warm-emissive diffuser lens on the underside of the cobra-head hood
     this.lampLensGeometry = createBoxPart(0.18, 0.03, 0.36, 0, 5.38, 1.12);
 
-    // 4.5m x 4.5m additive ground light-pool decal quad
-    this.lightPoolGeometry = new THREE.PlaneGeometry(4.5, 4.5);
+    // 6.0m x 6.0m additive ground light-pool decal quad (warm amber #ffbe66).
+    this.lightPoolGeometry = new THREE.PlaneGeometry(6.0, 6.0);
     this.lightPoolGeometry.rotateX(-Math.PI / 2);
     this.lightPoolMaterial = new THREE.MeshBasicMaterial({
       map: lightPoolTex,
@@ -836,8 +840,8 @@ export class StreetscapeLibrary {
     this.ironMaterial = new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 });
     this.lampLensMaterial = new THREE.MeshStandardMaterial({
       color: 0xffdfad,
-      emissive: 0xffd591,
-      emissiveIntensity: 2.2,
+      emissive: 0xffbe66,
+      emissiveIntensity: 3.5,
       roughness: 0.2,
       metalness: 0.0,
     });
