@@ -528,35 +528,43 @@ export class JoltPhysicsWorld {
     };
     this.tireCallbacks.SetWheeledVehicleController(this.controller);
 
-    // ContactListenerJS: ONLY enqueue breakaway/impact events; NEVER mutate bodies inside callback!
+    // ContactListenerJS: MUST implement all 4 virtuals in Emscripten!
+    // Try/catch wrapped so no JS exception can ever cross the WASM trampoline.
+    // NEVER call locking BodyInterface methods or store raw BodyID/Vec3 refs across Step().
     this.contactListener = new Jolt.ContactListenerJS();
     this.contactListener.OnContactValidate = () => Jolt.ValidateResult_AcceptAllContactsForThisBodyPair;
+    this.contactListener.OnContactPersisted = () => {};
+    this.contactListener.OnContactRemoved = () => {};
     this.contactListener.OnContactAdded = (inBody1Ptr, inBody2Ptr) => {
-      const b1 = Jolt.wrapPointer(inBody1Ptr, Jolt.Body);
-      const b2 = Jolt.wrapPointer(inBody2Ptr, Jolt.Body);
-      const idx1 = b1.GetID().GetIndex();
-      const idx2 = b2.GetID().GetIndex();
-      const carIdx = this.carBodyId.GetIndex();
-      if (idx1 !== carIdx && idx2 !== carIdx) return;
-      const otherIdx = idx1 === carIdx ? idx2 : idx1;
+      try {
+        const b1 = Jolt.wrapPointer(inBody1Ptr, Jolt.Body);
+        const b2 = Jolt.wrapPointer(inBody2Ptr, Jolt.Body);
+        const idx1 = b1.GetID().GetIndex();
+        const idx2 = b2.GetID().GetIndex();
+        const carIdx = this.carBodyId.GetIndex();
+        if (idx1 !== carIdx && idx2 !== carIdx) return;
+        const otherIdx = idx1 === carIdx ? idx2 : idx1;
 
-      const meta = this.breakableByBodyIdx.get(otherIdx);
-      if (meta && CITY_CONFIG.driving.breakablePropsEnabled) {
-        if (this.breakQueue.length < 16) this.breakQueue.push(meta);
-        return;
-      }
-      if (this.parkedCarByBodyIdx.has(otherIdx)) {
-        const now = performance.now();
-        if (now - this.lastCarHitAudioMs > 140) {
-          this.lastCarHitAudioMs = now;
-          const spd = this.preStepVel.length();
-          if (spd > 2.2) {
-            this.impactEvents.push({
-              kind: 'parkedCar',
-              intensity: Math.min(1, spd / 28),
-            });
+        const meta = this.breakableByBodyIdx.get(otherIdx);
+        if (meta && CITY_CONFIG.driving.breakablePropsEnabled) {
+          if (this.breakQueue.length < 16) this.breakQueue.push(meta);
+          return;
+        }
+        if (this.parkedCarByBodyIdx.has(otherIdx)) {
+          const now = performance.now();
+          if (now - this.lastCarHitAudioMs > 140) {
+            this.lastCarHitAudioMs = now;
+            const spd = this.preStepVel.length();
+            if (Number.isFinite(spd) && spd > 2.2) {
+              this.impactEvents.push({
+                kind: 'parkedCar',
+                intensity: Math.max(0.1, Math.min(1, spd / 28)),
+              });
+            }
           }
         }
+      } catch {
+        // Never allow JS exceptions to escape Emscripten WASM trampoline.
       }
     };
     this.physicsSystem.SetContactListener(this.contactListener);

@@ -170,37 +170,42 @@ export class VehicleAudioEngine {
     const ctx = this.ctx;
     const dest = this.compressor;
     if (!ctx || !dest || CITY_CONFIG.audio.muted || !this.driveActive || ctx.state !== 'running') return;
+    if (!Number.isFinite(intensity) || intensity <= 0) return;
     const now = ctx.currentTime;
-    const gainScale = Math.max(0.12, Math.min(1.0, intensity)) * 0.42;
+    const gainScale = Math.max(0.05, Math.min(1.0, intensity)) * 0.42;
 
-    // Low weighty thump
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = kind === 'parkedCar' ? 'triangle' : 'sine';
-    const startFreq = kind === 'parkedCar' ? 115 : kind === 'hydrant' ? 210 : 340;
-    const endFreq = kind === 'parkedCar' ? 38 : kind === 'hydrant' ? 68 : 110;
-    osc.frequency.setValueAtTime(startFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, now + (kind === 'parkedCar' ? 0.18 : 0.24));
-    g.gain.setValueAtTime(gainScale, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + (kind === 'parkedCar' ? 0.22 : 0.28));
-    osc.connect(g);
-    g.connect(dest);
-    osc.start(now);
-    osc.stop(now + 0.30);
+    try {
+      // Low weighty thump
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = kind === 'parkedCar' ? 'triangle' : 'sine';
+      const startFreq = Math.max(20, kind === 'parkedCar' ? 115 : kind === 'hydrant' ? 210 : 340);
+      const endFreq = Math.max(20, kind === 'parkedCar' ? 38 : kind === 'hydrant' ? 68 : 110);
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + (kind === 'parkedCar' ? 0.18 : 0.24));
+      g.gain.setValueAtTime(Math.max(1e-4, gainScale), now);
+      g.gain.exponentialRampToValueAtTime(1e-4, now + (kind === 'parkedCar' ? 0.22 : 0.28));
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(now);
+      osc.stop(now + 0.30);
 
-    // Metallic shear/clang for lamp posts & hydrants
-    if (kind !== 'parkedCar') {
-      const clang = ctx.createOscillator();
-      const cg = ctx.createGain();
-      clang.type = 'square';
-      clang.frequency.setValueAtTime(kind === 'lampPost' ? 740 : 520, now);
-      clang.frequency.exponentialRampToValueAtTime(kind === 'lampPost' ? 420 : 280, now + 0.16);
-      cg.gain.setValueAtTime(gainScale * 0.24, now);
-      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
-      clang.connect(cg);
-      cg.connect(dest);
-      clang.start(now);
-      clang.stop(now + 0.20);
+      // Metallic shear/clang for lamp posts & hydrants
+      if (kind !== 'parkedCar') {
+        const clang = ctx.createOscillator();
+        const cg = ctx.createGain();
+        clang.type = 'square';
+        clang.frequency.setValueAtTime(kind === 'lampPost' ? 740 : 520, now);
+        clang.frequency.exponentialRampToValueAtTime(kind === 'lampPost' ? 420 : 280, now + 0.16);
+        cg.gain.setValueAtTime(Math.max(1e-4, gainScale * 0.24), now);
+        cg.gain.exponentialRampToValueAtTime(1e-4, now + 0.19);
+        clang.connect(cg);
+        cg.connect(dest);
+        clang.start(now);
+        clang.stop(now + 0.20);
+      }
+    } catch {
+      // Never let a transient Web Audio error interrupt the render loop.
     }
   }
 

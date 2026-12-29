@@ -9,6 +9,7 @@ import {
   type SplitSportCoupeGeometries,
 } from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
+import { VehicleContactShadowSystem } from '../effects/contactShadows';
 import { SkidmarkSystem } from '../effects/skidmarks';
 import { GamepadDriveInput } from './gamepadInput';
 import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
@@ -20,14 +21,12 @@ export class DriveModeController {
   readonly carGroup = new THREE.Group();
   readonly debugCollidersGroup = new THREE.Group();
   private readonly carMesh: THREE.Mesh;
-  private readonly shadowMesh: THREE.Mesh;
   private readonly carSplit: SplitSportCoupeGeometries;
   private readonly wheelHubs: THREE.Group[] = [];
   private readonly wheelSpins: THREE.Mesh[] = [];
   private readonly wheelSpinAngle = [0, 0, 0, 0];
   private readonly carMat: THREE.MeshStandardMaterial;
-  private readonly shadowGeom: THREE.PlaneGeometry;
-  private readonly shadowMat: THREE.MeshBasicMaterial;
+  private readonly contactShadows: VehicleContactShadowSystem;
   private readonly brokenLampMesh: THREE.InstancedMesh;
   private readonly brokenHydrantMesh: THREE.InstancedMesh;
   private readonly movedCarMesh: THREE.InstancedMesh;
@@ -99,20 +98,11 @@ export class DriveModeController {
     // Offset vertically down by ride height so tires rest flush at y = 0.0.
     this.carMesh.position.y = -0.795;
 
-    this.shadowGeom = new THREE.PlaneGeometry(2.25, 4.95);
-    this.shadowGeom.rotateX(-Math.PI / 2);
-    this.shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x05070a,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    });
-    this.shadowMesh = new THREE.Mesh(this.shadowGeom, this.shadowMat);
-    this.shadowMesh.name = 'player-car-contact-shadow';
-    this.shadowMesh.position.y = -0.787;
-
     this.carGroup.name = 'player-vehicle-root';
-    this.carGroup.add(this.carMesh, this.shadowMesh);
+    this.carGroup.add(this.carMesh);
+
+    // Decoupled ground-projected, yaw-only feathered contact shadows (never pitch/roll/flip with chassis).
+    this.contactShadows = new VehicleContactShadowSystem(this.scene);
 
     // 2-node wheel hierarchy: wheelHub (steer + suspension + stationary red caliper)
     //                        -> wheelSpin (tyre + 5-spoke alloy rim + brake rotor spinning around +X)
@@ -293,6 +283,8 @@ export class DriveModeController {
     this.audio.setDriveActive(false);
     this.carGroup.visible = false;
     this.debugCollidersGroup.visible = false;
+    this.contactShadows.playerShadow.visible = false;
+    this.contactShadows.parkedShadows.count = 0;
     this.camera.position.copy(this.savedPos);
     this.camera.quaternion.copy(this.savedQuat);
     this.camera.fov = this.savedFov;
@@ -436,18 +428,37 @@ export class DriveModeController {
       this.brokenHydrantMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // Sync only awake/displaced parked BMWs from Jolt (zero per-frame work for sleeping cars).
+    // Sync decoupled ground-projected player shadow (lowest grounded wheel Y or road 0.0).
+    let playerGroundY = 0;
+    let foundGround = false;
+    for (let i = 0; i < 4; i++) {
+      const ws = this.jolt.wheelSkid[i];
+      if (ws.hasContact && (!foundGround || ws.contactY < playerGroundY)) {
+        playerGroundY = ws.contactY;
+        foundGround = true;
+      }
+    }
+    const baseShadowOp = CITY_CONFIG.ultraRealism.carContactShadows ? 0.58 : 0.0;
+    this.contactShadows.updatePlayer(baseShadowOp > 0, this.carPos, this.carQuat, playerGroundY, baseShadowOp);
+
+    // Sync only awake/displaced parked BMWs from Jolt + their ground-projected shadows.
+    this.contactShadows.beginParkedFrame(baseShadowOp);
     let nCars = 0;
     for (let i = 0; i < this.jolt.dynamicParkedCars.length && nCars < 16; i++) {
       const pc = this.jolt.dynamicParkedCars[i];
       if (!this.jolt.isBodyActive(pc.id)) continue;
       this.jolt.getBodyWorldTransform(pc.id, this.tmpDynPos, this.tmpDynQuat);
+      if (!Number.isFinite(this.tmpDynPos.x) || !Number.isFinite(this.tmpDynPos.y) || !Number.isFinite(this.tmpDynPos.z)) {
+        continue;
+      }
+      this.contactShadows.pushParked(this.tmpDynPos, this.tmpDynQuat, 0);
       this.tmpDynPos.y -= 0.68; // Coupe geometry bottom rests at local y=0
       this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
       this.movedCarMesh.setMatrixAt(nCars, this.tmpDynMat);
       this.movedCarMesh.setColorAt(nCars, this.tmpColor.setHex(pc.colorHex));
       nCars++;
     }
+    this.contactShadows.endParkedFrame();
     if (nCars > 0 || this.movedCarMesh.count !== 0) {
       this.movedCarMesh.count = nCars;
       this.movedCarMesh.instanceMatrix.needsUpdate = true;
@@ -559,6 +570,7 @@ export class DriveModeController {
     window.removeEventListener('keyup', this.onKeyUp);
     this.audio.dispose();
     this.skidmarks.dispose();
+    this.contactShadows.dispose();
     this.jolt?.dispose();
     this.jolt = null;
     this.scene.remove(this.carGroup, this.debugCollidersGroup, this.brokenLampMesh, this.brokenHydrantMesh, this.movedCarMesh);
@@ -573,7 +585,5 @@ export class DriveModeController {
       wd.caliper.dispose();
     }
     this.carMat.dispose();
-    this.shadowGeom.dispose();
-    this.shadowMat.dispose();
   }
 }
