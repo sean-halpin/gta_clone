@@ -59,6 +59,7 @@ renderer.sortObjects = true; // Enables front-to-back opaque Early-Z rejection.
 container.appendChild(renderer.domElement);
 
 const environment = setupEnvironment(scene, config, renderer);
+environment.applyLiveConfig(renderer);
 environment.updateShadowTarget(camera.position.x, camera.position.z);
 
 // Disable autoReset so we can snapshot real 3D scene draw calls/triangles right after RenderPass

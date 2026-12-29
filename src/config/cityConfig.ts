@@ -135,6 +135,7 @@ export interface CityRuntimeConfig {
     infiniteGroundEnabled: boolean;
     impostorShaderDetail: boolean;
     impostorEarlyZOrder: boolean;
+    impostorFogEnabled: boolean;
     horizonRadius: number;
     impostorInwardEpsilon: number;
     impostorLightScale: number;
@@ -289,6 +290,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       infiniteGroundEnabled: true,
       impostorShaderDetail: true,
       impostorEarlyZOrder: true,
+      impostorFogEnabled: true,
       horizonRadius: 2000,
       impostorInwardEpsilon: 0.08,
       impostorLightScale: 1.0,

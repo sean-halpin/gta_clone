@@ -25,11 +25,15 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.update(2, 2, activeKeys, false)).toBe(false);
 
     // 100% opaque Early-Z impostors (zero discard, vertex-shader handoff hiding, renderOrder > real chunks),
-    // packed Uint8 colors + vec4 layout metrics, vertex AO, axis-aligned bevels, and Three.js built-in post includes.
+    // packed Uint8 colors + vec4 layout metrics, vertex AO, axis-aligned bevels, shared custom height-fog
+    // (NOT Three.js built-in linear fog_fragment), and sky-dome-matched outer horizon feather.
     expect(manager.mesh.renderOrder).toBeGreaterThan(0);
-    expect(manager.material.fog).toBe(true);
+    expect(manager.material.fog).toBe(false);
     expect(manager.material.toneMapped).toBe(true);
     expect(manager.material.fragmentShader).not.toContain('discard');
+    expect(manager.material.fragmentShader).not.toContain('#include <fog_fragment>');
+    expect(manager.material.fragmentShader).toContain('computeSharedHeightFogFactor');
+    expect(manager.material.fragmentShader).toContain('skyAtRay');
     expect(manager.material.vertexShader).toContain('aVisibility');
     expect(manager.material.vertexShader).toContain('vAo');
     expect(manager.material.fragmentShader).toContain('vLocalOrigin');
@@ -37,12 +41,17 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.material.fragmentShader).toContain('axisRight');
     expect(manager.material.fragmentShader).toContain('#include <tonemapping_fragment>');
     expect(manager.material.fragmentShader).toContain('#include <colorspace_fragment>');
-    expect(manager.material.fragmentShader).toContain('#include <fog_fragment>');
     expect(manager.mesh.geometry.getAttribute('aMasonryColor').array).toBeInstanceOf(Uint8Array);
     expect(manager.mesh.geometry.getAttribute('aSpandrelColor').array).toBeInstanceOf(Uint8Array);
     expect(manager.mesh.geometry.getAttribute('aTrimColor').array).toBeInstanceOf(Uint8Array);
     expect(manager.mesh.geometry.getAttribute('aLayoutMetrics').itemSize).toBe(4);
     expect(manager.mesh.geometry.getAttribute('aVisibility').array).toBeInstanceOf(Uint8Array);
+
+    // Fast-path vertex hiding: newly settled chunk gets aVisibility = 0 without rebuilding matrices.
+    const nextActive = new Set<string>([...activeKeys, '2,0']);
+    manager.syncActiveChunks(nextActive);
+    const visArr = manager.mesh.geometry.getAttribute('aVisibility').array as Uint8Array;
+    expect(visArr.some((v) => v === 0)).toBe(true);
 
     manager.dispose();
   });

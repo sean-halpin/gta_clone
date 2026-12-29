@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
-import { ANALYTIC_NIGHT_UNIFORMS } from '../lighting/analyticNightLighting';
+import {
+  ANALYTIC_NIGHT_UNIFORMS,
+  SHARED_HEIGHT_FOG_GLSL,
+} from '../lighting/analyticNightLighting';
 import { generateCell, worldToCell } from './cityLayout';
 import { type CityConfig, getCellSize } from './config';
 import {
@@ -23,13 +26,6 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
   attribute float aVisibility;
 
   uniform float uVertexAoIntensity;
-  uniform float uFogDensity;
-  uniform float uHeightFogFalloff;
-  uniform float uMaxMidFogOpacity;
-  uniform float uHorizonRadius;
-  uniform float uHeightFogEnabled;
-  uniform float uSceneFogNear;
-  uniform float uSceneFogFar;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
@@ -42,8 +38,7 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
   varying vec2 vTierBounds;
   varying vec2 vLocalOrigin;
   varying float vAo;
-
-  #include <fog_pars_vertex>
+  varying float vFogDepth;
 
   void main() {
     // Vertex-shader instance hiding once the real 3D chunk reaches aChunkFade == 1.0 (zero fragment discard).
@@ -72,24 +67,8 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
     vAo = mix(1.0, streetAo * tierSeamAo, uVertexAoIntensity);
 
     vec4 mvPosition = viewMatrix * worldPosition;
+    vFogDepth = -mvPosition.z;
     gl_Position = projectionMatrix * mvPosition;
-
-    #ifdef USE_FOG
-      float rawDepth = -mvPosition.z;
-      float camDist = length(worldPosition.xyz - cameraPosition);
-      float outerFade = smoothstep(uHorizonRadius, max(200.0, uHorizonRadius - 220.0), camDist);
-      if (uHeightFogEnabled > 0.5) {
-        float hd = mix(1.0, 1.0 - uHeightFogFalloff, clamp(worldPosition.y / 140.0, 0.0, 1.0));
-        float rawFog = 1.0 - exp(-rawDepth * uFogDensity * hd);
-        float horizBlend = smoothstep(uHorizonRadius * 0.78, uHorizonRadius * 0.98, rawDepth);
-        float fogCap = mix(uMaxMidFogOpacity, 0.98, horizBlend);
-        float effectiveFog = clamp(max(min(rawFog, fogCap), 1.0 - outerFade), 0.0, 1.0);
-        // Map effective height-fog + 220m outer feather into [uSceneFogNear, uSceneFogFar] for built-in <fog_fragment>.
-        vFogDepth = mix(uSceneFogNear, uSceneFogFar, effectiveFog);
-      } else {
-        vFogDepth = mix(uSceneFogNear, uSceneFogFar, 1.0 - outerFade);
-      }
-    #endif
   }
 `;
 
@@ -123,6 +102,13 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSkyZenithColor;
   uniform vec3 uSkyHorizonColor;
   uniform float uEnvMapIntensity;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+  uniform float uHeightFogFalloff;
+  uniform float uMaxMidFogOpacity;
+  uniform float uHorizonRadius;
+  uniform float uHeightFogEnabled;
+  uniform float uImpostorFogEnabled;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
@@ -135,8 +121,9 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vTierBounds;
   varying vec2 vLocalOrigin;
   varying float vAo;
+  varying float vFogDepth;
 
-  #include <fog_pars_fragment>
+  ${SHARED_HEIGHT_FOG_GLSL}
 
   float hash31(vec3 p) {
     return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
@@ -302,7 +289,30 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    #include <fog_fragment>
+
+    // Exact shared per-fragment custom height-attenuated fog (identical to MeshStandardMaterial walls)
+    // + 220m outer horizon feather blended into the exact sky-dome gradient behind each rooftop.
+    if (uImpostorFogEnabled > 0.5) {
+      if (uHeightFogEnabled > 0.5) {
+        float fogFactor = computeSharedHeightFogFactor(
+          vWorldPos,
+          vFogDepth,
+          uFogDensity,
+          uHeightFogFalloff,
+          uMaxMidFogOpacity,
+          uHorizonRadius
+        );
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor, fogFactor);
+      }
+      float camDist = length(vWorldPos - cameraPosition);
+      float outerFade = smoothstep(uHorizonRadius, max(200.0, uHorizonRadius - 220.0), camDist);
+      if (outerFade < 0.999) {
+        vec3 rayDir = normalize(vWorldPos - cameraPosition);
+        float skyH = clamp(rayDir.y, 0.0, 1.0);
+        vec3 skyAtRay = mix(uFogColor, uSkyZenithColor, pow(skyH, 0.55));
+        gl_FragColor.rgb = mix(skyAtRay, gl_FragColor.rgb, outerFade);
+      }
+    }
   }
 `;
 
@@ -380,12 +390,14 @@ export class HorizonImpostorManager {
     this.geometry.setAttribute('aLocalOrigin', this.originAttr);
     this.geometry.setAttribute('aVisibility', this.visibilityAttr);
 
-    const uniforms = THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      {
+    this.material = new THREE.ShaderMaterial({
+      fog: false,
+      toneMapped: true,
+      uniforms: {
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
         uCrownUplighting: ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting,
         uImpostorShaderDetail: { value: CITY_CONFIG.horizon.impostorShaderDetail ? 1.0 : 0.0 },
+        uImpostorFogEnabled: { value: CITY_CONFIG.horizon.impostorFogEnabled ? 1.0 : 0.0 },
         uImpostorLightScale: { value: CITY_CONFIG.horizon.impostorLightScale },
         uImpostorGlassFresnel: { value: CITY_CONFIG.horizon.impostorGlassFresnel },
         uImpostorGlassSpecular: { value: CITY_CONFIG.horizon.impostorGlassSpecular },
@@ -405,28 +417,13 @@ export class HorizonImpostorManager {
         uSkyZenithColor: { value: new THREE.Color(CITY_CONFIG.skyDome.zenithColor) },
         uSkyHorizonColor: { value: new THREE.Color(CITY_CONFIG.skyDome.horizonColor) },
         uEnvMapIntensity: { value: CITY_CONFIG.lighting.envMapIntensity },
+        uFogColor: ANALYTIC_NIGHT_UNIFORMS.uFogColor,
         uFogDensity: ANALYTIC_NIGHT_UNIFORMS.uFogDensity,
         uHeightFogFalloff: ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff,
         uMaxMidFogOpacity: ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity,
         uHorizonRadius: ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius,
         uHeightFogEnabled: ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled,
-        uSceneFogNear: { value: CITY_CONFIG.fogSync.fogNear },
-        uSceneFogFar: { value: CITY_CONFIG.fogSync.fogFar },
       },
-    ]);
-    // Re-bind live shared uniform references after UniformsUtils.merge cloned the wrapper objects.
-    uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
-    uniforms.uCrownUplighting = ANALYTIC_NIGHT_UNIFORMS.uCrownUplighting;
-    uniforms.uFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
-    uniforms.uHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
-    uniforms.uMaxMidFogOpacity = ANALYTIC_NIGHT_UNIFORMS.uMaxMidFogOpacity;
-    uniforms.uHorizonRadius = ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius;
-    uniforms.uHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
-
-    this.material = new THREE.ShaderMaterial({
-      fog: true,
-      toneMapped: true,
-      uniforms,
       vertexShader: IMPOSTOR_VERTEX_SHADER,
       fragmentShader: IMPOSTOR_FRAGMENT_SHADER,
     });
@@ -695,6 +692,7 @@ export class HorizonImpostorManager {
 
     const u = this.material.uniforms;
     u.uImpostorShaderDetail.value = CITY_CONFIG.horizon.impostorShaderDetail ? 1.0 : 0.0;
+    u.uImpostorFogEnabled.value = CITY_CONFIG.horizon.impostorFogEnabled ? 1.0 : 0.0;
     u.uImpostorLightScale.value = CITY_CONFIG.horizon.impostorLightScale;
     u.uImpostorGlassFresnel.value = CITY_CONFIG.horizon.impostorGlassFresnel;
     u.uImpostorGlassSpecular.value = CITY_CONFIG.horizon.impostorGlassSpecular;
@@ -721,8 +719,6 @@ export class HorizonImpostorManager {
     u.uSkyZenithColor.value.set(CITY_CONFIG.skyDome.zenithColor);
     u.uSkyHorizonColor.value.set(CITY_CONFIG.skyDome.horizonColor);
     u.uEnvMapIntensity.value = CITY_CONFIG.lighting.envMapIntensity;
-    u.uSceneFogNear.value = CITY_CONFIG.fogSync.fogNear;
-    u.uSceneFogFar.value = Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar);
   }
 
   dispose(): void {

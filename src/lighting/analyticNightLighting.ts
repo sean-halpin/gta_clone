@@ -141,6 +141,28 @@ const VERTEX_BODY = /* glsl */ `
   }
 `;
 
+/**
+ * Exact elevation-attenuated exponential fog formula shared identically between
+ * real 3D building materials (`analyticNightLighting.ts`) and `HorizonImpostorManager`
+ * so a real building and an impostor at 320m receive the exact same fog factor at every y.
+ */
+export const SHARED_HEIGHT_FOG_GLSL = /* glsl */ `
+  float computeSharedHeightFogFactor(
+    vec3 worldPos,
+    float fogDepth,
+    float fogDensity,
+    float heightFogFalloff,
+    float maxMidFogOpacity,
+    float horizonRadius
+  ) {
+    float hd = mix( 1.0, 1.0 - heightFogFalloff, clamp( worldPos.y / 140.0, 0.0, 1.0 ) );
+    float rawFog = 1.0 - exp( -fogDepth * fogDensity * hd );
+    float horizBlend = smoothstep( horizonRadius * 0.78, horizonRadius * 0.98, fogDepth );
+    float fogCap = mix( maxMidFogOpacity, 0.97, horizBlend );
+    return min( rawFog, fogCap );
+  }
+`;
+
 const FRAGMENT_PARS = /* glsl */ `
   uniform float uNightFactor;
   uniform float uStreetLightIntensity;
@@ -172,15 +194,19 @@ const FRAGMENT_PARS = /* glsl */ `
   varying vec3 vAnalyticWorldNormal;
   varying float vAnalyticFogDepth;
   ${BAYER_4X4_GLSL}
+  ${SHARED_HEIGHT_FOG_GLSL}
 `;
 
 const HEIGHT_FOG_FRAGMENT = /* glsl */ `
   if ( uAnHeightFogEnabled > 0.5 ) {
-    float anHD = mix( 1.0, 1.0 - uAnHeightFogFalloff, clamp( vAnalyticWorldPos.y / 140.0, 0.0, 1.0 ) );
-    float anRawFog = 1.0 - exp( -vAnalyticFogDepth * uAnFogDensity * anHD );
-    float anHorizBlend = smoothstep( uAnHorizonRadius * 0.78, uAnHorizonRadius * 0.98, vAnalyticFogDepth );
-    float anFogCap = mix( uAnMaxMidFogOpacity, 0.97, anHorizBlend );
-    float anFogFactor = min( anRawFog, anFogCap );
+    float anFogFactor = computeSharedHeightFogFactor(
+      vAnalyticWorldPos,
+      vAnalyticFogDepth,
+      uAnFogDensity,
+      uAnHeightFogFalloff,
+      uAnMaxMidFogOpacity,
+      uAnHorizonRadius
+    );
     gl_FragColor.rgb = mix( gl_FragColor.rgb, uAnFogColor, anFogFactor );
   }
 `;

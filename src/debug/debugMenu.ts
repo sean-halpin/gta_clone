@@ -267,6 +267,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'bool', key: 'infiniteGroundEnabled', label: 'Infinite Avenue Ground' },
       { kind: 'bool', key: 'impostorShaderDetail', label: 'Impostor Style Shaders' },
       { kind: 'bool', key: 'impostorEarlyZOrder', label: 'Impostor Early-Z Order' },
+      { kind: 'bool', key: 'impostorFogEnabled', label: 'Impostor Shared Height Fog' },
       { kind: 'range', key: 'horizonRadius', label: 'Horizon Radius (m)', min: 600, max: 2500, step: 50 },
       { kind: 'range', key: 'impostorInwardEpsilon', label: 'Impostor Inward Epsilon (m)', min: 0, max: 0.3, step: 0.01 },
       { kind: 'range', key: 'impostorLightScale', label: 'Impostor Light Scale', min: 0.4, max: 2.0, step: 0.05 },
