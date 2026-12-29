@@ -21,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] Reserve fixed-height telemetry rows so live FPS and GPU readings leave the drawer controls in place.
+
 - [x] Add a cached atmospheric sky, directional city fog, celestial lighting and flare, time-sliced clouds, and weather controls.
 
 - [x] Update chunk fades by contiguous instance ranges and bound deferred GPU uploads during the horizon handoff.

@@ -35,6 +35,7 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
   - PMREM captures the same sky and clouds on a quiet frame after weather or time-of-day selection. The Atmospheric Sky & Weather drawer exposes blending, celestial, cloud, slice, and shadow controls along with CPU and asynchronous GPU timings.
   - `castShadow = true` restricted to primary building massing (`baseCore`, `core`, `roof`, `corner`, `crown`, `roof-bulkhead`, ziggurat/lantern/spire).
 - **HUD & Controls:**
+  - Debug drawer telemetry reserves a fixed row for every reading, with placeholders for pending samples and its own scroll area on short viewports.
   - Top-left live FPS readout (`index.html`, `src/main.ts`).
   - Press `C` for the 28-second cinematic flyby. It starts at `140m`, descends past first-floor windows and storefronts, then turns left and crosses two blocks at street level.
   - Free-fly camera (`src/controls/flyCamera.ts`) with automatic mouse focus (turns without clicking), `Esc` to release focus, click to refocus.

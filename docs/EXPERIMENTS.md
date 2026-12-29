@@ -17,6 +17,11 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-29 — Stable debug drawer telemetry
+
+- Fixed row heights and placeholders prevent optional samples and changing values from moving controls. Short viewports scroll the telemetry independently.
+- Chrome verified the same dropdown position, drawer scroll offset, and focus before and after alternating sparse and wide telemetry at `1280×720`, `390×640`, and `320×440`.
+
 ### 2026-12-29 — Atmospheric sky, cloud slices, and directional fog
 
 - Chrome rendered all four mood presets and exercised the cloud mode and time-slice controls. Instrumenting WebGL2 `readPixels` recorded zero calls. The six calibration keyframes measured `p10` luminance of `0.053–0.181` and `0.00%` clipping.

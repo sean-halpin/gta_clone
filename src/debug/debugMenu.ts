@@ -620,14 +620,29 @@ const STYLES = /* css */ `
   }
   .dd-telemetry {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 4px 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(7, 15px);
+    gap: 3px 8px;
     padding: 8px 10px;
+    box-sizing: border-box;
+    max-height: 28vh;
+    overflow: auto;
+    overscroll-behavior: contain;
     border-radius: 6px;
     background: rgba(15, 23, 42, 0.9);
     border: 1px solid rgba(148, 163, 184, 0.18);
     font-size: 11px;
+    line-height: 15px;
     font-variant-numeric: tabular-nums;
+  }
+  .dd-telemetry > div {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .dd-telemetry-wide {
+    grid-column: 1 / -1;
   }
   .dd-tel-ok { color: #86efac; font-weight: 600; }
   .dd-tel-warn { color: #fcd34d; font-weight: 700; }
@@ -747,31 +762,27 @@ export class DebugMenu {
     const shadowClass = t.shadowAutoUpdate ? 'dd-tel-bad' : 'dd-tel-ok';
     const shadowText = t.shadowAutoUpdate ? 'ON (warn)' : 'OFF (cached)';
 
-    const chunksLine =
-      t.totalChunks !== undefined
-        ? `<div>Visible Chunks: <strong>${t.visibleChunks ?? t.totalChunks} / ${t.totalChunks}</strong></div>`
-        : '';
-
-    const sweepLine = t.horizonShadowSweepMs === undefined
-      ? ''
-      : `<div>Shadow Sweep: <strong>${t.horizonShadowSweepMs.toFixed(2)} ms</strong></div>`;
-
-    const skyLine = this.formatSkyTimings(t);
+    const chunks = t.totalChunks === undefined ? '—' : `${t.visibleChunks ?? t.totalChunks} / ${t.totalChunks}`;
+    const sweep = t.horizonShadowSweepMs === undefined ? '—' : `${t.horizonShadowSweepMs.toFixed(2)} ms`;
     this.telemetryEl.innerHTML =
       `<div>FPS: <span class="${fpsClass}">${t.fps}</span> (${t.avgMs.toFixed(1)}ms)</div>` +
       `<div>Calls: <span class="${callClass}">${t.drawCalls}</span></div>` +
       `<div>Tris: <strong>${formatTriangles(t.triangles)}</strong></div>` +
       `<div>Geo/Tex: ${t.geometries}/${t.textures}</div>` +
-      chunksLine + sweepLine + skyLine +
-      `<div style="grid-column:span ${t.totalChunks !== undefined ? 1 : 2}">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>`;
+      `<div>Visible Chunks: <strong>${chunks}</strong></div>` +
+      `<div>Shadow Sweep: <strong>${sweep}</strong></div>` +
+      `<div class="dd-telemetry-wide">Shadows: <span class="${shadowClass}">${shadowText}</span> · Casters: <strong>${t.shadowCasterCount}</strong></div>` +
+      this.formatSkyTimings(t, true);
   }
 
-  private formatSkyTimings(t: TelemetrySnapshot): string {
-    return [ ['Sky', t.skyTiming], ['Cloud Slice', t.cloudTiming], ['Sky LUT', t.skyLutTiming] ]
+  private formatSkyTimings(t: TelemetrySnapshot, reserveRows = false): string {
+    return ([['Sky', t.skyTiming], ['Cloud Slice', t.cloudTiming], ['Sky LUT', t.skyLutTiming]] as const)
       .map(([label, sample]) => {
-        if (typeof sample !== 'object' || !sample || (sample.cpuMs === 0 && sample.gpuMs === undefined)) return '';
+        if (!sample || (sample.cpuMs === 0 && sample.gpuMs === undefined)) {
+          return reserveRows ? `<div class="dd-telemetry-wide">${label} <strong>—</strong></div>` : '';
+        }
         const gpu = sample.gpuMs === undefined ? 'GPU timer unavailable' : `GPU ${sample.gpuMs.toFixed(2)} ms`;
-        return `<div>${label} <strong>CPU ${sample.cpuMs.toFixed(2)} ms · ${gpu}</strong></div>`;
+        return `<div class="dd-telemetry-wide">${label} <strong>CPU ${sample.cpuMs.toFixed(2)} ms · ${gpu}</strong></div>`;
       }).join('');
   }
 
