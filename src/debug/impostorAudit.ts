@@ -1,6 +1,14 @@
 import * as THREE from 'three';
-import { CITY_CONFIG } from '../config/cityConfig';
+import {
+  CITY_CONFIG,
+  MOOD_PRESETS,
+  type MoodPresetId,
+  applyMoodPreset,
+  loadCityConfigFromJson,
+  serializeCityConfig,
+} from '../config/cityConfig';
 import { WINDOW_BLUEPRINT } from '../lighting/facadeLighting';
+import { HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { type CityConfig, getCellSize } from '../world/config';
 import { cellKey } from '../world/cityLayout';
 import type { CityStreamer } from '../world/cityStreamer';
@@ -67,6 +75,17 @@ export interface ArchetypeTileReport extends TileMetrics {
   seed: number;
 }
 
+export interface TimeOfDayPresetReport {
+  presetId: MoodPresetId;
+  label: string;
+  tiles: ArchetypeTileReport[];
+  gradeCounts: Record<PopGrade, number>;
+  worstGrade: PopGrade;
+  worstArchetype: string;
+  meanRmse: number;
+  meanSilhouettePct: number;
+}
+
 export interface ImpostorAuditReport {
   timestampIso: string;
   swapBoundaryM: number;
@@ -75,6 +94,7 @@ export interface ImpostorAuditReport {
   tileSize: number;
   tiles: ArchetypeTileReport[];
   rankedWorst: ArchetypeTileReport[];
+  timeOfDay: TimeOfDayPresetReport[];
   approach: {
     targetCellKey: string;
     targetStyle: ArchitecturalStyle;
@@ -95,6 +115,7 @@ export interface ImpostorAuditResult {
   report: ImpostorAuditReport;
   archetypeMontageDataUrl: string;
   approachStripDataUrl: string;
+  timeOfDayMontageDataUrl: string;
 }
 
 export interface ImpostorAuditContext {
@@ -106,6 +127,8 @@ export interface ImpostorAuditContext {
   horizonImpostors: HorizonImpostorManager;
   infiniteGroundMesh: THREE.Object3D;
   renderNow: () => void;
+  /** Syncs lighting, PMREM, sky, fog, window, and impostor uniforms after a preset change. */
+  syncPresetLive?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -457,9 +480,10 @@ function buildIsolatedImpostorMesh(
     applyEpsilon: boolean,
     illuminated: boolean,
   ) => {
-    const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2) : w;
-    const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2) : d;
-    const shrinkH = applyEpsilon ? Math.max(0.4, height - eps) : height;
+    const envPad = applyEpsilon && eps < 0.001 ? 0.24 : 0;
+    const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPad * 2) : w;
+    const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPad * 2) : d;
+    const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPad * 1.4) : height;
     const o = idx * 16;
     matrices[o] = shrinkW;
     matrices[o + 5] = shrinkH;
@@ -670,6 +694,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
   ];
 
   // Save live state cleanly for guaranteed restoration.
+  const savedConfigJson = serializeCityConfig();
   const savedPos = camera.position.clone();
   const savedQuat = camera.quaternion.clone();
   const savedFov = camera.fov;
@@ -677,6 +702,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
   const savedStreamerVis = cityStreamer.group.visible;
   const savedImpostorVis = horizonImpostors.mesh.visible;
   const savedGroundVis = infiniteGroundMesh.visible;
+  const savedMacroShadowStrength = HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value;
   const prevPreserve = renderer.getContext().getContextAttributes()?.preserveDrawingBuffer ?? false;
   void prevPreserve;
 
@@ -701,8 +727,9 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
   try {
     // -------------------------------------------------------------------
-    // Part A: Isolated Archetype Side-by-Side Montage
+    // Part A: Isolated Archetype Side-by-Side Montage (disable macro neighbor shadows for apples-to-apples).
     // -------------------------------------------------------------------
+    HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = 0;
     cityStreamer.group.visible = false;
     horizonImpostors.mesh.visible = false;
     infiniteGroundMesh.visible = false;
@@ -863,8 +890,9 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     const archetypeMontageDataUrl = montageCanvas.toDataURL('image/png');
 
     // -------------------------------------------------------------------
-    // Part B: Live Avenue Approach Pop-In Capture
+    // Part B: Live Avenue Approach Pop-In Capture (restore full macro shadows!)
     // -------------------------------------------------------------------
+    HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = savedMacroShadowStrength;
     cityStreamer.group.visible = savedStreamerVis;
     horizonImpostors.mesh.visible = savedImpostorVis;
     infiniteGroundMesh.visible = savedGroundVis;
@@ -1000,14 +1028,215 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
     const ay = 264;
     sCtx.fillStyle = '#f0f6fc';
-    sCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
-    sCtx.fillText('Locked-Pose Exact Swap:  Impostor State', pad, ay - 6);
-    sCtx.fillText('Real State', pad + cropW + pad, ay - 6);
+    sCtx.font = 'bold 12px ui-monospace, Menlo, monospace';
+    sCtx.fillText('Impostor State (locked T_swap)', pad, ay - 6);
+    sCtx.fillText('Real State (locked T_swap)', pad + cropW + pad, ay - 6);
     sCtx.fillText('4x Amplified Diff', pad + (cropW + pad) * 2, ay - 6);
     sCtx.drawImage(rgbaToCanvas(lockImp, cropW), pad, ay);
     sCtx.drawImage(rgbaToCanvas(lockReal, cropW), pad + cropW + pad, ay);
     sCtx.drawImage(rgbaToCanvas(lockDiff, cropW), pad + (cropW + pad) * 2, ay);
     const approachStripDataUrl = sCanvas.toDataURL('image/png');
+
+    // -------------------------------------------------------------------
+    // Part C: Time-of-Day Matrix (4 presets x 5 archetypes @ 1.0x swap, isolated apples-to-apples)
+    // -------------------------------------------------------------------
+    HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = 0;
+    const todReports: TimeOfDayPresetReport[] = [];
+    const todRows: Array<{
+      presetLabel: string;
+      presetId: MoodPresetId;
+      worstGrade: PopGrade;
+      cells: Array<{
+        archId: string;
+        realCanvas: HTMLCanvasElement;
+        impCanvas: HTMLCanvasElement;
+        diffCanvas: HTMLCanvasElement;
+        metrics: TileMetrics;
+      }>;
+    }> = [];
+    const todTile = 128;
+    const todDist = Math.round(swapBoundaryM);
+
+    cityStreamer.group.visible = false;
+    horizonImpostors.mesh.visible = false;
+    infiniteGroundMesh.visible = false;
+
+    for (const preset of MOOD_PRESETS) {
+      applyMoodPreset(preset.id);
+      ctx.syncPresetLive?.();
+      cityStreamer.group.visible = false;
+      horizonImpostors.mesh.visible = false;
+      infiniteGroundMesh.visible = false;
+      // Give PMREM / uniforms one dummy render to settle cleanly.
+      renderNow();
+
+      const pTiles: ArchetypeTileReport[] = [];
+      const pCells: (typeof todRows)[number]['cells'] = [];
+      const pGrades: Record<PopGrade, number> = { A: 0, B: 0, C: 0, D: 0, F: 0 };
+
+      for (const arch of archetypes) {
+        const windows: WindowPlacement[] = [];
+        const realGroup = new THREE.Group();
+        const building = generator.generate(arch.config, windows);
+        building.position.y = sidewalkY;
+        realGroup.add(building);
+
+        const winAssets = createSharedWindowStyleAssets(arch.config.style);
+        if (windows.length > 0) {
+          const batch = new StyleWindowBatch(arch.config.style, winAssets);
+          const rng = createWindowRng(arch.config.seed ^ 0x9e3779b9);
+          const tmpPos = new THREE.Vector3();
+          for (const wp of windows) {
+            tmpPos.set(wp.x, wp.y + sidewalkY, wp.z);
+            batch.addWindow(tmpPos, wp.rotY, rng, tmpPos, arch.config.seed, wp.floorIndex, wp.bayIndex);
+          }
+          const winMesh = batch.finalize();
+          if (winMesh) realGroup.add(winMesh);
+        }
+        realGroup.updateMatrixWorld(true);
+        const impMesh = buildIsolatedImpostorMesh(arch.config, 0, 0, sidewalkY, horizonImpostors.material);
+        scene.add(realGroup);
+        scene.add(impMesh);
+
+        const box = new THREE.Box3().setFromObject(realGroup);
+        const center = box.getCenter(new THREE.Vector3());
+        const az = THREE.MathUtils.degToRad(32);
+        const el = THREE.MathUtils.degToRad(10);
+        camera.position.set(
+          center.x + Math.cos(el) * Math.sin(az) * todDist,
+          Math.max(sidewalkY + 4, center.y + Math.sin(el) * todDist * 0.45),
+          center.z + Math.cos(el) * Math.cos(az) * todDist,
+        );
+        camera.lookAt(center.x, center.y, center.z);
+        camera.updateMatrixWorld(true);
+
+        const rect = projectBoxToScreenRect(box, camera, gl.width, gl.height, 0.15);
+
+        realGroup.visible = false;
+        impMesh.visible = false;
+        renderNow();
+        const bgData = captureCroppedTile(gl, rect, todTile, cropScratch);
+
+        realGroup.visible = true;
+        impMesh.visible = false;
+        renderNow();
+        const realData = captureCroppedTile(gl, rect, todTile, cropScratch);
+
+        realGroup.visible = false;
+        impMesh.visible = true;
+        renderNow();
+        const impData = captureCroppedTile(gl, rect, todTile, cropScratch);
+
+        const { metrics, diffRgba } = computeTileMetricsAndDiff(realData, impData, bgData, todTile * todTile);
+        pGrades[metrics.grade] += 1;
+        pTiles.push({
+          archetypeId: arch.id,
+          style: arch.config.style,
+          distanceLabel: `1.0x (${preset.id})`,
+          distanceM: todDist,
+          widthBays: arch.config.widthBays,
+          depthBays: arch.config.depthBays,
+          floorCount: arch.config.floorCount,
+          seed: arch.config.seed,
+          ...metrics,
+        });
+        pCells.push({
+          archId: arch.id,
+          realCanvas: rgbaToCanvas(realData, todTile),
+          impCanvas: rgbaToCanvas(impData, todTile),
+          diffCanvas: rgbaToCanvas(diffRgba, todTile),
+          metrics,
+        });
+
+        scene.remove(realGroup);
+        scene.remove(impMesh);
+        disposeObjectGroup(realGroup);
+        disposeSharedWindowStyleAssets(winAssets);
+        impMesh.geometry.dispose();
+        impMesh.dispose();
+      }
+
+      const rankedP = rankWorstTiles(pTiles);
+      const meanRmse = pTiles.reduce((a, t) => a + t.meanRgbRmse, 0) / Math.max(1, pTiles.length);
+      const meanSil = pTiles.reduce((a, t) => a + t.silhouetteMismatchPct, 0) / Math.max(1, pTiles.length);
+      todReports.push({
+        presetId: preset.id,
+        label: preset.label,
+        tiles: pTiles,
+        gradeCounts: pGrades,
+        worstGrade: rankedP[0]?.grade ?? 'A',
+        worstArchetype: rankedP[0]?.archetypeId ?? 'none',
+        meanRmse: Number(meanRmse.toFixed(2)),
+        meanSilhouettePct: Number(meanSil.toFixed(2)),
+      });
+      todRows.push({
+        presetLabel: preset.label,
+        presetId: preset.id,
+        worstGrade: rankedP[0]?.grade ?? 'A',
+        cells: pCells,
+      });
+    }
+
+    // Restore original preset immediately before finishing report.
+    loadCityConfigFromJson(savedConfigJson);
+    ctx.syncPresetLive?.();
+
+    // Stitch Time-of-Day Montage PNG
+    const tGroupW = todTile * 3 + 6;
+    const tRowH = todTile + 36;
+    const tLabelW = 155;
+    const tCanvas = document.createElement('canvas');
+    tCanvas.width = tLabelW + archetypes.length * (tGroupW + pad) + pad;
+    tCanvas.height = headerH + todRows.length * (tRowH + pad) + pad;
+    const tCtx = tCanvas.getContext('2d')!;
+    tCtx.fillStyle = '#0d1117';
+    tCtx.fillRect(0, 0, tCanvas.width, tCanvas.height);
+
+    tCtx.fillStyle = '#f0f6fc';
+    tCtx.font = 'bold 17px ui-monospace, Menlo, monospace';
+    tCtx.fillText(`Impostor-vs-Real Time-of-Day Matrix  |  1.0x Swap (${todDist}m)  |  [Real | Impostor | 4x Diff]`, pad, 26);
+    tCtx.fillStyle = '#8b949e';
+    tCtx.font = '12px ui-monospace, Menlo, monospace';
+    tCtx.fillText('All 4 mood presets driven by live renderer, sky, PMREM, lights, and height fog', pad, 44);
+
+    for (let r = 0; r < todRows.length; r++) {
+      const row = todRows[r];
+      const ry = headerH + r * (tRowH + pad);
+      tCtx.fillStyle = '#161b22';
+      tCtx.fillRect(pad, ry, tLabelW - pad, tRowH);
+      tCtx.fillStyle = '#58a6ff';
+      tCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
+      tCtx.fillText(row.presetLabel, pad + 8, ry + 24);
+      tCtx.fillStyle = '#c9d1d9';
+      tCtx.font = '11px ui-monospace, Menlo, monospace';
+      tCtx.fillText(`worst: ${row.worstGrade}`, pad + 8, ry + 44);
+      tCtx.fillText(`rmse: ${todReports[r].meanRmse.toFixed(1)}`, pad + 8, ry + 62);
+      tCtx.fillText(`sil: ${todReports[r].meanSilhouettePct.toFixed(1)}%`, pad + 8, ry + 80);
+
+      for (let c = 0; c < row.cells.length; c++) {
+        const cell = row.cells[c];
+        const gx = tLabelW + c * (tGroupW + pad);
+        const gradeColor =
+          cell.metrics.grade === 'A' ? '#3fb950' :
+          cell.metrics.grade === 'B' ? '#7ee787' :
+          cell.metrics.grade === 'C' ? '#d29922' :
+          cell.metrics.grade === 'D' ? '#f85149' : '#ff2e63';
+        tCtx.fillStyle = gradeColor;
+        tCtx.font = 'bold 11px ui-monospace, Menlo, monospace';
+        tCtx.fillText(`${cell.archId} [${cell.metrics.grade}]`, gx, ry + 14);
+        tCtx.fillStyle = '#c9d1d9';
+        tCtx.font = '10px ui-monospace, Menlo, monospace';
+        tCtx.fillText(
+          `s:${cell.metrics.silhouetteMismatchPct.toFixed(1)}% l:${cell.metrics.meanLumaDelta >= 0 ? '+' : ''}${cell.metrics.meanLumaDelta.toFixed(0)} r:${cell.metrics.meanRgbRmse.toFixed(0)} t:${cell.metrics.meanColorTempShift >= 0 ? '+' : ''}${cell.metrics.meanColorTempShift.toFixed(0)}`,
+          gx,
+          ry + 28,
+        );
+        tCtx.drawImage(cell.realCanvas, gx, ry + 32);
+        tCtx.drawImage(cell.impCanvas, gx + todTile + 3, ry + 32);
+        tCtx.drawImage(cell.diffCanvas, gx + (todTile + 3) * 2, ry + 32);
+      }
+    }
+    const timeOfDayMontageDataUrl = tCanvas.toDataURL('image/png');
 
     // Summary report
     const rankedWorst = rankWorstTiles(allTileReports);
@@ -1033,6 +1262,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       tileSize,
       tiles: allTileReports,
       rankedWorst,
+      timeOfDay: todReports,
       approach: {
         targetCellKey: targetKey,
         targetStyle: archetypes[0].config.style,
@@ -1049,9 +1279,12 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       },
     };
 
-    return { report, archetypeMontageDataUrl, approachStripDataUrl };
+    return { report, archetypeMontageDataUrl, approachStripDataUrl, timeOfDayMontageDataUrl };
   } finally {
+    HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = savedMacroShadowStrength;
     generator.dispose();
+    loadCityConfigFromJson(savedConfigJson);
+    ctx.syncPresetLive?.();
     camera.position.copy(savedPos);
     camera.quaternion.copy(savedQuat);
     camera.fov = savedFov;

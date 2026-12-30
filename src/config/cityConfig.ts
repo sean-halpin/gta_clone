@@ -690,7 +690,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorEarlyZOrder: true,
       impostorFogEnabled: true,
       horizonRadius: 2000,
-      impostorInwardEpsilon: 0.08,
+      impostorInwardEpsilon: 0.0,
       impostorLightScale: 1.0,
       impostorGlassFresnel: 1.0,
       impostorGlassSpecular: 0.35,

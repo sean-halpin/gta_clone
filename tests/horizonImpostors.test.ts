@@ -71,7 +71,9 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
 
   it('updates transitioning instance spans and keeps settled windows opaque', () => {
     const prevDuration = CITY_CONFIG.streaming.chunkFadeDuration;
+    const prevShellDither = CITY_CONFIG.streaming.chunkShellDitherEnabled;
     CITY_CONFIG.streaming.chunkFadeDuration = 2.0;
+    CITY_CONFIG.streaming.chunkShellDitherEnabled = true;
     const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 1 });
     try {
       streamer.update(0, 0);
@@ -101,6 +103,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
       expect(settled.geometry.getAttribute('aChunkFade').array.every(value => value === 1)).toBe(true);
     } finally {
       CITY_CONFIG.streaming.chunkFadeDuration = prevDuration;
+      CITY_CONFIG.streaming.chunkShellDitherEnabled = prevShellDither;
       streamer.dispose();
     }
   });

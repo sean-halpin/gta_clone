@@ -76,9 +76,9 @@ const IMPOSTOR_VERTEX_SHADER = /* glsl */ `
     // Axis-aligned tier instances carry their width and depth directly in the matrix.
     vRoofMetrics = vec4(position.xz + 0.5, instMat[0].x, instMat[2].z);
 
-    // Zero-fragment-cost vertex AO: street-canyon darkening (0..28m) + tier-seam base contact shadow.
-    float streetAo = mix(0.48, 1.0, smoothstep(0.0, 28.0, worldPosition.y));
-    float tierSeamAo = mix(0.76, 1.0, smoothstep(0.0, 2.4, worldPosition.y - aTierBounds.x));
+    // Zero-fragment-cost vertex AO matching real building vertex AO (ground grime 0..4m + subtle tier seam).
+    float streetAo = mix(0.72, 1.0, smoothstep(0.0, 4.0, worldPosition.y));
+    float tierSeamAo = mix(0.84, 1.0, smoothstep(0.0, 2.0, worldPosition.y - aTierBounds.x));
     vAo = mix(1.0, streetAo * tierSeamAo, uVertexAoIntensity);
 
     vec4 mvPosition = viewMatrix * worldPosition;
@@ -114,6 +114,8 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform vec4 uEnvAmbientLift;
   uniform float uSidewalkY;
   uniform float uUpperFacadeBrightness;
+  uniform float uCanyonBounceIntensity;
+  uniform vec3 uCanyonBounceColor;
   uniform vec3 uSunDir;
   uniform vec2 uSunPerMeter;
   uniform vec3 uSunColor;
@@ -258,20 +260,27 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
       shadedN = normalize(N + axisRight * (pierSlope * bevelAmt) + axisUp * (beltSlope * bevelAmt));
     }
 
-    // 2. Lean PBR-matched scene lighting (sun + hemisphere + ambient, Lambertian / PI, vertex AO)
+    // 2. PBR-matched scene lighting (sun + hemisphere + ambient + PMREM diffuse fill + canyon bounce).
+    // Apply AO ONLY to indirect light (never halve direct sunlight on lower floors).
     float ndl = max(dot(shadedN, L), 0.0);
     vec3 hemi = mix(uHemiGroundColor, uHemiSkyColor, shadedN.y * 0.5 + 0.5);
     float macroShadow = ndl > 0.0 ? sampleMacroShadow(vWorldPos, N) * cityCloudLight(vWorldPos) : 1.0;
     vec3 directDiff = uSunColor * (uSunIntensity * ndl * macroShadow / 3.14159265);
     vec3 indirectDiff = (hemi * uHemiIntensity + uAmbientColor * uAmbientIntensity) / 3.14159265;
+    // Match MeshStandardMaterial PMREM sky-hemisphere diffuse fill across all 4 times of day.
+    vec3 pmremFill = mix(uHemiGroundColor, uSkyZenithColor * 0.45 + uHemiSkyColor * 0.55, clamp(shadedN.y * 0.5 + 0.5, 0.0, 1.0));
+    indirectDiff += pmremFill * (uEnvMapIntensity * 0.48 * uNightFactor);
     indirectDiff += uEnvAmbientLift.rgb * uEnvAmbientLift.a;
+    // At night Three.js MeshStandardMaterial receives full hemi+ambient+upper canyon lift.
+    indirectDiff += (uHemiSkyColor * uHemiIntensity + uAmbientColor * uAmbientIntensity) * (0.48 * uNightFactor);
     float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 0.95 * uNightFactor;
-    indirectDiff += vec3(0.075, 0.135, 0.195) * upperLift *
-      smoothstep(8.0, 22.0, vWorldPos.y) * (0.55 + 0.45 * max(N.y, 0.0));
-    float lightScale = uImpostorLightScale * vAo;
-    vec3 canyonBounce = vec3(1.0, 0.84, 0.58) *
-      (exp(-max(0.0, vWorldPos.y) * 0.08) * uNightFactor * uSharedPodiumBounce);
-    vec3 light = (directDiff + indirectDiff) * lightScale + canyonBounce;
+    indirectDiff += uHemiSkyColor * (upperLift * 0.55 *
+      smoothstep(8.0, 22.0, vWorldPos.y) * (0.55 + 0.45 * max(N.y, 0.0)));
+    float lightScale = uImpostorLightScale;
+    float canyonMask = 1.0 - smoothstep(2.0, 26.0, vWorldPos.y);
+    vec3 canyonBounce = uCanyonBounceColor * (canyonMask * uCanyonBounceIntensity * 0.12)
+      + vec3(1.0, 0.84, 0.58) * (exp(-max(0.0, vWorldPos.y) * 0.08) * uNightFactor * uSharedPodiumBounce);
+    vec3 light = directDiff * (lightScale * mix(0.82, 1.0, uNightFactor)) + indirectDiff * (lightScale * vAo * mix(0.76, 1.0, uNightFactor)) + canyonBounce;
     float distFromTop = max(0.0, vTierBounds.y - vWorldPos.y);
     vec3 col;
 
@@ -307,8 +316,8 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
         float schlick = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
         vec3 R = reflect(-V, N);
         vec3 skyRefl = mix(uSkyHorizonColor, uSkyZenithColor, pow(clamp(R.y, 0.0, 1.0), 0.65));
-        vec3 canyonRefl = mix(uHemiGroundColor * 0.85, vec3(0.28, 0.20, 0.12), uNightFactor);
-        vec3 envRefl = mix(canyonRefl, skyRefl, smoothstep(-0.18, 0.28, R.y));
+        vec3 canyonRefl = mix(uHemiSkyColor * 0.45 + uHemiGroundColor * 0.25, vec3(0.08, 0.11, 0.16), uNightFactor);
+        vec3 envRefl = mix(canyonRefl, skyRefl, smoothstep(-0.28, 0.14, R.y));
         vec3 H = normalize(L + V);
         float sunGlint = pow(max(dot(N, H), 0.0), 48.0) * uSunIntensity * uImpostorGlassSpecular * (1.0 - uNightFactor * 0.75) * macroShadow;
 
@@ -329,15 +338,20 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
         vec2 paneUv = panePos / metrics.xy + 0.5;
         float paneUvY = paneUv.y;
         float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), paneUvY);
-        vec3 interiorDark = mix(vec3(0.038, 0.056, 0.082), vec3(0.010, 0.018, 0.032), uNightFactor);
+        vec3 interiorDark = mix(vec3(0.045, 0.068, 0.098), vec3(0.008, 0.014, 0.026), uNightFactor);
         vec3 blindDark = mix(vec3(0.32, 0.30, 0.27), vec3(0.015, 0.018, 0.024), uNightFactor);
-        vec3 glassRefl = envRefl * (schlick * uEnvMapIntensity * uImpostorGlassFresnel * mix(0.95, 0.37, uNightFactor))
+        float isIntlGlass = smoothstep(1.5, 2.0, vStyleId);
+        // Real International curtain wall is metallic (0.55) so it reflects cool upper zenith sky (PMREM).
+        vec3 skyReflTint = mix(uSkyZenithColor, uHemiSkyColor, 0.45);
+        float reflGain = mix(0.65, 1.35, isIntlGlass) * mix(1.0, 0.85, uNightFactor);
+        vec3 glassRefl = mix(envRefl, skyReflTint, isIntlGlass * 0.80)
+          * (schlick * uEnvMapIntensity * uImpostorGlassFresnel * reflGain + isIntlGlass * 0.20 * uEnvMapIntensity)
           + uSunColor * sunGlint;
         // Preserve the darker floor edge of the room atlas and the curtain-wall mullions.
         float roomAlbedo = mix(0.41, 0.69, smoothstep(0.12, 0.74, paneUvY));
         vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) * (hdrDistance * uOpenGlassArea);
         room *= mix(1.0, 0.37, blind);
-        vec3 winCol = mix(mix(interiorDark, blindDark, blind), room, litMask) + glassRefl * 0.45;
+        vec3 winCol = mix(mix(interiorDark, blindDark, blind), room, litMask) + glassRefl;
         if (!isPodium && vStyleId > 1.5) {
           float divider = min(abs(paneUv.x - 0.3333), abs(paneUv.x - 0.6667));
           float frameWidth = max(0.011, 0.35 * paneFw.x / metrics.x);
@@ -360,7 +374,8 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
           wall = mix(wallBase, trimBase * 0.78, beltLine * 0.45) * (1.0 - corniceBand * 0.34);
         } else {
           float mSub = 1.0 - smoothstep(0.025 - fw.x, 0.025 + fw.x, min(abs(bayUv.x - 0.333), abs(bayUv.x - 0.667)));
-          wall = mix(spandrelBase, trimBase, mSub);
+          // International spandrel glass is metallic-reflective (less warm diffuse, more cool sky fill).
+          wall = mix(spandrelBase * 0.58 + glassRefl * 0.85, trimBase * 0.85, mSub);
         }
 
         vec3 detailed = mix(wall, winCol, paneMask);
@@ -512,6 +527,8 @@ export class HorizonImpostorManager {
         uEnvAmbientLift: { value: new THREE.Vector4() },
         uSidewalkY: { value: CITY_CONFIG.streetscape.sidewalkHeight },
         uUpperFacadeBrightness: ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness,
+        uCanyonBounceIntensity: ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceIntensity,
+        uCanyonBounceColor: ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceColor,
         ...ATMOSPHERE_UNIFORMS,
         uShaderLodDistance: { value: CITY_CONFIG.horizon.shaderLodDistance },
         uShaderRooftops: { value: CITY_CONFIG.horizon.shaderRooftopsEnabled ? 1 : 0 },
@@ -642,9 +659,12 @@ export class HorizonImpostorManager {
       illuminated = false,
     ) => {
       if (idx >= MAX_IMPOSTOR_INSTANCES) return;
-      const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2) : w;
-      const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2) : d;
-      const shrinkH = applyEpsilon ? Math.max(0.4, height - eps) : height;
+      // Match real building projecting corners/piers (~0.24m) and Beaux-Arts overhanging cornice (~0.45m)
+      // when impostorInwardEpsilon is 0 (atomic swap prevents Z-fighting).
+      const envPad = applyEpsilon && eps < 0.001 ? 0.24 : 0;
+      const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPad * 2) : w;
+      const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPad * 2) : d;
+      const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPad * 1.4) : height;
       // Three initializes the instanced matrices to identity. These boxes only
       // write the scale and translation components of that column-major layout.
       const offset = idx * 16;

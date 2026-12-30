@@ -506,6 +506,15 @@ async function runImpostorAuditNow(): Promise<ImpostorAuditResult | null> {
         if (useBloom()) composer.render();
         else renderer.render(scene, camera);
       },
+      syncPresetLive: () => {
+        environment.applyLiveConfig(renderer);
+        environment.sky?.requestReflections();
+        cityStreamer.applyLiveConfig();
+        infiniteGround.applyLiveConfig();
+        horizonImpostors.applyLiveConfig();
+        syncBloomConfig();
+        renderer.shadowMap.needsUpdate = true;
+      },
     });
     (window as unknown as Record<string, unknown>).__lastImpostorAudit = result;
     console.log('[IMPOSTOR POP AUDIT SUMMARY]', result.report.summary, result.report.approach.swapGlitchFlags);

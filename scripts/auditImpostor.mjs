@@ -41,9 +41,22 @@ try {
   const res = await page.evaluate(() => window.__lastImpostorAudit);
   writeDataUrl(path.join(OUT_DIR, 'impostor-archetype-montage.png'), res.archetypeMontageDataUrl);
   writeDataUrl(path.join(OUT_DIR, 'impostor-approach-strip.png'), res.approachStripDataUrl);
+  if (res.timeOfDayMontageDataUrl) {
+    writeDataUrl(path.join(OUT_DIR, 'impostor-time-of-day-montage.png'), res.timeOfDayMontageDataUrl);
+  }
   fs.writeFileSync(path.join(OUT_DIR, 'impostor-audit-report.json'), JSON.stringify(res.report, null, 2));
   console.log('Saved audit artifacts to', OUT_DIR);
   console.log('Summary:', JSON.stringify(res.report.summary, null, 2));
+  if (res.report.timeOfDay) {
+    console.log('Time-of-day:', JSON.stringify(res.report.timeOfDay.map((p) => ({
+      preset: p.presetId,
+      worst: p.worstGrade,
+      worstArch: p.worstArchetype,
+      meanRmse: p.meanRmse,
+      meanSil: p.meanSilhouettePct,
+      grades: p.gradeCounts,
+    })), null, 2));
+  }
   console.log('Approach flags:', JSON.stringify(res.report.approach.swapGlitchFlags, null, 2));
   console.log('Locked swap:', JSON.stringify(res.report.approach.lockedSwapMetrics, null, 2));
   console.log('Top 5 worst:', JSON.stringify(res.report.rankedWorst.slice(0, 5), null, 2));

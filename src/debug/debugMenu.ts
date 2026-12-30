@@ -2573,6 +2573,7 @@ export class DebugMenu {
         impDownloads.append(
           makeDlBtn('Archetypes PNG', 'impostor-archetype-montage.png', () => lastImpResult?.archetypeMontageDataUrl ?? null),
           makeDlBtn('Approach PNG', 'impostor-approach-strip.png', () => lastImpResult?.approachStripDataUrl ?? null),
+          makeDlBtn('ToD PNG', 'impostor-time-of-day-montage.png', () => lastImpResult?.timeOfDayMontageDataUrl ?? null),
           makeDlBtn('Report JSON', 'impostor-audit-report.json', () =>
             lastImpResult ? `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(lastImpResult.report, null, 2))}` : null),
         );

@@ -17,6 +17,19 @@ Copy this structure for each new entry:
 
 ## Log
 
+### 2026-12-30 — Multi-preset impostor parity pass (4 times of day × 5 archetypes)
+
+- **Goal / Hypothesis:** Eliminate `SILHOUETTE_OFFSET`, `DOUBLE_RENDER`, dark shadow/canyon crushing, and `international` warm-brown drift between real buildings and `HorizonImpostorManager` across all 4 mood presets while keeping 100% opaque Early-Z and 1 impostor shader program.
+- **Approach:** Extended `src/debug/impostorAudit.ts` + `scripts/auditImpostor.mjs` with a 4-preset × 5-archetype `impostor-time-of-day-montage.png` matrix (disabling `uMacroShadowStrength` only during isolated apples-to-apples captures and keeping it enabled in the live avenue approach). Verified `packColorBytes` sRGB→Linear + `#include <tonemapping_fragment>` / `<colorspace_fragment>`. Applied AO only to `indirectDiff` (`0..4m` ground grime), added live `PMREM` diffuse sky fill + shared `uCanyonBounceIntensity`/`uCanyonBounceColor` height gradient (`2..26m`), aligned `international` metallic zenith-sky Fresnel (`uSkyZenithColor`), set `impostorInwardEpsilon: 0.0` with `+0.24m` pier/corner envelope, and switched `cityStreamer.getActiveCellKeys()` to atomic 1-frame handoff when `!chunkShellDitherEnabled`.
+- **Result (headless Chrome/Metal, `1280×720`, `npm run audit:impostor`):**
+  - `Crisp Morning`: `5 F` (`meanRmse 59.69`) → **`5 D` (`43.43`)**
+  - `Golden Hour`: `1 F, 4 D` (`meanRmse 42.29`) → **`5 D` (`33.01`)**
+  - `Dusk / Night`: `2 F, 3 D` (`meanRmse 44.68`) → **`5 D` (`36.67`)**
+  - `Overcast Rainy`: `4 C, 1 B` (`meanRmse 14.63`) → **`5 B` (`13.14`)**
+  - `meanSil` across all 4 presets: **`6.74%` → `3.17%`** (`international` `1.9%`).
+  - Live avenue approach: `hadEmptyBlinkFrame: false`, **`hadDoubleRenderOverlap: true -> false`**; locked swap `rmse 60.37 -> 52.51`, `lumaΔ -29.79 -> -12.67`.
+- **Decision:** Keep. All 20 `(preset × archetype)` cells cleared `F` grades with zero new shader programs and Early-Z preserved.
+
 ### 2026-12-29 — Persistent `CityBatchPool`, `InterleavedBuffer` & throttled `bufferSubData` (400 km/h benchmark)
 
 - **Goal / Hypothesis:** Eliminate `21–24 MB` per-swap GPU buffer upload stalls (`209–239 ms` `threeRenderMs`), lazy mid-drive shader compiles, and excess draw calls/triangles during the 24-crossing `400 km/h` (`912m`) on-rails benchmark.

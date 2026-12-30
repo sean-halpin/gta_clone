@@ -339,14 +339,15 @@ export class CityStreamer {
   }
 
   /**
-   * Returns cell keys whose full-detail chunks have finished fading to 1.0.
-   * Keeping fading-in chunks out of this set lets HorizonImpostorManager overlap
-   * until the detailed replacement chunk is 100% opaque.
+   * Returns cell keys whose full-detail chunks have finished fading to 1.0 (or are mounted
+   * and opaque when `chunkShellDitherEnabled` is false, ensuring an atomic 1-frame handoff
+   * with zero double-render overlap against opaque HorizonImpostorManager boxes).
    */
   getActiveCellKeys(): ReadonlySet<string> {
     const out = new Set<string>();
+    const shellOpaqueImmediately = !CITY_CONFIG.streaming.chunkShellDitherEnabled;
     for (const key of this.activeCells.keys()) {
-      if ((this.cellFades.get(key) ?? 1.0) >= 0.999) {
+      if (shellOpaqueImmediately || (this.cellFades.get(key) ?? 1.0) >= 0.999) {
         out.add(key);
       }
     }
