@@ -133,6 +133,8 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
         pre = np.array(Image.open(pre_p).convert("RGB"))
         post = np.array(Image.open(post_p).convert("RGB"))
         mask = np.array(Image.open(mask_p).convert("L")) > 127
+        mask_pct = float(np.mean(mask) * 100.0)
+        commit_captured = bool(m.get("commitCaptured", False)) and (1.0 <= mask_pct <= 65.0)
 
         if HAS_FLIP:
             err_map, _, _ = flip_evaluator.evaluate(
@@ -197,6 +199,8 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
 
         results[pid] = {
             "targetCellKey": m["targetCellKey"],
+            "commitCaptured": commit_captured,
+            "maskCoveragePct": round(mask_pct, 2),
             "swapDistanceM": m["swapDistanceM"],
             "commitMeanFlip": round(mean_flip, 4),
             "commitP95Flip": round(p95_flip, 4),
@@ -322,6 +326,13 @@ def evaluate_gates(scorecard: dict) -> dict:
             "value": rt["worstCommitMeanFlip"],
             "threshold": "<= 0.085",
             "pass": rt["worstCommitMeanFlip"] <= 0.085,
+        })
+        all_captured = all(p.get("commitCaptured", False) for p in rt.get("presets", {}).values())
+        checks.append({
+            "name": "rooftop_commit_captured",
+            "value": all_captured,
+            "threshold": "== true (1%..65% mask)",
+            "pass": all_captured,
         })
         checks.append({
             "name": "rooftop_commit_p95_flip",

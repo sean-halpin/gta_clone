@@ -268,14 +268,12 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     float macroShadow = ndl > 0.0 ? sampleMacroShadow(vWorldPos, N) * cityCloudLight(vWorldPos) : 1.0;
     vec3 directDiff = uSunColor * (uSunIntensity * ndl * macroShadow / 3.14159265);
     vec3 indirectDiff = (hemi * uHemiIntensity + uAmbientColor * uAmbientIntensity) / 3.14159265;
-    // Match MeshStandardMaterial PMREM sky-hemisphere diffuse fill across all 4 times of day.
+    // Match MeshStandardMaterial PMREM sky-hemisphere diffuse fill (balanced physical scale — zero night white glow).
     vec3 pmremFill = mix(uHemiGroundColor, uSkyZenithColor * 0.45 + uHemiSkyColor * 0.55, clamp(shadedN.y * 0.5 + 0.5, 0.0, 1.0));
-    indirectDiff += pmremFill * (uEnvMapIntensity * 0.48 * uNightFactor);
-    indirectDiff += uEnvAmbientLift.rgb * uEnvAmbientLift.a;
-    // At night Three.js MeshStandardMaterial receives full hemi+ambient+upper canyon lift.
-    indirectDiff += (uHemiSkyColor * uHemiIntensity + uAmbientColor * uAmbientIntensity) * (0.48 * uNightFactor);
-    float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 0.95 * uNightFactor;
-    indirectDiff += uHemiSkyColor * (upperLift * 0.55 *
+    indirectDiff += pmremFill * (uEnvMapIntensity * 0.24);
+    indirectDiff += uEnvAmbientLift.rgb * (uEnvAmbientLift.a * mix(0.65, 0.55, uNightFactor));
+    float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 0.85 * uNightFactor;
+    indirectDiff += uHemiSkyColor * (upperLift * 0.42 *
       smoothstep(8.0, 22.0, vWorldPos.y) * (0.55 + 0.45 * max(N.y, 0.0)));
     float lightScale = uImpostorLightScale;
     float canyonMask = 1.0 - smoothstep(2.0, 26.0, vWorldPos.y);
@@ -287,8 +285,9 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
 
     if (isRoof && !isCrownPart) {
       vec3 membrane = mix(vec3(0.14, 0.16, 0.19), vec3(0.03, 0.042, 0.06), uNightFactor);
-      vec3 roofFill = vec3(0.45) + 0.55 * (indirectDiff * lightScale + canyonBounce);
-      vec3 roofSun = 0.55 * directDiff * lightScale;
+      // Physical roof lighting (removed hardcoded vec3(0.45) white floor that glowed at night).
+      vec3 roofFill = indirectDiff * lightScale + canyonBounce * 0.20;
+      vec3 roofSun = directDiff * lightScale;
       col = uShaderRooftops > 0.5 && lodDetail > 0.0
         ? shadeRoof(membrane, roofFill, roofSun, lodDetail, bSeed)
         : membrane * (roofFill + roofSun);
@@ -339,12 +338,12 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
         vec2 paneUv = panePos / metrics.xy + 0.5;
         float paneUvY = paneUv.y;
         float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), paneUvY);
-        vec3 interiorDark = mix(vec3(0.045, 0.068, 0.098), vec3(0.008, 0.014, 0.026), uNightFactor);
-        vec3 blindDark = mix(vec3(0.32, 0.30, 0.27), vec3(0.015, 0.018, 0.024), uNightFactor);
+        vec3 interiorDark = mix(vec3(0.065, 0.095, 0.135), vec3(0.025, 0.042, 0.072), uNightFactor);
+        vec3 blindDark = mix(vec3(0.32, 0.30, 0.27), vec3(0.085, 0.105, 0.135), uNightFactor);
         float isIntlGlass = smoothstep(1.5, 2.0, vStyleId);
         // Real International curtain wall is metallic (0.55) so it reflects cool upper zenith sky (PMREM).
         vec3 skyReflTint = mix(uSkyZenithColor, uHemiSkyColor, 0.45);
-        float reflGain = mix(0.65, 1.35, isIntlGlass) * mix(1.0, 0.85, uNightFactor);
+        float reflGain = mix(0.65, 1.55, isIntlGlass) * mix(1.0, 1.15, uNightFactor);
         vec3 glassRefl = mix(envRefl, skyReflTint, isIntlGlass * 0.80)
           * (schlick * uEnvMapIntensity * uImpostorGlassFresnel * reflGain + isIntlGlass * 0.20 * uEnvMapIntensity)
           + uSunColor * sunGlint;

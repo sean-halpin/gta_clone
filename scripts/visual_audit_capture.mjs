@@ -89,6 +89,7 @@ try {
     rooftopMeta.push({
       presetId: r.presetId,
       targetCellKey: r.targetCellKey,
+      commitCaptured: Boolean(r.commitCaptured),
       commitFrameIdx: r.commitFrameIdx,
       swapDistanceM: r.swapDistanceM,
       targetRect: r.targetRect,

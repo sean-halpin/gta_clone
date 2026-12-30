@@ -1673,6 +1673,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 export interface RooftopPresetCapture {
   presetId: MoodPresetId;
   targetCellKey: string;
+  commitCaptured: boolean;
   commitFrameIdx: number;
   swapDistanceM: number;
   targetRect: ScreenRect;
@@ -1700,11 +1701,11 @@ export function runElevatedRooftopAudit(
   const cellSize = getCellSize(config);
   const swapBoundaryM = Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius);
   const avenueX = cellSize * 0.5;
-  const speedMs = 120 / 3.6;
+  const speedMs = 240 / 3.6; // 240 km/h high-speed elevated flyby
   const dt = 1 / 60;
-  const pitchRad = THREE.MathUtils.degToRad(18);
-  const lookDist = 240;
-  const camY = 85;
+  const pitchRad = THREE.MathUtils.degToRad(14);
+  const lookDist = 280;
+  const camY = 122; // above mid-rise roofline
   const lookY = camY - Math.tan(pitchRad) * lookDist;
   const out: RooftopPresetCapture[] = [];
 
@@ -1740,10 +1741,11 @@ export function runElevatedRooftopAudit(
 
       const frames: Array<{ z: number; dataUrl: string; committed: boolean }> = [];
       let commitIdx = -1;
+      let commitCaptured = false;
       let preDataUrl = '';
       let postDataUrl = '';
       let maskDataUrl = '';
-      let targetRect: ScreenRect = { x: 0, y: 0, w: gl.width, h: gl.height };
+      let targetRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
       let swapDistanceM = Math.round(swapBoundaryM);
 
       let z = startZ;
@@ -1766,6 +1768,7 @@ export function runElevatedRooftopAudit(
         // Locked-pose exact Pre/Post/Mask pair on the exact frame targetKey commits.
         if (commitIdx === -1 && !wasCommitted && nowCommitted) {
           commitIdx = f;
+          commitCaptured = true;
           swapDistanceM = Math.max(0, Math.round(Math.hypot(targetX - avenueX, targetZ - z)));
 
           // Post-commit (target chunk real, others unchanged)
@@ -1810,12 +1813,13 @@ export function runElevatedRooftopAudit(
       const flybyDataUrls = frames.slice(startSlice, startSlice + 16).map((x) => x.dataUrl);
       if (!preDataUrl) preDataUrl = captureFull();
       if (!postDataUrl) postDataUrl = captureFull();
-      if (!maskDataUrl) {
+      if (!commitCaptured) {
+        // Do NOT silently fall back to full 1280x720 — leave mask blank so scorecard flags MISSED_COMMIT_FRAMING.
         const mc = document.createElement('canvas');
         mc.width = gl.width;
         mc.height = gl.height;
         const mctx = mc.getContext('2d')!;
-        mctx.fillStyle = '#ffffff';
+        mctx.fillStyle = '#000000';
         mctx.fillRect(0, 0, mc.width, mc.height);
         maskDataUrl = mc.toDataURL('image/png');
       }
@@ -1823,6 +1827,7 @@ export function runElevatedRooftopAudit(
       out.push({
         presetId,
         targetCellKey: targetKey,
+        commitCaptured,
         commitFrameIdx: commitIdx - startSlice,
         swapDistanceM,
         targetRect,
