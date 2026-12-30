@@ -10,7 +10,7 @@ import {
 import { WINDOW_BLUEPRINT } from '../lighting/facadeLighting';
 import { HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { type CityConfig, getCellSize } from '../world/config';
-import { cellKey } from '../world/cityLayout';
+import { cellKey, generateCell } from '../world/cityLayout';
 import type { CityStreamer } from '../world/cityStreamer';
 import type { HorizonImpostorManager } from '../world/horizonImpostors';
 import {
@@ -1705,8 +1705,7 @@ export function runElevatedRooftopAudit(
   const dt = 1 / 60;
   const pitchRad = THREE.MathUtils.degToRad(14);
   const lookDist = 280;
-  const camY = 122; // above mid-rise roofline
-  const lookY = camY - Math.tan(pitchRad) * lookDist;
+  const baseCamY = 122; // minimum altitude above mid-rise roofline
   const out: RooftopPresetCapture[] = [];
 
   const captureFull = (): string => gl.toDataURL('image/png');
@@ -1732,6 +1731,19 @@ export function runElevatedRooftopAudit(
       // Start strictly outside the effective streaming radius so the target chunk is guaranteed
       // to begin EMPTY -> STAGING -> READY -> COMMITTED cleanly centered in view.
       const startZ = targetZ - effectiveLoadM - 38;
+      // Query blueprint along corridor so camera always flies strictly above foreground rooftops.
+      let maxFgRoofY = 0;
+      const startCz = Math.floor(startZ / cellSize);
+      for (let cz = startCz; cz < targetCz; cz++) {
+        const cData = generateCell(targetCx, cz, config);
+        if (cData.building && !cData.isPark) {
+          const lay = computeTierLayout(cData.building);
+          if (lay.totalHeight > maxFgRoofY) maxFgRoofY = lay.totalHeight;
+        }
+      }
+      const camY = Math.max(baseCamY, maxFgRoofY + 42);
+      const lookY = Math.max(22, camY - Math.tan(pitchRad) * lookDist);
+
       const targetBox = new THREE.Box3(
         new THREE.Vector3(targetX - cellSize * 0.42, 0, targetZ - cellSize * 0.42),
         new THREE.Vector3(targetX + cellSize * 0.42, 95, targetZ + cellSize * 0.42),

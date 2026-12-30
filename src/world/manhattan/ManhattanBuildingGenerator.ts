@@ -149,6 +149,16 @@ export function computeRooftopSilhouetteBoxes(
   const crownRand = createSeededRandom(config.seed ^ 0x3c6ef372);
 
   if (config.style === 'art-deco') {
+    // Include Art Deco stepped parapet rim matching real crown overhang.
+    boxes.push({
+      offsetX: topX,
+      bottomY: roofY - 0.15,
+      height: 0.95,
+      offsetZ: topZ,
+      width: topW + 0.44,
+      depth: topD + 0.44,
+      isSpireOrTrim: true,
+    });
     if (crownCfg.enabled === false) {
       boxes.push({ offsetX: topX, bottomY: roofY, height: 3.4, offsetZ: topZ, width: 5.6, depth: 5.2 });
       return boxes;
@@ -206,6 +216,18 @@ export function computeRooftopSilhouetteBoxes(
       });
     }
   } else {
+    if (config.style === 'beaux-arts') {
+      // Match real Beaux-Arts overhanging cornice crown slab + balustrade.
+      boxes.push({
+        offsetX: topX,
+        bottomY: roofY - 0.72,
+        height: 1.08,
+        offsetZ: topZ,
+        width: topW + 1.06,
+        depth: topD + 1.06,
+        isSpireOrTrim: true,
+      });
+    }
     boxes.push({ offsetX: topX, bottomY: roofY, height: 3.4, offsetZ: topZ, width: 5.6, depth: 5.2 });
     if (config.style === 'international' && crownRand() < 0.3) {
       boxes.push({
