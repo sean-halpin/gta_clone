@@ -25,7 +25,7 @@ import {
 } from '../src/world/sportCoupe';
 import { DriveModeController } from '../src/physics/driveController';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
-import { resetCityConfig } from '../src/config/cityConfig';
+import { CITY_CONFIG, resetCityConfig } from '../src/config/cityConfig';
 
 describe('Hero sport coupe GLB player vehicle', () => {
   beforeEach(() => {
@@ -36,8 +36,8 @@ describe('Hero sport coupe GLB player vehicle', () => {
     vi.restoreAllMocks();
   });
 
-  it('maps all 15 GLB material slots onto the shared PBR materials with coordinate-mapped light corners', () => {
-    expect(HERO_MATERIAL_SLOTS.length).toBe(15);
+  it('maps all 16 GLB material slots onto the shared PBR materials with coordinate-mapped light corners', () => {
+    expect(HERO_MATERIAL_SLOTS.length).toBe(16);
     for (const slot of HERO_MATERIAL_SLOTS) {
       const mapping = resolveHeroMaterialSlotMapping(slot, 0.5);
       expect(mapping).not.toBeNull();
@@ -52,6 +52,10 @@ describe('Hero sport coupe GLB player vehicle', () => {
     expect(resolveHeroMaterialSlotMapping('brake_caliper')).toEqual({
       material: 'sport-coupe-v3',
       partId: SPORT_COUPE_PART.CALIPER,
+    });
+    expect(resolveHeroMaterialSlotMapping('mirror_glass')).toEqual({
+      material: 'sport-coupe-v3',
+      partId: SPORT_COUPE_PART.CHROME,
     });
 
     // Engine +X is the left side; GLB headlight_FL sits at -X (engine FR), etc.
@@ -130,8 +134,80 @@ describe('Hero sport coupe GLB player vehicle', () => {
       expect(model.wheels[slot].spin.getAttribute('aCarPart')).toBeDefined();
       expect(model.wheels[slot].caliper.getAttribute('aCarPart')).toBeDefined();
     }
+    // Fallback model exposes the same 10 detachable panels + steering wheel rig as the GLB path.
+    expect(model.metrics.detachablePartIds.length).toBeGreaterThanOrEqual(8);
+    expect(model.metrics.hasSteeringWheel).toBe(true);
+    expect(model.steeringWheel).toBeTruthy();
+    expect(model.steeringWheel!.geometry.getAttribute('position').count).toBeGreaterThan(0);
+    expect(model.parts && Object.keys(model.parts).length).toBeGreaterThanOrEqual(8);
     expect(() => model.dispose()).not.toThrow();
     expect(() => model.dispose()).not.toThrow();
+  });
+
+  it('mounts steering wheel + detachable part meshes and drives steering wheel from the road-wheel steer source', () => {
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    (globalThis as unknown as { window?: unknown }).window = { addEventListener, removeEventListener };
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 1000);
+    const controller = new DriveModeController(scene, camera, DEFAULT_CITY_CONFIG);
+    try {
+      const fallback = createFallbackHeroCarModel();
+      const privateCtrl = controller as unknown as {
+        replaceHeroModel(m: LoadedHeroCarModel): void;
+        syncSteeringWheelFromSteerAngle(a: number): void;
+        getHeroSceneDebugInfo(): {
+          steeringWheel: {
+            present: boolean;
+            pivotPos: [number, number, number] | null;
+            rotationY: number;
+            ratio: number;
+          };
+          parts: string[];
+        };
+      };
+      privateCtrl.replaceHeroModel(fallback);
+      const info = privateCtrl.getHeroSceneDebugInfo();
+      expect(info.steeringWheel.present).toBe(true);
+      expect(info.steeringWheel.ratio).toBeCloseTo(CITY_CONFIG.driving.steeringWheelRatio, 5);
+      expect(info.steeringWheel.pivotPos![0]).toBeCloseTo(-0.36, 4);
+      expect(info.steeringWheel.pivotPos![1]).toBeCloseTo(0.785 - 0.735, 4);
+      expect(info.steeringWheel.pivotPos![2]).toBeCloseTo(0.31, 4);
+      expect(controller.carGroup.getObjectByName('player-steering-wheel-pivot')).toBeTruthy();
+      expect(controller.carGroup.getObjectByName('player-steering-wheel-mesh')).toBeTruthy();
+      expect(info.parts.length).toBeGreaterThanOrEqual(8);
+
+      const steerRad = 0.35;
+      privateCtrl.syncSteeringWheelFromSteerAngle(steerRad);
+      const after = privateCtrl.getHeroSceneDebugInfo();
+      expect(after.steeringWheel.rotationY).toBeCloseTo(steerRad * CITY_CONFIG.driving.steeringWheelRatio, 5);
+      // Wheel spins around the steering-column local Y axis (rim lies in local X-Z plane).
+      const pivot = controller.carGroup.getObjectByName('player-steering-wheel-pivot')!;
+      const baseQ = new THREE.Quaternion().fromArray(fallback.steeringWheel!.pivotQuaternion);
+      const expectedQ = baseQ.clone().multiply(
+        new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(0, 1, 0),
+          steerRad * CITY_CONFIG.driving.steeringWheelRatio,
+        ),
+      );
+      expect(Math.abs(pivot.quaternion.dot(expectedQ))).toBeCloseTo(1, 4);
+      // A rim point rotates around the tilted steering column (not world Y).
+      const rimPoint = new THREE.Vector3(0.17, 0, 0).applyQuaternion(pivot.quaternion);
+      const expectedRim = new THREE.Vector3(0.17, 0, 0).applyQuaternion(expectedQ);
+      expect(rimPoint.distanceTo(expectedRim)).toBeLessThan(1e-4);
+      // Column axis (local +Y) is unchanged by spin about local Y.
+      const localY = new THREE.Vector3(0, 1, 0).applyQuaternion(pivot.quaternion);
+      const baseY = new THREE.Vector3(0, 1, 0).applyQuaternion(baseQ);
+      expect(localY.dot(baseY)).toBeCloseTo(1, 4);
+      // Fallback rim geometry must lie in the local X-Z plane (normal = local Y) like the GLB.
+      const bb = fallback.steeringWheel!.geometry.boundingBox!;
+      expect(bb.max.x - bb.min.x).toBeGreaterThan(0.3);
+      expect(bb.max.z - bb.min.z).toBeGreaterThan(0.3);
+      expect(bb.max.y - bb.min.y).toBeLessThan(0.12);
+    } finally {
+      controller.dispose();
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
   });
 
   it('mounts the 4 hub/spin/caliper hierarchies with mirrored -X wrappers and symmetric forward spin', () => {

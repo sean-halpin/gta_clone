@@ -24,6 +24,9 @@ export const PLAYER_REST_SUSPENSION_LENGTH = 0.473;
 /** Body-local wheel centre Y at nominal rest ride height (`hardpoint - rest suspension`). */
 export const PLAYER_REST_WHEEL_CENTER_LOCAL_Y =
   PLAYER_WHEEL_HARDPOINT_Y - PLAYER_REST_SUSPENSION_LENGTH;
+/** Shared rigid-body origin height / visual mesh offset for parked coupes (same hull as player). */
+export const PARKED_CAR_BODY_CENTER_Y = 0.833;
+export const PARKED_CAR_MESH_OFFSET_Y = -PARKED_CAR_BODY_CENTER_Y;
 
 export interface PlayerWheelSpec {
   slot: HeroWheelSlot;

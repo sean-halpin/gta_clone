@@ -112,6 +112,14 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.bloom.threshold).toBe(0.88);
     expect(CITY_CONFIG.bloom.radius).toBe(0.62);
     expect(CITY_CONFIG.ultraRealism.glassWarping).toBe(0.012);
+    expect(CITY_CONFIG.ultraRealism.carContactShadowOpacity).toBe(0.62);
+    expect(CITY_CONFIG.ultraRealism.carContactShadowScale).toBe(1.0);
+    expect(CITY_CONFIG.driving.steeringWheelRatio).toBe(10);
+    expect(CITY_CONFIG.softBody.partDetachSpeedKmh).toBe(50);
+    expect(CITY_CONFIG.softBody.partBendMinSpeedKmh).toBe(10);
+    expect(CITY_CONFIG.softBody.partHitMargin).toBe(0.18);
+    expect(CITY_CONFIG.softBody.manualNodeMoveSpeed).toBe(0.65);
+    expect(CITY_CONFIG.softBody.parkedCarDamageEnabled).toBe(true);
     expect(CITY_CONFIG.interiors.windowRecessDepth).toBe(0.18);
     expect(CITY_CONFIG.interiors.mullionBevelStrength).toBe(1.0);
     expect(CITY_CONFIG.interiors.blindParallaxOffset).toBe(0.14);
@@ -158,6 +166,14 @@ describe('CITY_CONFIG', () => {
     CITY_CONFIG.lighting.adaptiveDpr = false;
     CITY_CONFIG.lighting.cameraNear = 0.4;
     CITY_CONFIG.materials.anisotropyCap = '2';
+    CITY_CONFIG.driving.steeringWheelRatio = 12;
+    CITY_CONFIG.ultraRealism.carContactShadowOpacity = 0.74;
+    CITY_CONFIG.ultraRealism.carContactShadowScale = 1.12;
+    CITY_CONFIG.softBody.partDetachSpeedKmh = 64;
+    CITY_CONFIG.softBody.partBendMinSpeedKmh = 14;
+    CITY_CONFIG.softBody.partHitMargin = 0.24;
+    CITY_CONFIG.softBody.manualNodeMoveSpeed = 1.1;
+    CITY_CONFIG.softBody.parkedCarDamageEnabled = false;
     const dumped = serializeCityConfig();
 
     resetCityConfig();
@@ -183,6 +199,14 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.lighting.adaptiveDpr).toBe(false);
     expect(CITY_CONFIG.lighting.cameraNear).toBe(0.4);
     expect(CITY_CONFIG.materials.anisotropyCap).toBe('2');
+    expect(CITY_CONFIG.driving.steeringWheelRatio).toBe(12);
+    expect(CITY_CONFIG.ultraRealism.carContactShadowOpacity).toBe(0.74);
+    expect(CITY_CONFIG.ultraRealism.carContactShadowScale).toBe(1.12);
+    expect(CITY_CONFIG.softBody.partDetachSpeedKmh).toBe(64);
+    expect(CITY_CONFIG.softBody.partBendMinSpeedKmh).toBe(14);
+    expect(CITY_CONFIG.softBody.partHitMargin).toBe(0.24);
+    expect(CITY_CONFIG.softBody.manualNodeMoveSpeed).toBe(1.1);
+    expect(CITY_CONFIG.softBody.parkedCarDamageEnabled).toBe(false);
 
     expect(loadCityConfigFromJson('not json').ok).toBe(false);
     expect(loadCityConfigFromJson('[1,2,3]').ok).toBe(false);
