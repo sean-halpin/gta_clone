@@ -1,4 +1,5 @@
 import { computeRenderBreakdown } from './debug/renderBreakdown';
+import { type ImpostorAuditResult, runImpostorPopAudit } from './debug/impostorAudit';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -486,12 +487,49 @@ const finishBench = (aborted = false): void => {
   res?.(aborted ? null : report);
 };
 
-// Trigger repeatable runs via `?bench=200kmh` or `?bench=400kmh` URL flags.
-if (typeof window !== 'undefined' && ['200kmh', '400kmh'].includes(new URLSearchParams(window.location.search).get('bench') ?? '')) {
-  window.setTimeout(() => {
-    if (new URLSearchParams(window.location.search).get('bench') === '400kmh') void run400KmhBenchmark();
-    else void run200KmhBenchmark();
-  }, 1500);
+let impostorAuditRunning = false;
+async function runImpostorAuditNow(): Promise<ImpostorAuditResult | null> {
+  if (impostorAuditRunning || benchProfiler.active) return null;
+  impostorAuditRunning = true;
+  if (flyby.isActive()) flyby.stop();
+  try {
+    const result = await runImpostorPopAudit({
+      scene,
+      camera,
+      renderer,
+      config,
+      cityStreamer,
+      horizonImpostors,
+      infiniteGroundMesh: infiniteGround.mesh,
+      renderNow: () => {
+        renderer.info.reset();
+        if (useBloom()) composer.render();
+        else renderer.render(scene, camera);
+      },
+    });
+    (window as unknown as Record<string, unknown>).__lastImpostorAudit = result;
+    console.log('[IMPOSTOR POP AUDIT SUMMARY]', result.report.summary, result.report.approach.swapGlitchFlags);
+    return result;
+  } finally {
+    impostorAuditRunning = false;
+    renderer.shadowMap.needsUpdate = true;
+  }
+}
+
+// Trigger repeatable runs via `?bench=200kmh`, `?bench=400kmh`, or `?audit=impostor` URL flags.
+if (typeof window !== 'undefined') {
+  const sp = new URLSearchParams(window.location.search);
+  const benchParam = sp.get('bench') ?? '';
+  if (['200kmh', '400kmh'].includes(benchParam)) {
+    window.setTimeout(() => {
+      if (benchParam === '400kmh') void run400KmhBenchmark();
+      else void run200KmhBenchmark();
+    }, 1500);
+  } else if (sp.get('audit') === 'impostor') {
+    window.setTimeout(() => {
+      void runImpostorAuditNow();
+    }, 1500);
+  }
 }
 
 const onBenchAbortKey = (e: KeyboardEvent): void => {
@@ -659,6 +697,7 @@ const debugMenu = new DebugMenu({
   onRun200KmhBench: () => run200KmhBenchmark(),
   onRun400KmhBench: () => run400KmhBenchmark(),
   onGetLastBenchReport: () => benchProfiler.lastReport,
+  onRunImpostorAudit: () => runImpostorAuditNow(),
   onStartFlyby: () => {
     if (!flyby.isActive()) flyby.start(false);
     else if (flyby.isPaused()) flyby.resume();

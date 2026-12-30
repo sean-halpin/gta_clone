@@ -38,6 +38,7 @@ import {
   formatTriangles,
 } from './perfProfiler';
 import type { IntersectionBenchReport } from './intersectionBenchmark';
+import type { ImpostorAuditResult } from './impostorAudit';
 
 export interface DebugMenuCallbacks {
   onLiveUpdate: (section: CityConfigSection, key: string) => void;
@@ -50,6 +51,7 @@ export interface DebugMenuCallbacks {
   onRun200KmhBench?: () => Promise<IntersectionBenchReport | null>;
   onRun400KmhBench?: () => Promise<IntersectionBenchReport | null>;
   onGetLastBenchReport?: () => IntersectionBenchReport | null;
+  onRunImpostorAudit?: () => Promise<ImpostorAuditResult | null>;
   onStartFlyby: () => void;
   onRestartFlyby?: () => void;
   onSeekFlyby?: (progress: number) => void;
@@ -2536,9 +2538,69 @@ export class DebugMenu {
           }
         });
 
+        const impAuditBtn = document.createElement('button');
+        impAuditBtn.type = 'button';
+        impAuditBtn.className = 'dd-btn dd-btn-primary';
+        impAuditBtn.style.width = '100%';
+        impAuditBtn.style.marginTop = '6px';
+        impAuditBtn.textContent = 'Run Impostor Pop Audit';
+        const impAuditOut = document.createElement('div');
+        impAuditOut.className = 'dd-status';
+        impAuditOut.style.fontSize = '10px';
+        impAuditOut.textContent = 'Impostor audit: idle.';
+        const impDownloads = document.createElement('div');
+        impDownloads.style.display = 'none';
+        impDownloads.style.gap = '4px';
+        impDownloads.style.flexWrap = 'wrap';
+        impDownloads.style.marginTop = '4px';
+        const makeDlBtn = (label: string, filename: string, getHref: () => string | null) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dd-btn';
+          b.style.flex = '1 1 30%';
+          b.textContent = label;
+          b.addEventListener('click', () => {
+            const href = getHref();
+            if (!href) return;
+            const a = document.createElement('a');
+            a.href = href;
+            a.download = filename;
+            a.click();
+          });
+          return b;
+        };
+        let lastImpResult: ImpostorAuditResult | null = null;
+        impDownloads.append(
+          makeDlBtn('Archetypes PNG', 'impostor-archetype-montage.png', () => lastImpResult?.archetypeMontageDataUrl ?? null),
+          makeDlBtn('Approach PNG', 'impostor-approach-strip.png', () => lastImpResult?.approachStripDataUrl ?? null),
+          makeDlBtn('Report JSON', 'impostor-audit-report.json', () =>
+            lastImpResult ? `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(lastImpResult.report, null, 2))}` : null),
+        );
+        impAuditBtn.addEventListener('click', async () => {
+          impAuditBtn.disabled = true;
+          impAuditBtn.textContent = 'Running Impostor Pop Audit...';
+          impAuditOut.textContent = 'Capturing isolated archetypes & live approach...';
+          try {
+            const res = await this.callbacks.onRunImpostorAudit?.();
+            if (res) {
+              lastImpResult = res;
+              impDownloads.style.display = 'flex';
+              const s = res.report.summary;
+              const fl = res.report.approach.swapGlitchFlags;
+              impAuditOut.textContent =
+                `Worst: ${s.worstArchetype} (${s.worstGrade}) | Grades A:${s.gradeCounts.A} B:${s.gradeCounts.B} C:${s.gradeCounts.C} D:${s.gradeCounts.D} F:${s.gradeCounts.F} | swap=${fl.swapDistanceM}m blink=${fl.hadEmptyBlinkFrame} double=${fl.hadDoubleRenderOverlap}`;
+            } else {
+              impAuditOut.textContent = 'Impostor audit failed or cancelled.';
+            }
+          } finally {
+            impAuditBtn.disabled = false;
+            impAuditBtn.textContent = 'Run Impostor Pop Audit';
+          }
+        });
+
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut);
-        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 400 kmh' });
+        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, impDownloads);
+        trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 400 kmh impostor pop' });
       }
 
       card.appendChild(controls);

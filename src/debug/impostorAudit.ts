@@ -1,0 +1,1066 @@
+import * as THREE from 'three';
+import { CITY_CONFIG } from '../config/cityConfig';
+import { WINDOW_BLUEPRINT } from '../lighting/facadeLighting';
+import { type CityConfig, getCellSize } from '../world/config';
+import { cellKey } from '../world/cityLayout';
+import type { CityStreamer } from '../world/cityStreamer';
+import type { HorizonImpostorManager } from '../world/horizonImpostors';
+import {
+  ManhattanBuildingGenerator,
+  type WindowPlacement,
+  chooseArtDecoCrown,
+  computeRooftopSilhouetteBoxes,
+  computeTierLayout,
+} from '../world/manhattan/ManhattanBuildingGenerator';
+import {
+  StyleWindowBatch,
+  createSharedWindowStyleAssets,
+  createWindowRng,
+  disposeSharedWindowStyleAssets,
+} from '../world/manhattan/interiorWindows';
+import {
+  type ArchitecturalStyle,
+  METRIC,
+  type ManhattanBuildingConfig,
+  STYLE_PALETTES,
+  createSeededRandom,
+} from '../world/manhattan/types';
+import { stripHiddenBottomFaces } from '../world/manhattan/geometryUtils';
+
+export type PopGrade = 'A' | 'B' | 'C' | 'D' | 'F';
+
+export type PopCauseTag =
+  | 'SILHOUETTE_OFFSET'
+  | 'BRIGHTNESS_MISMATCH'
+  | 'COLOR_TEMP_DRIFT'
+  | 'FLAT_FACADE_DETAIL'
+  | 'SWAP_BLINK'
+  | 'DOUBLE_RENDER'
+  | 'OK';
+
+export interface TileMetrics {
+  silhouetteMismatchPct: number;
+  meanLumaDelta: number;
+  meanRgbRmse: number;
+  windowContrastDelta: number;
+  meanColorTempShift: number;
+  overlapPixels: number;
+  unionPixels: number;
+  grade: PopGrade;
+  likelyCause: PopCauseTag;
+}
+
+export interface SwapGlitchFlags {
+  hadEmptyBlinkFrame: boolean;
+  hadDoubleRenderOverlap: boolean;
+  swapDistanceM: number;
+}
+
+export interface ArchetypeTileReport extends TileMetrics {
+  archetypeId: string;
+  style: ArchitecturalStyle;
+  distanceLabel: string;
+  distanceM: number;
+  widthBays: number;
+  depthBays: number;
+  floorCount: number;
+  seed: number;
+}
+
+export interface ImpostorAuditReport {
+  timestampIso: string;
+  swapBoundaryM: number;
+  rendererInfo: string;
+  viewport: { width: number; height: number };
+  tileSize: number;
+  tiles: ArchetypeTileReport[];
+  rankedWorst: ArchetypeTileReport[];
+  approach: {
+    targetCellKey: string;
+    targetStyle: ArchitecturalStyle;
+    targetFloorCount: number;
+    swapGlitchFlags: SwapGlitchFlags;
+    lockedSwapMetrics: TileMetrics;
+  };
+  summary: {
+    totalTiles: number;
+    gradeCounts: Record<PopGrade, number>;
+    worstGrade: PopGrade;
+    worstArchetype: string;
+    primaryCauses: Array<{ cause: PopCauseTag; count: number }>;
+  };
+}
+
+export interface ImpostorAuditResult {
+  report: ImpostorAuditReport;
+  archetypeMontageDataUrl: string;
+  approachStripDataUrl: string;
+}
+
+export interface ImpostorAuditContext {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  renderer: THREE.WebGLRenderer;
+  config: CityConfig;
+  cityStreamer: CityStreamer;
+  horizonImpostors: HorizonImpostorManager;
+  infiniteGroundMesh: THREE.Object3D;
+  renderNow: () => void;
+}
+
+// ---------------------------------------------------------------------------
+// Pure Pixel-Diff, Silhouette-Mismatch & Pop-Severity Grading Math (Node-safe)
+// ---------------------------------------------------------------------------
+
+const LUMA_R = 0.2126;
+const LUMA_G = 0.7152;
+const LUMA_B = 0.0722;
+const GRADE_ORDER: Record<PopGrade, number> = { A: 0, B: 1, C: 2, D: 3, F: 4 };
+
+export function computePerceivedLuma(r: number, g: number, b: number): number {
+  return LUMA_R * r + LUMA_G * g + LUMA_B * b;
+}
+
+export function gradePopSeverity(
+  metrics: Pick<TileMetrics, 'silhouetteMismatchPct' | 'meanRgbRmse' | 'meanLumaDelta'>,
+  swapFlags?: Pick<SwapGlitchFlags, 'hadEmptyBlinkFrame' | 'hadDoubleRenderOverlap'>,
+): PopGrade {
+  if (swapFlags?.hadEmptyBlinkFrame || swapFlags?.hadDoubleRenderOverlap) return 'F';
+  const s = metrics.silhouetteMismatchPct;
+  const rmse = metrics.meanRgbRmse;
+  const absLuma = Math.abs(metrics.meanLumaDelta);
+  if (s < 2 && rmse < 10 && absLuma < 6) return 'A';
+  if (s < 5 && rmse < 18) return 'B';
+  if (s < 10 && rmse < 30) return 'C';
+  if (s < 20 && rmse < 48) return 'D';
+  return 'F';
+}
+
+export function classifyLikelyCause(
+  metrics: Pick<
+    TileMetrics,
+    'silhouetteMismatchPct' | 'meanLumaDelta' | 'meanRgbRmse' | 'windowContrastDelta' | 'meanColorTempShift' | 'grade'
+  >,
+  swapFlags?: Pick<SwapGlitchFlags, 'hadEmptyBlinkFrame' | 'hadDoubleRenderOverlap'>,
+): PopCauseTag {
+  if (swapFlags?.hadEmptyBlinkFrame) return 'SWAP_BLINK';
+  if (swapFlags?.hadDoubleRenderOverlap) return 'DOUBLE_RENDER';
+  if (metrics.grade === 'A') return 'OK';
+  if (metrics.silhouetteMismatchPct >= 5) return 'SILHOUETTE_OFFSET';
+  if (Math.abs(metrics.meanLumaDelta) >= 12) return 'BRIGHTNESS_MISMATCH';
+  if (Math.abs(metrics.meanColorTempShift) >= 10) return 'COLOR_TEMP_DRIFT';
+  if (metrics.windowContrastDelta <= -10) return 'FLAT_FACADE_DETAIL';
+  // Fall back to the strongest normalized signal.
+  const scores: Array<[PopCauseTag, number]> = [
+    ['SILHOUETTE_OFFSET', metrics.silhouetteMismatchPct / 5],
+    ['BRIGHTNESS_MISMATCH', Math.abs(metrics.meanLumaDelta) / 10],
+    ['COLOR_TEMP_DRIFT', Math.abs(metrics.meanColorTempShift) / 10],
+    ['FLAT_FACADE_DETAIL', Math.max(0, -metrics.windowContrastDelta) / 10],
+  ];
+  scores.sort((a, b) => b[1] - a[1]);
+  return scores[0][1] > 0.25 ? scores[0][0] : 'BRIGHTNESS_MISMATCH';
+}
+
+export interface TileDiffResult {
+  metrics: TileMetrics;
+  diffRgba: Uint8ClampedArray;
+}
+
+/**
+ * Computes silhouette mismatch, brightness delta, RGB RMSE, contrast delta,
+ * Pop Severity Grade, auto-classified cause, and a 4x amplified diff heatmap
+ * (magenta = silhouette mismatch, black->yellow->red = 4x color error).
+ */
+export function computeTileMetricsAndDiff(
+  realRgba: Uint8ClampedArray | Uint8Array,
+  impRgba: Uint8ClampedArray | Uint8Array,
+  bgRgba: Uint8ClampedArray | Uint8Array,
+  pixelCount: number,
+  options?: { bgTolerance?: number; swapFlags?: Pick<SwapGlitchFlags, 'hadEmptyBlinkFrame' | 'hadDoubleRenderOverlap'> },
+): TileDiffResult {
+  const tol = options?.bgTolerance ?? 10;
+  const diffRgba = new Uint8ClampedArray(pixelCount * 4);
+
+  let unionPixels = 0;
+  let overlapPixels = 0;
+  let mismatchPixels = 0;
+  let sumLumaReal = 0;
+  let sumLumaImp = 0;
+  let sumLumaRealSq = 0;
+  let sumLumaImpSq = 0;
+  let sumSqErr = 0;
+  let sumTempDelta = 0;
+
+  for (let i = 0; i < pixelCount; i++) {
+    const o = i * 4;
+    const rr = realRgba[o];
+    const rg = realRgba[o + 1];
+    const rb = realRgba[o + 2];
+    const ir = impRgba[o];
+    const ig = impRgba[o + 1];
+    const ib = impRgba[o + 2];
+    const br = bgRgba[o];
+    const bg = bgRgba[o + 1];
+    const bb = bgRgba[o + 2];
+
+    const realDiff = Math.max(Math.abs(rr - br), Math.abs(rg - bg), Math.abs(rb - bb));
+    const impDiff = Math.max(Math.abs(ir - br), Math.abs(ig - bg), Math.abs(ib - bb));
+    const inReal = realDiff > tol;
+    const inImp = impDiff > tol;
+
+    if (!inReal && !inImp) {
+      // Pure sky/background pixel -> muted dark slate in heatmap.
+      diffRgba[o] = 16;
+      diffRgba[o + 1] = 20;
+      diffRgba[o + 2] = 28;
+      diffRgba[o + 3] = 255;
+      continue;
+    }
+
+    unionPixels += 1;
+    if (inReal !== inImp) {
+      mismatchPixels += 1;
+      // Magenta highlights silhouette mismatch.
+      diffRgba[o] = 255;
+      diffRgba[o + 1] = 0;
+      diffRgba[o + 2] = 255;
+      diffRgba[o + 3] = 255;
+      continue;
+    }
+
+    overlapPixels += 1;
+    const dr = ir - rr;
+    const dg = ig - rg;
+    const db = ib - rb;
+    sumSqErr += (dr * dr + dg * dg + db * db) / 3;
+
+    const lReal = computePerceivedLuma(rr, rg, rb);
+    const lImp = computePerceivedLuma(ir, ig, ib);
+    sumLumaReal += lReal;
+    sumLumaImp += lImp;
+    sumLumaRealSq += lReal * lReal;
+    sumLumaImpSq += lImp * lImp;
+
+    const tempReal = rr - rb;
+    const tempImp = ir - ib;
+    sumTempDelta += tempImp - tempReal;
+
+    // 4x amplified color error mapped Black -> Yellow -> Red.
+    const errMag = (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) / 3;
+    const norm = Math.min(1, (errMag * 4) / 255);
+    if (norm < 0.5) {
+      const t = norm * 2;
+      diffRgba[o] = Math.round(255 * t);
+      diffRgba[o + 1] = Math.round(255 * t);
+      diffRgba[o + 2] = 0;
+    } else {
+      const t = (norm - 0.5) * 2;
+      diffRgba[o] = 255;
+      diffRgba[o + 1] = Math.round(255 * (1 - t));
+      diffRgba[o + 2] = 0;
+    }
+    diffRgba[o + 3] = 255;
+  }
+
+  const silhouetteMismatchPct = unionPixels > 0 ? (mismatchPixels / unionPixels) * 100 : 0;
+  const meanRgbRmse = overlapPixels > 0 ? Math.sqrt(sumSqErr / overlapPixels) : 0;
+  const meanLumaReal = overlapPixels > 0 ? sumLumaReal / overlapPixels : 0;
+  const meanLumaImp = overlapPixels > 0 ? sumLumaImp / overlapPixels : 0;
+  const meanLumaDelta = meanLumaImp - meanLumaReal;
+  const varReal = overlapPixels > 0 ? Math.max(0, sumLumaRealSq / overlapPixels - meanLumaReal * meanLumaReal) : 0;
+  const varImp = overlapPixels > 0 ? Math.max(0, sumLumaImpSq / overlapPixels - meanLumaImp * meanLumaImp) : 0;
+  const windowContrastDelta = Math.sqrt(varImp) - Math.sqrt(varReal);
+  const meanColorTempShift = overlapPixels > 0 ? sumTempDelta / overlapPixels : 0;
+
+  const base: TileMetrics = {
+    silhouetteMismatchPct: Number(silhouetteMismatchPct.toFixed(2)),
+    meanLumaDelta: Number(meanLumaDelta.toFixed(2)),
+    meanRgbRmse: Number(meanRgbRmse.toFixed(2)),
+    windowContrastDelta: Number(windowContrastDelta.toFixed(2)),
+    meanColorTempShift: Number(meanColorTempShift.toFixed(2)),
+    overlapPixels,
+    unionPixels,
+    grade: 'A',
+    likelyCause: 'OK',
+  };
+  base.grade = gradePopSeverity(base, options?.swapFlags);
+  base.likelyCause = classifyLikelyCause(base, options?.swapFlags);
+  return { metrics: base, diffRgba };
+}
+
+export function rankWorstTiles(tiles: readonly ArchetypeTileReport[]): ArchetypeTileReport[] {
+  return [...tiles].sort((a, b) => {
+    const gDiff = GRADE_ORDER[b.grade] - GRADE_ORDER[a.grade];
+    if (gDiff !== 0) return gDiff;
+    const sDiff = b.silhouetteMismatchPct - a.silhouetteMismatchPct;
+    if (Math.abs(sDiff) > 0.01) return sDiff;
+    return b.meanRgbRmse - a.meanRgbRmse;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Archetype Enumeration & Exact Impostor Instance Builder
+// ---------------------------------------------------------------------------
+
+interface BuildingArchetypeSpec {
+  id: string;
+  config: ManhattanBuildingConfig;
+}
+
+function findArtDecoSeedForCrown(target: 'parapet' | 'ziggurat' | 'spire', floorCount: number): number {
+  const layout = computeTierLayout({
+    widthBays: 6,
+    depthBays: 6,
+    floorCount,
+    setbackSteps: 2,
+    style: 'art-deco',
+    seed: 1,
+  });
+  const topW = layout.shaftTiers[layout.shaftTiers.length - 1].widthBays * METRIC.bayWidth;
+  for (let s = 100; s < 10000; s++) {
+    const rng = createSeededRandom(s + 9173);
+    const decision = chooseArtDecoCrown(floorCount, rng, topW, CITY_CONFIG.crowns);
+    if (decision.type === target) return s;
+  }
+  return 100;
+}
+
+export function enumerateBuildingArchetypes(): BuildingArchetypeSpec[] {
+  return [
+    {
+      id: 'art-deco-parapet',
+      config: {
+        widthBays: 6,
+        depthBays: 6,
+        floorCount: 22,
+        setbackSteps: 2,
+        style: 'art-deco',
+        seed: findArtDecoSeedForCrown('parapet', 22),
+      },
+    },
+    {
+      id: 'art-deco-ziggurat',
+      config: {
+        widthBays: 6,
+        depthBays: 6,
+        floorCount: 26,
+        setbackSteps: 2,
+        style: 'art-deco',
+        seed: findArtDecoSeedForCrown('ziggurat', 26),
+      },
+    },
+    {
+      id: 'art-deco-spire',
+      config: {
+        widthBays: 6,
+        depthBays: 6,
+        floorCount: Math.max(CITY_CONFIG.crowns.spireMinFloors, 32),
+        setbackSteps: 3,
+        style: 'art-deco',
+        seed: findArtDecoSeedForCrown('spire', Math.max(CITY_CONFIG.crowns.spireMinFloors, 32)),
+      },
+    },
+    {
+      id: 'beaux-arts',
+      config: {
+        widthBays: 6,
+        depthBays: 6,
+        floorCount: 16,
+        setbackSteps: 1,
+        style: 'beaux-arts',
+        seed: 421,
+      },
+    },
+    {
+      id: 'international',
+      config: {
+        widthBays: 6,
+        depthBays: 6,
+        floorCount: 28,
+        setbackSteps: 2,
+        style: 'international',
+        seed: 733,
+      },
+    },
+  ];
+}
+
+function packColorBytes(out: Uint8Array, offset: number, hex: number): void {
+  const c = new THREE.Color(hex);
+  out[offset] = Math.round(Math.min(1, Math.max(0, c.r)) * 255);
+  out[offset + 1] = Math.round(Math.min(1, Math.max(0, c.g)) * 255);
+  out[offset + 2] = Math.round(Math.min(1, Math.max(0, c.b)) * 255);
+}
+
+function styleToId(style: ArchitecturalStyle): number {
+  if (style === 'art-deco') return 0;
+  if (style === 'beaux-arts') return 1;
+  return 2;
+}
+
+/**
+ * Builds a standalone InstancedMesh reusing the live `HorizonImpostorManager.material`
+ * (ZERO new shader programs!) with exact matching tier + crown/spire attributes.
+ */
+function buildIsolatedImpostorMesh(
+  bCfg: ManhattanBuildingConfig,
+  worldX: number,
+  worldZ: number,
+  sidewalkY: number,
+  sharedMaterial: THREE.ShaderMaterial,
+): THREE.InstancedMesh {
+  const layout = computeTierLayout(bCfg);
+  const palette = STYLE_PALETTES[bCfg.style];
+  const sId = styleToId(bCfg.style);
+  const trimHex = bCfg.style === 'international' ? palette.mullion : palette.trim;
+  const bayW = METRIC.bayWidth;
+  const floorH = METRIC.shaftFloorHeight;
+  const eps = Math.max(0, Math.min(0.4, CITY_CONFIG.horizon.impostorInwardEpsilon));
+  const baseW = bCfg.widthBays * bayW;
+  const baseD = bCfg.depthBays * bayW;
+
+  const crownBoxes = computeRooftopSilhouetteBoxes(bCfg, layout, CITY_CONFIG.crowns);
+  const maxBoxes = layout.shaftTiers.length + crownBoxes.length;
+
+  const baseGeom = new THREE.BoxGeometry(1, 1, 1);
+  stripHiddenBottomFaces(baseGeom);
+  baseGeom.deleteAttribute('uv');
+
+  const masonryColors = new Uint8Array(maxBoxes * 3);
+  const spandrelColors = new Uint8Array(maxBoxes * 3);
+  const trimColors = new Uint8Array(maxBoxes * 3);
+  const layoutMetrics = new Float32Array(maxBoxes * 4);
+  const styleIds = new Float32Array(maxBoxes);
+  const tierBounds = new Float32Array(maxBoxes * 3);
+  const windowMetrics = new Float32Array(maxBoxes * 4);
+  const localOrigins = new Float32Array(maxBoxes * 2);
+  const visibility = new Uint8Array(maxBoxes);
+
+  const mesh = new THREE.InstancedMesh(baseGeom, sharedMaterial, maxBoxes);
+  mesh.frustumCulled = false;
+  const matrices = mesh.instanceMatrix.array as Float32Array;
+  let idx = 0;
+
+  const pushBox = (
+    x: number,
+    bottomY: number,
+    height: number,
+    z: number,
+    w: number,
+    d: number,
+    styleId: number,
+    originX: number,
+    originZ: number,
+    masonryHex: number,
+    spandrelHex: number,
+    trimHexVal: number,
+    applyEpsilon: boolean,
+    illuminated: boolean,
+  ) => {
+    const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2) : w;
+    const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2) : d;
+    const shrinkH = applyEpsilon ? Math.max(0.4, height - eps) : height;
+    const o = idx * 16;
+    matrices[o] = shrinkW;
+    matrices[o + 5] = shrinkH;
+    matrices[o + 10] = shrinkD;
+    matrices[o + 12] = x;
+    matrices[o + 13] = bottomY + shrinkH * 0.5;
+    matrices[o + 14] = z;
+    matrices[o + 15] = 1;
+
+    packColorBytes(masonryColors, idx * 3, masonryHex);
+    packColorBytes(spandrelColors, idx * 3, spandrelHex);
+    packColorBytes(trimColors, idx * 3, trimHexVal);
+
+    const mOff = idx * 4;
+    layoutMetrics[mOff] = floorH;
+    layoutMetrics[mOff + 1] = bayW;
+    layoutMetrics[mOff + 2] = layout.baseHeight;
+    layoutMetrics[mOff + 3] = bCfg.seed & 0x00ffffff;
+    styleIds[idx] = styleId;
+    tierBounds[idx * 3] = bottomY;
+    tierBounds[idx * 3 + 1] = bottomY + height;
+    tierBounds[idx * 3 + 2] = illuminated ? 1 : 0;
+    const win = WINDOW_BLUEPRINT[bCfg.style];
+    windowMetrics[mOff] = win.width / bayW;
+    windowMetrics[mOff + 1] = win.height / floorH;
+    windowMetrics[mOff + 2] = win.centerY / floorH;
+    windowMetrics[mOff + 3] = bCfg.seed >>> 24;
+    localOrigins[idx * 2] = originX;
+    localOrigins[idx * 2 + 1] = originZ;
+    visibility[idx] = 255;
+    idx += 1;
+  };
+
+  const firstTier = layout.shaftTiers[0];
+  pushBox(
+    worldX + firstTier.offsetX,
+    sidewalkY,
+    layout.baseHeight + firstTier.height,
+    worldZ + firstTier.offsetZ,
+    baseW,
+    baseD,
+    sId,
+    worldX + firstTier.offsetX - baseW * 0.5,
+    worldZ + firstTier.offsetZ - baseD * 0.5,
+    palette.wall,
+    palette.spandrel,
+    trimHex,
+    true,
+    false,
+  );
+  for (let t = 1; t < layout.shaftTiers.length; t++) {
+    const tier = layout.shaftTiers[t];
+    const tw = tier.widthBays * bayW;
+    const td = tier.depthBays * bayW;
+    pushBox(
+      worldX + tier.offsetX,
+      sidewalkY + tier.startY,
+      tier.height,
+      worldZ + tier.offsetZ,
+      tw,
+      td,
+      sId,
+      worldX + tier.offsetX - tw * 0.5,
+      worldZ + tier.offsetZ - td * 0.5,
+      palette.wall,
+      palette.spandrel,
+      trimHex,
+      true,
+      false,
+    );
+  }
+  for (const cb of crownBoxes) {
+    const cHex = cb.isSpireOrTrim ? palette.trim : palette.wall;
+    pushBox(
+      worldX + cb.offsetX,
+      sidewalkY + cb.bottomY,
+      cb.height,
+      worldZ + cb.offsetZ,
+      cb.width,
+      cb.depth,
+      3,
+      worldX + cb.offsetX - cb.width * 0.5,
+      worldZ + cb.offsetZ - cb.depth * 0.5,
+      cHex,
+      palette.spandrel,
+      trimHex,
+      !cb.isSpireOrTrim,
+      cb.illuminated ?? false,
+    );
+  }
+
+  baseGeom.setAttribute('aMasonryColor', new THREE.InstancedBufferAttribute(masonryColors, 3, true));
+  baseGeom.setAttribute('aSpandrelColor', new THREE.InstancedBufferAttribute(spandrelColors, 3, true));
+  baseGeom.setAttribute('aTrimColor', new THREE.InstancedBufferAttribute(trimColors, 3, true));
+  baseGeom.setAttribute('aLayoutMetrics', new THREE.InstancedBufferAttribute(layoutMetrics, 4));
+  baseGeom.setAttribute('aStyleId', new THREE.InstancedBufferAttribute(styleIds, 1));
+  baseGeom.setAttribute('aTierBounds', new THREE.InstancedBufferAttribute(tierBounds, 3));
+  baseGeom.setAttribute('aWindowMetrics', new THREE.InstancedBufferAttribute(windowMetrics, 4));
+  baseGeom.setAttribute('aLocalOrigin', new THREE.InstancedBufferAttribute(localOrigins, 2));
+  baseGeom.setAttribute('aVisibility', new THREE.InstancedBufferAttribute(visibility, 1));
+  mesh.count = idx;
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+// ---------------------------------------------------------------------------
+// Screen-Space Projection & Canvas Helpers
+// ---------------------------------------------------------------------------
+
+interface ScreenRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function projectBoxToScreenRect(
+  box: THREE.Box3,
+  camera: THREE.PerspectiveCamera,
+  fbWidth: number,
+  fbHeight: number,
+  paddingPct = 0.15,
+): ScreenRect {
+  const corners = [
+    new THREE.Vector3(box.min.x, box.min.y, box.min.z),
+    new THREE.Vector3(box.min.x, box.min.y, box.max.z),
+    new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+    new THREE.Vector3(box.min.x, box.max.y, box.max.z),
+    new THREE.Vector3(box.max.x, box.min.y, box.min.z),
+    new THREE.Vector3(box.max.x, box.min.y, box.max.z),
+    new THREE.Vector3(box.max.x, box.max.y, box.min.z),
+    new THREE.Vector3(box.max.x, box.max.y, box.max.z),
+  ];
+  let minX = fbWidth;
+  let maxX = 0;
+  let minY = fbHeight;
+  let maxY = 0;
+  for (const c of corners) {
+    c.project(camera);
+    const sx = (c.x * 0.5 + 0.5) * fbWidth;
+    const sy = (-c.y * 0.5 + 0.5) * fbHeight;
+    if (sx < minX) minX = sx;
+    if (sx > maxX) maxX = sx;
+    if (sy < minY) minY = sy;
+    if (sy > maxY) maxY = sy;
+  }
+  const rawW = Math.max(8, maxX - minX);
+  const rawH = Math.max(8, maxY - minY);
+  const pad = Math.max(rawW, rawH) * paddingPct;
+  const side = Math.max(rawW, rawH) + pad * 2;
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const x = Math.max(0, Math.min(fbWidth - 8, Math.round(cx - side * 0.5)));
+  const y = Math.max(0, Math.min(fbHeight - 8, Math.round(cy - side * 0.5)));
+  const w = Math.max(8, Math.min(fbWidth - x, Math.round(side)));
+  const h = Math.max(8, Math.min(fbHeight - y, Math.round(side)));
+  return { x, y, w, h };
+}
+
+function captureCroppedTile(
+  srcCanvas: HTMLCanvasElement,
+  rect: ScreenRect,
+  tileSize: number,
+  outCanvas: HTMLCanvasElement,
+): Uint8ClampedArray {
+  outCanvas.width = tileSize;
+  outCanvas.height = tileSize;
+  const ctx = outCanvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, tileSize, tileSize);
+  ctx.drawImage(srcCanvas, rect.x, rect.y, rect.w, rect.h, 0, 0, tileSize, tileSize);
+  return ctx.getImageData(0, 0, tileSize, tileSize).data;
+}
+
+function rgbaToCanvas(rgba: Uint8ClampedArray, size: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const img = new ImageData(new Uint8ClampedArray(rgba), size, size);
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+function disposeObjectGroup(group: THREE.Object3D): void {
+  group.traverse((obj) => {
+    if (obj instanceof THREE.InstancedMesh) {
+      obj.geometry.dispose();
+      obj.dispose();
+    } else if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Main Harness Entry Point
+// ---------------------------------------------------------------------------
+
+export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<ImpostorAuditResult> {
+  const { scene, camera, renderer, config, cityStreamer, horizonImpostors, infiniteGroundMesh, renderNow } = ctx;
+  const tileSize = 256;
+  const swapBoundaryM = Math.max(120, Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius));
+  const distances = [
+    { label: '1.0x Swap', dist: Math.round(swapBoundaryM) },
+    { label: '1.5x Mid', dist: Math.round(swapBoundaryM * 1.5) },
+    { label: '2.5x Far', dist: Math.round(swapBoundaryM * 2.5) },
+  ];
+
+  // Save live state cleanly for guaranteed restoration.
+  const savedPos = camera.position.clone();
+  const savedQuat = camera.quaternion.clone();
+  const savedFov = camera.fov;
+  const savedFar = camera.far;
+  const savedStreamerVis = cityStreamer.group.visible;
+  const savedImpostorVis = horizonImpostors.mesh.visible;
+  const savedGroundVis = infiniteGroundMesh.visible;
+  const prevPreserve = renderer.getContext().getContextAttributes()?.preserveDrawingBuffer ?? false;
+  void prevPreserve;
+
+  const gl = renderer.domElement;
+  const cropScratch = document.createElement('canvas');
+  const archetypes = enumerateBuildingArchetypes();
+  const generator = new ManhattanBuildingGenerator();
+  const sidewalkY = CITY_CONFIG.streetscape.sidewalkHeight;
+
+  const capturedRows: Array<{
+    archetype: BuildingArchetypeSpec;
+    cells: Array<{
+      distLabel: string;
+      distM: number;
+      realCanvas: HTMLCanvasElement;
+      impCanvas: HTMLCanvasElement;
+      diffCanvas: HTMLCanvasElement;
+      metrics: TileMetrics;
+    }>;
+  }> = [];
+  const allTileReports: ArchetypeTileReport[] = [];
+
+  try {
+    // -------------------------------------------------------------------
+    // Part A: Isolated Archetype Side-by-Side Montage
+    // -------------------------------------------------------------------
+    cityStreamer.group.visible = false;
+    horizonImpostors.mesh.visible = false;
+    infiniteGroundMesh.visible = false;
+    camera.far = Math.max(camera.far, 2800);
+    camera.updateProjectionMatrix();
+
+    for (const arch of archetypes) {
+      const windows: WindowPlacement[] = [];
+      const realGroup = new THREE.Group();
+      const building = generator.generate(arch.config, windows);
+      building.position.y = sidewalkY;
+      realGroup.add(building);
+
+      const winAssets = createSharedWindowStyleAssets(arch.config.style);
+      if (windows.length > 0) {
+        const batch = new StyleWindowBatch(arch.config.style, winAssets);
+        const rng = createWindowRng(arch.config.seed ^ 0x9e3779b9);
+        const tmpPos = new THREE.Vector3();
+        for (const wp of windows) {
+          tmpPos.set(wp.x, wp.y + sidewalkY, wp.z);
+          batch.addWindow(tmpPos, wp.rotY, rng, tmpPos, arch.config.seed, wp.floorIndex, wp.bayIndex);
+        }
+        const winMesh = batch.finalize();
+        if (winMesh) realGroup.add(winMesh);
+      }
+      realGroup.updateMatrixWorld(true);
+      const impMesh = buildIsolatedImpostorMesh(arch.config, 0, 0, sidewalkY, horizonImpostors.material);
+      scene.add(realGroup);
+      scene.add(impMesh);
+
+      const box = new THREE.Box3().setFromObject(realGroup);
+      const center = box.getCenter(new THREE.Vector3());
+      const rowCells: (typeof capturedRows)[number]['cells'] = [];
+
+      for (const d of distances) {
+        const az = THREE.MathUtils.degToRad(32);
+        const el = THREE.MathUtils.degToRad(10);
+        camera.position.set(
+          center.x + Math.cos(el) * Math.sin(az) * d.dist,
+          Math.max(sidewalkY + 4, center.y + Math.sin(el) * d.dist * 0.45),
+          center.z + Math.cos(el) * Math.cos(az) * d.dist,
+        );
+        camera.lookAt(center.x, center.y, center.z);
+        camera.updateMatrixWorld(true);
+
+        const rect = projectBoxToScreenRect(box, camera, gl.width, gl.height, 0.15);
+
+        // Pass 0: Pure sky background mask (same pose, zero buildings).
+        realGroup.visible = false;
+        impMesh.visible = false;
+        renderNow();
+        const bgData = captureCroppedTile(gl, rect, tileSize, cropScratch);
+
+        // Pass 1: Real Only
+        realGroup.visible = true;
+        impMesh.visible = false;
+        renderNow();
+        const realData = captureCroppedTile(gl, rect, tileSize, cropScratch);
+
+        // Pass 2: Impostor Only
+        realGroup.visible = false;
+        impMesh.visible = true;
+        renderNow();
+        const impData = captureCroppedTile(gl, rect, tileSize, cropScratch);
+
+        const { metrics, diffRgba } = computeTileMetricsAndDiff(realData, impData, bgData, tileSize * tileSize);
+        allTileReports.push({
+          archetypeId: arch.id,
+          style: arch.config.style,
+          distanceLabel: d.label,
+          distanceM: d.dist,
+          widthBays: arch.config.widthBays,
+          depthBays: arch.config.depthBays,
+          floorCount: arch.config.floorCount,
+          seed: arch.config.seed,
+          ...metrics,
+        });
+        rowCells.push({
+          distLabel: d.label,
+          distM: d.dist,
+          realCanvas: rgbaToCanvas(realData, tileSize),
+          impCanvas: rgbaToCanvas(impData, tileSize),
+          diffCanvas: rgbaToCanvas(diffRgba, tileSize),
+          metrics,
+        });
+      }
+
+      capturedRows.push({ archetype: arch, cells: rowCells });
+      scene.remove(realGroup);
+      scene.remove(impMesh);
+      disposeObjectGroup(realGroup);
+      disposeSharedWindowStyleAssets(winAssets);
+      impMesh.geometry.dispose();
+      impMesh.dispose();
+    }
+
+    // Stitch Part A montage PNG
+    const pad = 10;
+    const headerH = 54;
+    const labelColW = 190;
+    const groupW = tileSize * 3 + pad * 2;
+    const rowH = tileSize + 44;
+    const montageCanvas = document.createElement('canvas');
+    montageCanvas.width = labelColW + distances.length * (groupW + pad * 2) + pad;
+    montageCanvas.height = headerH + capturedRows.length * (rowH + pad) + pad;
+    const mCtx = montageCanvas.getContext('2d')!;
+    mCtx.fillStyle = '#0d1117';
+    mCtx.fillRect(0, 0, montageCanvas.width, montageCanvas.height);
+
+    mCtx.fillStyle = '#f0f6fc';
+    mCtx.font = 'bold 18px ui-monospace, Menlo, monospace';
+    mCtx.fillText(`Impostor-vs-Real Archetype Audit  |  Swap=${Math.round(swapBoundaryM)}m  |  [Real | Impostor | 4x Diff]`, pad, 26);
+    mCtx.fillStyle = '#8b949e';
+    mCtx.font = '12px ui-monospace, Menlo, monospace';
+    mCtx.fillText('Diff: Magenta = silhouette mismatch | Black->Yellow->Red = 4x color error', pad, 44);
+
+    for (let r = 0; r < capturedRows.length; r++) {
+      const row = capturedRows[r];
+      const ry = headerH + r * (rowH + pad);
+      mCtx.fillStyle = '#161b22';
+      mCtx.fillRect(pad, ry, labelColW - pad, rowH);
+      mCtx.fillStyle = '#58a6ff';
+      mCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
+      mCtx.fillText(row.archetype.id, pad + 8, ry + 26);
+      mCtx.fillStyle = '#c9d1d9';
+      mCtx.font = '11px ui-monospace, Menlo, monospace';
+      mCtx.fillText(`style: ${row.archetype.config.style}`, pad + 8, ry + 48);
+      mCtx.fillText(`floors: ${row.archetype.config.floorCount}`, pad + 8, ry + 66);
+      mCtx.fillText(`seed: ${row.archetype.config.seed}`, pad + 8, ry + 84);
+
+      for (let c = 0; c < row.cells.length; c++) {
+        const cell = row.cells[c];
+        const gx = labelColW + c * (groupW + pad * 2);
+        const gradeColor =
+          cell.metrics.grade === 'A' ? '#3fb950' :
+          cell.metrics.grade === 'B' ? '#7ee787' :
+          cell.metrics.grade === 'C' ? '#d29922' :
+          cell.metrics.grade === 'D' ? '#f85149' : '#ff2e63';
+        mCtx.fillStyle = gradeColor;
+        mCtx.font = 'bold 12px ui-monospace, Menlo, monospace';
+        mCtx.fillText(
+          `${cell.distLabel} (${cell.distM}m)  Grade ${cell.metrics.grade}  [${cell.metrics.likelyCause}]`,
+          gx,
+          ry + 16,
+        );
+        mCtx.fillStyle = '#c9d1d9';
+        mCtx.font = '11px ui-monospace, Menlo, monospace';
+        mCtx.fillText(
+          `sil:${cell.metrics.silhouetteMismatchPct.toFixed(1)}%  luma:${cell.metrics.meanLumaDelta >= 0 ? '+' : ''}${cell.metrics.meanLumaDelta.toFixed(1)}  rmse:${cell.metrics.meanRgbRmse.toFixed(1)}  cΔ:${cell.metrics.windowContrastDelta.toFixed(1)}`,
+          gx,
+          ry + 32,
+        );
+        mCtx.drawImage(cell.realCanvas, gx, ry + 38);
+        mCtx.drawImage(cell.impCanvas, gx + tileSize + pad, ry + 38);
+        mCtx.drawImage(cell.diffCanvas, gx + (tileSize + pad) * 2, ry + 38);
+      }
+    }
+    const archetypeMontageDataUrl = montageCanvas.toDataURL('image/png');
+
+    // -------------------------------------------------------------------
+    // Part B: Live Avenue Approach Pop-In Capture
+    // -------------------------------------------------------------------
+    cityStreamer.group.visible = savedStreamerVis;
+    horizonImpostors.mesh.visible = savedImpostorVis;
+    infiniteGroundMesh.visible = savedGroundVis;
+
+    const cellSize = getCellSize(config);
+    const avenueX = cellSize * 0.5;
+    const startZ = -cellSize * 2;
+    const targetCx = 1;
+    const targetCz = Math.round((startZ + swapBoundaryM + cellSize * 1.5) / cellSize);
+    const targetKey = cellKey(targetCx, targetCz);
+    const targetWorldZ = targetCz * cellSize;
+
+    // Seed streamer cleanly at startZ so target is strictly outside real chunk radius.
+    cityStreamer.rebuildAll(avenueX, startZ);
+    horizonImpostors.update(avenueX, startZ, cityStreamer.getActiveCellKeys(), true);
+
+    const frameHistory: Array<{ z: number; canvas: HTMLCanvasElement; hasReal: boolean; hasImp: boolean }> = [];
+    let swapIdx = -1;
+    let hadEmptyBlinkFrame = false;
+    let hadDoubleRenderOverlap = false;
+    let swapDistanceM = swapBoundaryM;
+
+    const maxSteps = 80;
+    for (let s = 0; s < maxSteps; s++) {
+      const z = startZ + s * 6;
+      camera.position.set(avenueX, sidewalkY + 3.2, z);
+      camera.lookAt(avenueX + cellSize * 0.45, sidewalkY + 24, targetWorldZ);
+      camera.updateMatrixWorld(true);
+      cityStreamer.update(avenueX, z);
+      cityStreamer.updateFade(0.05);
+      horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
+      renderNow();
+
+      const snap = document.createElement('canvas');
+      snap.width = 256;
+      snap.height = 144;
+      snap.getContext('2d')!.drawImage(gl, 0, 0, snap.width, snap.height);
+
+      const hasReal = cityStreamer.hasActiveCell(targetCx, targetCz);
+      const isOpaqueReal = cityStreamer.getActiveCellKeys().has(targetKey);
+      const hasImp = !isOpaqueReal;
+      if (!hasReal && !hasImp) hadEmptyBlinkFrame = true;
+      if (hasReal && hasImp) hadDoubleRenderOverlap = true;
+
+      frameHistory.push({ z, canvas: snap, hasReal, hasImp });
+      if (swapIdx === -1 && isOpaqueReal) {
+        swapIdx = frameHistory.length - 1;
+        swapDistanceM = Math.max(0, Math.round(targetWorldZ - z));
+      }
+      if (swapIdx >= 0 && frameHistory.length >= swapIdx + 3) break;
+    }
+
+    // Fallback if target didn't hit full opaque within maxSteps.
+    if (swapIdx < 0) swapIdx = Math.max(0, frameHistory.length - 3);
+    const swapZ = frameHistory[swapIdx]?.z ?? startZ;
+
+    // Locked-pose exact-swap A/B pair at T_swap
+    camera.position.set(avenueX, sidewalkY + 3.2, swapZ);
+    camera.lookAt(avenueX + cellSize * 0.45, sidewalkY + 24, targetWorldZ);
+    camera.updateMatrixWorld(true);
+
+    const cropW = 256;
+    const cropH = 256;
+    const centerRect: ScreenRect = {
+      x: Math.max(0, Math.round((gl.width - gl.height * 0.8) * 0.5)),
+      y: Math.max(0, Math.round(gl.height * 0.08)),
+      w: Math.max(16, Math.round(Math.min(gl.width, gl.height * 0.8))),
+      h: Math.max(16, Math.round(gl.height * 0.8)),
+    };
+
+    cityStreamer.group.visible = false;
+    horizonImpostors.mesh.visible = false;
+    renderNow();
+    const lockBg = captureCroppedTile(gl, centerRect, cropW, cropScratch);
+
+    cityStreamer.group.visible = false;
+    horizonImpostors.mesh.visible = true;
+    horizonImpostors.update(avenueX, swapZ, new Set(), true);
+    renderNow();
+    const lockImp = captureCroppedTile(gl, centerRect, cropW, cropScratch);
+
+    cityStreamer.group.visible = true;
+    horizonImpostors.mesh.visible = false;
+    renderNow();
+    const lockReal = captureCroppedTile(gl, centerRect, cropW, cropScratch);
+
+    const swapFlags: SwapGlitchFlags = {
+      hadEmptyBlinkFrame,
+      hadDoubleRenderOverlap,
+      swapDistanceM,
+    };
+    const { metrics: lockedMetrics, diffRgba: lockDiff } = computeTileMetricsAndDiff(
+      lockReal,
+      lockImp,
+      lockBg,
+      cropW * cropH,
+      { swapFlags },
+    );
+
+    // Stitch Part B approach strip PNG
+    const sCanvas = document.createElement('canvas');
+    sCanvas.width = 5 * (256 + pad) + pad;
+    sCanvas.height = 56 + 168 + 38 + cropH + pad * 2;
+    const sCtx = sCanvas.getContext('2d')!;
+    sCtx.fillStyle = '#0d1117';
+    sCtx.fillRect(0, 0, sCanvas.width, sCanvas.height);
+
+    sCtx.fillStyle = '#f0f6fc';
+    sCtx.font = 'bold 17px ui-monospace, Menlo, monospace';
+    sCtx.fillText(
+      `Live Avenue Approach Pop-In  |  Target ${targetKey}  |  swapDist=${swapDistanceM}m  |  blink=${hadEmptyBlinkFrame}  double=${hadDoubleRenderOverlap}`,
+      pad,
+      25,
+    );
+    sCtx.fillStyle = '#8b949e';
+    sCtx.font = '12px ui-monospace, Menlo, monospace';
+    sCtx.fillText(
+      `Locked T_swap A/B: Grade ${lockedMetrics.grade} [${lockedMetrics.likelyCause}] | sil:${lockedMetrics.silhouetteMismatchPct.toFixed(1)}% luma:${lockedMetrics.meanLumaDelta >= 0 ? '+' : ''}${lockedMetrics.meanLumaDelta.toFixed(1)} rmse:${lockedMetrics.meanRgbRmse.toFixed(1)}`,
+      pad,
+      44,
+    );
+
+    for (let k = -2; k <= 2; k++) {
+      const idx = Math.max(0, Math.min(frameHistory.length - 1, swapIdx + k));
+      const f = frameHistory[idx];
+      const sx = pad + (k + 2) * (256 + pad);
+      const label = k === 0 ? 'T_swap' : `T_swap${k > 0 ? `+${k}` : k}`;
+      sCtx.fillStyle = k === 0 ? '#d29922' : '#c9d1d9';
+      sCtx.font = 'bold 12px ui-monospace, Menlo, monospace';
+      sCtx.fillText(`${label} (z=${f.z.toFixed(0)}m R:${f.hasReal ? 1 : 0} I:${f.hasImp ? 1 : 0})`, sx, 72);
+      sCtx.drawImage(f.canvas, sx, 78);
+    }
+
+    const ay = 264;
+    sCtx.fillStyle = '#f0f6fc';
+    sCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
+    sCtx.fillText('Locked-Pose Exact Swap:  Impostor State', pad, ay - 6);
+    sCtx.fillText('Real State', pad + cropW + pad, ay - 6);
+    sCtx.fillText('4x Amplified Diff', pad + (cropW + pad) * 2, ay - 6);
+    sCtx.drawImage(rgbaToCanvas(lockImp, cropW), pad, ay);
+    sCtx.drawImage(rgbaToCanvas(lockReal, cropW), pad + cropW + pad, ay);
+    sCtx.drawImage(rgbaToCanvas(lockDiff, cropW), pad + (cropW + pad) * 2, ay);
+    const approachStripDataUrl = sCanvas.toDataURL('image/png');
+
+    // Summary report
+    const rankedWorst = rankWorstTiles(allTileReports);
+    const gradeCounts: Record<PopGrade, number> = { A: 0, B: 0, C: 0, D: 0, F: 0 };
+    const causeMap = new Map<PopCauseTag, number>();
+    for (const t of allTileReports) {
+      gradeCounts[t.grade] += 1;
+      causeMap.set(t.likelyCause, (causeMap.get(t.likelyCause) ?? 0) + 1);
+    }
+    const primaryCauses = [...causeMap.entries()]
+      .map(([cause, count]) => ({ cause, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const glCtx = renderer.getContext();
+    const dbgInfo = glCtx.getExtension('WEBGL_debug_renderer_info');
+    const rendererInfo = dbgInfo ? String(glCtx.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+
+    const report: ImpostorAuditReport = {
+      timestampIso: new Date().toISOString(),
+      swapBoundaryM: Math.round(swapBoundaryM),
+      rendererInfo,
+      viewport: { width: gl.width, height: gl.height },
+      tileSize,
+      tiles: allTileReports,
+      rankedWorst,
+      approach: {
+        targetCellKey: targetKey,
+        targetStyle: archetypes[0].config.style,
+        targetFloorCount: archetypes[0].config.floorCount,
+        swapGlitchFlags: swapFlags,
+        lockedSwapMetrics: lockedMetrics,
+      },
+      summary: {
+        totalTiles: allTileReports.length,
+        gradeCounts,
+        worstGrade: rankedWorst[0]?.grade ?? 'A',
+        worstArchetype: rankedWorst[0]?.archetypeId ?? 'none',
+        primaryCauses,
+      },
+    };
+
+    return { report, archetypeMontageDataUrl, approachStripDataUrl };
+  } finally {
+    generator.dispose();
+    camera.position.copy(savedPos);
+    camera.quaternion.copy(savedQuat);
+    camera.fov = savedFov;
+    camera.far = savedFar;
+    camera.updateProjectionMatrix();
+    cityStreamer.group.visible = savedStreamerVis;
+    horizonImpostors.mesh.visible = savedImpostorVis;
+    infiniteGroundMesh.visible = savedGroundVis;
+    cityStreamer.rebuildAll(savedPos.x, savedPos.z);
+    horizonImpostors.update(savedPos.x, savedPos.z, cityStreamer.getActiveCellKeys(), true);
+  }
+}
