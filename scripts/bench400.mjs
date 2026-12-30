@@ -7,7 +7,8 @@ import { chromium } from 'playwright-core';
 const PORT = 4174;
 const URL = `http://127.0.0.1:${PORT}/?bench=400kmh`;
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const OUT = process.argv[2] ?? 'bench400-out.json';
+const OUT = process.argv[2] ?? 'benchmarks/bench400-out.json';
+fs.mkdirSync('benchmarks', { recursive: true });
 
 async function waitForServer(url, timeoutMs = 20000) {
   const start = Date.now();
