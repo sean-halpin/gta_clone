@@ -1723,12 +1723,15 @@ export function runElevatedRooftopAudit(
       applyMoodPreset(presetId);
       ctx.syncPresetLive?.();
 
-      const targetCx = 1;
+      const effectiveLoadM = Math.min(swapBoundaryM, (config.viewRadius + 1) * cellSize);
+      const targetCx = 0;
       const targetCz = 8;
       const targetKey = cellKey(targetCx, targetCz);
       const targetX = targetCx * cellSize;
       const targetZ = targetCz * cellSize;
-      const startZ = targetZ - swapBoundaryM - 48;
+      // Start strictly outside the effective streaming radius so the target chunk is guaranteed
+      // to begin EMPTY -> STAGING -> READY -> COMMITTED cleanly centered in view.
+      const startZ = targetZ - effectiveLoadM - 38;
       const targetBox = new THREE.Box3(
         new THREE.Vector3(targetX - cellSize * 0.42, 0, targetZ - cellSize * 0.42),
         new THREE.Vector3(targetX + cellSize * 0.42, 95, targetZ + cellSize * 0.42),
@@ -1736,8 +1739,8 @@ export function runElevatedRooftopAudit(
 
       camera.fov = 70;
       camera.updateProjectionMatrix();
-      cityStreamer.rebuildAll(avenueX, startZ);
-      horizonImpostors.update(avenueX, startZ, cityStreamer.getActiveCellKeys(), true);
+      cityStreamer.rebuildAll(targetX, startZ);
+      horizonImpostors.update(targetX, startZ, cityStreamer.getActiveCellKeys(), true);
 
       const frames: Array<{ z: number; dataUrl: string; committed: boolean }> = [];
       let commitIdx = -1;
@@ -1746,18 +1749,17 @@ export function runElevatedRooftopAudit(
       let postDataUrl = '';
       let maskDataUrl = '';
       let targetRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
-      let swapDistanceM = Math.round(swapBoundaryM);
+      let swapDistanceM = Math.round(effectiveLoadM);
 
       let z = startZ;
-      for (let f = 0; f < 320; f++) {
+      for (let f = 0; f < 360; f++) {
         z += speedMs * dt;
-        const lookLead = speedMs * 0.5;
-        camera.position.set(avenueX, camY, z);
-        camera.lookAt(avenueX + cellSize * 0.35, lookY, z + lookDist);
+        camera.position.set(targetX, camY, z);
+        camera.lookAt(targetX, Math.max(22, lookY), targetZ);
         camera.updateMatrixWorld(true);
 
         const wasCommitted = cityStreamer.isChunkCommitted(targetKey);
-        cityStreamer.update(avenueX, z, avenueX, z + lookLead);
+        cityStreamer.update(targetX, z, targetX, z + speedMs * 0.5);
         cityStreamer.updateFade(dt);
         const nowCommitted = cityStreamer.isChunkCommitted(targetKey);
         horizonImpostors.syncActiveChunks(

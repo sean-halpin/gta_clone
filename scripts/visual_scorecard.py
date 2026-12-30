@@ -343,8 +343,8 @@ def evaluate_gates(scorecard: dict) -> dict:
         checks.append({
             "name": "rooftop_flyby_temporal_p99_spike",
             "value": rt["worstTemporalP99Spike"],
-            "threshold": "<= 0.12",
-            "pass": rt["worstTemporalP99Spike"] <= 0.12,
+            "threshold": "<= 0.12 (and captured)",
+            "pass": all_captured and rt["worstTemporalP99Spike"] <= 0.12,
         })
     all_pass = all(c["pass"] for c in checks)
     return {"pass": all_pass, "checks": checks}
