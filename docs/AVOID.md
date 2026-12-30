@@ -1,5 +1,9 @@
 # Things to Avoid
 
+- **Do not fade enclosing `pier-wall` / `storefront-baseWall` independently of `interior-windows-*`.** They provide opaque backing for persistent window panes and must stay in `CORE_SHELL` unless an equivalent persistent backing mesh is guaranteed.
+- **Do not use a forward-look-ahead anchor for chunk eviction.** Velocity look-ahead is for enqueue ordering only; remove shells by actual camera distance with hysteresis so a sharp brake, turn, or reverse cannot evict visible geometry.
+- **Do not treat frame-wide luminance delta as proof of a structural flicker during a moving-camera audit.** Route turns and skyline entry change the whole image; pair temporal metrics with explicit tier representation and floating-window checks, and keep flagged frames reviewable in the PNG contact sheet.
+
 ## Pass 3 HLOD findings (2026-12-30)
 
 - Do not equate an active/staging city cell with a committed LOD0 cell. `HorizonImpostorManager` must consult the lifecycle's committed state before hiding either proxy tier; using `activeChunkKeys` as a committed set can create holes while 83 layers are still staging.

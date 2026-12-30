@@ -46,6 +46,7 @@ export interface HlodTierCounts {
   lod0HeroCells: number;
   lod1ProxyCells: number;
   lod2HorizonCells: number;
+  trackedCells: number;
 }
 
 function styleToId(style: ArchitecturalStyle): number {
@@ -187,6 +188,13 @@ export class HorizonImpostorManager {
       this.visibilityAttr.needsUpdate = true;
       this.pendingUploadBytes += end - start + 1;
     }
+  }
+
+  /** Current CPU mirror of a cell's GPU visibility bytes for deterministic seam tests/audits. */
+  getCellVisibilityBytesForAudit(key: string): number[] {
+    const entry = this.cellToSlots.get(key);
+    if (!entry) return [];
+    return entry.slots.map((slot) => this.visibilityFlags[slot]);
   }
 
   constructor(config: CityConfig) {
@@ -1179,7 +1187,7 @@ export class HorizonImpostorManager {
 
   /** One-shot audit snapshot of the mutually exclusive cell representations. */
   getHlodTierCounts(isChunkCommitted: (key: string) => boolean): HlodTierCounts {
-    const counts: HlodTierCounts = { lod0HeroCells: 0, lod1ProxyCells: 0, lod2HorizonCells: 0 };
+    const counts: HlodTierCounts = { lod0HeroCells: 0, lod1ProxyCells: 0, lod2HorizonCells: 0, trackedCells: this.cellToSlots.size };
     for (const [key, entry] of this.cellToSlots) {
       if (isChunkCommitted(key)) {
         counts.lod0HeroCells++;

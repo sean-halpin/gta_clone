@@ -68,6 +68,7 @@ Desktop.ini
 assets/raw/
 output/visual-audit/
 output/impostor-audit/
+output/motion-audit/
 *.blend1
 *.blend2
 *.psd

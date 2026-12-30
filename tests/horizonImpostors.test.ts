@@ -42,6 +42,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.mesh.geometry.index?.count).toBe(30);
     expect(manager.mesh.matrixAutoUpdate).toBe(false);
     expect(manager.mesh.receiveShadow).toBe(false);
+    expect(manager.mesh.frustumCulled).toBe(false);
     expect(manager.uniforms.uSunPerMeter).toBeDefined();
 
     // A same-size swap must hide the replacement and restore the unloaded impostor without repacking.
@@ -55,6 +56,24 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(before.some((v, i) => v >= 64 && vis.array[i] < 64)).toBe(true);
     expect(manager.uniforms.uShaderLodDistance.value).toBe(800);
 
+    manager.dispose();
+  });
+
+  it('restores a full opaque LOD1 proxy on the same sync when a committed shell becomes unavailable', () => {
+    const manager = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
+    const key = '0,0';
+    const active = new Set([key]);
+    manager.update(0, 0, active, true, () => false);
+    manager.syncActiveChunks(active, () => false);
+    const solidProxy = manager.getCellVisibilityBytesForAudit(key);
+    expect(solidProxy.length).toBeGreaterThan(0);
+    expect(solidProxy.every((byte) => byte === 153)).toBe(true);
+
+    manager.syncActiveChunks(active, () => true);
+    expect(manager.getCellVisibilityBytesForAudit(key).every((byte) => byte === 230)).toBe(true);
+
+    manager.syncActiveChunks(active, () => false);
+    expect(manager.getCellVisibilityBytesForAudit(key).every((byte) => byte === 153)).toBe(true);
     manager.dispose();
   });
 

@@ -1,5 +1,7 @@
 # Tasks
 
+- [x] **Phase 1 structural stability + motion audits (2026-12-30):** Move enclosing pier/storefront wall pools into the persistent core, disable stale culling on city-wide pools, retain shells from camera position with 57m hysteresis, smooth enqueue lead over 0.5s, restore a solid LOD1 proxy on shell loss, add variable-speed/turn/reverse invariants, and export street-drive/rooftop PNG contact sheets. See `output/motion-audit/report.json` and the Phase 1 entry in `docs/EXPERIMENTS.md`.
+
 - [x] **Pass 2 checkpoint:** `c86fc88` records shared lighting/AO parity. Isolated test-booth Dusk/Night and FLIP remain diagnostic/deferred. Local push was rejected by approval review because the remote trust was not verified.
 
 ## Pass 2 Checkpoint (2026-12-30)

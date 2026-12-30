@@ -158,7 +158,7 @@ export interface ImpostorAuditReport {
     lod0HeroRadiusM: number;
     lod1ProxyRadiusM: number;
     lod2HorizonRadiusM: number;
-    visibleCells: { lod0HeroCells: number; lod1ProxyCells: number; lod2HorizonCells: number };
+    visibleCells: { lod0HeroCells: number; lod1ProxyCells: number; lod2HorizonCells: number; trackedCells: number };
   };
   skylineCheck?: {
     visibleHorizonImpostors: number;

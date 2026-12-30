@@ -1,5 +1,11 @@
 # Status
 
+## Phase 1 structural stability (2026-12-30)
+
+- Building backing pools `pier-wall` and `storefront-baseWall` now remain in `CORE_SHELL` with window pools; every shared city instanced/merged pool has `frustumCulled = false`. Shell retention is radial from the actual camera with 57m hysteresis; the 0.5s damped lead affects enqueue priority only. LOD1 proxy visibility restores to solid whenever its committed shell is unavailable.
+- Added variable-speed/turn/reverse HLOD invariants and `npm run audit:motion`, which exports 72-frame street-drive and 60-frame rooftop-flyover PNG sheets plus JSON telemetry. Both have zero tracked representation holes and zero windows-only cells. Luma-spike frames are marked red and logged as diagnostics because route turns and skyline changes move the camera view.
+- Verified: 167 tests, typecheck, and production build pass; `audit:visual` passes with 0 Grade F, 43 programs and 78 draw calls. Chrome 200/400km/h runs both report 0 missed hero/Jolt crossings, 47 programs, 110 peak calls, and 0 idle upload. 200km/h: 100% min/mean avenue coverage, 116 max slots, 312,356B peak upload. 400km/h: 93.33% min / 99.93% mean sampled corridor coverage, 147 max slots, 310,624B peak upload. Browser timing shows headless compositor outliers (200: 30.1ms worst; 400: 26.9ms worst), so these runs verify streaming/caps rather than a 120FPS headless guarantee.
+
 Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavior changes, or a new known issue is found.
 
 - **Last updated:** 2026-12-30

@@ -29,7 +29,24 @@ const BACKGROUND_CITY_UPLOAD_BUDGET_BYTES = 48 * 1024;
 // Leave staging headroom inside the user-visible <=24 ceiling. The old wide
 // admission filled every slot on initial load before adjacent forward cells could enter.
 const MAX_PENDING_VISUAL_CHUNKS = 12;
-const DETAIL_TIER_HYSTERESIS_M = 20;
+const DETAIL_TIER_HYSTERESIS_M = 40;
+
+/** Radial shell retention is anchored to the real camera position, never a look-ahead point. */
+export function shouldRetainCoreShellChunk(
+  cameraDistanceM: number,
+  coreRadiusM = CITY_CONFIG.streaming.chunkLoadRadius,
+  hysteresisM = 57,
+): boolean {
+  return Number.isFinite(cameraDistanceM) && cameraDistanceM <= coreRadiusM + hysteresisM;
+}
+
+/** Scalar, allocation-free critically damped style lerp used only for enqueue priority. */
+export function dampForwardPriority(current: number, target: number, dtSeconds: number, timeConstantSeconds = 0.5): number {
+  if (!Number.isFinite(current)) return target;
+  const tau = Math.max(1e-4, timeConstantSeconds);
+  const alpha = 1 - Math.exp(-Math.max(0, dtSeconds) / tau);
+  return current + (target - current) * alpha;
+}
 
 /**
  * Streams a bounded window of procedurally generated city cells around a world position.
@@ -104,10 +121,12 @@ export class CityStreamer {
     priorityZ = worldZ,
     priorityLeadSeconds = 0.5,
     maxUploadBytes = 315 * 1024,
+    evictionCameraX = worldX,
+    evictionCameraZ = worldZ,
   ): boolean {
     this.updateFrameSerial += 1;
-    this.lastCamX = worldX;
-    this.lastCamZ = worldZ;
+    this.lastCamX = evictionCameraX;
+    this.lastCamZ = evictionCameraZ;
     const center = worldToCell(worldX, worldZ, this.config);
     const centerKey = cellKey(center.cx, center.cz);
     this.lastChunkGenMs = 0;
@@ -223,8 +242,12 @@ export class CityStreamer {
         const longitudinalM = dx * fwdX + dz * fwdZ;
         const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
         if (longitudinalM >= 0 && lateralM <= cellSize * 3) {
-          const timeToSeamSec = Math.abs((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs));
-          return -20000 + timeToSeamSec * 100 + lateralM * 5 - dot * 20;
+          // Finish already-visible CORE_SHELL cells nearest the camera first;
+          // then stage cells just outside the seam by time-to-intercept.
+          const corePriority = dist <= swapDistM
+            ? -30000 + dist
+            : -20000 + ((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs)) * 100;
+          return corePriority + lateralM * 5 - dot * 20;
         }
         return dist + (1 - dot) * 80;
       };
@@ -246,14 +269,13 @@ export class CityStreamer {
       this.pendingRemoveQueue.length = 0;
       for (const key of activeKeys) {
         const { cx, cz } = parseCellKey(key);
-        const dx = cx * cellSize - worldX;
-        const dz = cz * cellSize - worldZ;
+        const dx = cx * cellSize - evictionCameraX;
+        const dz = cz * cellSize - evictionCameraZ;
         const dist = Math.hypot(dx, dz);
-        const forwardDot = hasForwardDir ? (dx * fwdX + dz * fwdZ) / Math.max(dist, 1e-3) : -1;
-        // Release rear-facing hero cells promptly while moving; the horizon tiers
-        // continue to cover them and the freed slots serve the upcoming avenue.
-        const unloadRadiusM = (forwardDot >= 0.35 ? lookAheadRadiusM : coreLoadRadiusM) + cellSize * 1.5;
-        if ((hasForwardDir && forwardDot < -0.2 && dist > cellSize * 1.5) || dist > unloadRadiusM) {
+        // Eviction is radial from the actual camera anchor with wide shell
+        // hysteresis. The velocity look-ahead vector orders staging only; it
+        // must never decide that a committed shell behind a turn was expendable.
+        if (!shouldRetainCoreShellChunk(dist, coreLoadRadiusM, cellSize * 1.5)) {
           this.pendingRemoveQueue.push(key);
         }
       }
@@ -262,8 +284,8 @@ export class CityStreamer {
       const { maxDistSq, maxOuterSq, maxPropExitSq, maxOuterExitSq, parkedCarSq } = this.batchCutoffs();
       const tierCandidates: Array<{ key: string; distSq: number }> = [];
       for (const [key, cell] of this.activeCells) {
-        const dx = cell.position.x - worldX;
-        const dz = cell.position.z - worldZ;
+        const dx = cell.position.x - evictionCameraX;
+        const dz = cell.position.z - evictionCameraZ;
         const dSq = dx * dx + dz * dz;
         const oldTier = this.batchPool.getChunkTier(key) ?? 0;
         const tier = this.computeTierMask(dSq, maxDistSq, maxOuterSq, parkedCarSq, oldTier, maxPropExitSq, maxOuterExitSq);
@@ -350,8 +372,8 @@ export class CityStreamer {
       }
 
       const p0 = performance.now();
-      const dx = cellGroup.position.x - worldX;
-      const dz = cellGroup.position.z - worldZ;
+      const dx = cellGroup.position.x - evictionCameraX;
+      const dz = cellGroup.position.z - evictionCameraZ;
       const distM = Math.hypot(dx, dz);
       const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq, 0, maxPropExitSq, maxOuterExitSq);
       // Deterministic radial jitter (+/-12m) breaks up straight rectangular chunk commit lines.
@@ -395,8 +417,8 @@ export class CityStreamer {
         const key = this.pendingTierQueue.shift()!;
         const cellGroup = this.activeCells.get(key);
         if (!cellGroup) continue;
-        const dx = cellGroup.position.x - worldX;
-        const dz = cellGroup.position.z - worldZ;
+        const dx = cellGroup.position.x - evictionCameraX;
+        const dz = cellGroup.position.z - evictionCameraZ;
         const oldTier = this.batchPool.getChunkTier(key) ?? 0;
         const tier = this.computeTierMask(
           dx * dx + dz * dz,
@@ -465,7 +487,7 @@ export class CityStreamer {
       urgentChunkKey = null;
       this.urgentUploadChunkKey = null;
     }
-    let bestTimeToSeam = Number.POSITIVE_INFINITY;
+    let bestCorePriority = Number.POSITIVE_INFINITY;
     if (!urgentChunkKey && hasForwardDir) {
       for (const [key, cell] of this.activeCells) {
         if (this.lifecycle.getState(key) !== 'STAGING') continue;
@@ -477,9 +499,11 @@ export class CityStreamer {
         const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
         if (forwardDot < 0.35 || lateralM > cellSize * 2) continue;
         const longitudinalM = dx * fwdX + dz * fwdZ;
-        const timeToSeam = Math.abs((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs));
-        if (timeToSeam < bestTimeToSeam) {
-          bestTimeToSeam = timeToSeam;
+        const corePriority = distM <= swapDistM
+          ? distM + lateralM * 2
+          : 1000 + ((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs)) * 100 + lateralM * 2;
+        if (corePriority < bestCorePriority) {
+          bestCorePriority = corePriority;
           urgentChunkKey = key;
         }
       }
@@ -607,6 +631,11 @@ export class CityStreamer {
 
   getActiveCellCount(): number {
     return this.activeCells.size;
+  }
+
+  /** Read-only slice metadata used by structural motion audits. */
+  getChunkAuditSlices(chunkKey: string): Array<Record<string, unknown> & { material: THREE.Material }> {
+    return this.batchPool.getChunkAuditSlices(chunkKey);
   }
 
   getAllocatedChunkSlotCount(): number {

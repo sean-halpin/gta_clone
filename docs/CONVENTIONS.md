@@ -1,5 +1,12 @@
 # Conventions
 
+## Structural HLOD Stability Audits
+
+- Keep opaque enclosing wall slices (`pier-wall`, `storefront-baseWall`, and equivalent shell backing) in the same persistent tier as `interior-windows-*` panes. Shared global city pools must use `frustumCulled = false` unless they receive a correct per-frame world bound.
+- Use actual camera position for shell retention and distance hysteresis. Smooth velocity-shifted points over roughly 0.5 seconds for enqueue priority only; keep the derived stream speed estimate consistent with the smoothed lead length.
+- Before hiding an opaque LOD1 proxy, require the LOD0 shell to be fully uploaded, committed, and active. Uncommit/removal must restore the opaque proxy in the same visibility sync.
+- Run `npm run audit:motion` after streaming/tier changes. It exports street-drive and rooftop-flyover PNG contact sheets plus JSON tier/hole/window and frame-luminance metrics under `output/motion-audit/`; review red-marked temporal outliers in context because camera motion itself changes frame-wide luminance.
+
 Shared conventions for code, architecture, Three.js usage, testing, and git in `gta_clone`. Update this file as the project settles on new standards.
 
 ## Tech Stack

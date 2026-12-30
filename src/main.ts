@@ -37,7 +37,7 @@ import {
 } from './debug/perfProfiler';
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG, getCellSize } from './world/config';
-import { CityStreamer } from './world/cityStreamer';
+import { CityStreamer, dampForwardPriority } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
 import { InfiniteGroundPlane } from './world/infiniteGround';
 import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from './world/textureQuality';
@@ -1153,6 +1153,107 @@ if (import.meta.env.DEV) {
         renderer.shadowMap.needsUpdate = true;
       },
     });
+  devWin.__runMotionAudit = (mode: 'street-drive' | 'rooftop-flyover') => {
+    structuralMotionAuditActive = true;
+    const previousPosition = camera.position.clone();
+    const previousQuaternion = camera.quaternion.clone();
+    const previousFov = camera.fov;
+    const previousPriorityX = smoothedPriorityX;
+    const previousPriorityZ = smoothedPriorityZ;
+    const frameDataUrls: string[] = [];
+    const frameMetrics: Array<Record<string, number | boolean>> = [];
+    const auditFrameCanvas = document.createElement('canvas');
+    auditFrameCanvas.width = 320;
+    auditFrameCanvas.height = 180;
+    const auditFrameContext = auditFrameCanvas.getContext('2d');
+    if (!auditFrameContext) throw new Error('Motion audit could not allocate its PNG capture surface');
+    let pathX = 19;
+    let pathZ = 48;
+    let yaw = 0;
+    const frameCount = mode === 'street-drive' ? 72 : 60;
+    const dt = 0.08;
+    try {
+      for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
+        const t = frameIndex / Math.max(1, frameCount - 1);
+        const speedKmh = mode === 'street-drive'
+          ? (frameIndex < 24
+            ? 60 + (160 * frameIndex) / 23
+            : frameIndex < 48
+              ? 220 - (180 * (frameIndex - 24)) / 23
+              : 40 + 55 * Math.sin((frameIndex - 48) / 23 * Math.PI))
+          : 150 + 100 * (0.5 + 0.5 * Math.sin(t * Math.PI * 2));
+        if (mode === 'street-drive' && frameIndex >= 48) yaw = ((frameIndex - 48) / 23) * Math.PI / 2;
+        if (mode === 'rooftop-flyover') yaw = Math.sin(t * Math.PI * 2) * 0.18;
+        const forwardX = Math.sin(yaw);
+        const forwardZ = Math.cos(yaw);
+        const speedMps = speedKmh / 3.6;
+        pathX += forwardX * speedMps * dt;
+        pathZ += forwardZ * speedMps * dt;
+        const street = mode === 'street-drive';
+        const height = street ? 3.2 : 95;
+        const back = street ? 9 : 0;
+        const lookAhead = street ? 75 : 125;
+        camera.position.set(pathX - forwardX * back, height, pathZ - forwardZ * back);
+        camera.lookAt(pathX + forwardX * lookAhead, street ? 16 : 34, pathZ + forwardZ * lookAhead);
+        camera.fov = street ? 68 : 70;
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld(true);
+        const leadM = Math.min(speedMps * 1.4, 120);
+        const chunksChanged = cityStreamer.update(
+          pathX,
+          pathZ,
+          pathX + forwardX * leadM,
+          pathZ + forwardZ * leadM,
+          speedMps > 0.1 ? leadM / speedMps : 0.5,
+          287 * 1024,
+          camera.position.x,
+          camera.position.z,
+        );
+        cityStreamer.updateFade(dt);
+        cityStreamer.updateFrustum(camera);
+        let horizonChanged = false;
+        if (horizonImpostors.needsRecenter(pathX, pathZ)) {
+          horizonChanged = horizonImpostors.update(pathX, pathZ, cityStreamer.getActiveCellKeys(), false, (key) => cityStreamer.isChunkCommitted(key));
+        }
+        if (chunksChanged || horizonChanged) horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
+        infiniteGround.update(pathX, pathZ);
+        renderer.info.reset();
+        composer.render();
+        auditFrameContext.drawImage(renderer.domElement, 0, 0, 320, 180);
+        frameDataUrls.push(auditFrameCanvas.toDataURL('image/png'));
+        const activeKeys = cityStreamer.getActiveCellKeys();
+        const hlodCounts = horizonImpostors.getHlodTierCounts((key) => cityStreamer.isChunkCommitted(key));
+        let committedShellCells = 0;
+        let floatingWindowCells = 0;
+        for (const key of activeKeys) {
+          if (!cityStreamer.isChunkCommitted(key)) continue;
+          committedShellCells++;
+          const slices = cityStreamer.getChunkAuditSlices(key);
+          const hasWindows = slices.some((slice) => String(slice.poolName).startsWith('interior-windows-'));
+          const hasOpaqueShell = slices.some((slice) => slice.category === 0 && !String(slice.poolName).startsWith('interior-windows-'));
+          if (hasWindows && !hasOpaqueShell) floatingWindowCells++;
+        }
+        const representedCells = hlodCounts.lod0HeroCells + hlodCounts.lod1ProxyCells + hlodCounts.lod2HorizonCells;
+        frameMetrics.push({ frameIndex, speedKmh, committedShellCells, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
+      }
+      return {
+        mode,
+        frameDataUrls,
+        frameMetrics,
+        maxPrograms: Math.max(...frameMetrics.map((frame) => Number(frame.programs))),
+        maxDrawCalls: Math.max(...frameMetrics.map((frame) => Number(frame.drawCalls))),
+        floatingWindowFrames: frameMetrics.filter((frame) => Number(frame.floatingWindowCells) > 0).length,
+      };
+    } finally {
+      camera.position.copy(previousPosition);
+      camera.quaternion.copy(previousQuaternion);
+      camera.fov = previousFov;
+      camera.updateProjectionMatrix();
+      smoothedPriorityX = previousPriorityX;
+      smoothedPriorityZ = previousPriorityZ;
+      structuralMotionAuditActive = false;
+    }
+  };
   devWin.__bakeImpostorAtlases = async () => {
     const { bakeImpostorAtlases } = await import('./debug/impostorAtlasBaker');
     return bakeImpostorAtlases(renderer);
@@ -1205,9 +1306,13 @@ let lastTime = performance.now();
 let rafId = 0;
 let fpsFrames = 0;
 let fpsElapsed = 0;
+let structuralMotionAuditActive = false;
+let smoothedPriorityX = Number.NaN;
+let smoothedPriorityZ = Number.NaN;
 
 function animate(now: number): void {
   rafId = requestAnimationFrame(animate);
+  if (structuralMotionAuditActive) return;
   const fpsCap = CITY_CONFIG.diagnostics.debugFpsCap;
   if (fpsCap !== 'uncapped') {
     const minFrameMs = 1000 / Number(fpsCap);
@@ -1285,8 +1390,21 @@ function animate(now: number): void {
   // Keep a 1.4s forward streaming focus, capped at 120m, so LOD0 shells and
   // shadow casters across the visible avenue are staged ahead of the car.
   const visualPriorityLead = Math.min(streamSpeedMps * 1.4, 120);
+  const desiredPriorityX = focusPos.x + streamForwardScratch.x * visualPriorityLead;
+  const desiredPriorityZ = focusPos.z + streamForwardScratch.z * visualPriorityLead;
+  if (!Number.isFinite(smoothedPriorityX) || !Number.isFinite(smoothedPriorityZ)) {
+    smoothedPriorityX = desiredPriorityX;
+    smoothedPriorityZ = desiredPriorityZ;
+  } else {
+    smoothedPriorityX = dampForwardPriority(smoothedPriorityX, desiredPriorityX, dt, 0.5);
+    smoothedPriorityZ = dampForwardPriority(smoothedPriorityZ, desiredPriorityZ, dt, 0.5);
+  }
+  // Keep the streamer's recovered speed estimate accurate while the forward
+  // enqueue point is damped; using the undamped lead duration underestimates
+  // the staging radius during high-speed acceleration and can miss a seam.
+  const smoothedLeadM = Math.hypot(smoothedPriorityX - focusPos.x, smoothedPriorityZ - focusPos.z);
   const priorityLeadSeconds = streamSpeedMps > 0.1
-    ? visualPriorityLead / streamSpeedMps
+    ? smoothedLeadM / streamSpeedMps
     : 0.5;
   cityStreamer.setUploadDiagnosticsEnabled(
     benchProfiler.active && !idleCityUploadDiagnosticLogged,
@@ -1294,10 +1412,12 @@ function animate(now: number): void {
   const chunksChanged = !seamFrozen && cityStreamer.update(
     focusPos.x,
     focusPos.z,
-    focusPos.x + streamForwardScratch.x * visualPriorityLead,
-    focusPos.z + streamForwardScratch.z * visualPriorityLead,
+    smoothedPriorityX,
+    smoothedPriorityZ,
     priorityLeadSeconds,
     287 * 1024,
+    camera.position.x,
+    camera.position.z,
   );
   lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;
   lastPassTimings.batchRebuildMs = cityStreamer.lastBatchRebuildMs;

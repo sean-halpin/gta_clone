@@ -117,7 +117,9 @@ describe('interiorWindows', () => {
     streamer.group.traverse((obj) => {
       if (obj instanceof THREE.InstancedMesh) {
         totalInstancedMeshes += 1;
-        expect(obj.frustumCulled).toBe(!obj.userData.isDynamicProp);
+        // Global pooled instance buffers can be mutated across distant chunks;
+        // their shared aggregate bounds are not a safe culling contract.
+        expect(obj.frustumCulled).toBe(false);
         expect(obj.boundingSphere).not.toBeNull();
         if (obj.name.startsWith('interior-windows-')) {
           windowMeshes.push(obj);

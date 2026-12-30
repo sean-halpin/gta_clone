@@ -401,6 +401,9 @@ type SliceCategory = 0 | 1 | 4; // 0 = persistent shell/windows, 1 = all distanc
 
 /** Shared category map keeps every streamed detail pool on the same invisible-commit distance fade. */
 export function classifyCityPoolCategory(name: string): SliceCategory {
+  // These are enclosing masonry, not detachable trim. Keep them beside the
+  // persistent shell so category fades can never leave core window panes bare.
+  if (name === 'pier-wall' || name === 'storefront-baseWall') return 0;
   if (name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow') return TIER_PARKED_CARS;
   if (OUTER_DETAIL_PREFIXES.some((prefix) => name.startsWith(prefix))) return TIER_OUTER_DETAIL;
   if (name.startsWith('prop-') || name.startsWith('storefront-')) return TIER_PROPS;
@@ -557,7 +560,9 @@ class InstancedPool implements PoolEntryBase {
     mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
-    mesh.frustumCulled = !this.isDynamic;
+    // This is a city-wide pool whose matrices/instances change as chunks stream.
+    // A cached bounding sphere can drop the whole pool independently of its peers.
+    mesh.frustumCulled = false;
     mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 50, 0), 800);
     if (this.isDynamic) mesh.userData.isDynamicProp = true;
     if (this.isWindow) mesh.userData.hasChunkFade = true;
@@ -862,7 +867,8 @@ class MergedPool implements PoolEntryBase {
     this.mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.updateMatrix();
-    this.mesh.frustumCulled = true;
+    // Merged pool bounds are not refreshed per chunk-slot mutation.
+    this.mesh.frustumCulled = false;
     this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 50, 0), 800);
     this.mesh.userData.isMergedBatch = true;
     this.mesh.userData.isPooledBatch = true;

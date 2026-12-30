@@ -41,11 +41,13 @@ function makeCell(material: THREE.Material): THREE.Group {
 describe('city batcher buffer integrity', () => {
   it('routes all named facade/roof/street details through distance-faded tiers', () => {
     for (const name of [
-      'belt-trim-trim', 'entrance-trim-metal', 'pier-wall-wall', 'corner-trim-accent',
+      'belt-trim-trim', 'entrance-trim-metal', 'pier-cap-wall', 'corner-trim-accent',
       'window-trim-trim', 'roof-water-tower-wood', 'roof-railing-metal', 'roof-hvac-metal',
     ]) expect(classifyCityPoolCategory(name)).toBe(TIER_OUTER_DETAIL);
+    expect(classifyCityPoolCategory('pier-wall')).toBe(0);
+    expect(classifyCityPoolCategory('storefront-baseWall')).toBe(0);
     for (const name of [
-      'storefront-baseWall', 'storefront-mullion', 'storefront-awnings', 'storefront-trim',
+      'storefront-mullion', 'storefront-awnings', 'storefront-trim',
       'prop-fire-escape-metal', 'prop-ac-trim', 'prop-lamp-post', 'prop-tree-canopy',
     ]) expect(classifyCityPoolCategory(name)).toBe(TIER_PROPS);
     expect(classifyCityPoolCategory('batched-mesh')).toBe(0);
@@ -102,6 +104,7 @@ describe('city batcher buffer integrity', () => {
     };
 
     pool.setChunk('old', makeCell(material), 0, 1, map, propSlots, fades, 1);
+    expect(pool.group.children.every((object) => !object.frustumCulled)).toBe(true);
     pool.flushDirtyUploads(Number.POSITIVE_INFINITY);
     consumeRendererRanges(pool);
     const oldSlice = internals.chunkSlices.get('old')?.[0];
