@@ -660,12 +660,16 @@ export class HorizonImpostorManager {
       illuminated = false,
     ) => {
       if (idx >= MAX_IMPOSTOR_INSTANCES) return;
-      // Match real building projecting corners/piers (~0.24m) and Beaux-Arts overhanging cornice (~0.45m)
-      // when impostorInwardEpsilon is 0 (atomic swap prevents Z-fighting).
-      const envPad = applyEpsilon && eps < 0.001 ? 0.24 : 0;
-      const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPad * 2) : w;
-      const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPad * 2) : d;
-      const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPad * 1.4) : height;
+      // Style-exact outer pier/quoin/cornice projection envelope matching ManhattanBuildingGenerator.
+      const stylePadW =
+        style === 'beaux-arts' ? 0.28 : style === 'art-deco' ? 0.24 : 0.02;
+      const stylePadH =
+        style === 'beaux-arts' ? 0.30 : style === 'art-deco' ? 0.20 : 0.0;
+      const envPadW = applyEpsilon && eps < 0.001 ? stylePadW : 0;
+      const envPadH = applyEpsilon && eps < 0.001 ? stylePadH : 0;
+      const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPadW * 2) : w;
+      const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPadW * 2) : d;
+      const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPadH) : height;
       // Three initializes the instanced matrices to identity. These boxes only
       // write the scale and translation components of that column-major layout.
       const offset = idx * 16;

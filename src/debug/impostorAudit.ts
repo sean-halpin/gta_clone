@@ -580,10 +580,15 @@ function buildIsolatedImpostorMesh(
     applyEpsilon: boolean,
     illuminated: boolean,
   ) => {
-    const envPad = applyEpsilon && eps < 0.001 ? 0.24 : 0;
-    const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPad * 2) : w;
-    const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPad * 2) : d;
-    const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPad * 1.4) : height;
+    const stylePadW =
+      bCfg.style === 'beaux-arts' ? 0.28 : bCfg.style === 'art-deco' ? 0.24 : 0.02;
+    const stylePadH =
+      bCfg.style === 'beaux-arts' ? 0.30 : bCfg.style === 'art-deco' ? 0.20 : 0.0;
+    const envPadW = applyEpsilon && eps < 0.001 ? stylePadW : 0;
+    const envPadH = applyEpsilon && eps < 0.001 ? stylePadH : 0;
+    const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPadW * 2) : w;
+    const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPadW * 2) : d;
+    const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPadH) : height;
     const o = idx * 16;
     matrices[o] = shrinkW;
     matrices[o + 5] = shrinkH;

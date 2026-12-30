@@ -11,7 +11,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "audit:impostor": "node scripts/auditImpostor.mjs",
-    "audit:visual": "node scripts/visual_audit_capture.mjs && python3 scripts/visual_scorecard.py --input output/visual-audit/latest --gate"
+    "audit:visual": "node scripts/visual_audit_capture.mjs && sh -c 'PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python; exec \"$PY\" scripts/visual_scorecard.py --input output/visual-audit/latest --gate'"
   },
   "dependencies": {
     "jolt-physics": "^1.1.2",

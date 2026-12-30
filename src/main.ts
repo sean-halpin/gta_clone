@@ -982,8 +982,16 @@ if (import.meta.env.DEV) {
     const prevPos = camera.position.clone();
     const prevQuat = camera.quaternion.clone();
     const prevFov = camera.fov;
-    camera.position.set(19, 14, 48);
-    camera.lookAt(19, 14, 20);
+    // Elevate calibration triad cleanly above the Manhattan skyline (y = 220m) in unobstructed
+    // direct sun + live sky/PMREM/hemisphere, looking ~38 deg off the sun azimuth so the sunlit
+    // hemisphere of the 18% grey ball faces the camera clearly.
+    const sunAzRad = ((CITY_CONFIG.lighting.sunAzimuth ?? 45) + 180 + 38) * (Math.PI / 180);
+    camera.position.set(19, 220, 48);
+    camera.lookAt(
+      19 + Math.sin(sunAzRad) * 28,
+      218,
+      48 + Math.cos(sunAzRad) * 28,
+    );
     camera.fov = 50;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
