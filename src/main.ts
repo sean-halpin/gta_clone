@@ -1103,6 +1103,10 @@ if (import.meta.env.DEV) {
         renderer.shadowMap.needsUpdate = true;
       },
     });
+  devWin.__bakeImpostorAtlases = async () => {
+    const { bakeImpostorAtlases } = await import('./debug/impostorAtlasBaker');
+    return bakeImpostorAtlases(renderer);
+  };
   if (urlParams.get('audit') === 'lookdev') {
     setTimeout(() => {
       const lookdev = (['crisp-morning', 'golden-hour', 'dusk-night', 'overcast-rainy'] as MoodPresetId[]).map((id) => ({

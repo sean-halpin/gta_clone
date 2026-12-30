@@ -139,6 +139,11 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   uniform float uHorizonRadius;
   uniform float uHeightFogEnabled;
   uniform float uImpostorFogEnabled;
+  uniform float uAtlasEnabled;
+  uniform float uAtlasAoStrength;
+  uniform sampler2D uAtlasAlbedoAo;
+  uniform sampler2D uAtlasNormalOrm;
+  uniform sampler2D uAtlasWindowMask;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
@@ -170,6 +175,14 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
   float rectMask(vec2 p, vec2 halfSize, float aa) {
     vec2 d = abs(p) - halfSize;
     return 1.0 - smoothstep(-aa, aa, max(d.x, d.y));
+  }
+
+  vec2 atlasTileUv(float col, float row, vec2 tileUv) {
+    // Half-texel inset within 2048x1024 atlas (tile 512x192, rowStride 200, rowPadY 4)
+    // keeps bilinear/mipmap taps inside the exact archetype tile with zero bleed.
+    float px = col * 512.0 + 0.5 + clamp(tileUv.x, 0.0, 1.0) * 511.0;
+    float pyTop = row * 200.0 + 4.0 + 0.5 + clamp(1.0 - tileUv.y, 0.0, 1.0) * 191.0;
+    return vec2(px / 2048.0, 1.0 - pyTop / 1024.0);
   }
 
   // Test the whole sunward ray segment against the footprint for a connected drop shadow.
@@ -283,7 +296,96 @@ const IMPOSTOR_FRAGMENT_SHADER = /* glsl */ `
     float distFromTop = max(0.0, vTierBounds.y - vWorldPos.y);
     vec3 col;
 
-    if (isRoof && !isCrownPart) {
+    if (uAtlasEnabled > 0.5 && !isCrownPart && uImpostorShaderDetail > 0.5) {
+      // Baked orthographic G-buffer PBR path (1 shader, 1 draw call, 100% opaque Early-Z).
+      float atlasRow = vStyleId < 0.5 ? 0.0 : (vStyleId < 1.5 ? 3.0 : 4.0);
+      vec2 aUv;
+      if (isRoof) {
+        aUv = atlasTileUv(3.0, atlasRow, vRoofMetrics.xy);
+      } else if (facadeY < podiumH) {
+        aUv = atlasTileUv(1.0, atlasRow, vec2(fract(localHoriz / (bayW * 2.0)), clamp(facadeY / max(0.1, podiumH), 0.0, 1.0)));
+      } else if (distFromTop < 5.0) {
+        aUv = atlasTileUv(2.0, atlasRow, vec2(fract(localHoriz / (bayW * 2.0)), clamp(1.0 - distFromTop / 5.0, 0.0, 1.0)));
+      } else {
+        aUv = atlasTileUv(0.0, atlasRow, vec2(fract(localHoriz / (bayW * 2.0)), fract(relY / (floorH * 2.0))));
+      }
+
+      vec4 gAlbedoAo = texture2D(uAtlasAlbedoAo, aUv);
+      vec4 gNormOrm = texture2D(uAtlasNormalOrm, aUv);
+      vec4 gMask = texture2D(uAtlasWindowMask, aUv);
+
+      vec3 baseAlbedo = gAlbedoAo.rgb;
+      float bakedAo = mix(1.0, gAlbedoAo.a, uAtlasAoStrength);
+      float roughness = clamp(gNormOrm.b, 0.04, 1.0);
+      float metalness = clamp(gNormOrm.a, 0.0, 1.0);
+      float isGlass = gMask.r;
+
+      // Perturb world normal from baked face-tangent XY normal.
+      vec2 tn = (gNormOrm.rg * 2.0 - 1.0) * (detailFilter * 0.85);
+      vec3 gN = isRoof
+        ? normalize(vec3(tn.x, max(0.35, N.y), tn.y))
+        : normalize(N + axisRight * tn.x + axisUp * tn.y);
+
+      float gNdl = max(dot(gN, L), 0.0);
+      vec3 gHemi = mix(uHemiGroundColor, uHemiSkyColor, gN.y * 0.5 + 0.5);
+      float gShadow = gNdl > 0.0 ? sampleMacroShadow(vWorldPos, N) * cityCloudLight(vWorldPos) : 1.0;
+      vec3 gDirectDiff = uSunColor * (uSunIntensity * gNdl * gShadow / 3.14159265);
+      vec3 gIndirectDiff = (gHemi * uHemiIntensity + uAmbientColor * uAmbientIntensity) / 3.14159265;
+      // Match MeshStandardMaterial PMREM sky-hemisphere diffuse energy cleanly.
+      vec3 gPmremFill = mix(uHemiGroundColor * 0.85, uSkyZenithColor * 0.45 + uHemiSkyColor * 0.55, clamp(gN.y * 0.5 + 0.5, 0.0, 1.0));
+      gIndirectDiff += gPmremFill * (uEnvMapIntensity * 0.48);
+      gIndirectDiff += uEnvAmbientLift.rgb * (uEnvAmbientLift.a * mix(0.65, 0.55, uNightFactor));
+      gIndirectDiff += uHemiSkyColor * (upperLift * 0.55 * smoothstep(8.0, 22.0, vWorldPos.y) * (0.55 + 0.45 * max(N.y, 0.0)));
+
+      // Avoid double-darkening baked vertex AO in albedo_ao.rgb.
+      float gAo = mix(1.0, vAo * bakedAo, 0.35);
+      float isBeaux = smoothstep(0.5, 1.0, vStyleId) * (1.0 - smoothstep(1.5, 2.0, vStyleId));
+      vec3 diffAlbedo = baseAlbedo * (1.0 - metalness * 0.55) * mix(1.0, 1.38, isBeaux);
+      vec3 gDiff = diffAlbedo * (
+        gDirectDiff * (1.08 * lightScale)
+        + gIndirectDiff * (gAo * lightScale)
+        + canyonBounce * (isRoof ? 0.20 : 1.0)
+      );
+
+      // Live sky-dome / PMREM specular & Fresnel reflection (matches metallic International glass & windows).
+      vec3 V = (cameraPosition - vWorldPos) / max(camDist, 0.001);
+      float ndv = clamp(dot(gN, V), 0.0, 1.0);
+      vec3 F0 = mix(vec3(0.04), max(baseAlbedo, vec3(0.18)), metalness);
+      vec3 fresnel = F0 + (1.0 - F0) * pow(1.0 - ndv, 4.0);
+      vec3 R = reflect(-V, gN);
+      vec3 skyRefl = mix(uSkyHorizonColor, uSkyZenithColor, pow(clamp(R.y, 0.0, 1.0), 0.60));
+      vec3 canyonRefl = mix(uHemiSkyColor * 0.55 + uHemiGroundColor * 0.30, uSkyZenithColor * 0.35 + uHemiSkyColor * 0.45, uNightFactor);
+      vec3 envRefl = mix(canyonRefl, skyRefl, smoothstep(-0.28, 0.14, R.y));
+      float isIntlGlass = smoothstep(1.5, 2.0, vStyleId);
+      envRefl = mix(envRefl, mix(uSkyZenithColor, uHemiSkyColor, 0.45), isIntlGlass * 0.55);
+      float specWeight = max(isGlass * 0.85, metalness) * (1.0 - roughness * 0.55);
+      vec3 H = normalize(L + V);
+      float specPow = mix(64.0, 10.0, roughness);
+      float sunGlint = pow(max(dot(gN, H), 0.0), specPow) * uSunIntensity * uImpostorGlassSpecular * gShadow * (1.0 - uNightFactor * 0.72);
+      float envGain = mix(1.0, 2.35, max(metalness, isIntlGlass * 0.85));
+      vec3 gSpec = envRefl * (fresnel * uEnvMapIntensity * uImpostorGlassFresnel * envGain * (0.45 + specWeight * 1.15))
+        + uSunColor * (sunGlint * specWeight);
+
+      // Synced deterministic night window illumination driven by baked glass mask.
+      vec3 gEmissive = vec3(0.0);
+      if (!isRoof && isGlass > 0.35) {
+        bool isPodium = facadeY < podiumH;
+        float face = abs(N.x) > 0.5 ? (N.x > 0.0 ? 2.0 : 3.0) : (N.z > 0.0 ? 0.0 : 1.0);
+        float bay = floor(grid.x);
+        float style = isPodium ? 3.0 : vStyleId;
+        float floorIdx = isPodium ? 0.0 : floor(grid.y);
+        vec4 roomKey = vec4(vLayoutMetrics.w, floorIdx, bay + face * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
+        float litMask = facadeRoomLit(roomKey, style);
+        float roomSeed = facadeRoomHash(roomKey, 127u);
+        float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), bayUv.y);
+        float roomAlbedo = mix(0.41, 0.69, smoothstep(0.12, 0.74, bayUv.y));
+        vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) * (hdrDistance * uOpenGlassArea * mix(1.0, 1.45, isIntlGlass));
+        room *= mix(1.0, 0.37, blind);
+        gEmissive = room * (litMask * isGlass);
+      }
+
+      col = gDiff + gSpec + gEmissive;
+    } else if (isRoof && !isCrownPart) {
       vec3 membrane = mix(vec3(0.14, 0.16, 0.19), vec3(0.03, 0.042, 0.06), uNightFactor);
       // Physical roof lighting (removed hardcoded vec3(0.45) white floor that glowed at night).
       vec3 roofFill = indirectDiff * lightScale + canyonBounce * 0.20;
@@ -490,6 +592,8 @@ export class HorizonImpostorManager {
   private lastHorizonRadius = -1;
   private lastInwardEpsilon = -1;
   private readonly envTint = new THREE.Color();
+  private atlasTextures: THREE.Texture[] = [];
+  private disposed = false;
 
   constructor(config: CityConfig) {
     this.config = config;
@@ -566,10 +670,17 @@ export class HorizonImpostorManager {
         uOuterHorizonFadeEnd: ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd,
         uHorizonRadius: ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius,
         uHeightFogEnabled: ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled,
+        uAtlasEnabled: { value: 0.0 },
+        uAtlasAoStrength: { value: 0.28 },
+        uAtlasAlbedoAo: { value: null },
+        uAtlasNormalOrm: { value: null },
+        uAtlasWindowMask: { value: null },
       },
       vertexShader: IMPOSTOR_VERTEX_SHADER,
       fragmentShader: IMPOSTOR_FRAGMENT_SHADER,
     });
+
+    this.loadBakedAtlases();
 
     this.mesh = new THREE.InstancedMesh(this.geometry, this.material, MAX_IMPOSTOR_INSTANCES);
     this.mesh.name = 'horizon-impostor-ring';
@@ -659,9 +770,9 @@ export class HorizonImpostorManager {
       illuminated = false,
     ) => {
       if (idx >= MAX_IMPOSTOR_INSTANCES) return;
-      // Style-exact outer pier/quoin envelope (zero height bloat — fixes top magenta strip).
+      // Style-exact outer pier/quoin corner envelope matching createCornerModule().
       const stylePadW =
-        style === 'beaux-arts' ? 0.24 : style === 'art-deco' ? 0.20 : 0.0;
+        style === 'beaux-arts' ? 0.47 : style === 'art-deco' ? 0.46 : 0.24;
       const envPadW = applyEpsilon && eps < 0.001 ? stylePadW : 0;
       const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPadW * 2) : w;
       const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPadW * 2) : d;
@@ -927,7 +1038,52 @@ export class HorizonImpostorManager {
     u.uEnvMapIntensity.value = CITY_CONFIG.lighting.envMapIntensity * CITY_CONFIG.lighting.ambientFillScale;
   }
 
+  private loadBakedAtlases(): void {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+    const loader = new THREE.TextureLoader();
+    const specs: Array<{ url: string; uniform: string; isSrgb: boolean }> = [
+      { url: '/assets/impostors/impostor_albedo_ao.png', uniform: 'uAtlasAlbedoAo', isSrgb: true },
+      { url: '/assets/impostors/impostor_normal_orm.png', uniform: 'uAtlasNormalOrm', isSrgb: false },
+      { url: '/assets/impostors/impostor_window_mask.png', uniform: 'uAtlasWindowMask', isSrgb: false },
+    ];
+    let loaded = 0;
+    const parsedAniso = parseInt(String(CITY_CONFIG.materials.anisotropyCap), 10);
+    const maxAniso = Math.min(4, Number.isFinite(parsedAniso) && parsedAniso > 0 ? parsedAniso : 4);
+    for (const s of specs) {
+      loader.load(
+        s.url,
+        (tex) => {
+          if (this.disposed) {
+            tex.dispose();
+            return;
+          }
+          tex.colorSpace = s.isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.generateMipmaps = true;
+          tex.anisotropy = maxAniso;
+          tex.needsUpdate = true;
+          this.atlasTextures.push(tex);
+          this.material.uniforms[s.uniform].value = tex;
+          loaded += 1;
+          if (loaded === specs.length) {
+            this.material.uniforms.uAtlasEnabled.value = 1.0;
+          }
+        },
+        undefined,
+        () => {
+          // Keep procedural fallback active if atlases are absent.
+        },
+      );
+    }
+  }
+
   dispose(): void {
+    this.disposed = true;
+    for (const tex of this.atlasTextures) tex.dispose();
+    this.atlasTextures.length = 0;
     this.shadowHeightMap.dispose();
     this.geometry.dispose();
     this.material.dispose();

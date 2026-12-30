@@ -1,18 +1,346 @@
 {
-  "version": 1,
-  "resolution": 1024,
+  "version": 2,
+  "width": 2048,
+  "height": 1024,
+  "tileW": 512,
+  "tileH": 192,
+  "rowStride": 200,
   "archetypes": [
-    "art-deco-parapet",
-    "art-deco-ziggurat",
-    "art-deco-spire",
-    "beaux-arts",
-    "international"
+    {
+      "id": "art-deco-parapet",
+      "style": "art-deco",
+      "row": 0,
+      "bayWidthM": 4,
+      "floorHeightM": 3.5,
+      "podiumHeightM": 5,
+      "midBays": 2,
+      "midFloors": 2,
+      "midShaft": {
+        "x": 0,
+        "y": 4,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0,
+          0.80859375
+        ],
+        "uvMax": [
+          0.25,
+          0.99609375
+        ]
+      },
+      "podium": {
+        "x": 512,
+        "y": 4,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.25,
+          0.80859375
+        ],
+        "uvMax": [
+          0.5,
+          0.99609375
+        ]
+      },
+      "crown": {
+        "x": 1024,
+        "y": 4,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.5,
+          0.80859375
+        ],
+        "uvMax": [
+          0.75,
+          0.99609375
+        ]
+      },
+      "roof": {
+        "x": 1536,
+        "y": 4,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.75,
+          0.80859375
+        ],
+        "uvMax": [
+          1,
+          0.99609375
+        ]
+      }
+    },
+    {
+      "id": "art-deco-ziggurat",
+      "style": "art-deco",
+      "row": 1,
+      "bayWidthM": 4,
+      "floorHeightM": 3.5,
+      "podiumHeightM": 5,
+      "midBays": 2,
+      "midFloors": 2,
+      "midShaft": {
+        "x": 0,
+        "y": 204,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0,
+          0.61328125
+        ],
+        "uvMax": [
+          0.25,
+          0.80078125
+        ]
+      },
+      "podium": {
+        "x": 512,
+        "y": 204,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.25,
+          0.61328125
+        ],
+        "uvMax": [
+          0.5,
+          0.80078125
+        ]
+      },
+      "crown": {
+        "x": 1024,
+        "y": 204,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.5,
+          0.61328125
+        ],
+        "uvMax": [
+          0.75,
+          0.80078125
+        ]
+      },
+      "roof": {
+        "x": 1536,
+        "y": 204,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.75,
+          0.61328125
+        ],
+        "uvMax": [
+          1,
+          0.80078125
+        ]
+      }
+    },
+    {
+      "id": "art-deco-spire",
+      "style": "art-deco",
+      "row": 2,
+      "bayWidthM": 4,
+      "floorHeightM": 3.5,
+      "podiumHeightM": 5,
+      "midBays": 2,
+      "midFloors": 2,
+      "midShaft": {
+        "x": 0,
+        "y": 404,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0,
+          0.41796875
+        ],
+        "uvMax": [
+          0.25,
+          0.60546875
+        ]
+      },
+      "podium": {
+        "x": 512,
+        "y": 404,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.25,
+          0.41796875
+        ],
+        "uvMax": [
+          0.5,
+          0.60546875
+        ]
+      },
+      "crown": {
+        "x": 1024,
+        "y": 404,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.5,
+          0.41796875
+        ],
+        "uvMax": [
+          0.75,
+          0.60546875
+        ]
+      },
+      "roof": {
+        "x": 1536,
+        "y": 404,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.75,
+          0.41796875
+        ],
+        "uvMax": [
+          1,
+          0.60546875
+        ]
+      }
+    },
+    {
+      "id": "beaux-arts",
+      "style": "beaux-arts",
+      "row": 3,
+      "bayWidthM": 4,
+      "floorHeightM": 3.5,
+      "podiumHeightM": 5,
+      "midBays": 2,
+      "midFloors": 2,
+      "midShaft": {
+        "x": 0,
+        "y": 604,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0,
+          0.22265625
+        ],
+        "uvMax": [
+          0.25,
+          0.41015625
+        ]
+      },
+      "podium": {
+        "x": 512,
+        "y": 604,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.25,
+          0.22265625
+        ],
+        "uvMax": [
+          0.5,
+          0.41015625
+        ]
+      },
+      "crown": {
+        "x": 1024,
+        "y": 604,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.5,
+          0.22265625
+        ],
+        "uvMax": [
+          0.75,
+          0.41015625
+        ]
+      },
+      "roof": {
+        "x": 1536,
+        "y": 604,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.75,
+          0.22265625
+        ],
+        "uvMax": [
+          1,
+          0.41015625
+        ]
+      }
+    },
+    {
+      "id": "international",
+      "style": "international",
+      "row": 4,
+      "bayWidthM": 4,
+      "floorHeightM": 3.5,
+      "podiumHeightM": 5,
+      "midBays": 2,
+      "midFloors": 2,
+      "midShaft": {
+        "x": 0,
+        "y": 804,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0,
+          0.02734375
+        ],
+        "uvMax": [
+          0.25,
+          0.21484375
+        ]
+      },
+      "podium": {
+        "x": 512,
+        "y": 804,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.25,
+          0.02734375
+        ],
+        "uvMax": [
+          0.5,
+          0.21484375
+        ]
+      },
+      "crown": {
+        "x": 1024,
+        "y": 804,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.5,
+          0.02734375
+        ],
+        "uvMax": [
+          0.75,
+          0.21484375
+        ]
+      },
+      "roof": {
+        "x": 1536,
+        "y": 804,
+        "w": 512,
+        "h": 192,
+        "uvMin": [
+          0.75,
+          0.02734375
+        ],
+        "uvMax": [
+          1,
+          0.21484375
+        ]
+      }
+    }
   ],
   "atlases": {
     "albedoAo": "/assets/impostors/impostor_albedo_ao.png",
     "normalOrm": "/assets/impostors/impostor_normal_orm.png",
     "windowMask": "/assets/impostors/impostor_window_mask.png"
   },
-  "status": "procedural-fallback-active",
-  "note": "Run npm run bake:impostors with WebGL orthographic capture hooks to regenerate baked G-buffer PNGs."
+  "status": "baked-orthographic-gbuffer"
 }

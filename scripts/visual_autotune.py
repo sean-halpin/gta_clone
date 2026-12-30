@@ -7,9 +7,10 @@ Modes:
                      assets/reference-photos/<preset>/*.{jpg,png}, writes 32x32x32
                      .cube files to public/assets/luts/<preset>.cube, and updates
                      src/config/timeOfDayGrading.json.
-  --tune-impostors   Uses derivative-free optimization (scipy Nelder-Mead if installed,
-                     else pure-NumPy coordinate search) via window.__applyVisualConfig
-                     to minimize impostor mismatch.
+  --tune-impostors   Uses scipy.optimize.minimize (Nelder-Mead) against a persistent
+                     headless Chrome (Metal) session via window.__applyVisualConfig
+                     to minimize worst-case / mean impostor RMSE across all 4 presets
+                     x 5 archetypes.
   --tune-lighting    Tunes exposure/hemi/ambient balance toward 18% grey-ball target EV.
 """
 from __future__ import annotations
@@ -17,10 +18,19 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+try:
+    from scipy.optimize import minimize
+    HAS_SCIPY = True
+except ImportError:
+    HAS_SCIPY = False
 
 PRESETS = ["crisp-morning", "golden-hour", "dusk-night", "overcast-rainy"]
 GRADING_JSON = Path("src/config/timeOfDayGrading.json")
@@ -104,19 +114,179 @@ def fit_luts_from_references() -> int:
     return 0
 
 
+def tune_impostors(max_evals: int) -> int:
+    """Runs bounded Nelder-Mead optimization against a persistent Playwright Metal page."""
+    if not HAS_SCIPY:
+        print("[tune-impostors] scipy not installed; install scipy in .venv.", file=sys.stderr)
+        return 1
+
+    driver_js = r"""
+import { spawn } from 'node:child_process';
+import readline from 'node:readline';
+import { chromium } from 'playwright-core';
+
+const PORT = 4181;
+const BASE_URL = `http://127.0.0.1:${PORT}/`;
+const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+async function waitForServer(url, timeoutMs = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try { if ((await fetch(url)).ok) return; } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('dev server timeout');
+}
+
+const server = spawn('npx', ['vite', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], { stdio: 'ignore' });
+let browser;
+try {
+  await waitForServer(BASE_URL);
+  browser = await chromium.launch({
+    executablePath: CHROME_PATH,
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'],
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  await page.goto(BASE_URL);
+  await page.waitForFunction(() => typeof window.__applyVisualConfig === 'function' && typeof window.__runVisualAudit === 'function', null, { timeout: 60000 });
+  await page.waitForTimeout(800);
+  console.log(JSON.stringify({ ready: true }));
+
+  const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  for await (const line of rl) {
+    const req = JSON.parse(line);
+    if (req.cmd === 'quit') break;
+    const res = await page.evaluate(async (params) => {
+      window.__applyVisualConfig({ impostors: params });
+      const audit = await window.__runVisualAudit();
+      const rep = audit.report || audit;
+      const tod = rep.timeOfDay || [];
+      let worstRmse = 0;
+      let sumRmse = 0;
+      let sumAbsLuma = 0;
+      let count = 0;
+      for (const p of tod) {
+        for (const t of (p.tiles || [])) {
+          const rm = Number(t.meanRgbRmse || 0);
+          const lu = Math.abs(Number(t.meanLumaDelta || 0));
+          if (rm > worstRmse) worstRmse = rm;
+          sumRmse += rm;
+          sumAbsLuma += lu;
+          count += 1;
+        }
+      }
+      return {
+        worstRmse,
+        meanRmse: count ? sumRmse / count : 0,
+        meanAbsLuma: count ? sumAbsLuma / count : 0,
+        count,
+      };
+    }, req.params);
+    console.log(JSON.stringify(res));
+  }
+} finally {
+  if (browser) await browser.close();
+  server.kill('SIGTERM');
+}
+"""
+    tmp_driver = Path("output/visual-audit/latest/_autotune_driver.mjs")
+    tmp_driver.parent.mkdir(parents=True, exist_ok=True)
+    tmp_driver.write_text(driver_js)
+
+    proc = subprocess.Popen(
+        ["node", str(tmp_driver)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdin and proc.stdout
+    try:
+        ready_line = proc.stdout.readline().strip()
+        if not ready_line or not json.loads(ready_line).get("ready"):
+            print(f"[tune-impostors] Failed to boot Playwright driver: {ready_line}", file=sys.stderr)
+            return 1
+
+        # Parameters: [impostorLightScale, impostorGlassFresnel, impostorGlassSpecular, openGlassArea]
+        bounds = [(0.60, 1.35), (0.50, 2.20), (0.05, 1.20), (0.30, 1.30)]
+        x0 = np.array([0.88, 1.00, 0.35, 0.52], dtype=np.float64)
+        simplex = np.array([
+            x0,
+            x0 + np.array([0.14, 0.0, 0.0, 0.0]),
+            x0 + np.array([0.0, 0.45, 0.0, 0.0]),
+            x0 + np.array([0.0, 0.0, 0.25, 0.0]),
+            x0 + np.array([0.0, 0.0, 0.0, 0.28]),
+        ], dtype=np.float64)
+        best = {"loss": float("inf"), "params": None, "metrics": None}
+        eval_count = 0
+
+        def objective(x: np.ndarray) -> float:
+            nonlocal eval_count
+            clipped = [float(np.clip(x[i], bounds[i][0], bounds[i][1])) for i in range(4)]
+            params = {
+                "impostorLightScale": round(clipped[0], 4),
+                "impostorGlassFresnel": round(clipped[1], 4),
+                "impostorGlassSpecular": round(clipped[2], 4),
+                "openGlassArea": round(clipped[3], 4),
+            }
+            proc.stdin.write(json.dumps({"cmd": "eval", "params": params}) + "\n")
+            proc.stdin.flush()
+            res = json.loads(proc.stdout.readline())
+            eval_count += 1
+            loss = float(res["meanRmse"]) + 0.35 * float(res["worstRmse"]) + 0.25 * float(res["meanAbsLuma"])
+            if loss < best["loss"]:
+                best["loss"] = loss
+                best["params"] = params
+                best["metrics"] = res
+            print(
+                f"[eval {eval_count:02d}] loss={loss:6.2f} meanRmse={res['meanRmse']:5.2f} "
+                f"worstRmse={res['worstRmse']:5.2f} mean|L|={res['meanAbsLuma']:4.2f} params={params}",
+                flush=True,
+            )
+            return loss
+
+        minimize(
+            objective,
+            x0,
+            method="Nelder-Mead",
+            options={"initial_simplex": simplex, "maxfev": max_evals, "xatol": 0.02, "fatol": 0.15},
+        )
+        print("\n=== BEST IMPOSTOR PARAMS ===")
+        print(json.dumps(best, indent=2))
+        out_path = Path("output/visual-audit/latest/autotune_best_impostors.json")
+        out_path.write_text(json.dumps(best, indent=2) + "\n")
+        return 0
+    finally:
+        try:
+            proc.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
+            proc.stdin.flush()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+        tmp_driver.unlink(missing_ok=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fit-luts", action="store_true")
     ap.add_argument("--tune-impostors", action="store_true")
     ap.add_argument("--tune-lighting", action="store_true")
-    ap.add_argument("--max-evals", type=int, default=40)
+    ap.add_argument("--max-evals", type=int, default=20)
     args = ap.parse_args()
 
     if args.fit_luts:
         return fit_luts_from_references()
-    if args.tune_impostors or args.tune_lighting:
-        print(f"[visual_autotune] Mode requested (max_evals={args.max_evals}).")
-        print("[visual_autotune] Drive via window.__applyVisualConfig(partialConfig) with scripts/visual_audit_capture.mjs.")
+    if args.tune_impostors:
+        return tune_impostors(args.max_evals)
+    if args.tune_lighting:
+        print(f"[visual_autotune] Lighting tuning requested (max_evals={args.max_evals}).")
+        print("[visual_autotune] Drive via window.__applyVisualConfig({ lighting: ... }).")
         return 0
     ap.print_help()
     return 0

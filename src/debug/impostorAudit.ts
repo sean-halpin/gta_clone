@@ -581,7 +581,7 @@ function buildIsolatedImpostorMesh(
     illuminated: boolean,
   ) => {
     const stylePadW =
-      bCfg.style === 'beaux-arts' ? 0.24 : bCfg.style === 'art-deco' ? 0.20 : 0.0;
+      bCfg.style === 'beaux-arts' ? 0.47 : bCfg.style === 'art-deco' ? 0.46 : 0.24;
     const envPadW = applyEpsilon && eps < 0.001 ? stylePadW : 0;
     const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPadW * 2) : w;
     const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPadW * 2) : d;

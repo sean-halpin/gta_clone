@@ -148,15 +148,31 @@ export function computeRooftopSilhouetteBoxes(
   const topD = topTier.depthBays * METRIC.bayWidth;
   const crownRand = createSeededRandom(config.seed ^ 0x3c6ef372);
 
+  // Match real setbackCap parapet ledges on every lower tier (zero missing terrace silhouette).
+  const setbackH = config.style === 'international' ? 1.02 : 1.23;
+  const setbackPad = config.style === 'international' ? 0.68 : 0.78;
+  for (let t = 0; t < layout.shaftTiers.length - 1; t++) {
+    const tier = layout.shaftTiers[t];
+    boxes.push({
+      offsetX: tier.offsetX,
+      bottomY: tier.startY + tier.height,
+      height: setbackH,
+      offsetZ: tier.offsetZ,
+      width: tier.widthBays * METRIC.bayWidth + setbackPad,
+      depth: tier.depthBays * METRIC.bayWidth + setbackPad,
+      isSpireOrTrim: true,
+    });
+  }
+
   if (config.style === 'art-deco') {
-    // Include Art Deco stepped parapet rim matching real crown overhang.
+    // Match real Art Deco crownModule parapet wall + stepped vertical fins (y: 0..2.30m).
     boxes.push({
       offsetX: topX,
-      bottomY: roofY - 0.15,
-      height: 0.95,
+      bottomY: roofY,
+      height: 2.05,
       offsetZ: topZ,
-      width: topW + 0.44,
-      depth: topD + 0.44,
+      width: topW + 0.88,
+      depth: topD + 0.88,
       isSpireOrTrim: true,
     });
     if (crownCfg.enabled === false) {
@@ -182,8 +198,8 @@ export function computeRooftopSilhouetteBoxes(
         bottomY: cursorY,
         height: capH,
         offsetZ: topZ,
-        width: span * 0.72,
-        depth: span * 0.72,
+        width: span * 1.02,
+        depth: span * 1.02,
         isSpireOrTrim: true,
       });
     } else {
@@ -217,14 +233,35 @@ export function computeRooftopSilhouetteBoxes(
     }
   } else {
     if (config.style === 'beaux-arts') {
-      // Match real Beaux-Arts overhanging cornice crown slab + balustrade.
+      // Match real Beaux-Arts crownModule frieze/parapet wall (y: 0.15..2.10m, z: 0..0.44m)
+      // and overhanging cornice slab (y: 0.82..1.22m, z: -0.04..1.32m).
       boxes.push({
         offsetX: topX,
-        bottomY: roofY - 0.72,
-        height: 1.08,
+        bottomY: roofY + 0.15,
+        height: 1.95,
         offsetZ: topZ,
-        width: topW + 1.06,
-        depth: topD + 1.06,
+        width: topW + 0.88,
+        depth: topD + 0.88,
+        isSpireOrTrim: false,
+      });
+      boxes.push({
+        offsetX: topX,
+        bottomY: roofY + 0.82,
+        height: 0.40,
+        offsetZ: topZ,
+        width: topW + 2.64,
+        depth: topD + 2.64,
+        isSpireOrTrim: true,
+      });
+    } else {
+      // Match real International coping parapet (y: 0..1.26m, z: 0..0.30m).
+      boxes.push({
+        offsetX: topX,
+        bottomY: roofY,
+        height: 1.26,
+        offsetZ: topZ,
+        width: topW + 0.60,
+        depth: topD + 0.60,
         isSpireOrTrim: true,
       });
     }
