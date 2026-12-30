@@ -44,6 +44,19 @@ Keep footprints, tier and podium heights, crowns, spires, bulkheads, rooftop foo
 
 Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** pass in **Crisp Morning**, **Golden Hour**, **Dusk / Night**, and **Overcast Rainy**. Check the raw comparison with the stream frozen, then restore fog and bloom and verify the handoff in the normal view.
 
+### Keeping Impostors & Real Buildings in Sync (Checklist)
+
+- **Color Space & Tone Mapping:** Keep impostor palette bytes converted sRGB → Linear (`new THREE.Color(hex)`) and end `horizonImpostors.ts` with `#include <tonemapping_fragment>`, `#include <colorspace_fragment>`, and the shared `computeSharedHeightFogFactor()`.
+- **PBR Lighting Parity (No Per-Preset Hacks):** Drive all 4 presets from live scene uniforms (`uSun*`, `uHemi*`, `uAmbient*`, `uEnvMapIntensity`, `uEnvAmbientLift`, `uNightFactor`, `uSkyZenithColor`/`uSkyHorizonColor`, and shared `uCanyonBounceIntensity`/`uCanyonBounceColor` over `2..26m`). Apply vertex AO **only** to `indirectDiff` (matching real `0..4m` ground grime), never to `directDiff`.
+- **Material-Matched Glass Reflections:** `international` metallic curtain walls must reflect cool upper zenith sky (`uSkyZenithColor`) rather than warm ground/horizon bounce so they never drift orange/brown at Golden Hour or Dusk/Night.
+- **Silhouette Envelope & Atomic Handoff:** Keep `impostorInwardEpsilon: 0.0` with the `+0.24m` projecting pier/corner pad matching real modules, and keep `cityStreamer.getActiveCellKeys()` atomic when `!chunkShellDitherEnabled` (100% opaque Early-Z, zero `discard`, zero `DOUBLE_RENDER`/`SWAP_BLINK`).
+- **One Shader Program:** Keep all 5 archetypes and all 4 times of day inside the single `HorizonImpostorManager` `ShaderMaterial` via instance attributes and uniforms (`Programs <= 50`).
+- **Mandatory Regression Audit:** Whenever modifying `ManhattanBuildingGenerator.ts`, `facadeFactories.ts`, `interiorWindows.ts`, `materials.ts`, `horizonImpostors.ts`, or `MOOD_PRESETS`, run `npm run audit:impostor` (or `?audit=impostor` / `Run Impostor Pop Audit` in **Performance**) and inspect:
+  - `output/impostor-audit/impostor-archetype-montage.png` (5 archetypes × `1.0×`/`1.5×`/`2.5×`)
+  - `output/impostor-audit/impostor-time-of-day-montage.png` (4 presets × 5 archetypes @ `1.0×`)
+  - `output/impostor-audit/impostor-approach-strip.png` (live swap `blink=false`, `double=false`)
+  - `output/impostor-audit/impostor-audit-report.json` (`silhouetteMismatchPct`, `meanLumaDelta`, `meanRgbRmse`, `meanColorTempShift`, `A–F` grades).
+
 ## Decoupled Fog, Macro Zoning & Material Breakup
 
 - Use the 2-stage `computeSharedHeightFogFactor()` in every scene shader (real walls, parallax windows, impostors, and `infiniteGround.ts`): foreground clear zone (`max(0, fogDepth - fogStart)`) + street-hugging aerial haze (`fogDensity`, `heightFogFalloff`, `maxMidFogOpacity`), combined with a dedicated outer horizon ramp (`outerHorizonFadeStart → outerHorizonFadeEnd`).
