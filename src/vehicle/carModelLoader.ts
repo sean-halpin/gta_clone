@@ -469,7 +469,12 @@ function createFallbackSteeringWheelGeometry(): THREE.BufferGeometry {
     spoke.rotateZ(ang - Math.PI / 2);
     parts.push({ geom: spoke, partId: SPORT_COUPE_PART.INTERIOR });
   }
-  return mergeHeroParts(parts, 3, true);
+  const merged = mergeHeroParts(parts, 3, true);
+  // Match the GLB convention: rim in local X-Z plane, column spin axis = local +Y.
+  merged.rotateX(-Math.PI / 2);
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 /** Procedural fallback preserving the existing split sport-coupe player car when GLB cannot load. */

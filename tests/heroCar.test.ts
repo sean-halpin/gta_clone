@@ -160,7 +160,7 @@ describe('Hero sport coupe GLB player vehicle', () => {
           steeringWheel: {
             present: boolean;
             pivotPos: [number, number, number] | null;
-            rotationZ: number;
+            rotationY: number;
             ratio: number;
           };
           parts: string[];
@@ -180,25 +180,30 @@ describe('Hero sport coupe GLB player vehicle', () => {
       const steerRad = 0.35;
       privateCtrl.syncSteeringWheelFromSteerAngle(steerRad);
       const after = privateCtrl.getHeroSceneDebugInfo();
-      expect(after.steeringWheel.rotationZ).toBeCloseTo(steerRad * CITY_CONFIG.driving.steeringWheelRatio, 5);
-      // Wheel spins around the steering-column local Z axis (same sign as front road-wheel steer).
+      expect(after.steeringWheel.rotationY).toBeCloseTo(steerRad * CITY_CONFIG.driving.steeringWheelRatio, 5);
+      // Wheel spins around the steering-column local Y axis (rim lies in local X-Z plane).
       const pivot = controller.carGroup.getObjectByName('player-steering-wheel-pivot')!;
       const baseQ = new THREE.Quaternion().fromArray(fallback.steeringWheel!.pivotQuaternion);
       const expectedQ = baseQ.clone().multiply(
         new THREE.Quaternion().setFromAxisAngle(
-          new THREE.Vector3(0, 0, 1),
+          new THREE.Vector3(0, 1, 0),
           steerRad * CITY_CONFIG.driving.steeringWheelRatio,
         ),
       );
       expect(Math.abs(pivot.quaternion.dot(expectedQ))).toBeCloseTo(1, 4);
-      // A rim point rotates around the tilted steering column (not world Z).
+      // A rim point rotates around the tilted steering column (not world Y).
       const rimPoint = new THREE.Vector3(0.17, 0, 0).applyQuaternion(pivot.quaternion);
       const expectedRim = new THREE.Vector3(0.17, 0, 0).applyQuaternion(expectedQ);
       expect(rimPoint.distanceTo(expectedRim)).toBeLessThan(1e-4);
-      // Column axis is unchanged by spin about local Z.
-      const localZ = new THREE.Vector3(0, 0, 1).applyQuaternion(pivot.quaternion);
-      const baseZ = new THREE.Vector3(0, 0, 1).applyQuaternion(baseQ);
-      expect(localZ.dot(baseZ)).toBeCloseTo(1, 4);
+      // Column axis (local +Y) is unchanged by spin about local Y.
+      const localY = new THREE.Vector3(0, 1, 0).applyQuaternion(pivot.quaternion);
+      const baseY = new THREE.Vector3(0, 1, 0).applyQuaternion(baseQ);
+      expect(localY.dot(baseY)).toBeCloseTo(1, 4);
+      // Fallback rim geometry must lie in the local X-Z plane (normal = local Y) like the GLB.
+      const bb = fallback.steeringWheel!.geometry.boundingBox!;
+      expect(bb.max.x - bb.min.x).toBeGreaterThan(0.3);
+      expect(bb.max.z - bb.min.z).toBeGreaterThan(0.3);
+      expect(bb.max.y - bb.min.y).toBeLessThan(0.12);
     } finally {
       controller.dispose();
       delete (globalThis as unknown as { window?: unknown }).window;

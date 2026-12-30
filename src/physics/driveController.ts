@@ -112,7 +112,8 @@ export class DriveModeController {
   private readonly tmpDebrisQuat = new THREE.Quaternion();
   private readonly tmpPartWorld = new THREE.Vector3();
   private readonly tmpSteerQuat = new THREE.Quaternion();
-  private readonly zAxis = new THREE.Vector3(0, 0, 1);
+  // GLB steering-wheel rim lies in its local X-Z plane; the column spin axis is local +Y.
+  private readonly steeringAxis = new THREE.Vector3(0, 1, 0);
   private readonly heroWhiteColor = new THREE.Color(1, 1, 1);
   private readonly contactShadows: VehicleContactShadowSystem;
   private readonly cameraRig = new VehicleCameraRig();
@@ -788,7 +789,7 @@ export class DriveModeController {
               this.steeringWheelPivot.position.z,
             ] as [number, number, number])
           : null,
-        rotationZ: this.steeringWheelRotationZ,
+        rotationY: this.steeringWheelRotationZ,
         frontWheelSteerAngle: frontSteerAngle,
         ratio: CITY_CONFIG.driving.steeringWheelRatio,
       },
@@ -805,7 +806,7 @@ export class DriveModeController {
     this.steeringWheelRotationZ = frontSteerAngle * CITY_CONFIG.driving.steeringWheelRatio;
     this.steeringWheelPivot.quaternion
       .copy(this.steeringWheelBaseQuat)
-      .multiply(this.tmpSteerQuat.setFromAxisAngle(this.zAxis, this.steeringWheelRotationZ));
+      .multiply(this.tmpSteerQuat.setFromAxisAngle(this.steeringAxis, this.steeringWheelRotationZ));
   }
 
   /** Read-only damage/part/detached-body telemetry for Debug Menu and live verification. */
