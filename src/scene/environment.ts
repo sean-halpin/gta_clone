@@ -30,7 +30,8 @@ const SUN_DISTANCE = 220;
 const SHADOW_MAP_SIZE = 2048;
 const SHADOW_TEXEL_SIZE = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
 // Snap to exact integer multiples of shadow-map texels so moving across chunks never shimmers shadows.
-const SHADOW_SNAP_METERS = Math.round(48.0 / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+// 129 shadow texels = 11.97m at the current 2048² / 190m shadow map.
+const SHADOW_SNAP_METERS = 129 * SHADOW_TEXEL_SIZE;
 
 export function setupEnvironment(
   scene: THREE.Scene,
@@ -172,6 +173,9 @@ export function setupEnvironment(
   };
 
   const updateShadowTarget = (worldX: number, worldZ: number): boolean => {
+    // The feather must follow the player continuously; only the shadow camera
+    // target is quantized to texels to keep the cached map stable.
+    SHADOW_FADE_UNIFORMS.uShadowCenter.value.set(worldX, 0, worldZ);
     const snapX = Math.round(worldX / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
     const snapZ = Math.round(worldZ / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
     if (snapX === lastSnapX && snapZ === lastSnapZ) {
@@ -184,8 +188,6 @@ export function setupEnvironment(
     sunLight.position.set(snapX + sunOffset.x, sunOffset.y, snapZ + sunOffset.z);
     sunLight.target.updateMatrix();
     sunLight.target.updateMatrixWorld();
-    // The shadow camera's optical axis crosses the ground at this snapped target.
-    SHADOW_FADE_UNIFORMS.uShadowCenter.value.copy(sunLight.target.position);
     return true;
   };
 

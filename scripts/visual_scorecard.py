@@ -147,6 +147,7 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
         post = np.array(Image.open(post_p).convert("RGB"))
         mask = np.array(Image.open(mask_p).convert("L")) > 127
         mask_pct = float(np.mean(mask) * 100.0)
+        changed_pixel_count = int(np.count_nonzero(np.any(pre != post, axis=-1) & mask))
 
         if HAS_FLIP:
             err_map, _, _ = flip_evaluator.evaluate(
@@ -253,7 +254,10 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
         results[pid] = {
             "targetCellKey": m["targetCellKey"],
             "commitCaptured": commit_captured,
+            "preRenderedTier": m.get("preState", {}).get("renderedTier"),
+            "postRenderedTier": m.get("postState", {}).get("renderedTier"),
             "maskCoveragePct": round(mask_pct, 2),
+            "changedPixelCount": changed_pixel_count,
             "swapDistanceM": m["swapDistanceM"],
             "commitMeanFlip": round(mean_flip, 4),
             "commitP95Flip": round(p95_flip, 4),
@@ -301,6 +305,7 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
         "worstCommitMeanFlip": round(worst_mean, 4),
         "worstCommitP95Flip": round(worst_p95, 4),
         "worstTemporalP99Spike": round(worst_temp_p99, 4),
+        "minimumChangedPixelCount": min((r["changedPixelCount"] for r in results.values()), default=0),
         "presets": results,
     }
     return summary, diff_img
@@ -423,6 +428,13 @@ def evaluate_gates(scorecard: dict) -> dict:
             "value": all_captured,
             "threshold": "== true (1%..65% mask)",
             "pass": all_captured,
+        })
+        changed_pixels = all(int(p.get("changedPixelCount", 0)) > 0 for p in rt.get("presets", {}).values())
+        checks.append({
+            "name": "rooftop_changed_pixel_count",
+            "value": {pid: p.get("changedPixelCount", 0) for pid, p in rt.get("presets", {}).items()},
+            "threshold": "> 0 inside geometric mask for every captured preset",
+            "pass": changed_pixels and bool(rt.get("presets")),
         })
         checks.append({
             "name": "diagnostic_rooftop_commit_p95_flip",

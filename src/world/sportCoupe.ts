@@ -884,7 +884,7 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
             carOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
           #endif
           float carDist = length( carOrigin - cameraPosition );
-          float carScale = 1.0 - smoothstep( max( 20.0, uCarFadeDistance - 35.0 ), uCarFadeDistance, carDist );
+          float carScale = 1.0 - smoothstep( max( 20.0, uCarFadeDistance - 40.0 ), uCarFadeDistance, carDist );
           transformed *= carScale;
         }`,
       );

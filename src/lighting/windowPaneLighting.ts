@@ -56,7 +56,7 @@ void sharedWindowPaneReflection(
   vec3 nightSky = vec3(0.055, 0.165, 0.255);
   vec3 daySky = mix(skyColor, vec3(0.28, 0.50, 0.78), clamp(R.y, 0.0, 1.0));
   vec3 reflSky = mix(daySky, nightSky, nightFactor);
-  float canyonBand = smoothstep(0.0, -0.35, R.y);
+  float canyonBand = 1.0 - smoothstep(-0.35, 0.0, R.y);
   float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + paneSeed)) * mix(0.14, 0.025, nightFactor);
   vec3 dayCanyon = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.14), canyonBand) + vec3(0.95, 0.82, 0.55) * buildingWin;
   float lowMidHeight = 1.0 - smoothstep(4.0, 42.0, worldPos.y);
@@ -64,7 +64,7 @@ void sharedWindowPaneReflection(
   vec3 reflCanyon = mix(dayCanyon, nightCanyon, nightFactor);
   float streetGlintMask = (1.0 - smoothstep(0.0, 18.0, worldPos.y)) * nightFactor;
   vec3 streetGlint = vec3(0.032, 0.024, 0.014) * streetGlintMask * (0.3 + fresnel * 0.7);
-  envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.22, R.y)) + streetGlint;
+  envReflection = mix(reflSky, reflCanyon, 1.0 - smoothstep(-0.22, 0.04, R.y)) + streetGlint;
   glassSpecGlint = pow(max(dot(N, normalize(sunDir + V)), 0.0), 48.0) * mix(0.55, 0.18, nightFactor);
 }
 

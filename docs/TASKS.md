@@ -12,6 +12,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## In Progress
 
+- [x] Step A: correct reversed shader smoothsteps, track the continuous shadow-fade center with a ~12m texel-aligned shadow-camera snap, fade parked cars/contact shadows over 120–160m before their existing 165m removal, and make rooftop Pre/Post captures explicitly LOD1-only versus LOD0-only with a nonzero changed-pixel scorecard gate. Verified with tests, typecheck, build, visual audit, and a 400km/h Chrome run. Do not change HLOD radii or chunk-slot allocation.
+
 - [x] Share street-canyon AO and night avenue uplight GLSL across real batch, interior pane, and horizon impostor paths.
 - [x] Set isolated telephoto matrix to 256px and apply the 6px Gaussian macro blur; keep rooftop/handoff FLIP unblurred.
 - [x] Fix rooftop capture reporting: valid live commit metadata and geometric mask were rejected because the scorecard incorrectly required p95 FLIP >= mean FLIP.

@@ -153,6 +153,26 @@ export class HorizonImpostorManager {
     }
   }
 
+  /** Audit-only single-cell override: 128 is solid LOD1, 0 hides its proxy. */
+  setCellVisibleForAudit(key: string, visible: boolean): void {
+    const entry = this.cellToSlots.get(key);
+    if (!entry) return;
+    let start = this.mesh.count;
+    let end = -1;
+    const target = visible ? 128 : 0;
+    for (const slot of entry.slots) {
+      if (this.visibilityFlags[slot] === target) continue;
+      this.visibilityFlags[slot] = target;
+      start = Math.min(start, slot);
+      end = Math.max(end, slot);
+    }
+    if (end >= start) {
+      this.visibilityAttr.addUpdateRange(start, end - start + 1);
+      this.visibilityAttr.needsUpdate = true;
+      this.pendingUploadBytes += end - start + 1;
+    }
+  }
+
   constructor(config: CityConfig) {
     this.config = config;
     this.shadowHeightMap = new HorizonShadowMap(config);

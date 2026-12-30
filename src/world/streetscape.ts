@@ -654,7 +654,7 @@ export class StreetscapeLibrary {
   private readonly trashBinGeometry: THREE.CylinderGeometry;
   private readonly carCoupeGeometry: THREE.BufferGeometry;
   private readonly carShadowGeometry: THREE.PlaneGeometry;
-  private readonly carShadowMaterial: THREE.MeshBasicMaterial;
+  private readonly carShadowMaterial: THREE.MeshStandardMaterial;
   private readonly asphaltNormalMap: THREE.Texture;
 
   // Shared prop materials
@@ -934,14 +934,18 @@ export class StreetscapeLibrary {
     this.carShadowGeometry = new THREE.PlaneGeometry(2.55, 5.25);
     this.carShadowGeometry.rotateX(-Math.PI / 2);
     this.carShadowGeometry.translate(0, 0.008, 0);
-    this.carShadowMaterial = new THREE.MeshBasicMaterial({
+    this.carShadowMaterial = injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
       map: contactShadowTex,
+      color: 0xffffff,
+      roughness: 1.0,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-    });
+    }), { distanceShrink: true, streetScale: 0.0, storefrontScale: 0.0 });
 
     // Shared prop materials (all street micro-props smoothly Bayer-dither fade across detailFadeNear -> detailFadeFar)
     this.ironMaterial = injectAnalyticNightLighting(

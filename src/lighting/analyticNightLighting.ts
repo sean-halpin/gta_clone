@@ -232,7 +232,7 @@ const DISTANCE_SHRINK_VERTEX = /* glsl */ `
     #endif
     float anShrinkDist = length( anShrinkOrigin - cameraPosition );
     float anShrink = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anShrinkDist );
-    float anPropPostRamp = smoothstep( uPostSwapRampStart, max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), anShrinkDist );
+    float anPropPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, anShrinkDist );
     transformed *= anShrink;
     transformed.y *= anPropPostRamp;
   }
@@ -260,7 +260,7 @@ const VERTEX_BODY = /* glsl */ `
     anPrePos = modelMatrix * anPrePos;
     if ( uAnalyticVertexMorph > 0.5 && uVertexGeoMorphEnabled > 0.5 && transformed.z > 0.02 ) {
       float anVDist = length( anPrePos.xyz - cameraPosition );
-      float anMorph = smoothstep( uDetailFadeFar, uDetailFadeNear, anVDist );
+      float anMorph = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anVDist );
       transformed.z *= mix( 0.12, 1.0, anMorph );
     }
   }
@@ -477,7 +477,7 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
   if ( uAnalyticIsBuilding > 0.5 ) {
     float anCamWDist = length( vAnalyticWorldPos - cameraPosition );
     // Opaque, Early-Z-safe post-swap micro-detail distance ramp (0 at swapDist -> 1 at swapDist - 25m).
-    float anDetailRamp = smoothstep( uPostSwapRampStart, max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), anCamWDist );
+    float anDetailRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, anCamWDist );
     float anMicroContrast = mix( 0.35, 1.0, anDetailRamp );
     float anWeatherNear = ( 1.0 - smoothstep( 180.0, 320.0, anCamWDist ) ) * anMicroContrast;
     if ( uMasonryWeathering > 0.001 && anWeatherNear > 0.001 ) {
@@ -486,7 +486,7 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
                     + sin( vAnalyticWorldPos.y * 0.17 - vAnalyticWorldPos.x * 0.07 ) * 0.5;
       float anStreak = sin( vAnalyticWorldPos.x * 0.62 + vAnalyticWorldPos.z * 0.54 ) * 0.5 + 0.5;
       // Subtle grime below horizontal ledges/cornices and soft rainwater mottling across stone bays.
-      float anUnderLedge = smoothstep( -0.1, -0.5, vAnalyticWorldNormal.y ) * 0.22;
+      float anUnderLedge = ( 1.0 - smoothstep( -0.5, -0.1, vAnalyticWorldNormal.y ) ) * 0.22;
       float anFloorBand = 1.0 - smoothstep( 0.0, 0.24, fract( max( 0.0, vAnalyticWorldPos.y - 5.15 ) / 14.0 ) );
       float anWallGrime = clamp( ( anMacro * 0.08 + anStreak * anFloorBand * 0.11 + anUnderLedge ) * uMasonryWeathering, -0.10, 0.28 );
       // Top-face rooftop weathering: gravel/tar-seam patches & parapet drainage darkening.
@@ -658,7 +658,7 @@ const DIR_SHADOW_FEATHERED = /* glsl */ `
       float anShEdge = max( anShOffset.x, anShOffset.y );
       // High facades and oblique sunlight can reach the projected edge inside the radial fade;
       // also ramp cast shadow smoothly across 45m post-swap so rooftops never snap dark on commit.
-      float anShadowPostRamp = smoothstep( uPostSwapRampStart, max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), length( vAnalyticWorldPos - cameraPosition ) );
+      float anShadowPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, length( vAnalyticWorldPos - cameraPosition ) );
       anShFeather = ( 1.0 - smoothstep( 0.78, 1.0, anShEdge ) ) * ( 1.0 - shadowFade ) * anShadowPostRamp;
       if ( anShFeather > 0.0 ) {
         shadow = getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] );

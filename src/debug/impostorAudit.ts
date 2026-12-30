@@ -2249,10 +2249,15 @@ export function runElevatedRooftopAudit(
           capturedKey = targetKey;
           swapDistanceM = Math.max(0, Math.round(Math.hypot(targetX - avenueX, targetZ - z)));
 
-          // 1. Post-commit (swap band REAL)
+          // 1. Isolate the committed LOD0 chunk and hide all LOD1 proxy instances.
+          cityStreamer.setOnlyChunkSlotVisibleForAudit(capturedKey);
+          horizonImpostors.setOnlyCellVisibleForAudit(null);
           renderNow();
           postDataUrl = captureFull();
           postState = {
+            renderedTier: 'lod0-only',
+            targetCitySlotVisible: true,
+            targetImpostorVisible: false,
             cameraPosition: camera.position.toArray(),
             cameraQuaternion: camera.quaternion.toArray(),
             toneMapping: renderer.toneMapping,
@@ -2265,13 +2270,26 @@ export function runElevatedRooftopAudit(
             impostorEnvMapIntensity: horizonImpostors.material.envMapIntensity,
           };
 
-          // 2. Pre-commit (same locked pose: hide swap-band real slots & show their impostors)
-          cityStreamer.setChunkSlotVisibilityForAudit(capturedKey, false);
-          const preKeys = new Set(cityStreamer.getActiveCellKeys());
-          preKeys.delete(capturedKey);
-          horizonImpostors.syncActiveChunks(preKeys, (k) => preKeys.has(k));
+          // 2. Isolate only the solid LOD1 proxy; byte 128 disables its IGN branch.
+          cityStreamer.setOnlyChunkSlotVisibleForAudit('__no_lod0_chunk__');
+          horizonImpostors.setOnlyCellVisibleForAudit(capturedKey);
           renderNow();
           preDataUrl = captureFull();
+          preState = {
+            renderedTier: 'lod1-only',
+            targetCitySlotVisible: false,
+            targetImpostorVisible: true,
+            cameraPosition: camera.position.toArray(),
+            cameraQuaternion: camera.quaternion.toArray(),
+            toneMapping: renderer.toneMapping,
+            exposure: renderer.toneMappingExposure,
+            presetId,
+            nightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value,
+            shadowEnabled: renderer.shadowMap.enabled && CITY_CONFIG.lighting.shadowsEnabled,
+            macroShadowStrength: HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value,
+            heightMapVersion: HORIZON_SHADOW_UNIFORMS.uShadowHeightMap.value?.version ?? null,
+            impostorEnvMapIntensity: horizonImpostors.material.envMapIntensity,
+          };
           const [captureCx, captureCz] = capturedKey.split(',').map(Number);
           shaderParity = captureRooftopShaderParity(ctx.scene, capturedKey,
             generateCell(captureCx, captureCz, config), captureCx * cellSize, captureCz * cellSize, horizonImpostors, cityStreamer);
@@ -2327,18 +2345,10 @@ export function runElevatedRooftopAudit(
               });
             renderNow();
           }
-          preState = {
-            cameraPosition: camera.position.toArray(),
-            cameraQuaternion: camera.quaternion.toArray(),
-            toneMapping: renderer.toneMapping,
-            exposure: renderer.toneMappingExposure,
-            presetId,
-            nightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value,
-            shadowEnabled: renderer.shadowMap.enabled && CITY_CONFIG.lighting.shadowsEnabled,
-            macroShadowStrength: HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value,
-            heightMapVersion: HORIZON_SHADOW_UNIFORMS.uShadowHeightMap.value?.version ?? null,
-            impostorEnvMapIntensity: horizonImpostors.material.envMapIntensity,
-          };
+          // Restore normal live visibility before the depth-tested mask and filmstrip continue.
+          const restoreKeys = cityStreamer.getActiveCellKeys();
+          for (const key of restoreKeys) cityStreamer.setChunkSlotVisibilityForAudit(key, true);
+          horizonImpostors.syncActiveChunks(restoreKeys, (k) => cityStreamer.isChunkCommitted(k));
 
           // 3. Exact depth-tested unoccluded geometric mask (foreground occluders write depth only,
           //    committing swap-band buildings render pure white #ffffff with depthTest = true).

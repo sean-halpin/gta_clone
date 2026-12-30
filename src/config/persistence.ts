@@ -6,6 +6,7 @@ export const STORAGE_KEY_CAMERA = 'gta_clone.camera.v1';
 const STORAGE_KEY_STREAMING_MIG = 'gta_clone.streamingDefaultsMig.v4';
 const STORAGE_KEY_SWAP_BOUNDARY_MIG = 'gta_clone.swapBoundaryMig.v5';
 const STORAGE_KEY_HLOD_MIG = 'gta_clone.threeTierHlodMig.v7';
+const STORAGE_KEY_STEP_A_MIG = 'gta_clone.stepAShadowFadeMig.v8';
 const SAVE_INTERVAL_MS = 3000;
 
 interface SavedCameraPose {
@@ -45,7 +46,7 @@ export function restoreCityConfig(): boolean {
       s.detailFadeFar = 160;
       s.chunkShellDitherEnabled = false;
       s.chunkFadeDuration = 0.25;
-      CITY_CONFIG.streetscape.carFadeDistance = 135;
+      CITY_CONFIG.streetscape.carFadeDistance = 160;
       store.setItem(STORAGE_KEY_STREAMING_MIG, '1');
       store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
     }
@@ -66,6 +67,15 @@ export function restoreCityConfig(): boolean {
       CITY_CONFIG.horizon.outerHorizonFadeStart = 1900;
       CITY_CONFIG.horizon.outerHorizonFadeEnd = 2500;
       store.setItem(STORAGE_KEY_HLOD_MIG, '1');
+      store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
+    }
+    // Step A keeps existing user-saved configs aligned with the continuous
+    // shadow feather and parked-car/contact-shadow fade defaults.
+    if (!store.getItem(STORAGE_KEY_STEP_A_MIG)) {
+      CITY_CONFIG.lighting.shadowFadeStart = 50;
+      CITY_CONFIG.lighting.shadowFadeEnd = 78;
+      CITY_CONFIG.streetscape.carFadeDistance = 160;
+      store.setItem(STORAGE_KEY_STEP_A_MIG, '1');
       store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
     }
     return true;
