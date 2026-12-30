@@ -12,24 +12,24 @@ import {
 import { dampForwardPriority, shouldRetainCoreShellChunk } from '../src/world/cityStreamer';
 
 describe('three-tier HLOD selection', () => {
-  it('uses the 290m core, 420m proxy, and 2.5km horizon bands', () => {
-    expect(HLOD_LOD0_HERO_RADIUS_M).toBe(290);
-    expect(HLOD_LOD1_LOD0_DITHER_BAND_M).toBe(45);
+  it('uses the 200m core, 420m proxy, and 2.5km horizon bands', () => {
+    expect(HLOD_LOD0_HERO_RADIUS_M).toBe(200);
+    expect(HLOD_LOD1_LOD0_DITHER_BAND_M).toBe(35);
     expect(HLOD_LOD2_LOD1_DITHER_BAND_M).toBe(40);
     expect(HLOD_LOD1_PROXY_RADIUS_M).toBe(420);
     expect(HLOD_LOD2_HORIZON_RADIUS_M).toBe(2500);
     expect(selectHlodTier(120, false)).toBe('lod1-proxy');
-    expect(selectHlodTier(291, false)).toBe('lod1-proxy');
+    expect(selectHlodTier(201, false)).toBe('lod1-proxy');
     expect(selectHlodTier(420, false)).toBe('lod1-proxy');
     expect(selectHlodTier(421, false)).toBe('lod2-horizon');
     expect(selectHlodTier(2500, false)).toBe('lod2-horizon');
     expect(selectHlodTier(2501, false)).toBe('outside');
   });
 
-  it('dissolves committed LOD1 proxies over the 45m outer-to-inner seam', () => {
-    expect(lod1ProxyCoverage(290)).toBe(1);
-    expect(lod1ProxyCoverage(267.5)).toBeCloseTo(0.5);
-    expect(lod1ProxyCoverage(245)).toBe(0);
+  it('dissolves committed LOD1 proxies over the 35m outer-to-inner seam', () => {
+    expect(lod1ProxyCoverage(200)).toBe(1);
+    expect(lod1ProxyCoverage(182.5)).toBeCloseTo(0.5);
+    expect(lod1ProxyCoverage(165)).toBe(0);
     expect(lod1ProxyCoverage(120)).toBe(0);
   });
 
@@ -41,7 +41,7 @@ describe('three-tier HLOD selection', () => {
 
   it('gives committed LOD0 exclusive visibility even while the proxy remains in range', () => {
     expect(selectHlodTier(120, true)).toBe('lod0-hero');
-    expect(selectHlodTier(300, true)).toBe('lod0-hero');
+    expect(selectHlodTier(180, true)).toBe('lod0-hero');
   });
 
   it('handles invalid distance inputs as outside', () => {
@@ -69,7 +69,7 @@ describe('three-tier HLOD selection', () => {
 
       const distance = Math.hypot(x, z);
       if (!coreCommitted && distance <= HLOD_LOD0_HERO_RADIUS_M) coreCommitted = true;
-      else if (coreCommitted && !shouldRetainCoreShellChunk(distance, HLOD_LOD0_HERO_RADIUS_M, 57)) coreCommitted = false;
+      else if (coreCommitted && !shouldRetainCoreShellChunk(distance, HLOD_LOD0_HERO_RADIUS_M, 50)) coreCommitted = false;
       const tier = selectHlodTier(distance, coreCommitted);
       if (distance <= HLOD_LOD2_HORIZON_RADIUS_M) expect(tier).not.toBe('outside');
       history.push(tier);
@@ -87,8 +87,8 @@ describe('three-tier HLOD selection', () => {
         expect(c.frame - a.frame).toBeGreaterThan(60);
       }
     }
-    expect(shouldRetainCoreShellChunk(345, 290, 57)).toBe(true);
-    expect(shouldRetainCoreShellChunk(348, 290, 57)).toBe(false);
+    expect(shouldRetainCoreShellChunk(249, 200, 50)).toBe(true);
+    expect(shouldRetainCoreShellChunk(251, 200, 50)).toBe(false);
   });
 
   it('damps only the forward enqueue anchor over about half a second without a turn/reverse teleport', () => {

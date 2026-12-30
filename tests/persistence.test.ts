@@ -28,13 +28,14 @@ describe('persisted Step A and B defaults', () => {
     values.set('gta_clone.streamingDefaultsMig.v4', '1');
     values.set('gta_clone.swapBoundaryMig.v5', '1');
     values.set('gta_clone.threeTierHlodMig.v7', '1');
+    values.set('gta_clone.stepBDecoupledShellMig.v9', '1');
 
     expect(restoreCityConfig()).toBe(true);
     const persisted = JSON.parse(values.get(STORAGE_KEY_CONFIG) ?? '{}');
     expect(persisted.lighting.shadowFadeStart).toBe(60);
     expect(persisted.lighting.shadowFadeEnd).toBe(90);
     expect(persisted.streetscape.carFadeDistance).toBe(160);
-    expect(persisted.streaming.chunkLoadRadius).toBe(290);
+    expect(persisted.streaming.chunkLoadRadius).toBe(200);
     expect(persisted.streaming.detailFadeNear).toBe(110);
     expect(persisted.streaming.detailFadeFar).toBe(155);
     expect(persisted.streaming.streetDetailRadius).toBe(165);

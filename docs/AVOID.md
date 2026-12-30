@@ -13,6 +13,9 @@
 - Keep synthetic approach movement and its velocity look-ahead consistent. A 6m-per-50ms step labeled as 100 km/h inferred a 76m/s lead and overfilled streaming; use the actual speed-derived step and look-ahead.
 - Never cap dirty-range coalescing by bridging the nearest gap after 16 ranges. On a shared VBO that can cover hundreds of kilobytes and include stale slot indices. Keep disjoint ranges as separate `updateRanges` and align partial writes to an interleaved stride or complete triangle.
 - Do not return an evicted merged vertex/index slice to a free list when its zeroed index write is merely queued. Quarantine it until the clear is rendered, and cancel only pending ranges exclusively owned by the evicted chunk.
+- Do not use one aggregate pending-range count to decide whether a CORE_SHELL can commit after DETAIL uploads are appended. Track category readiness separately; retain clear-write chunk ownership so unfinished retired slices are not invisible to urgent scheduling.
+- Do not open detail uploads for the entire 165–185m disk during fast driving. That produced a 60-chunk pending upload backlog at 400km/h. Stage only the forward avenue before the fade edge, serialize detail promotion until its ranges drain, and prioritize near-core work.
+- Do not infer the full 160m forward-avenue benchmark passed from the street-drive motion audit. The motion audit checks near-car shell/detail completeness; benchmark corridor misses are independent telemetry and must be reported separately.
 
 Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Check this file before starting major work so we don't repeat mistakes.
 

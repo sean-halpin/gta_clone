@@ -8,6 +8,7 @@ const STORAGE_KEY_SWAP_BOUNDARY_MIG = 'gta_clone.swapBoundaryMig.v5';
 const STORAGE_KEY_HLOD_MIG = 'gta_clone.threeTierHlodMig.v7';
 const STORAGE_KEY_STEP_A_MIG = 'gta_clone.stepAShadowFadeMig.v8';
 const STORAGE_KEY_STEP_B_MIG = 'gta_clone.stepBDecoupledShellMig.v9';
+const STORAGE_KEY_STAGE_1_MIG = 'gta_clone.stage1NearPriorityAndPackedVerticesMig.v10';
 const SAVE_INTERVAL_MS = 3000;
 
 interface SavedCameraPose {
@@ -90,6 +91,19 @@ export function restoreCityConfig(): boolean {
       CITY_CONFIG.lighting.shadowFadeStart = 60;
       CITY_CONFIG.lighting.shadowFadeEnd = 90;
       store.setItem(STORAGE_KEY_STEP_B_MIG, '1');
+      store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
+    }
+    // Stage 1 restores the balanced 200m hero ring after the 290m persistent-shell
+    // experiment, while retaining the 420m proxy and the established detail fade.
+    if (!store.getItem(STORAGE_KEY_STAGE_1_MIG)) {
+      CITY_CONFIG.streaming.chunkLoadRadius = 200;
+      CITY_CONFIG.streaming.streetDetailRadius = 165;
+      CITY_CONFIG.streaming.outerDetailRadius = 165;
+      CITY_CONFIG.streaming.detailFadeNear = 110;
+      CITY_CONFIG.streaming.detailFadeFar = 155;
+      CITY_CONFIG.horizon.lod1ProxyRadiusM = 420;
+      CITY_CONFIG.horizon.horizonRadius = 2500;
+      store.setItem(STORAGE_KEY_STAGE_1_MIG, '1');
       store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
     }
     return true;

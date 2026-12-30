@@ -13,7 +13,6 @@ import {
 } from './cityBatchPool';
 import {
   ChunkLifecycleManager,
-  DEFAULT_HYSTERESIS_M,
   MAX_CHUNK_SLOTS,
 } from './chunkLifecycle';
 import { setChunkSlotVisible } from '../lighting/analyticNightLighting';
@@ -29,13 +28,19 @@ const BACKGROUND_CITY_UPLOAD_BUDGET_BYTES = 48 * 1024;
 // Leave staging headroom inside the user-visible <=24 ceiling. The old wide
 // admission filled every slot on initial load before adjacent forward cells could enter.
 const MAX_PENDING_VISUAL_CHUNKS = 12;
+const NEAR_URGENT_RADIUS_M = 200;
+const CORE_SHELL_HYSTERESIS_M = 50;
 const DETAIL_TIER_HYSTERESIS_M = 40;
+// Pool detail slightly before its 155m opaque fade edge. These uploads remain
+// completely invisible until the existing shader fade starts, giving fast
+// approaches enough time to finish the 83-layer atomic chunk payload.
+const DETAIL_UPLOAD_PRESTAGE_M = 30;
 
 /** Radial shell retention is anchored to the real camera position, never a look-ahead point. */
 export function shouldRetainCoreShellChunk(
   cameraDistanceM: number,
   coreRadiusM = CITY_CONFIG.streaming.chunkLoadRadius,
-  hysteresisM = 57,
+  hysteresisM = 50,
 ): boolean {
   return Number.isFinite(cameraDistanceM) && cameraDistanceM <= coreRadiusM + hysteresisM;
 }
@@ -96,6 +101,7 @@ export class CityStreamer {
   lastUrgentUploadBudgetBytes = 0;
   private pendingUploadBytes = 0;
   private urgentUploadChunkKey: string | null = null;
+  private tierUploadInFlightKey: string | null = null;
 
   // Reusable frustum culling scratch objects (zero per-frame allocations).
   private readonly frustum = new THREE.Frustum();
@@ -134,6 +140,9 @@ export class CityStreamer {
     this.lastUrgentUploadBytes = 0;
     this.lifecycle.advanceFrame();
     this.batchPool.finalizeRetiredSlots();
+    if (this.tierUploadInFlightKey && this.batchPool.getChunkUploadStats(this.tierUploadInFlightKey).pending === 0) {
+      this.tierUploadInFlightKey = null;
+    }
     for (const key of this.pendingLifecycleReleases) {
       if (this.batchPool.hasPendingRetiredSlotsForKey(key)) continue;
       if (!this.activeCells.has(key)) this.lifecycle.release(key);
@@ -259,9 +268,25 @@ export class CityStreamer {
         0,
         Math.floor((MAX_PENDING_VISUAL_CHUNKS - pendingBase) / pendingPerAddedChunk),
       );
-      this.deferredCellAdds = toAdd.length > addCapacity;
-      for (let i = 0; i < Math.min(toAdd.length, addCapacity); i++) {
-        const c = toAdd[i];
+      const nearUrgentAdds: typeof toAdd = [];
+      const speculativeAdds: typeof toAdd = [];
+      for (const candidate of toAdd) {
+        const dx = candidate.cx * cellSize - worldX;
+        const dz = candidate.cz * cellSize - worldZ;
+        (Math.hypot(dx, dz) <= NEAR_URGENT_RADIUS_M ? nearUrgentAdds : speculativeAdds).push(candidate);
+      }
+      // Reserve all available admissions for near-car work before admitting any
+      // speculative look-ahead cells. Existing uploads are still bounded by the
+      // 12-cell / 24 visual-work ceiling, while pending near detail bypasses the
+      // background byte throttle once admitted.
+      const nearAddCapacity = Math.min(nearUrgentAdds.length, addCapacity);
+      this.deferredCellAdds = nearUrgentAdds.length > nearAddCapacity || speculativeAdds.length > addCapacity - nearAddCapacity;
+      for (let i = 0; i < nearAddCapacity; i++) {
+        const c = nearUrgentAdds[i];
+        this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key: cellKey(c.cx, c.cz) });
+      }
+      for (let i = 0; i < Math.min(speculativeAdds.length, addCapacity - nearAddCapacity); i++) {
+        const c = speculativeAdds[i];
         this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key: cellKey(c.cx, c.cz) });
       }
 
@@ -275,7 +300,7 @@ export class CityStreamer {
         // Eviction is radial from the actual camera anchor with wide shell
         // hysteresis. The velocity look-ahead vector orders staging only; it
         // must never decide that a committed shell behind a turn was expendable.
-        if (!shouldRetainCoreShellChunk(dist, coreLoadRadiusM, cellSize * 1.5)) {
+        if (!shouldRetainCoreShellChunk(dist, coreLoadRadiusM, 50)) {
           this.pendingRemoveQueue.push(key);
         }
       }
@@ -289,6 +314,20 @@ export class CityStreamer {
         const dSq = dx * dx + dz * dz;
         const oldTier = this.batchPool.getChunkTier(key) ?? 0;
         const tier = this.computeTierMask(dSq, maxDistSq, maxOuterSq, parkedCarSq, oldTier, maxPropExitSq, maxOuterExitSq);
+        if (oldTier === 0 && tier !== 0) {
+          const dist = Math.sqrt(dSq);
+          // Beyond the 120m safety zone, stage detail only for the forward
+          // avenue before its 155m shader-fade edge. Do not start a whole disk
+          // of distant prop/detail uploads that can overwhelm the per-frame cap.
+          if (dist > 120) {
+            const dxForward = cell.position.x - evictionCameraX;
+            const dzForward = cell.position.z - evictionCameraZ;
+            const longitudinal = dxForward * fwdX + dzForward * fwdZ;
+            const lateral = Math.abs(dxForward * fwdZ - dzForward * fwdX);
+            const inForwardAvenue = hasForwardDir && dist <= 165 && longitudinal > 0 && lateral <= cellSize * 1.5;
+            if (!inForwardAvenue) continue;
+          }
+        }
         if (this.batchPool.getChunkTier(key) !== tier) {
           tierCandidates.push({ key, distSq: dSq });
         }
@@ -383,45 +422,56 @@ export class CityStreamer {
       const radialUpgradeDistM = Math.max(40, swapDistM - (cellHash % 7));
       const lcEntry = this.lifecycle.beginStaging(cellData.key, radialUpgradeDistM, 1, {
         startCommitted: isInitialLoad && distM <= radialUpgradeDistM,
-        hysteresisM: DEFAULT_HYSTERESIS_M,
+        hysteresisM: CORE_SHELL_HYSTERESIS_M,
       });
+      // Commit only CORE_SHELL here. Detail pools share this slot but their
+      // multi-hundred-KiB upload tail must not hold the building massing hidden.
       this.batchPool.setChunk(
         cellData.key,
         cellGroup,
-        tier,
+        0,
         startFade,
         this.displacedProps,
         this.propSlotMap,
         this.chunkFadeBuffers,
         lcEntry.slotId,
       );
-      const stats = this.batchPool.getChunkUploadStats(cellData.key);
-      this.lifecycle.setLayerCount(cellData.key, Math.max(1, stats.total));
-      if (stats.pending === 0) {
+      const coreStats = this.batchPool.getChunkCategoryUploadStats(cellData.key, 0);
+      this.lifecycle.setLayerCount(cellData.key, Math.max(1, coreStats.total));
+      if (coreStats.pending === 0) {
         this.lifecycle.markReady(cellData.key);
       }
+      if (tier !== 0) this.pendingTierQueue.push(cellData.key);
       poolTimeMs += performance.now() - p0;
       added += 1;
       changed = true;
     }
 
     // Re-bake up to 2 existing chunks per frame whose distance tier changed (e.g. entered parkedCarRenderRadius).
-    if (!isInitialLoad && this.pendingTierQueue.length > 0) {
-      const maxTierUpdates = added > 0 ? 1 : 2;
+    if (!isInitialLoad && this.pendingTierQueue.length > 0 && !this.tierUploadInFlightKey) {
+      // DETAIL payloads can be hundreds of KiB. Start one nearest chunk per
+      // frame so the shared upload budget completes it before opening several
+      // competing writes that would starve the 120m avenue and grow the queue.
+      const maxTierUpdates = 1;
       let updated = 0;
       const p0 = performance.now();
-      while (
-        this.pendingTierQueue.length > 0 && updated < maxTierUpdates &&
-        this.getPendingVisualCount() < MAX_PENDING_VISUAL_CHUNKS - 1
-      ) {
+      while (this.pendingTierQueue.length > 0 && updated < maxTierUpdates) {
         const key = this.pendingTierQueue.shift()!;
         const cellGroup = this.activeCells.get(key);
         if (!cellGroup) continue;
         const dx = cellGroup.position.x - evictionCameraX;
         const dz = cellGroup.position.z - evictionCameraZ;
+        const tierDistanceSq = dx * dx + dz * dz;
+        const nearUrgent = tierDistanceSq <= NEAR_URGENT_RADIUS_M * NEAR_URGENT_RADIUS_M;
+        // The global visual queue cap controls speculative/distant admissions. A
+        // near-car detail promotion is safety-critical and bypasses that cap.
+        if (!nearUrgent && this.getPendingVisualCount() >= MAX_PENDING_VISUAL_CHUNKS - 1) {
+          this.pendingTierQueue.unshift(key);
+          break;
+        }
         const oldTier = this.batchPool.getChunkTier(key) ?? 0;
         const tier = this.computeTierMask(
-          dx * dx + dz * dz,
+          tierDistanceSq,
           maxDistSq,
           maxOuterSq,
           parkedCarSq,
@@ -430,9 +480,15 @@ export class CityStreamer {
           maxOuterExitSq,
         );
         if (this.batchPool.getChunkTier(key) !== tier) {
+          // Detail is appended only after every CORE_SHELL range is uploaded.
+          // Leaving the key queued lets the shell commit first and avoids
+          // turning a large detail payload into a LOD0 visibility dependency.
+          if (this.batchPool.getChunkUploadStats(key).pending > 0) {
+            this.pendingTierQueue.unshift(key);
+            break;
+          }
           const fadeVal = this.chunkFadeProgress.has(key) ? (this.cellFades.get(key) ?? 1) : 1;
           const slotId = this.lifecycle.getSlotId(key);
-          const lifecycleEntry = this.lifecycle.getEntry(key);
           // A category change only appends/removes DETAIL slices. Keep an already
           // committed CORE_SHELL visible while those invisible-distance-faded
           // detail ranges upload or clear; never demote the whole building.
@@ -446,12 +502,8 @@ export class CityStreamer {
             this.chunkFadeBuffers,
             slotId,
           );
-          const stats = this.batchPool.getChunkUploadStats(key);
-          if (lifecycleEntry) {
-            this.lifecycle.beginStaging(key, lifecycleEntry.upgradeDistM, Math.max(1, stats.total), {
-              hysteresisM: lifecycleEntry.downgradeDistM - lifecycleEntry.upgradeDistM,
-            });
-            if (stats.pending === 0) this.lifecycle.markReady(key);
+          if (this.batchPool.getChunkUploadStats(key).pending > 0) {
+            this.tierUploadInFlightKey = key;
           }
           updated += 1;
           changed = true;
@@ -488,6 +540,33 @@ export class CityStreamer {
       this.urgentUploadChunkKey = null;
     }
     let bestCorePriority = Number.POSITIVE_INFINITY;
+    let nearestNearPriority = Number.POSITIVE_INFINITY;
+    let nearestNearKey: string | null = null;
+    // Near-car shell or detail work wins even over a previously pinned distant
+    // core upload. This keeps props and sidewalks ahead of speculative skyline.
+    for (const [key, cell] of this.activeCells) {
+      if (this.batchPool.getChunkUploadStats(key).pending <= 0) continue;
+      const dx = cell.position.x - worldX;
+      const dz = cell.position.z - worldZ;
+      const distM = Math.hypot(dx, dz);
+      if (distM <= NEAR_URGENT_RADIUS_M) {
+        const allPending = this.batchPool.getChunkUploadStats(key).pending;
+        const corePending = this.batchPool.getChunkCategoryUploadStats(key, 0).pending;
+        // Inside 120m every tier is urgent. Beyond it, finish remaining core
+        // shells before speculative detail tails so visible buildings arrive on
+        // time without letting far detail work pin the avenue.
+        const priorityClass = distM <= 120 ? 0 : corePending > 0 ? 1 : 2;
+        const priority = priorityClass * 100_000 + distM + (allPending - corePending) * 0.001;
+        if (priority < nearestNearPriority) {
+          nearestNearPriority = priority;
+          nearestNearKey = key;
+        }
+      }
+    }
+    if (nearestNearKey) {
+      urgentChunkKey = nearestNearKey;
+      this.urgentUploadChunkKey = urgentChunkKey;
+    }
     if (!urgentChunkKey && hasForwardDir) {
       for (const [key, cell] of this.activeCells) {
         if (this.lifecycle.getState(key) !== 'STAGING') continue;
@@ -527,8 +606,10 @@ export class CityStreamer {
       const dx = cell.position.x - worldX;
       const dz = cell.position.z - worldZ;
       const distM = Math.hypot(dx, dz);
-      const stats = this.batchPool.getChunkUploadStats(key);
-      if (stats.pending === 0 && this.lifecycle.getState(key) === 'STAGING') {
+      const coreStats = this.batchPool.getChunkCategoryUploadStats(key, 0);
+      // LOD0 visibility depends on the atomic core shell only. The independently
+      // distance-faded DETAIL tier may continue uploading after the shell commits.
+      if (coreStats.pending === 0 && this.lifecycle.getState(key) === 'STAGING') {
         this.lifecycle.markReady(key);
       }
       if (!this.batchPool.hasPendingRetiredSlotsForKey(key) && this.lifecycle.tryCommit(key, distM)) {
@@ -664,6 +745,65 @@ export class CityStreamer {
     return pending;
   }
 
+  /** Number of committed active chunks with their complete near-detail tier mounted. */
+  getCommittedDetailCellCount(): number {
+    let count = 0;
+    for (const key of this.activeCells.keys()) {
+      if (this.lifecycle.isCommitted(key) && ((this.batchPool.getChunkTier(key) ?? 0) & TIER_PROPS) !== 0 &&
+          this.batchPool.getChunkUploadStats(key).pending === 0) count++;
+    }
+    return count;
+  }
+
+  /** Average full core+detail GPU payload for active chunks whose detail uploads completed. */
+  getAverageCompleteChunkPayloadBytes(): number {
+    let total = 0;
+    let count = 0;
+    for (const [key] of this.activeCells) {
+      if (((this.batchPool.getChunkTier(key) ?? 0) & TIER_PROPS) === 0) continue;
+      if (this.batchPool.getChunkUploadStats(key).pending > 0) continue;
+      total += this.batchPool.getChunkPayloadBytes(key);
+      count++;
+    }
+    return count > 0 ? total / count : 0;
+  }
+
+  /** Motion-audit completeness for all cell centers in the forward near-car disk. */
+  getMissingNearDetailCellCount(worldX: number, worldZ: number, forwardX: number, forwardZ: number, radiusM = 95): number {
+    return this.getMissingNearDetailCellKeys(worldX, worldZ, forwardX, forwardZ, radiusM).length;
+  }
+
+  getMissingNearDetailCellKeys(worldX: number, worldZ: number, forwardX: number, forwardZ: number, radiusM = 95): string[] {
+    const cellSize = getCellSize(this.config);
+    const center = worldToCell(worldX, worldZ, this.config);
+    const radiusCells = Math.ceil(radiusM / cellSize) + 1;
+    const missing: string[] = [];
+    for (let dxCell = -radiusCells; dxCell <= radiusCells; dxCell++) {
+      for (let dzCell = -radiusCells; dzCell <= radiusCells; dzCell++) {
+        const cx = center.cx + dxCell;
+        const cz = center.cz + dzCell;
+        const dx = cx * cellSize - worldX;
+        const dz = cz * cellSize - worldZ;
+        const distance = Math.hypot(dx, dz);
+        if (distance > radiusM || dx * forwardX + dz * forwardZ < 0) continue;
+        const key = cellKey(cx, cz);
+        const tierMask = this.batchPool.getChunkTier(key) ?? 0;
+        const pending = this.batchPool.getChunkUploadStats(key).pending;
+        const reason = !this.activeCells.has(key) ? 'inactive'
+          : !this.lifecycle.isCommitted(key) ? 'uncommitted'
+            : (tierMask & TIER_PROPS) === 0 ? `detail-tier-${tierMask}`
+              : pending > 0 ? `upload-pending-${pending}-dist-${Math.round(Math.hypot((this.activeCells.get(key)?.position.x ?? 0) - this.lastCamX, (this.activeCells.get(key)?.position.z ?? 0) - this.lastCamZ))}` : '';
+        if (reason) missing.push(`${key}:${reason}`);
+      }
+    }
+    return missing;
+  }
+
+  /** Read-only tier mask for audit telemetry; bit 1 contains facade and street props. */
+  getChunkTierMask(key: string): number {
+    return this.batchPool.getChunkTier(key) ?? 0;
+  }
+
   getPendingCellQueueCount(): number {
     return this.pendingAddQueue.length + this.pendingRemoveQueue.length;
   }
@@ -788,6 +928,7 @@ export class CityStreamer {
     slotId: number;
     enqueuedFrame: number;
     distanceM: number;
+    pendingRetiredClear: boolean;
   } {
     const stats = this.batchPool.getChunkUploadStats(key);
     const total = Math.max(1, stats.total);
@@ -804,6 +945,7 @@ export class CityStreamer {
       slotId: this.lifecycle.getSlotId(key),
       enqueuedFrame: this.enqueueFrameByKey.get(key) ?? -1,
       distanceM,
+      pendingRetiredClear: this.batchPool.hasPendingRetiredSlotsForKey(key),
     };
   }
 
@@ -964,6 +1106,7 @@ export class CityStreamer {
   /** Clears and rebuilds all active cells using the latest CITY_CONFIG parameters. */
   rebuildAll(worldX: number, worldZ: number): void {
     this.urgentUploadChunkKey = null;
+    this.tierUploadInFlightKey = null;
     this.pendingUploadBytes = 0;
     this.builder.rebuildCaches();
     this.lifecycle.clear();
@@ -1015,9 +1158,14 @@ export class CityStreamer {
     const propRadius = Math.max(0, CITY_CONFIG.streaming.streetDetailRadius);
     const outerRadius = Math.max(0, CITY_CONFIG.streaming.outerDetailRadius);
     const parkedCarRadius = Math.max(0, CITY_CONFIG.streaming.parkedCarRenderRadius);
+    const detailPrestageRadius = Math.max(
+      propRadius,
+      outerRadius,
+      CITY_CONFIG.streaming.detailFadeFar + DETAIL_UPLOAD_PRESTAGE_M,
+    );
     return {
-      maxDistSq: propRadius ** 2,
-      maxOuterSq: outerRadius ** 2,
+      maxDistSq: detailPrestageRadius ** 2,
+      maxOuterSq: detailPrestageRadius ** 2,
       maxPropExitSq: (propRadius + DETAIL_TIER_HYSTERESIS_M) ** 2,
       maxOuterExitSq: (outerRadius + DETAIL_TIER_HYSTERESIS_M) ** 2,
       parkedCarSq: parkedCarRadius ** 2,

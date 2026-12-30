@@ -1199,6 +1199,16 @@ export class HorizonImpostorManager {
     return counts;
   }
 
+  /** Per-cell representation label for deterministic motion-audit oscillation checks. */
+  getCellRepresentationTierForAudit(key: string, isChunkCommitted: (key: string) => boolean): 'lod0' | 'lod1' | 'lod2' | 'none' {
+    if (isChunkCommitted(key)) return 'lod0';
+    const entry = this.cellToSlots.get(key);
+    if (!entry || entry.slots.length === 0) return 'none';
+    const visible = entry.slots.some((slot) => this.visibilityFlags[slot] >= 64);
+    if (!visible) return 'none';
+    return entry.detailed ? 'lod1' : 'lod2';
+  }
+
   syncActiveChunks(
     activeChunkKeys: ReadonlySet<string>,
     isChunkCommitted?: (key: string) => boolean,

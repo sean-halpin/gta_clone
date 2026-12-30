@@ -499,6 +499,8 @@ const finishBench = (aborted = false): void => {
     lod2HorizonRadiusM: CITY_CONFIG.horizon.horizonRadius,
     visibleCells: horizonImpostors.getHlodTierCounts((key) => cityStreamer.isChunkCommitted(key)),
   };
+  (report as unknown as Record<string, unknown>).averageCompleteChunkPayloadBytes =
+    cityStreamer.getAverageCompleteChunkPayloadBytes();
   (window as unknown as Record<string, unknown>).__lastRenderBreakdown = computeRenderBreakdown(scene, renderer, camera);
   (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
   if (!aborted) {
@@ -1161,7 +1163,9 @@ if (import.meta.env.DEV) {
     const previousPriorityX = smoothedPriorityX;
     const previousPriorityZ = smoothedPriorityZ;
     const frameDataUrls: string[] = [];
-    const frameMetrics: Array<Record<string, number | boolean>> = [];
+    const frameMetrics: Array<Record<string, number | boolean | string>> = [];
+    const tierHistory = new Map<string, { beforeLast: string; last: string; changedAt: number }>();
+    let oscillations = 0;
     const auditFrameCanvas = document.createElement('canvas');
     auditFrameCanvas.width = 320;
     auditFrameCanvas.height = 180;
@@ -1170,9 +1174,37 @@ if (import.meta.env.DEV) {
     let pathX = 19;
     let pathZ = 48;
     let yaw = 0;
+    let warmupFrames = 0;
     const frameCount = mode === 'street-drive' ? 72 : 60;
     const dt = 0.08;
     try {
+      // The app may expose the audit before the normal loop has drained its
+      // startup queue. Warm the stationary near-car set through real bounded
+      // streamer/render ticks so frame 0 measures a live, ready street.
+      if (mode === 'street-drive') {
+        const warmSpeedMps = 60 / 3.6;
+        const warmDt = 1 / 60;
+        for (; warmupFrames < 360; warmupFrames++) {
+          const leadM = warmSpeedMps * 1.4;
+          camera.position.set(pathX, 3.2, pathZ - 9);
+          camera.lookAt(pathX, 16, pathZ + 75);
+          camera.updateProjectionMatrix();
+          camera.updateMatrixWorld(true);
+          const chunksChanged = cityStreamer.update(pathX, pathZ, pathX, pathZ + leadM, 1.4, 287 * 1024, camera.position.x, camera.position.z);
+          cityStreamer.updateFade(warmDt);
+          cityStreamer.updateFrustum(camera);
+          const horizonChanged = horizonImpostors.needsRecenter(pathX, pathZ)
+            ? horizonImpostors.update(pathX, pathZ, cityStreamer.getActiveCellKeys(), false, (key) => cityStreamer.isChunkCommitted(key))
+            : false;
+          if (chunksChanged || horizonChanged) horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
+          infiniteGround.update(pathX, pathZ);
+          renderer.info.reset();
+          composer.render();
+          cityStreamer.takeUploadedBufferBytes();
+          horizonImpostors.takeUploadedBufferBytes();
+          if (cityStreamer.getMissingNearDetailCellCount(pathX, pathZ, 0, 1, 95) === 0) break;
+        }
+      }
       for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
         const t = frameIndex / Math.max(1, frameCount - 1);
         const speedKmh = mode === 'street-drive'
@@ -1187,38 +1219,55 @@ if (import.meta.env.DEV) {
         const forwardX = Math.sin(yaw);
         const forwardZ = Math.cos(yaw);
         const speedMps = speedKmh / 3.6;
-        pathX += forwardX * speedMps * dt;
-        pathZ += forwardZ * speedMps * dt;
         const street = mode === 'street-drive';
-        const height = street ? 3.2 : 95;
+        const height = street ? 3.2 : 165;
         const back = street ? 9 : 0;
         const lookAhead = street ? 75 : 125;
-        camera.position.set(pathX - forwardX * back, height, pathZ - forwardZ * back);
-        camera.lookAt(pathX + forwardX * lookAhead, street ? 16 : 34, pathZ + forwardZ * lookAhead);
-        camera.fov = street ? 68 : 70;
-        camera.updateProjectionMatrix();
-        camera.updateMatrixWorld(true);
         const leadM = Math.min(speedMps * 1.4, 120);
-        const chunksChanged = cityStreamer.update(
-          pathX,
-          pathZ,
-          pathX + forwardX * leadM,
-          pathZ + forwardZ * leadM,
-          speedMps > 0.1 ? leadM / speedMps : 0.5,
-          287 * 1024,
-          camera.position.x,
-          camera.position.z,
-        );
-        cityStreamer.updateFade(dt);
-        cityStreamer.updateFrustum(camera);
-        let horizonChanged = false;
-        if (horizonImpostors.needsRecenter(pathX, pathZ)) {
-          horizonChanged = horizonImpostors.update(pathX, pathZ, cityStreamer.getActiveCellKeys(), false, (key) => cityStreamer.isChunkCommitted(key));
+        // Keep the 80ms filmstrip sample spacing, but execute five true 60Hz
+        // streamer/render ticks inside it. The former one-update-per-sample
+        // audit gave uploads 1/5 the live throughput and manufactured queue misses.
+        let cityUploadedBytes = 0;
+        let horizonUploadedBytes = 0;
+        let maxSubframeUploadedBytes = 0;
+        const substeps = 5;
+        const subDt = dt / substeps;
+        for (let substep = 0; substep < substeps; substep++) {
+          pathX += forwardX * speedMps * subDt;
+          pathZ += forwardZ * speedMps * subDt;
+          camera.position.set(pathX - forwardX * back, height, pathZ - forwardZ * back);
+          camera.lookAt(pathX + forwardX * lookAhead, street ? 16 : 115, pathZ + forwardZ * lookAhead);
+          camera.fov = street ? 68 : 70;
+          camera.updateProjectionMatrix();
+          camera.updateMatrixWorld(true);
+          const chunksChanged = cityStreamer.update(
+            pathX,
+            pathZ,
+            pathX + forwardX * leadM,
+            pathZ + forwardZ * leadM,
+            speedMps > 0.1 ? leadM / speedMps : 0.5,
+            287 * 1024,
+            camera.position.x,
+            camera.position.z,
+          );
+          cityStreamer.updateFade(subDt);
+          cityStreamer.updateFrustum(camera);
+          let horizonChanged = false;
+          if (horizonImpostors.needsRecenter(pathX, pathZ)) {
+            horizonChanged = horizonImpostors.update(pathX, pathZ, cityStreamer.getActiveCellKeys(), false, (key) => cityStreamer.isChunkCommitted(key));
+          }
+          if (chunksChanged || horizonChanged) horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
+          infiniteGround.update(pathX, pathZ);
+          renderer.info.reset();
+          composer.render();
+          // Match the live loop: drain both per-rendered-frame counters after draw.
+          const cityBytes = cityStreamer.takeUploadedBufferBytes();
+          const horizonBytes = horizonImpostors.takeUploadedBufferBytes();
+          cityUploadedBytes += cityBytes;
+          horizonUploadedBytes += horizonBytes;
+          maxSubframeUploadedBytes = Math.max(maxSubframeUploadedBytes, cityBytes + horizonBytes);
         }
-        if (chunksChanged || horizonChanged) horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
-        infiniteGround.update(pathX, pathZ);
-        renderer.info.reset();
-        composer.render();
+        const uploadedBytes = cityUploadedBytes + horizonUploadedBytes;
         auditFrameContext.drawImage(renderer.domElement, 0, 0, 320, 180);
         frameDataUrls.push(auditFrameCanvas.toDataURL('image/png'));
         const activeKeys = cityStreamer.getActiveCellKeys();
@@ -1226,6 +1275,15 @@ if (import.meta.env.DEV) {
         let committedShellCells = 0;
         let floatingWindowCells = 0;
         for (const key of activeKeys) {
+          const tier = horizonImpostors.getCellRepresentationTierForAudit(key, (cellKey) => cityStreamer.isChunkCommitted(cellKey));
+          const history = tierHistory.get(key);
+          if (!history) tierHistory.set(key, { beforeLast: '', last: tier, changedAt: frameIndex });
+          else if (tier !== history.last) {
+            if (tier === history.beforeLast && frameIndex - history.changedAt <= 60) oscillations++;
+            history.beforeLast = history.last;
+            history.last = tier;
+            history.changedAt = frameIndex;
+          }
           if (!cityStreamer.isChunkCommitted(key)) continue;
           committedShellCells++;
           const slices = cityStreamer.getChunkAuditSlices(key);
@@ -1234,14 +1292,18 @@ if (import.meta.env.DEV) {
           if (hasWindows && !hasOpaqueShell) floatingWindowCells++;
         }
         const representedCells = hlodCounts.lod0HeroCells + hlodCounts.lod1ProxyCells + hlodCounts.lod2HorizonCells;
-        frameMetrics.push({ frameIndex, speedKmh, committedShellCells, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
+        const missingNearPropCellKeys = cityStreamer.getMissingNearDetailCellKeys(pathX, pathZ, forwardX, forwardZ, 95);
+        frameMetrics.push({ frameIndex, speedKmh, committedShellCells, committedDetailCells: cityStreamer.getCommittedDetailCellCount(), missingNearPropCells: missingNearPropCellKeys.length, missingNearPropCellKeys: missingNearPropCellKeys.join('|'), urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey() ?? '', uploadedBytes, cityUploadedBytes, horizonUploadedBytes, maxSubframeUploadedBytes, pendingVisualChunks: cityStreamer.getPendingVisualCount(), oscillations, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
       }
       return {
         mode,
+        warmupFrames,
         frameDataUrls,
         frameMetrics,
         maxPrograms: Math.max(...frameMetrics.map((frame) => Number(frame.programs))),
         maxDrawCalls: Math.max(...frameMetrics.map((frame) => Number(frame.drawCalls))),
+        maxCommittedShellCells: Math.max(...frameMetrics.map((frame) => Number(frame.committedShellCells))),
+        oscillations,
         floatingWindowFrames: frameMetrics.filter((frame) => Number(frame.floatingWindowCells) > 0).length,
       };
     } finally {

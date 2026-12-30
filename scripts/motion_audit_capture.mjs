@@ -95,11 +95,21 @@ try {
     delete report.montagePng;
     reports.push(report);
     fs.writeFileSync(path.join(outDir, `${mode}.png`), Buffer.from(visual.montagePng.split(',')[1], 'base64'));
-    console.log(`${mode}: ${frameDataUrls.length} frames; floating-window frames ${summary.floatingWindowFrames}; max programs ${summary.maxPrograms}; max calls ${summary.maxDrawCalls}; luma spikes ${visual.spikeFrames.length}`);
+    console.log(`${mode}: ${frameDataUrls.length} frames; shell/detail peaks ${summary.maxCommittedShellCells}/${Math.max(...summary.frameMetrics.map((frame) => Number(frame.committedDetailCells)))}; missing near props ${Math.max(...summary.frameMetrics.map((frame) => Number(frame.missingNearPropCells)))}; oscillations ${summary.oscillations}; floating-window frames ${summary.floatingWindowFrames}; max programs ${summary.maxPrograms}; max calls ${summary.maxDrawCalls}; luma spikes ${visual.spikeFrames.length}`);
   }
   const reportPath = path.join(outDir, 'report.json');
   fs.writeFileSync(reportPath, JSON.stringify({ viewport: '1280x720', dpr: 1, reports }, null, 2));
-  if (errors.length || reports.some((r) => r.floatingWindowFrames > 0 || r.frameMetrics.some((frame) => Number(frame.representationHoles) > 0) || r.maxPrograms > 50 || r.maxDrawCalls > 110)) {
+  if (errors.length || reports.some((r) =>
+    r.floatingWindowFrames > 0 ||
+    r.frameMetrics.some((frame) => Number(frame.representationHoles) > 0) ||
+    r.maxPrograms > 50 ||
+    r.maxDrawCalls > 110 ||
+    (r.mode === 'street-drive' && (
+      r.maxCommittedShellCells < 25 ||
+      r.oscillations !== 0 ||
+      r.frameMetrics.some((frame) => Number(frame.missingNearPropCells) > 0)
+    ))
+  )) {
     throw new Error(`Motion audit failed; inspect ${reportPath}`);
   }
   console.log(`Motion audit passed; artifacts: ${outDir}`);

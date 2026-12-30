@@ -6,6 +6,12 @@ import {
   TIER_OUTER_DETAIL,
   TIER_PROPS,
   classifyCityPoolCategory,
+  CITY_MERGED_VERTEX_LAYOUT,
+  CITY_MERGED_VERTEX_STRIDE_BYTES,
+  decodeHalfFloat,
+  encodeHalfFloat,
+  encodeSNorm8,
+  encodeUNorm8,
 } from '../src/world/cityBatchPool';
 import { ChunkSlotPool, markDirtyUpdateRange } from '../src/world/chunkSlotPool';
 
@@ -93,6 +99,91 @@ describe('city batcher buffer integrity', () => {
     }
   });
 
+  it('holds indices behind every packed vertex stream and its element alignment', () => {
+    const queue = new DirtyUploadQueue();
+    const position = fakeBuffer(4);
+    const normal = fakeBuffer(1);
+    const uv = fakeBuffer(2);
+    const color = fakeBuffer(1);
+    const slot = fakeBuffer(4);
+    const index = fakeBuffer(4);
+    for (const vertex of [position, normal, uv, color, slot]) queue.requireBefore(index, vertex);
+    queue.enqueue(position, 0, 3, 'packed-cell', 'position', 3);
+    queue.enqueue(normal, 0, 4, 'packed-cell', 'normal', 4);
+    queue.enqueue(uv, 0, 2, 'packed-cell', 'uv-half', 2);
+    queue.enqueue(color, 0, 4, 'packed-cell', 'color-u8', 4);
+    queue.enqueue(slot, 0, 1, 'packed-cell', 'slot', 1);
+    queue.enqueue(index, 0, 6, 'packed-cell', 'index', 3);
+
+    expect(queue.flushForChunk('packed-cell', undefined, 28)).toBe(28);
+    expect(index.updateRanges).toHaveLength(0);
+    expect(queue.flushForChunk('packed-cell', undefined, 24)).toBe(24);
+    expect(index.updateRanges).toEqual([{ start: 0, count: 6 }]);
+    for (const [buffer, alignment] of [[position, 3], [normal, 4], [uv, 2], [color, 4], [slot, 1], [index, 3]] as const) {
+      for (const range of buffer.updateRanges) {
+        expect(range.start % alignment).toBe(0);
+        expect(range.count % alignment).toBe(0);
+      }
+    }
+  });
+
+  it('tracks core-shell readiness independently from a later detail upload tail', () => {
+    const queue = new DirtyUploadQueue();
+    const core = fakeBuffer();
+    const detail = fakeBuffer();
+    queue.enqueue(core, 0, 3, 'split-tier-cell', 'core.position', 3, undefined, 0);
+    queue.enqueue(detail, 0, 3, 'split-tier-cell', 'detail.position', 3, undefined, 1);
+    expect(queue.getChunkCategoryStats('split-tier-cell', 0).pending).toBe(1);
+    expect(queue.getChunkCategoryStats('split-tier-cell', 1).pending).toBe(1);
+
+    expect(queue.flushForChunk('split-tier-cell', undefined, 12)).toBe(12);
+    expect(queue.getChunkCategoryStats('split-tier-cell', 0).pending).toBe(0);
+    expect(queue.getChunkStats('split-tier-cell').pending).toBe(1);
+    expect(queue.getChunkCategoryStats('split-tier-cell', 1).pending).toBe(1);
+  });
+
+  it('keeps category ownership when adjacent tier writes merge on one buffer', () => {
+    const queue = new DirtyUploadQueue();
+    const shared = fakeBuffer();
+    queue.enqueue(shared, 0, 3, 'mixed-category-cell', 'shared', 3, undefined, 0);
+    queue.enqueue(shared, 3, 3, 'mixed-category-cell', 'shared', 3, undefined, 1);
+    expect(queue.flushForChunk('mixed-category-cell')).toBe(24);
+    expect(queue.getChunkCategoryStats('mixed-category-cell', 0).pending).toBe(0);
+    expect(queue.getChunkCategoryStats('mixed-category-cell', 1).pending).toBe(0);
+  });
+
+  it('uses the 28-byte GPU vertex payload and accurately round-trips packed formats', () => {
+    expect(CITY_MERGED_VERTEX_STRIDE_BYTES).toBe(28);
+    expect(Object.values(CITY_MERGED_VERTEX_LAYOUT).reduce((sum, bytes) => sum + bytes, 0)).toBe(28);
+    for (const value of [-1, -0.75, -0.1, 0, 0.1, 0.5, 1, 3.25, 16]) {
+      expect(decodeHalfFloat(encodeHalfFloat(value))).toBeCloseTo(value, 3);
+    }
+    expect(encodeSNorm8(-1)).toBe(-127);
+    expect(encodeSNorm8(1)).toBe(127);
+    expect(encodeUNorm8(0)).toBe(0);
+    expect(encodeUNorm8(1)).toBe(255);
+    expect(encodeUNorm8(0.5)).toBe(128);
+
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const propSlots = new Map<string, Array<{ mesh: THREE.InstancedMesh; index: number; isShadow: boolean }>>();
+    const fades = new Map<string, Array<{ attribute: THREE.InstancedBufferAttribute; start: number; end: number }>>();
+    pool.setChunk('packed-layout', makeCell(material), 0, 1, new Map(), propSlots, fades, 7);
+    const mesh = pool.group.children[0] as THREE.InstancedMesh;
+    const geometry = mesh.geometry;
+    const normal = geometry.getAttribute('normal') as THREE.InterleavedBufferAttribute;
+    const color = geometry.getAttribute('color') as THREE.InterleavedBufferAttribute;
+    const byteStride = geometry.getAttribute('position').itemSize * 4 +
+      normal.data.stride + geometry.getAttribute('uv').itemSize * 2 + color.data.stride +
+      geometry.getAttribute('aChunkSlot').itemSize * 4;
+    expect(byteStride).toBe(28);
+    expect(normal.normalized).toBe(true);
+    expect(color.normalized).toBe(true);
+    expect(geometry.getAttribute('uv')).toBeInstanceOf(THREE.Float16BufferAttribute);
+    pool.dispose(propSlots, fades);
+    material.dispose();
+  });
+
   it('quarantines recycled merged slices until cleared indices have passed through a render', () => {
     const pool = new CityBatchPool();
     const material = new THREE.MeshStandardMaterial();
@@ -155,7 +246,7 @@ describe('city batcher buffer integrity', () => {
     const fades = new Map<string, Array<{ attribute: THREE.InstancedBufferAttribute; start: number; end: number }>>();
     const internals = pool as unknown as {
       chunkSlices: Map<string, Array<{ kind: string; pool: unknown; vStart?: number; vCount?: number; iStart?: number; iCount?: number }>>;
-      mergedPools: Map<string, { interleaved: THREE.InterleavedBuffer; indexAttr: THREE.BufferAttribute; geometry: THREE.BufferGeometry }>;
+      mergedPools: Map<string, { positionAttr: THREE.BufferAttribute; chunkSlotAttr: THREE.BufferAttribute; indexAttr: THREE.BufferAttribute; geometry: THREE.BufferGeometry }>;
     };
     const slotIds = new Map<string, number>();
     const budget = 300 * 1024;
@@ -185,17 +276,18 @@ describe('city batcher buffer integrity', () => {
           }
         }
         const indices = merged.indexAttr.array as Uint32Array;
-        const vertices = merged.interleaved.array as Float32Array;
+        const vertices = merged.positionAttr.array as Float32Array;
+        const chunkSlots = merged.chunkSlotAttr.array as Float32Array;
         const drawCount = merged.geometry.drawRange.count;
         for (let i = 0; i + 2 < drawCount; i += 3) {
           const tri = [indices[i], indices[i + 1], indices[i + 2]];
           if (tri[0] === tri[1] && tri[1] === tri[2]) continue;
-          expect(tri.every((index) => index < vertices.length / 12)).toBe(true);
+          expect(tri.every((index) => index < vertices.length / 3)).toBe(true);
           const owner = active.find((range) => tri.every((index) => index >= range.vStart && index < range.vEnd));
           expect(owner, `triangle at index ${i} must belong to one active slice`).toBeDefined();
-          const p = tri.map((index) => [vertices[index * 12], vertices[index * 12 + 1], vertices[index * 12 + 2]]);
+          const p = tri.map((index) => [vertices[index * 3], vertices[index * 3 + 1], vertices[index * 3 + 2]]);
           expect(p.flat().every(Number.isFinite)).toBe(true);
-          for (const index of tri) expect(committedSlotIds.has(vertices[index * 12 + 11])).toBe(true);
+          for (const index of tri) expect(committedSlotIds.has(chunkSlots[index])).toBe(true);
           for (let edge = 0; edge < 3; edge++) {
             const a = p[edge];
             const b = p[(edge + 1) % 3];

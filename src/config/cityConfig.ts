@@ -6,8 +6,8 @@ import {
 
 export const SHADOW_HALF_EXTENT = 100;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
-export const HLOD_LOD0_HERO_RADIUS_M = 290;
-export const HLOD_LOD1_LOD0_DITHER_BAND_M = 45;
+export const HLOD_LOD0_HERO_RADIUS_M = 200;
+export const HLOD_LOD1_LOD0_DITHER_BAND_M = 35;
 export const HLOD_LOD1_PROXY_RADIUS_M = 420;
 export const HLOD_LOD2_LOD1_DITHER_BAND_M = 40;
 export const HLOD_LOD2_HORIZON_RADIUS_M = 2500;
