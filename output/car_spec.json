@@ -19,21 +19,21 @@
   },
   "hero": {
     "file": "output/sports_coupe_hero.glb",
-    "total_vertices": 19515,
-    "total_triangles": 19132,
+    "total_vertices": 19803,
+    "total_triangles": 19668,
     "bounds_gltf_m": {
       "min": [
-        -1.096,
+        -1.05,
         0.0,
         -2.3651
       ],
       "max": [
-        1.096,
+        1.05,
         1.4394,
         2.369
       ],
       "size": [
-        2.192,
+        2.1,
         1.4394,
         4.7341
       ]
@@ -114,16 +114,16 @@
       },
       {
         "name": "chassis_core",
-        "vertices": 764,
-        "triangles": 792,
+        "vertices": 912,
+        "triangles": 1112,
         "materials": [
           "body_paint"
         ]
       },
       {
         "name": "chassis_dark_trim",
-        "vertices": 3932,
-        "triangles": 2972,
+        "vertices": 4040,
+        "triangles": 3156,
         "materials": [
           "dark_trim"
         ]
@@ -210,16 +210,16 @@
       },
       {
         "name": "mirror_glass_L",
-        "vertices": 4,
-        "triangles": 2,
+        "vertices": 20,
+        "triangles": 18,
         "materials": [
           "mirror_glass"
         ]
       },
       {
         "name": "mirror_glass_R",
-        "vertices": 4,
-        "triangles": 2,
+        "vertices": 20,
+        "triangles": 18,
         "materials": [
           "mirror_glass"
         ]

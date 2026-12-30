@@ -1174,21 +1174,36 @@ def build_wheel_wells_and_underbody(bm_under, bm_chrome, bm_alloy, bm_trim):
 # ---------------------------------------------------------------------------
 # Exterior Details (Flush Outside Exact Fascia Surfaces, Exact ±2.31m Bounds)
 # ---------------------------------------------------------------------------
-def add_planar_mirror_quad(obj_name, center, width, height, normal_y_sign, mat, parent):
-    """Creates a flat rectangular mirror glass mesh with clean right-side-up planar [0..1] UVs."""
+def add_planar_mirror_quad(obj_name, center, width, height, normal_y_sign, mat, parent, yaw_rad=0.0, superellipse_p=None, segs=16):
+    """Creates a flat mirror glass mesh (rect or rounded superellipse) with right-side-up planar [0..1] UVs."""
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.verify()
     hw = width * 0.5
     hh = height * 0.5
     # Facing rearward (+Y in Blender -> -Z in glTF) when normal_y_sign > 0.
-    v0 = bm.verts.new((-hw, 0.0, -hh))
-    v1 = bm.verts.new((hw, 0.0, -hh))
-    v2 = bm.verts.new((hw, 0.0, hh))
-    v3 = bm.verts.new((-hw, 0.0, hh))
-    f = bm.faces.new((v0, v1, v2, v3) if normal_y_sign > 0 else (v3, v2, v1, v0))
-    uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] if normal_y_sign > 0 else [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
-    for loop, uv in zip(f.loops, uvs):
-        loop[uv_layer].uv = uv
+    if superellipse_p is not None:
+        verts = []
+        for k in range(segs):
+            ang = (2.0 * math.pi * k) / segs
+            c, s = math.cos(ang), math.sin(ang)
+            lx = math.copysign(abs(c) ** (2.0 / superellipse_p), c) * hw
+            lz = math.copysign(abs(s) ** (2.0 / superellipse_p), s) * hh
+            verts.append(bm.verts.new((lx, 0.0, lz)))
+        f = bm.faces.new(verts if normal_y_sign > 0 else list(reversed(verts)))
+        for loop in f.loops:
+            co = loop.vert.co
+            u = (co.x / max(width, 1e-5)) + 0.5
+            v = (co.z / max(height, 1e-5)) + 0.5
+            loop[uv_layer].uv = (u if normal_y_sign > 0 else 1.0 - u, v)
+    else:
+        v0 = bm.verts.new((-hw, 0.0, -hh))
+        v1 = bm.verts.new((hw, 0.0, -hh))
+        v2 = bm.verts.new((hw, 0.0, hh))
+        v3 = bm.verts.new((-hw, 0.0, hh))
+        f = bm.faces.new((v0, v1, v2, v3) if normal_y_sign > 0 else (v3, v2, v1, v0))
+        uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] if normal_y_sign > 0 else [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
+        for loop, uv in zip(f.loops, uvs):
+            loop[uv_layer].uv = uv
     mesh = bpy.data.meshes.new(obj_name)
     bm.to_mesh(mesh)
     bm.free()
@@ -1196,6 +1211,8 @@ def add_planar_mirror_quad(obj_name, center, width, height, normal_y_sign, mat, 
     mesh.update()
     obj = bpy.data.objects.new(obj_name, mesh)
     obj.location = Vector(center)
+    if yaw_rad != 0.0:
+        obj.rotation_euler = (0.0, 0.0, yaw_rad)
     bpy.context.collection.objects.link(obj)
     if parent is not None:
         obj.parent = parent
@@ -1204,47 +1221,111 @@ def add_planar_mirror_quad(obj_name, center, width, height, normal_y_sign, mat, 
 
 def build_sculpted_mirror(bm_paint, bm_trim, bm_glass_unused, side):
     """
-    BMW E92-style body-mounted side mirror with a solid triangular sail-panel mount
-    flush against the A-pillar / front door beltline (zero floating stalk, zero daylight gap).
+    Sculpted, fully closed BMW E92-style body-mounted wing mirror:
+      1. Sleek closed triangular sail-panel mount tucked flush to the A-pillar corner.
+      2. Wide sculpted swept-wing neck blending seamlessly into the lower-inner mirror cap.
+      3. Smooth superellipse aero cap with strictly coplanar rear bezel & flush mirror glass.
     """
-    bx = side * (body_half_width(-0.56) - 0.072)
-    bz = body_belt_z(-0.56) + 0.008
-    mx = side * (HALF_WID + 0.088)
-    mz = bz + 0.076
+    # Exact exterior A-pillar / beltline corner
+    bx = side * (body_half_width(-0.56) - 0.068)
+    bz = body_belt_z(-0.56) - 0.008
+    # Tighter, sportier OEM stance (no lollipop stalk!)
+    mx = side * (HALF_WID + 0.036)
+    my = -0.512
+    mz = bz + 0.064
+    yaw = side * math.radians(-10.0)  # subtle inward cant toward driver
 
-    # Triangular sail-panel gusset flush into the A-pillar lower front corner (beltline y: -0.66..-0.47).
-    sail_base = [
-        (bx - side * 0.015, -0.66, bz - 0.018),
-        (bx - side * 0.015, -0.47, bz - 0.018),
-        (bx - side * 0.018, -0.52, bz + 0.095),
-    ]
-    sail_outer = [
-        (bx + side * 0.055, -0.58, bz + 0.015),
-        (mx - side * 0.052, -0.51, mz - 0.028),
-        (mx - side * 0.055, -0.52, mz + 0.032),
-    ]
-    add_lofted_grid(bm_trim, [sail_base, sail_outer], close_v=True, flip=(side < 0))
-    # Short solid collar bridging sail-panel tip seamlessly into the painted housing.
-    add_box(bm_trim, (lerp(bx + side * 0.045, mx - side * 0.042, 0.5), -0.52, mz), (0.095, 0.068, 0.048))
+    def rot_pt(lx, ly, lz):
+        ca, sa = math.cos(yaw), math.sin(yaw)
+        return (mx + lx * ca - ly * sa, my + lx * sa + ly * ca, mz + lz)
 
-    # Tapered aerodynamic teardrop mirror shell (4-station loft)
-    m_rings = []
-    stations = [
-        (mx - side * 0.068, -0.530, mz, 0.028, 0.040),
-        (mx - side * 0.015, -0.520, mz + 0.004, 0.062, 0.056),
-        (mx + side * 0.042, -0.498, mz + 0.002, 0.054, 0.050),
-        (mx + side * 0.078, -0.480, mz, 0.024, 0.034),
+    # 1. Sleek closed triangular sail-panel base flush against exterior A-pillar slope
+    sp_in = [
+        (bx - side * 0.002, -0.655, bz - 0.010),
+        (bx - side * 0.002, -0.498, bz - 0.010),
+        (bx - side * 0.006, -0.518, bz + 0.094),
     ]
-    for sx, sy, sz, ry, rz in stations:
+    sp_out = [
+        (bx + side * 0.018, -0.635, bz - 0.004),
+        (bx + side * 0.024, -0.506, bz - 0.002),
+        (bx + side * 0.016, -0.520, bz + 0.084),
+    ]
+    sail_in_v = [bm_trim.verts.new(p) for p in sp_in]
+    sail_out_v = [bm_trim.verts.new(p) for p in sp_out]
+    for i in range(3):
+        j = (i + 1) % 3
+        bm_trim.faces.new((sail_in_v[i], sail_in_v[j], sail_out_v[j], sail_out_v[i]) if side > 0
+                          else (sail_out_v[i], sail_out_v[j], sail_in_v[j], sail_in_v[i]))
+    bm_trim.faces.new(sail_out_v if side > 0 else list(reversed(sail_out_v)))
+    bm_trim.faces.new(list(reversed(sail_in_v)) if side > 0 else sail_in_v)
+
+    # 2. Short, wide, sculpted swept-wing arm bridging sail panel seamlessly into mirror cap
+    arm_stations = [
+        (bx + side * 0.018, -0.548, bz + 0.032, 0.044, 0.030),
+        (lerp(bx + side * 0.018, mx - side * 0.040, 0.55), -0.530, lerp(bz + 0.032, mz - 0.010, 0.55), 0.038, 0.026),
+        (mx - side * 0.036, my - 0.012, mz - 0.008, 0.036, 0.028),
+    ]
+    arm_rings = []
+    for ax, ay, az, ry, rz in arm_stations:
         ring = []
         for k in range(10):
-            a = (2.0 * math.pi * k) / 10.0
-            ring.append((sx, sy + math.cos(a) * ry, sz + math.sin(a) * rz))
-        m_rings.append(ring)
-    add_lofted_grid(bm_paint, m_rings, close_v=True, flip=(side < 0))
-    # Dark rear bezel lip surrounding the flat mirror glass face.
-    add_box(bm_trim, (mx + side * 0.004, -0.464, mz + 0.002), (0.126, 0.016, 0.088))
-    return (mx + side * 0.004, -0.453, mz + 0.002), (0.112, 0.074)
+            ang = (2.0 * math.pi * k) / 10.0
+            ring.append((ax, ay + math.cos(ang) * ry, az + math.sin(ang) * rz))
+        arm_rings.append(ring)
+    arm_vg = add_lofted_grid(bm_trim, arm_rings, close_v=True, flip=(side < 0))
+    bm_trim.faces.new(list(reversed(arm_vg[0])) if side > 0 else arm_vg[0])
+    bm_trim.faces.new(arm_vg[-1] if side > 0 else list(reversed(arm_vg[-1])))
+
+    # 3. Smooth closed aerodynamic mirror cap (local X width, -Y dome nose, +Y flat coplanar bezel)
+    def superellipse(hw, hh, ang, p=2.6):
+        c, s = math.cos(ang), math.sin(ang)
+        sx = math.copysign(abs(c) ** (2.0 / p), c) * hw
+        sz = math.copysign(abs(s) ** (2.0 / p), s) * hh
+        return sx, sz
+
+    segs = 20
+    # Rear rim (ly = +0.030) is STRICTLY planar (no y_sweep) so bezel & glass never intersect!
+    slices = [
+        (+0.030, 0.080, 0.050, 0.000, 0.000),   # strictly planar rear bezel lip
+        (+0.020, 0.082, 0.052, 0.000, 0.002),   # smooth shoulder roll
+        (+0.002, 0.081, 0.051, -0.002, 0.004),  # crown peak
+        (-0.018, 0.074, 0.045, -0.005, 0.004),  # mid taper
+        (-0.038, 0.058, 0.033, -0.009, 0.003),  # front aero slope
+        (-0.052, 0.032, 0.016, -0.013, 0.001),  # rounded nose collar
+    ]
+    cap_rings = []
+    for ly, hw, hh, dx, dz in slices:
+        ring = []
+        for k in range(segs):
+            ang = (2.0 * math.pi * k) / segs
+            lx, lz = superellipse(hw, hh, ang)
+            # Only curve the forward nose slices; keep the rear bezel slice strictly flat!
+            y_curve = 0.0 if ly >= +0.029 else (-0.008 * (lx * side / 0.082) * clamp((0.030 - ly) / 0.060, 0.0, 1.0))
+            ring.append(rot_pt(lx + dx * side, ly + y_curve, lz + dz))
+        cap_rings.append(ring)
+    cap_vg = add_lofted_grid(bm_paint, cap_rings, close_v=True, flip=False)
+    nose_tip = bm_paint.verts.new(rot_pt(-0.015 * side, -0.058, 0.000))
+    for k in range(segs):
+        k2 = (k + 1) % segs
+        bm_paint.faces.new((cap_vg[-1][k], nose_tip, cap_vg[-1][k2]))
+
+    # 4. Strictly coplanar dark matte rear bezel frame + recessed backing plane
+    bezel_outer = []
+    bezel_inner = []
+    for k in range(segs):
+        ang = (2.0 * math.pi * k) / segs
+        lx_o, lz_o = superellipse(0.080, 0.050, ang)
+        lx_i, lz_i = superellipse(0.072, 0.043, ang)
+        bezel_outer.append(bm_trim.verts.new(rot_pt(lx_o, +0.030, lz_o)))
+        bezel_inner.append(bm_trim.verts.new(rot_pt(lx_i, +0.025, lz_i)))
+    for k in range(segs):
+        k2 = (k + 1) % segs
+        bm_trim.faces.new((bezel_outer[k], bezel_outer[k2], bezel_inner[k2], bezel_inner[k]))
+    bm_trim.faces.new(list(reversed(bezel_inner)))
+
+    # Return strictly coplanar superellipse mirror glass (3.5mm in front of backing, 1.5mm recessed inside lip)
+    glass_center = rot_pt(0.0, +0.0285, 0.0)
+    return glass_center, (0.140, 0.082), yaw
 
 
 def build_exterior_details(bm_paint, bm_trim, bm_chrome, bm_clear,
@@ -1727,10 +1808,10 @@ def build_hero_vehicle(mats):
     int_mirror_center, int_mirror_size = build_interior(bm_int, bm_trim, bm_chrome, bm_under)
 
     # BMW-style sail-panel side mirrors mounted directly onto the body (flush at A-pillar corner)
-    m_l_center, m_l_size = build_sculpted_mirror(bm_paint, bm_trim, None, -1.0)
-    m_r_center, m_r_size = build_sculpted_mirror(bm_paint, bm_trim, None, 1.0)
-    add_planar_mirror_quad("mirror_glass_L", m_l_center, m_l_size[0], m_l_size[1], 1.0, mats["mirror_glass"], chassis_root)
-    add_planar_mirror_quad("mirror_glass_R", m_r_center, m_r_size[0], m_r_size[1], 1.0, mats["mirror_glass"], chassis_root)
+    m_l_center, m_l_size, m_l_yaw = build_sculpted_mirror(bm_paint, bm_trim, None, -1.0)
+    m_r_center, m_r_size, m_r_yaw = build_sculpted_mirror(bm_paint, bm_trim, None, 1.0)
+    add_planar_mirror_quad("mirror_glass_L", m_l_center, m_l_size[0], m_l_size[1], 1.0, mats["mirror_glass"], chassis_root, yaw_rad=m_l_yaw, superellipse_p=2.6, segs=20)
+    add_planar_mirror_quad("mirror_glass_R", m_r_center, m_r_size[0], m_r_size[1], 1.0, mats["mirror_glass"], chassis_root, yaw_rad=m_r_yaw, superellipse_p=2.6, segs=20)
     add_planar_mirror_quad("mirror_glass_interior", int_mirror_center, int_mirror_size[0], int_mirror_size[1], 1.0, mats["mirror_glass"], chassis_root)
 
     # Separate turnable matte steering wheel rig
@@ -2045,6 +2126,9 @@ def render_previews(wheel_obj, cal_obj):
         ("03_driver_cockpit_view.png", (-0.36, 0.27, 1.139), (-0.36, -1.60, 0.72), False, 2.0, 22.0, "Y"),
         ("04_exploded_panels.png", (4.1, -4.5, 2.10), (0.0, -0.05, 0.65), False, 5.4, 42.0, "Y"),
         ("05_steering_wheel_rotated.png", (-0.36, 0.27, 1.10), (-0.36, -0.35, 0.77), False, 1.0, 32.0, "Y"),
+        ("06_mirror_front.png", (-1.12, -1.18, 0.98), (-0.94, -0.52, 0.97), False, 1.0, 50.0, "Y"),
+        ("07_mirror_rear.png", (-1.08, 0.16, 1.00), (-0.95, -0.50, 0.97), False, 1.0, 50.0, "Y"),
+        ("08_mirror_side.png", (-1.85, -0.52, 0.98), (-0.88, -0.52, 0.96), False, 1.0, 50.0, "Y"),
     ]
 
     ground = studio_objs[0]
