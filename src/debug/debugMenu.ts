@@ -204,6 +204,8 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'upperFacadeBrightness', label: 'Upper Facade Brightness', min: 0.4, max: 1.4, step: 0.02 },
       { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 1.5, step: 0.02 },
       { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.4, max: 2.0, step: 0.02 },
+      { kind: 'bool', key: 'lutEnabled', label: 'Color Grading LUT' },
+      { kind: 'range', key: 'lutIntensity', label: 'Grade Intensity', min: 0, max: 1, step: 0.02 },
       { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },
       { kind: 'range', key: 'shadowDarkness', label: 'Shadow Darkness', min: 0.2, max: 1.5, step: 0.05 },
       { kind: 'range', key: 'shadowFadeStart', label: 'Shadow Fade Start (m)', min: 0, max: MAX_SHADOW_FADE_END - 1, step: 1 },

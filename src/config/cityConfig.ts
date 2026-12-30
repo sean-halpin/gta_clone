@@ -67,6 +67,8 @@ export interface CityRuntimeConfig {
     upperFacadeBrightness: number;
     envMapIntensity: number;
     exposure: number;
+    lutEnabled: boolean;
+    lutIntensity: number;
     shadowsEnabled: boolean;
     shadowDarkness: number;
     shadowAutoUpdate: boolean;
@@ -422,6 +424,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       upperFacadeBrightness: 0.95,
       envMapIntensity: 0.58,
       exposure: 1.02,
+      lutEnabled: true,
+      lutIntensity: 1.0,
       shadowsEnabled: true,
       shadowDarkness: 1.0,
       shadowAutoUpdate: false,

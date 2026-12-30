@@ -1,5 +1,7 @@
 import { computeRenderBreakdown } from './debug/renderBreakdown';
 import { type ImpostorAuditResult, runImpostorPopAudit } from './debug/impostorAudit';
+import { LookDevCalibrationRig, sanitizeVisualConfigOverride } from './debug/lookDevRig';
+import { ColorGradingPass } from './rendering/colorGrading';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -143,6 +145,8 @@ for (const blur of bloomPass.separableBlurMaterials) {
 }
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
+const colorGradingPass = new ColorGradingPass('crisp-morning');
+composer.addPass(colorGradingPass);
 
 // UnrealBloomPass halves its input size internally; passing full physical size keeps its
 // bright/blur targets at half resolution. Disabling the half-res toggle passes 2× physical size.
@@ -169,6 +173,8 @@ const syncBloomConfig = () => {
   bloomPass.strength = CITY_CONFIG.bloom.strength;
   bloomPass.threshold = CITY_CONFIG.bloom.threshold;
   bloomPass.radius = CITY_CONFIG.bloom.radius;
+  colorGradingPass.enabled = !freeze && CITY_CONFIG.lighting.lutEnabled;
+  colorGradingPass.setIntensity(CITY_CONFIG.lighting.lutIntensity);
 };
 syncBloomConfig();
 
@@ -930,6 +936,151 @@ if (import.meta.env.DEV) {
     getConfig: () => JSON.parse(serializeCityConfig()),
     audit: runSceneAudit,
   };
+
+  const applyVisualConfigLive = (rawOverride: unknown) => {
+    const clean = sanitizeVisualConfigOverride(rawOverride);
+    if (clean.lighting) Object.assign(CITY_CONFIG.lighting, clean.lighting);
+    if (clean.fog) Object.assign(CITY_CONFIG.horizon, clean.fog);
+    if (clean.impostors) {
+      const { canyonBounceIntensity, ...impFields } = clean.impostors;
+      Object.assign(CITY_CONFIG.horizon, impFields);
+      if (canyonBounceIntensity !== undefined) {
+        CITY_CONFIG.streetscape.canyonBounceIntensity = canyonBounceIntensity;
+      }
+    }
+    if (clean.lut) {
+      const { enabled, intensity, ...lutFields } = clean.lut;
+      if (enabled !== undefined) CITY_CONFIG.lighting.lutEnabled = enabled;
+      if (intensity !== undefined) CITY_CONFIG.lighting.lutIntensity = intensity;
+      if (Object.keys(lutFields).length > 0) colorGradingPass.applyParamsOverride(lutFields);
+    }
+    environment.applyLiveConfig(renderer);
+    updateAnalyticNightUniforms();
+    cityStreamer.applyLiveConfig();
+    horizonImpostors.applyLiveConfig();
+    infiniteGround.applyLiveConfig();
+    syncBloomConfig();
+    renderer.shadowMap.needsUpdate = true;
+    return clean;
+  };
+  devWin.__applyVisualConfig = applyVisualConfigLive;
+  devWin.__setColorGradingPreset = (presetId: MoodPresetId) => {
+    applyMoodPreset(presetId);
+    colorGradingPass.setPreset(presetId);
+    environment.applyLiveConfig(renderer);
+    environment.sky?.bakeInitialEnvironment();
+    updateAnalyticNightUniforms();
+    cityStreamer.applyLiveConfig();
+    horizonImpostors.applyLiveConfig();
+    infiniteGround.applyLiveConfig();
+    syncBloomConfig();
+    renderer.shadowMap.needsUpdate = true;
+  };
+  devWin.__captureLookDevFrame = (presetId: MoodPresetId, graded: boolean) => {
+    (devWin.__setColorGradingPreset as (id: MoodPresetId) => void)(presetId);
+    colorGradingPass.enabled = graded && CITY_CONFIG.lighting.lutEnabled;
+    const prevPos = camera.position.clone();
+    const prevQuat = camera.quaternion.clone();
+    const prevFov = camera.fov;
+    camera.position.set(19, 14, 48);
+    camera.lookAt(19, 14, 20);
+    camera.fov = 50;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+    const rig = new LookDevCalibrationRig();
+    rig.placeInFrontOf(camera, 4.6);
+    scene.add(rig.group);
+    renderer.info.reset();
+    composer.render();
+    const metadata = rig.computeScreenMetadata(camera, renderer.domElement.width, renderer.domElement.height);
+    const dataUrl = renderer.domElement.toDataURL('image/png');
+    scene.remove(rig.group);
+    rig.dispose();
+    camera.position.copy(prevPos);
+    camera.quaternion.copy(prevQuat);
+    camera.fov = prevFov;
+    camera.updateProjectionMatrix();
+    colorGradingPass.enabled = CITY_CONFIG.lighting.lutEnabled;
+    return { dataUrl, metadata };
+  };
+  devWin.__captureHeroFrame = (presetId: MoodPresetId, camMode: 'street' | 'skyline') => {
+    (devWin.__setColorGradingPreset as (id: MoodPresetId) => void)(presetId);
+    const prevPos = camera.position.clone();
+    const prevQuat = camera.quaternion.clone();
+    const prevFov = camera.fov;
+    if (camMode === 'street') {
+      camera.position.set(19, 3.2, 48);
+      camera.lookAt(19, 18, -120);
+      camera.fov = 65;
+    } else {
+      camera.position.set(-140, 125, 220);
+      camera.lookAt(19, 45, 0);
+      camera.fov = 55;
+    }
+    camera.updateProjectionMatrix();
+    cityStreamer.update(camera.position.x, camera.position.z);
+    horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true);
+    infiniteGround.update(camera.position.x, camera.position.z);
+    renderer.shadowMap.needsUpdate = true;
+    renderer.info.reset();
+    composer.render();
+    const dataUrl = renderer.domElement.toDataURL('image/png');
+    const perf = {
+      programs: renderer.info.programs?.length ?? 0,
+      drawCalls: sceneRenderStats.calls,
+      triangles: sceneRenderStats.triangles,
+    };
+    camera.position.copy(prevPos);
+    camera.quaternion.copy(prevQuat);
+    camera.fov = prevFov;
+    camera.updateProjectionMatrix();
+    return { dataUrl, perf };
+  };
+  const urlParams = new URLSearchParams(window.location.search);
+  const vcRaw = urlParams.get('visualConfig');
+  if (vcRaw) {
+    try {
+      applyVisualConfigLive(JSON.parse(vcRaw));
+    } catch {
+      // Ignore malformed query param.
+    }
+  }
+  devWin.__runVisualAudit = async () => {
+    const audit = runImpostorPopAudit({
+      scene,
+      camera,
+      renderer,
+      config,
+      cityStreamer,
+      horizonImpostors,
+      infiniteGroundMesh: infiniteGround.mesh,
+      renderNow: () => {
+        renderer.info.reset();
+        composer.render();
+      },
+      syncPresetLive: () => {
+        environment.applyLiveConfig(renderer);
+        environment.sky?.bakeInitialEnvironment();
+        updateAnalyticNightUniforms();
+        cityStreamer.applyLiveConfig();
+        horizonImpostors.applyLiveConfig();
+        infiniteGround.applyLiveConfig();
+        syncBloomConfig();
+        renderer.shadowMap.needsUpdate = true;
+      },
+    });
+    return audit;
+  };
+  if (urlParams.get('audit') === 'lookdev') {
+    setTimeout(() => {
+      const lookdev = (['crisp-morning', 'golden-hour', 'dusk-night', 'overcast-rainy'] as MoodPresetId[]).map((id) => ({
+        presetId: id,
+        ungraded: (devWin.__captureLookDevFrame as (p: MoodPresetId, g: boolean) => unknown)(id, false),
+        graded: (devWin.__captureLookDevFrame as (p: MoodPresetId, g: boolean) => unknown)(id, true),
+      }));
+      devWin.__lastLookDevAudit = lookdev;
+    }, 600);
+  }
 }
 
 let lastCanvasW = Math.round(window.innerWidth);
@@ -1248,6 +1399,7 @@ window.addEventListener('beforeunload', () => {
   horizonImpostors.dispose();
   cityStreamer.dispose();
   environment.dispose();
+  colorGradingPass.dispose();
   composer.dispose();
   renderer.dispose();
 });

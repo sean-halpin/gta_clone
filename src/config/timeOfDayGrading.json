@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "enabled": true,
+  "intensity": 1.0,
+  "presets": {
+    "crisp-morning": {
+      "lutUrl": "/assets/luts/crisp-morning.cube",
+      "lift": [0.0, 0.0, 0.008],
+      "gamma": [1.0, 1.0, 1.0],
+      "gain": [1.02, 1.01, 0.99],
+      "contrast": 1.06,
+      "pivot": 0.435,
+      "shadowTint": [0.97, 0.99, 1.03],
+      "highlightTint": [1.02, 1.01, 0.98],
+      "saturation": 1.04,
+      "highlightRolloff": 0.12,
+      "exposureOffsetEv": 0.0
+    },
+    "golden-hour": {
+      "lutUrl": "/assets/luts/golden-hour.cube",
+      "lift": [0.006, 0.002, 0.012],
+      "gamma": [1.02, 1.0, 0.97],
+      "gain": [1.06, 1.01, 0.93],
+      "contrast": 1.08,
+      "pivot": 0.435,
+      "shadowTint": [0.95, 0.96, 1.06],
+      "highlightTint": [1.05, 1.01, 0.92],
+      "saturation": 1.08,
+      "highlightRolloff": 0.16,
+      "exposureOffsetEv": 0.0
+    },
+    "dusk-night": {
+      "lutUrl": "/assets/luts/dusk-night.cube",
+      "lift": [0.0, 0.002, 0.010],
+      "gamma": [0.98, 1.0, 1.03],
+      "gain": [1.04, 0.99, 1.02],
+      "contrast": 1.10,
+      "pivot": 0.35,
+      "shadowTint": [0.92, 0.97, 1.08],
+      "highlightTint": [1.06, 0.99, 0.93],
+      "saturation": 1.06,
+      "highlightRolloff": 0.18,
+      "exposureOffsetEv": 0.0
+    },
+    "overcast-rainy": {
+      "lutUrl": "/assets/luts/overcast-rainy.cube",
+      "lift": [0.004, 0.006, 0.008],
+      "gamma": [0.99, 1.0, 1.01],
+      "gain": [0.98, 1.0, 1.02],
+      "contrast": 1.05,
+      "pivot": 0.45,
+      "shadowTint": [0.96, 0.99, 1.03],
+      "highlightTint": [0.98, 1.0, 1.01],
+      "saturation": 0.94,
+      "highlightRolloff": 0.10,
+      "exposureOffsetEv": 0.0
+    }
+  }
+}
