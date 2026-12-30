@@ -227,7 +227,10 @@ export function blendLutData(
 }
 
 export function createLutData3DTexture(data: Uint8Array, size = LUT_SIZE): THREE.Data3DTexture {
-  const tex = new THREE.Data3DTexture(data, size, size, size);
+  const view = data.buffer instanceof ArrayBuffer
+    ? (data as Uint8Array<ArrayBuffer>)
+    : new Uint8Array(data);
+  const tex = new THREE.Data3DTexture(view, size, size, size);
   tex.format = THREE.RGBAFormat;
   tex.type = THREE.UnsignedByteType;
   tex.minFilter = THREE.LinearFilter;

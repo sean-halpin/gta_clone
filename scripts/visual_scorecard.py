@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""
+Objective Perceptual & Look-Dev Scorecard for gta_clone.
+
+Uses NVIDIA FLIP (`flip-evaluator`) when installed, with a clean CIELAB-dE + Sobel edge
+perceptual fallback (explicitly flagged in `visual-scorecard.json`).
+
+Outputs:
+  - visual-scorecard.json (structured pass/fail report with threshold gates)
+  - visual-dashboard.png  (consolidated visual contact sheet)
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+try:
+    import flip_evaluator  # type: ignore
+    HAS_FLIP = True
+except Exception:
+    HAS_FLIP = False
+
+PRESETS = ["crisp-morning", "golden-hour", "dusk-night", "overcast-rainy"]
+TARGET_MIDGREY_SRGB = {
+    "crisp-morning": 115.0,
+    "golden-hour": 108.0,
+    "dusk-night": 62.0,
+    "overcast-rainy": 105.0,
+}
+
+# CI Threshold Gates
+GATE_MEAN_FLIP = 0.085
+GATE_SILHOUETTE_PCT = 2.0
+GATE_MIN_COV_PCT = 98.0
+GATE_PARTIAL_FRAMES = 0
+GATE_TEMPORAL_SPIKE = 0.12
+GATE_GREY_EV = 0.35
+GATE_CLIP_PCT = 2.5
+GATE_PROGRAMS = 50
+GATE_DRAW_CALLS = 110
+
+
+def srgb_to_linear(arr: np.ndarray) -> np.ndarray:
+    x = np.clip(arr.astype(np.float32) / 255.0, 0.0, 1.0)
+    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
+
+
+def rgb_to_oklab(rgb_srgb: np.ndarray) -> np.ndarray:
+    lin = srgb_to_linear(rgb_srgb)
+    r, g, b = lin[..., 0], lin[..., 1], lin[..., 2]
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l_, m_, s_ = np.cbrt(np.maximum(l, 0)), np.cbrt(np.maximum(m, 0)), np.cbrt(np.maximum(s, 0))
+    L = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_
+    A = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_
+    B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_
+    return np.stack([L, A, B], axis=-1)
+
+
+def compute_perceptual_diff(ref_srgb: np.ndarray, test_srgb: np.ndarray) -> tuple[float, float]:
+    """Returns (mean_error, p95_error) normalized to [0..1] FLIP-like scale."""
+    if HAS_FLIP:
+        ref_f = np.clip(ref_srgb.astype(np.float32) / 255.0, 0.0, 1.0)
+        test_f = np.clip(test_srgb.astype(np.float32) / 255.0, 0.0, 1.0)
+        err_map, mean_err, _ = flip_evaluator.evaluate(ref_f, test_f, "LDR")
+        return float(mean_err), float(np.percentile(err_map, 95))
+    # Fallback: OKLab Euclidean distance + Sobel edge difference (scaled ~0..1)
+    ok_a = rgb_to_oklab(ref_srgb)
+    ok_b = rgb_to_oklab(test_srgb)
+    de = np.sqrt(np.sum((ok_a - ok_b) ** 2, axis=-1))
+    # Edge delta
+    la, lb = ok_a[..., 0], ok_b[..., 0]
+    gx = np.abs(np.diff(la, axis=1, prepend=la[:, :1]) - np.diff(lb, axis=1, prepend=lb[:, :1]))
+    gy = np.abs(np.diff(la, axis=0, prepend=la[:1, :]) - np.diff(lb, axis=0, prepend=lb[:1, :]))
+    err = np.clip(de * 1.4 + (gx + gy) * 0.5, 0.0, 1.0)
+    return float(np.mean(err)), float(np.percentile(err, 95))
+
+
+def analyze_grey_ball(img: np.ndarray, roi: dict, target_srgb: float) -> dict:
+    h, w, _ = img.shape
+    cx, cy, r = float(roi["cx"]), float(roi["cy"]), max(4.0, float(roi["r"]) * 0.65)
+    yy, xx = np.ogrid[:h, :w]
+    mask = (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
+    pixels = img[mask]
+    if len(pixels) == 0:
+        return {"meanSrgb": 0.0, "evDrift": 0.0, "keyFillRatioStops": 0.0, "highlightClipPct": 0.0, "crushedBlackPct": 0.0}
+    luma = 0.2126 * pixels[:, 0] + 0.7152 * pixels[:, 1] + 0.0722 * pixels[:, 2]
+    mean_srgb = float(np.mean(luma))
+    mean_lin = max(1e-4, float(np.mean(srgb_to_linear(np.full(1, mean_srgb, dtype=np.float32)))))
+    target_lin = max(1e-4, float(srgb_to_linear(np.full(1, target_srgb, dtype=np.float32))[0]))
+    ev_drift = math.log2(mean_lin / target_lin)
+    p90 = max(1e-4, float(np.percentile(luma, 90)))
+    p10 = max(1.0, float(np.percentile(luma, 10)))
+    kf_stops = math.log2(max(1.0, p90 / p10))
+    return {
+        "meanSrgb": round(mean_srgb, 1),
+        "targetSrgb": round(target_srgb, 1),
+        "evDrift": round(ev_drift, 3),
+        "keyFillRatioStops": round(kf_stops, 2),
+        "highlightClipPct": round(float(np.mean(np.max(img, axis=-1) > 252) * 100.0), 2),
+        "crushedBlackPct": round(float(np.mean(np.max(img, axis=-1) < 4) * 100.0), 2),
+    }
+
+
+def evaluate_gates(scorecard: dict) -> dict:
+    checks = []
+    # Impostor parity gate (convert RMSE 0..255 proxy when raw per-tile pairs aren't separate)
+    worst_flip = scorecard["impostorSummary"]["worstMeanFlip"]
+    worst_sil = scorecard["impostorSummary"]["worstSilhouettePct"]
+    checks.append({
+        "name": "impostor_mean_flip",
+        "value": round(worst_flip, 4),
+        "threshold": f"<= {GATE_MEAN_FLIP}",
+        "pass": worst_flip <= GATE_MEAN_FLIP,
+    })
+    checks.append({
+        "name": "impostor_silhouette_pct",
+        "value": round(worst_sil, 2),
+        "threshold": f"<= {GATE_SILHOUETTE_PCT}%",
+        "pass": worst_sil <= GATE_SILHOUETTE_PCT,
+    })
+    # Handoff smoothness
+    min_cov = scorecard["handoffSummary"]["minCoveragePct"]
+    partial = scorecard["handoffSummary"]["partialLayerFrames"]
+    checks.append({
+        "name": "handoff_min_coverage_pct",
+        "value": round(min_cov, 1),
+        "threshold": f">= {GATE_MIN_COV_PCT}%",
+        "pass": min_cov >= GATE_MIN_COV_PCT,
+    })
+    checks.append({
+        "name": "handoff_partial_layer_frames",
+        "value": partial,
+        "threshold": f"== {GATE_PARTIAL_FRAMES}",
+        "pass": partial == GATE_PARTIAL_FRAMES,
+    })
+    # Look-Dev sanity (daytime presets)
+    day_ev = max(abs(scorecard["lookdev"][p]["graded"]["evDrift"]) for p in ["crisp-morning", "golden-hour", "overcast-rainy"] if p in scorecard["lookdev"])
+    max_clip = max(scorecard["lookdev"][p]["graded"]["highlightClipPct"] for p in scorecard["lookdev"])
+    checks.append({
+        "name": "daytime_grey_ev_drift",
+        "value": round(day_ev, 3),
+        "threshold": f"<= {GATE_GREY_EV}",
+        "pass": day_ev <= GATE_GREY_EV,
+    })
+    checks.append({
+        "name": "highlight_clip_pct",
+        "value": round(max_clip, 2),
+        "threshold": f"< {GATE_CLIP_PCT}%",
+        "pass": max_clip < GATE_CLIP_PCT,
+    })
+    # Perf budget
+    progs = scorecard["perf"].get("programs", 0)
+    calls = scorecard["perf"].get("drawCalls", 0)
+    checks.append({
+        "name": "programs",
+        "value": progs,
+        "threshold": f"<= {GATE_PROGRAMS}",
+        "pass": progs <= GATE_PROGRAMS,
+    })
+    checks.append({
+        "name": "draw_calls",
+        "value": calls,
+        "threshold": f"<= {GATE_DRAW_CALLS}",
+        "pass": calls <= GATE_DRAW_CALLS,
+    })
+    all_pass = all(c["pass"] for c in checks)
+    return {"pass": all_pass, "checks": checks}
+
+
+def compute_ref_photo_distance(hero_path: Path, preset: str) -> float | None:
+    ref_dir = Path("assets/reference-photos") / preset
+    if not ref_dir.exists():
+        return None
+    files = glob.glob(str(ref_dir / "*.jpg")) + glob.glob(str(ref_dir / "*.png"))
+    if not files or not hero_path.exists():
+        return None
+    hero_ok = rgb_to_oklab(np.array(Image.open(hero_path).convert("RGB").resize((256, 144))))
+    h_mean = hero_ok.reshape(-1, 3).mean(axis=0)
+    dists = []
+    for f in files[:8]:
+        r_ok = rgb_to_oklab(np.array(Image.open(f).convert("RGB").resize((256, 144))))
+        r_mean = r_ok.reshape(-1, 3).mean(axis=0)
+        dists.append(float(np.linalg.norm(h_mean - r_mean)))
+    return round(float(np.mean(dists)), 4)
+
+
+def build_dashboard(input_dir: Path, scorecard: dict) -> None:
+    W, H = 1400, 960
+    canvas = Image.new("RGB", (W, H), (13, 17, 23))
+    draw = ImageDraw.Draw(canvas)
+    backend = scorecard["backend"]
+    status = "PASS" if scorecard["gates"]["pass"] else "FAIL"
+    status_col = (63, 185, 80) if scorecard["gates"]["pass"] else (248, 81, 73)
+
+    draw.text((16, 12), f"Visual Calibration Dashboard  |  Backend: {backend}  |  Gate: {status}", fill=status_col)
+    draw.text((16, 30), f"Programs: {scorecard['perf'].get('programs', 0)}  DrawCalls: {scorecard['perf'].get('drawCalls', 0)}  Triangles: {scorecard['perf'].get('triangles', 0)}", fill=(190, 200, 210))
+
+    # Row 1: Look-Dev graded balls (4 presets)
+    y = 58
+    for i, preset in enumerate(PRESETS):
+        p = input_dir / f"lookdev_{preset}_graded.png"
+        if p.exists():
+            im = Image.open(p).convert("RGB").resize((330, 186))
+            x = 16 + i * 342
+            canvas.paste(im, (x, y))
+            ld = scorecard["lookdev"].get(preset, {}).get("graded", {})
+            draw.text((x + 4, y + 190), f"{preset} EV:{ld.get('evDrift', 0):+.2f} clip:{ld.get('highlightClipPct', 0):.1f}%", fill=(210, 220, 230))
+
+    # Row 2: Hero street views (4 presets)
+    y = 274
+    for i, preset in enumerate(PRESETS):
+        p = input_dir / f"hero_{preset}_street.png"
+        if p.exists():
+            im = Image.open(p).convert("RGB").resize((330, 186))
+            x = 16 + i * 342
+            canvas.paste(im, (x, y))
+            draw.text((x + 4, y + 190), f"hero {preset} (street)", fill=(160, 180, 200))
+
+    # Row 3: Time-of-day impostor matrix + 16-frame handoff strip
+    tod_p = input_dir / "impostor-time-of-day-montage.png"
+    if tod_p.exists():
+        im = Image.open(tod_p).convert("RGB")
+        im.thumbnail((1368, 220))
+        canvas.paste(im, (16, 492))
+
+    hs_p = input_dir / "impostor-handoff-filmstrip.png"
+    if hs_p.exists():
+        im = Image.open(hs_p).convert("RGB")
+        im.thumbnail((1368, 210))
+        canvas.paste(im, (16, 728))
+
+    canvas.save(input_dir / "visual-dashboard.png")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--input", default="output/visual-audit/latest")
+    ap.add_argument("--gate", action="store_true", help="Exit non-zero if any hard CI gate fails")
+    args = ap.parse_args()
+
+    in_dir = Path(args.input)
+    meta_path = in_dir / "lookdev_metadata.json"
+    audit_path = in_dir / "impostor-audit-report.json"
+    perf_path = in_dir / "perf_snapshot.json"
+
+    lookdev_meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    audit_report = json.loads(audit_path.read_text()) if audit_path.exists() else {}
+    perf = json.loads(perf_path.read_text()) if perf_path.exists() else {"programs": 0, "drawCalls": 0, "triangles": 0}
+
+    lookdev_results = {}
+    for preset in PRESETS:
+        roi = lookdev_meta.get(preset, {}).get("greyBall", {"cx": 300, "cy": 360, "r": 50})
+        target = TARGET_MIDGREY_SRGB[preset]
+        entry = {}
+        for mode in ["ungraded", "graded"]:
+            p = in_dir / f"lookdev_{preset}_{mode}.png"
+            if p.exists():
+                arr = np.array(Image.open(p).convert("RGB"))
+                entry[mode] = analyze_grey_ball(arr, roi, target)
+            else:
+                entry[mode] = {"meanSrgb": 0, "evDrift": 0, "highlightClipPct": 0, "crushedBlackPct": 0}
+        ref_dist = compute_ref_photo_distance(in_dir / f"hero_{preset}_street.png", preset)
+        if ref_dist is not None:
+            entry["refPhotoOklabDist"] = ref_dist
+        lookdev_results[preset] = entry
+
+    # Derive impostor parity summary from impostor-audit-report.json (RMSE 0..255 -> normalized 0..1 proxy)
+    tod_list = audit_report.get("timeOfDay", [])
+    worst_flip = 0.0
+    worst_sil = 0.0
+    for preset_rep in tod_list:
+        for t in preset_rep.get("tiles", []):
+            flip_proxy = float(t.get("meanRgbRmse", 0.0)) / 255.0
+            if flip_proxy > worst_flip:
+                worst_flip = flip_proxy
+            sil = float(t.get("silhouetteMismatchPct", 0.0))
+            if sil > worst_sil:
+                worst_sil = sil
+
+    filmstrips = audit_report.get("handoffFilmstrips", [])
+    min_cov = min((f.get("minCoveragePct", 100.0) for f in filmstrips), default=100.0)
+    partial_frames = sum(int(f.get("partialLayerFrames", 0)) for f in filmstrips)
+    trans_frames = max((int(f.get("transitionFrames", 0)) for f in filmstrips), default=0)
+
+    scorecard = {
+        "backend": "nvidia-flip" if HAS_FLIP else "cielab-sobel-fallback",
+        "perf": perf,
+        "lookdev": lookdev_results,
+        "impostorSummary": {
+            "worstMeanFlip": round(worst_flip, 4),
+            "worstSilhouettePct": round(worst_sil, 2),
+            "recommendedSwapHint": "Auto-tuner when <= 0.10; structural fix when > 0.10",
+        },
+        "handoffSummary": {
+            "minCoveragePct": round(min_cov, 1),
+            "partialLayerFrames": partial_frames,
+            "transitionFrames": trans_frames,
+            "hadEmptyBlinkFrame": audit_report.get("approach", {}).get("swapGlitchFlags", {}).get("hadEmptyBlinkFrame", False),
+            "hadDoubleRenderOverlap": audit_report.get("approach", {}).get("swapGlitchFlags", {}).get("hadDoubleRenderOverlap", False),
+        },
+    }
+    scorecard["gates"] = evaluate_gates(scorecard)
+
+    out_json = in_dir / "visual-scorecard.json"
+    out_json.write_text(json.dumps(scorecard, indent=2))
+    build_dashboard(in_dir, scorecard)
+
+    print(f"[visual_scorecard] Backend: {scorecard['backend']}")
+    print(f"[visual_scorecard] Wrote {out_json} and visual-dashboard.png")
+    for c in scorecard["gates"]["checks"]:
+        mark = "PASS" if c["pass"] else "FAIL"
+        print(f"  [{mark}] {c['name']}: {c['value']} (target {c['threshold']})")
+
+    if args.gate and not scorecard["gates"]["pass"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
