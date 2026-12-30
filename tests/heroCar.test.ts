@@ -210,6 +210,59 @@ describe('Hero sport coupe GLB player vehicle', () => {
     }
   });
 
+  it('routes the Directional Impact Tester through panel damage so repeated Fire Impact hits bend then detach a panel', () => {
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    (globalThis as unknown as { window?: unknown }).window = { addEventListener, removeEventListener };
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 1000);
+    const controller = new DriveModeController(scene, camera, DEFAULT_CITY_CONFIG);
+    try {
+      const before = controller.getVehicleDamageDebugInfo();
+      expect(before.parts.length).toBeGreaterThanOrEqual(8);
+      controller.fireDirectionalImpact();
+      const after1 = controller.getVehicleDamageDebugInfo();
+      const bent = after1.parts.filter((p) => p.bent && !p.detached);
+      expect(bent.length).toBeGreaterThan(0);
+      controller.fireDirectionalImpact();
+      const after2 = controller.getVehicleDamageDebugInfo();
+      expect(after2.parts.some((p) => p.detached)).toBe(true);
+    } finally {
+      controller.dispose();
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
+  });
+
+  it('bends then detaches every body panel (bumpers, hood, boot, doors, fenders, quarters) on repeated hits', () => {
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    (globalThis as unknown as { window?: unknown }).window = { addEventListener, removeEventListener };
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 1000);
+    const controller = new DriveModeController(scene, camera, DEFAULT_CITY_CONFIG);
+    try {
+      const ids = controller.getVehicleDamageDebugInfo().parts.map((p) => p.id);
+      expect(ids.length).toBe(10);
+      for (const id of ids) {
+        const r1 = controller.debugApplyPartImpact('player', id, 25);
+        expect(r1?.bent).toEqual([id]);
+        const r2 = controller.debugApplyPartImpact('player', id, 70);
+        expect(r2?.detached).toEqual([id]);
+        const st = controller.getVehicleDamageDebugInfo().parts.find((p) => p.id === id)!;
+        expect(st.detached).toBe(true);
+        expect(st.detachCount).toBe(1);
+      }
+      const info = controller.getVehicleDamageDebugInfo();
+      expect(info.parts.every((p) => p.detached && p.detachCount === 1)).toBe(true);
+      controller.repairCar();
+      const repaired = controller.getVehicleDamageDebugInfo();
+      expect(repaired.parts.every((p) => !p.bent && !p.detached)).toBe(true);
+    } finally {
+      controller.dispose();
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
+  });
+
   it('mounts the 4 hub/spin/caliper hierarchies with mirrored -X wrappers and symmetric forward spin', () => {
     const addEventListener = vi.fn();
     const removeEventListener = vi.fn();

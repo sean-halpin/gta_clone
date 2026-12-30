@@ -14,7 +14,7 @@ export const HLOD_LOD2_HORIZON_RADIUS_M = 2500;
 export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
 
 export type StabilityMode = 'dsc-on' | 'mdm' | 'dsc-off';
-export type DriveCameraView = 'close-chase' | 'far-chase' | 'driver' | 'hood' | 'cinematic';
+export type DriveCameraView = 'close-chase' | 'far-chase' | 'driver' | 'hood';
 export type SoftnessPresetId = 'stiff' | 'realistic' | 'soft' | 'tin-can' | 'custom';
 export type StrikeProfileId = 'pole' | 'car' | 'wall';
 
@@ -223,6 +223,9 @@ export interface CityRuntimeConfig {
     suspensionDamping: number;
     antiRollStiffness: number;
     engineTorqueScale: number;
+    brakeBiasFront: number;
+    lateralPeakSlipDeg: number;
+    lateralHighSlipGrip: number;
     steerGamma: number;
     speedSensitivity: number;
     turnInSpeed: number;
@@ -300,6 +303,10 @@ export interface CityRuntimeConfig {
     partHitMargin: number;
     manualNodeMoveSpeed: number;
     parkedCarDamageEnabled: boolean;
+    glassSmashEnabled: boolean;
+    glassSmashMinSpeedKmh: number;
+    glassBreakDeformation: number;
+    glassShardCount: number;
     tester: {
       azimuthDeg: number;
       elevationDeg: number;
@@ -583,21 +590,24 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     driving: {
       enabled: false,
-      handlingPreset: 'm_sport_sim',
+      handlingPreset: 'gta5',
       stabilityMode: 'mdm',
       cameraView: 'close-chase',
-      // Mirrors BMW M-Sport (Sim): 1.04 F / 1.22 R staggered grip.
-      tireGripScale: 1.04 / 1.08,
-      suspensionFrequency: 1.9,
-      suspensionDamping: 0.60,
-      antiRollStiffness: 1.0,
-      engineTorqueScale: 1.0,
-      steerGamma: 1.85,
-      speedSensitivity: 0.82,
-      turnInSpeed: 3.8,
-      returnMultiplier: 2.3,
-      casterAssist: 0.35,
-      steeringRackAccel: 24,
+      // Mirrors GTA V (Research Tuned): 1.36 F / 1.46 R staggered grip, progressive 11° lateral peak.
+      tireGripScale: 1.36 / 1.08,
+      suspensionFrequency: 2.15,
+      suspensionDamping: 0.72,
+      antiRollStiffness: 1.35,
+      engineTorqueScale: 1.22,
+      brakeBiasFront: 0.66,
+      lateralPeakSlipDeg: 11,
+      lateralHighSlipGrip: 0.86,
+      steerGamma: 1.72,
+      speedSensitivity: 0.80,
+      turnInSpeed: 4.5,
+      returnMultiplier: 2.5,
+      casterAssist: 0.50,
+      steeringRackAccel: 26,
       showColliders: false,
       colliderShowPlayer: true,
       colliderShowCurbs: true,
@@ -607,7 +617,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       colliderShowContacts: false,
       handbrakeRearGripMult: 0.26,
       combinedSlipCoupling: 0.78,
-      rearGripScale: 1.22 / (1.04 / 1.08),
+      rearGripScale: 1.46 / (1.36 / 1.08),
       skidmarksEnabled: true,
       skidmarksOpacity: 0.72,
       breakablePropsEnabled: true,
@@ -668,6 +678,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       partHitMargin: 0.18,
       manualNodeMoveSpeed: 0.65,
       parkedCarDamageEnabled: true,
+      glassSmashEnabled: true,
+      glassSmashMinSpeedKmh: 22,
+      glassBreakDeformation: 0.045,
+      glassShardCount: 10,
       tester: {
         azimuthDeg: 35,
         elevationDeg: 0,
@@ -1112,6 +1126,9 @@ export function loadCityConfigFromJson(
         }
       }
     }
+    if (!['close-chase', 'far-chase', 'driver', 'hood'].includes(CITY_CONFIG.driving.cameraView as string)) {
+      CITY_CONFIG.driving.cameraView = 'close-chase';
+    }
     notifyCityConfigChange('lighting', 'load-json', false);
     return { ok: true };
   } catch (err) {
@@ -1282,6 +1299,9 @@ export function applyHandlingPreset(id: Exclude<HandlingPresetId, 'custom'>): vo
   d.suspensionDamping = preset.suspensionDamping;
   d.antiRollStiffness = preset.antiRollScale;
   d.engineTorqueScale = preset.engineTorqueScale;
+  d.brakeBiasFront = preset.brakeBiasFront;
+  d.lateralPeakSlipDeg = preset.lateralPeakSlipDeg;
+  d.lateralHighSlipGrip = preset.lateralHighSlipGrip;
   d.steerGamma = preset.steerGamma;
   d.speedSensitivity = preset.speedSensitivity;
   d.turnInSpeed = preset.turnInSpeed;

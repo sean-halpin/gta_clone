@@ -38,9 +38,9 @@ describe('SteeringFilter', () => {
 
   it('uses a smooth monotonic speed lock curve and expands only counter-lock during a slide', () => {
     expect(steeringLockScale(0)).toBe(1);
-    expect(steeringLockScale(60)).toBeCloseTo(0.58, 8);
-    expect(steeringLockScale(120)).toBeCloseTo(0.30, 8);
-    expect(steeringLockScale(200)).toBeCloseTo(0.16, 8);
+    expect(steeringLockScale(60)).toBeCloseTo(0.68, 8);
+    expect(steeringLockScale(120)).toBeCloseTo(0.46, 8);
+    expect(steeringLockScale(200)).toBeCloseTo(0.30, 8);
     expect(steeringLockScale(160)).toBeLessThan(steeringLockScale(120));
     expect(steeringLockScale(200, 0)).toBe(1);
 
@@ -48,7 +48,7 @@ describe('SteeringFilter', () => {
     const drift = new SteeringFilter();
     const normalLock = run(normal, -1, 1 / 120, 120, 200, 0).maxLockDeg;
     const counterLock = run(drift, -1, 1 / 120, 120, 200, 25).maxLockDeg;
-    expect(normalLock).toBeCloseTo(5.76, 2);
+    expect(normalLock).toBeCloseTo(10.8, 2);
     expect(counterLock).toBe(36);
     expect(drift.state.currentSteerNorm).toBeLessThan(-0.95);
 

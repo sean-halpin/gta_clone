@@ -44,6 +44,12 @@ describe('Multi-Game Handling Presets', () => {
     expect(getHandlingPreset('drift')?.maxSteerDeg).toBe(52);
     expect(getHandlingPreset('nfs')?.brakeToDriftAssist).toBe(true);
     expect(getHandlingPreset('track_gt3')?.aeroDownforceScale).toBeGreaterThan(0.5);
+    const gta5 = getHandlingPreset('gta5')!;
+    expect(gta5.brakeBiasFront).toBeGreaterThan(0.55);
+    expect(gta5.brakeBiasFront).toBeLessThan(0.7);
+    expect(gta5.lateralPeakSlipDeg).toBeGreaterThanOrEqual(10);
+    expect(gta5.lateralHighSlipGrip).toBeGreaterThan(0.8);
+    expect(CITY_CONFIG.driving.handlingPreset).toBe('gta5');
   });
 
   it('keeps planted presets rear-biased while preserving loose drift / brake-to-drift identities', () => {
@@ -84,6 +90,9 @@ describe('Multi-Game Handling Presets', () => {
       expect(CITY_CONFIG.driving.suspensionDamping).toBe(p.suspensionDamping);
       expect(CITY_CONFIG.driving.antiRollStiffness).toBe(p.antiRollScale);
       expect(CITY_CONFIG.driving.engineTorqueScale).toBe(p.engineTorqueScale);
+      expect(CITY_CONFIG.driving.brakeBiasFront).toBe(p.brakeBiasFront);
+      expect(CITY_CONFIG.driving.lateralPeakSlipDeg).toBe(p.lateralPeakSlipDeg);
+      expect(CITY_CONFIG.driving.lateralHighSlipGrip).toBe(p.lateralHighSlipGrip);
       expect(CITY_CONFIG.driving.steerGamma).toBe(p.steerGamma);
       expect(CITY_CONFIG.driving.speedSensitivity).toBe(p.speedSensitivity);
       expect(CITY_CONFIG.driving.turnInSpeed).toBe(p.turnInSpeed);
@@ -95,11 +104,11 @@ describe('Multi-Game Handling Presets', () => {
 
   it('persists and falls back safely on malformed or throwing Storage', () => {
     const store = createMockStorage();
-    expect(loadHandlingPresetId(store)).toBe('m_sport_sim');
+    expect(loadHandlingPresetId(store)).toBe('gta5');
     saveHandlingPresetId('drift', store);
     expect(loadHandlingPresetId(store)).toBe('drift');
     store.setItem(HANDLING_PRESET_STORAGE_KEY, 'not-a-preset');
-    expect(loadHandlingPresetId(store)).toBe('m_sport_sim');
+    expect(loadHandlingPresetId(store)).toBe('gta5');
 
     const throwing: Storage = {
       length: 0,
@@ -109,7 +118,7 @@ describe('Multi-Game Handling Presets', () => {
       removeItem() { throw new Error('err'); },
       setItem() { throw new Error('err'); },
     };
-    expect(loadHandlingPresetId(throwing)).toBe('m_sport_sim');
+    expect(loadHandlingPresetId(throwing)).toBe('gta5');
     expect(() => saveHandlingPresetId('gta5', throwing)).not.toThrow();
   });
 });

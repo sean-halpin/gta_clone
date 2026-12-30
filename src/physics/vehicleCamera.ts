@@ -59,7 +59,6 @@ export class VehicleCameraRig {
   private currentDist = 4.6;
   private longLag = 0;
   private prevSpeedMs = 0;
-  private cinematicTime = 0;
   private lookAheadBlend = 1;
   private readonly driverView = new DriverViewController();
   private readonly defaultDriverEyeLocal = new THREE.Vector3(-0.36, 0.306, -0.27);
@@ -335,15 +334,10 @@ export class VehicleCameraRig {
     this.longLag += (targetLag - this.longLag) * (1 - Math.exp(-dt * 6.0));
 
     // 6. Spherical placement strictly around geometric car center pivot
-    const baseDist = inp.view === 'far-chase' ? 6.2 : inp.view === 'cinematic' ? 5.8 : 4.6;
+    const baseDist = inp.view === 'far-chase' ? 6.2 : 4.6;
     let activeYaw = inp.lookBack ? wrapAngle(this.smoothedTargetYaw + Math.PI) : this.worldYaw;
     let activePitch = inp.lookBack ? DEFAULT_PITCH : this.worldPitch;
 
-    if (inp.view === 'cinematic' && !inp.lookBack && !isOrbiting) {
-      this.cinematicTime += dt;
-      activeYaw = wrapAngle(this.smoothedTargetYaw + Math.sin(this.cinematicTime * 0.42) * 0.55);
-      activePitch = DEFAULT_PITCH + Math.sin(this.cinematicTime * 0.28) * 0.1;
-    }
 
     const desiredDist = baseDist + this.longLag;
     const cosP = Math.cos(activePitch);

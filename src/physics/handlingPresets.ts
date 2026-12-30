@@ -20,6 +20,12 @@ export interface HandlingPresetDef {
   rearGrip: number;
   maxSteerDeg: number;
   brakeScale: number;
+  /** Front brake torque share (GTA V fBrakeBiasFront, 0.55–0.70 for stable threshold braking). */
+  brakeBiasFront: number;
+  /** Lateral slip angle (deg) where tire grip peaks (GTA V fTractionCurveLateral). */
+  lateralPeakSlipDeg: number;
+  /** Retained lateral grip fraction at high slip (30°), controlling drift controllability. */
+  lateralHighSlipGrip: number;
   handbrakeTorque: number;
   engineTorqueScale: number;
   limitedSlipRatio: number;
@@ -51,6 +57,9 @@ export const HANDLING_PRESETS: readonly HandlingPresetDef[] = [
     rearGrip: 1.22,
     maxSteerDeg: 36,
     brakeScale: 1.0,
+    brakeBiasFront: 0.68,
+    lateralPeakSlipDeg: 8,
+    lateralHighSlipGrip: 0.80,
     handbrakeTorque: 5400,
     engineTorqueScale: 1.0,
     limitedSlipRatio: 1.65,
@@ -68,29 +77,32 @@ export const HANDLING_PRESETS: readonly HandlingPresetDef[] = [
   },
   {
     id: 'gta5',
-    label: 'GTA V',
-    tagline: 'Snappy arcade-sim · High grip & effortless 180s',
-    suspensionFreqFront: 2.4,
-    suspensionFreqRear: 2.4,
-    suspensionDamping: 0.78,
-    antiRollScale: 1.55,
-    frontGrip: 1.38,
-    rearGrip: 1.50,
-    maxSteerDeg: 38,
-    brakeScale: 1.35,
-    handbrakeTorque: 6200,
-    engineTorqueScale: 1.18,
+    label: 'GTA V (Research Tuned)',
+    tagline: 'RAGE arcade-sim · Progressive ~11° grip, strong 66/34 brakes, planted roll & controllable handbrake',
+    suspensionFreqFront: 2.15,
+    suspensionFreqRear: 2.15,
+    suspensionDamping: 0.72,
+    antiRollScale: 1.35,
+    frontGrip: 1.36,
+    rearGrip: 1.46,
+    maxSteerDeg: 37,
+    brakeScale: 1.30,
+    brakeBiasFront: 0.66,
+    lateralPeakSlipDeg: 11,
+    lateralHighSlipGrip: 0.86,
+    handbrakeTorque: 6000,
+    engineTorqueScale: 1.22,
     limitedSlipRatio: 1.55,
-    steerGamma: 1.65,
-    speedSensitivity: 0.78,
-    casterAssist: 0.55,
-    turnInSpeed: 4.8,
-    returnMultiplier: 2.6,
-    rackAccel: 28,
-    yawDamping: 0.35,
+    steerGamma: 1.72,
+    speedSensitivity: 0.80,
+    casterAssist: 0.50,
+    turnInSpeed: 4.5,
+    returnMultiplier: 2.5,
+    rackAccel: 26,
+    yawDamping: 0.30,
     brakeToDriftAssist: false,
-    counterSteerAssist: 0.25,
-    aeroDownforceScale: 0.2,
+    counterSteerAssist: 0.30,
+    aeroDownforceScale: 0.20,
     stabilityMode: 'mdm',
   },
   {
@@ -105,6 +117,9 @@ export const HANDLING_PRESETS: readonly HandlingPresetDef[] = [
     rearGrip: 0.78,
     maxSteerDeg: 40,
     brakeScale: 0.82,
+    brakeBiasFront: 0.58,
+    lateralPeakSlipDeg: 7,
+    lateralHighSlipGrip: 0.75,
     handbrakeTorque: 4800,
     engineTorqueScale: 0.95,
     limitedSlipRatio: 1.35,
@@ -132,6 +147,9 @@ export const HANDLING_PRESETS: readonly HandlingPresetDef[] = [
     rearGrip: 1.42,
     maxSteerDeg: 42,
     brakeScale: 1.20,
+    brakeBiasFront: 0.62,
+    lateralPeakSlipDeg: 9,
+    lateralHighSlipGrip: 0.82,
     handbrakeTorque: 6000,
     engineTorqueScale: 1.25,
     limitedSlipRatio: 1.75,
@@ -159,6 +177,9 @@ export const HANDLING_PRESETS: readonly HandlingPresetDef[] = [
     rearGrip: 0.78,
     maxSteerDeg: 52,
     brakeScale: 0.95,
+    brakeBiasFront: 0.62,
+    lateralPeakSlipDeg: 10,
+    lateralHighSlipGrip: 0.78,
     handbrakeTorque: 7200,
     engineTorqueScale: 1.25,
     limitedSlipRatio: 2.2,
@@ -186,6 +207,9 @@ export const HANDLING_PRESETS: readonly HandlingPresetDef[] = [
     rearGrip: 1.50,
     maxSteerDeg: 35,
     brakeScale: 0.72,
+    brakeBiasFront: 0.62,
+    lateralPeakSlipDeg: 9,
+    lateralHighSlipGrip: 0.82,
     handbrakeTorque: 4400,
     engineTorqueScale: 0.92,
     limitedSlipRatio: 1.30,
@@ -213,6 +237,9 @@ export const HANDLING_PRESETS: readonly HandlingPresetDef[] = [
     rearGrip: 1.68,
     maxSteerDeg: 30,
     brakeScale: 1.50,
+    brakeBiasFront: 0.70,
+    lateralPeakSlipDeg: 8,
+    lateralHighSlipGrip: 0.88,
     handbrakeTorque: 4500,
     engineTorqueScale: 1.15,
     limitedSlipRatio: 1.85,
@@ -245,16 +272,16 @@ export function loadHandlingPresetId(storage?: Storage | null): HandlingPresetId
         }
       })()
     : storage;
-  if (!store) return 'm_sport_sim';
+  if (!store) return 'gta5';
   try {
     const raw = store.getItem(HANDLING_PRESET_STORAGE_KEY);
-    if (!raw) return 'm_sport_sim';
+    if (!raw) return 'gta5';
     if (raw === 'custom' || HANDLING_PRESETS.some((p) => p.id === raw)) {
       return raw as HandlingPresetId;
     }
-    return 'm_sport_sim';
+    return 'gta5';
   } catch {
-    return 'm_sport_sim';
+    return 'gta5';
   }
 }
 

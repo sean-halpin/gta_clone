@@ -10,6 +10,7 @@ import {
 } from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { VehicleContactShadowSystem } from '../effects/contactShadows';
+import { GlassShardSystem } from '../effects/glassShards';
 import { SkidmarkSystem } from '../effects/skidmarks';
 import { CarSoftBody, type WheelPoseSample } from '../vehicle/carSoftBody';
 import {
@@ -34,6 +35,12 @@ import {
   type VehiclePartId,
   type VehiclePartTemplate,
 } from '../vehicle/vehicleParts';
+import {
+  VehicleGlassSystem,
+  createProceduralGlassTemplates,
+  type GlassPaneTemplate,
+  type GlassSmashEvent,
+} from '../vehicle/vehicleGlass';
 import { GamepadDriveInput } from './gamepadInput';
 import {
   type DetachedPartBodyRecord,
@@ -67,11 +74,13 @@ interface DamagedParkedCar {
   coreMesh: THREE.InstancedMesh;
   softBody: CarSoftBody;
   damage: VehicleDamageSystem;
+  glass: VehicleGlassSystem;
+  onGlassSmash: (ev: GlassSmashEvent) => void;
   parts: VehiclePartRuntime[];
   ownedGeometries: THREE.BufferGeometry[];
 }
 
-const CAMERA_CYCLE: readonly DriveCameraView[] = ['close-chase', 'far-chase', 'driver', 'hood', 'cinematic'];
+const CAMERA_CYCLE: readonly DriveCameraView[] = ['close-chase', 'far-chase', 'driver', 'hood'];
 const STABILITY_CYCLE: readonly StabilityMode[] = ['dsc-on', 'mdm', 'dsc-off'];
 
 export class DriveModeController {
@@ -100,7 +109,13 @@ export class DriveModeController {
   private readonly partRuntimes: VehiclePartRuntime[] = [];
   private readonly partOpaqueMeshes: THREE.InstancedMesh[] = [];
   private readonly partGlassMeshes: THREE.Mesh[] = [];
+  private readonly glassPaneMeshes: THREE.Mesh[] = [];
   private damageSystem: VehicleDamageSystem | null = null;
+  private glassSystem: VehicleGlassSystem | null = null;
+  private readonly glassShards: GlassShardSystem;
+  private readonly playerGlassSmashCb = (ev: GlassSmashEvent) => {
+    this.spawnGlassSmash(this.carGroup, -this.meshOffsetAbs, ev, this.carVel);
+  };
 
   // Detached debris visuals + damaged parked car visuals.
   private readonly debris = new Map<string, DebrisVisual>();
@@ -224,6 +239,7 @@ export class DriveModeController {
 
     // Decoupled ground-projected, yaw-only feathered contact shadows (never pitch/roll/flip with chassis).
     this.contactShadows = new VehicleContactShadowSystem(this.scene);
+    this.glassShards = new GlassShardSystem(this.scene);
     this.carGroup.visible = false;
     this.debugCollidersGroup.name = 'jolt-debug-colliders';
     this.debugCollidersGroup.visible = false;
@@ -312,10 +328,13 @@ export class DriveModeController {
 
     for (const mesh of this.partOpaqueMeshes) this.carGroup.remove(mesh);
     for (const mesh of this.partGlassMeshes) this.carGroup.remove(mesh);
+    for (const mesh of this.glassPaneMeshes) this.carGroup.remove(mesh);
     this.partOpaqueMeshes.length = 0;
     this.partGlassMeshes.length = 0;
+    this.glassPaneMeshes.length = 0;
     this.partRuntimes.length = 0;
     this.damageSystem = null;
+    this.glassSystem = null;
 
     if (this.steeringWheelPivot) this.carGroup.remove(this.steeringWheelPivot);
     this.steeringWheelPivot = null;
@@ -399,6 +418,37 @@ export class DriveModeController {
       }
     }
 
+    // Smashable glass panes: core windows get their own transparent mesh; door glass reuses the
+    // part's glass mesh. Pane geometries also feed the soft-body cage so impacts deform them.
+    const paneTemplates: GlassPaneTemplate[] = [];
+    for (const pane of model.glassPanes ?? []) {
+      let paneMesh: THREE.Object3D | undefined;
+      if (pane.partId) {
+        const owner = this.partRuntimes.find((p) => p.id === pane.partId);
+        paneMesh = owner?.glassMesh ?? undefined;
+      } else {
+        const m = new THREE.Mesh(pane.geometry, this.heroGlassMat);
+        m.name = `player-glass-pane-${pane.id}`;
+        m.castShadow = false;
+        m.receiveShadow = false;
+        m.frustumCulled = false;
+        m.renderOrder = 2;
+        m.position.y = meshOffsetY;
+        this.carGroup.add(m);
+        this.glassPaneMeshes.push(m);
+        skinGeoms.push(pane.geometry);
+        paneMesh = m;
+      }
+      paneTemplates.push({
+        id: pane.id,
+        bounds: pane.bounds,
+        center: pane.center,
+        halfExtents: pane.halfExtents,
+        mesh: paneMesh,
+        partId: pane.partId,
+      });
+    }
+
     // Cockpit steering wheel rig (pivot transform from GLB; spin around pivot-local Z).
     if (model.steeringWheel) {
       const sw = model.steeringWheel;
@@ -464,6 +514,28 @@ export class DriveModeController {
         onReattach: (part) => this.handlePartReattach('player', 'player', part, this.carGroup),
       });
     }
+    this.glassSystem = paneTemplates.length > 0 ? new VehicleGlassSystem(paneTemplates, this.softBody) : null;
+  }
+
+  private spawnGlassSmash(
+    ownerGroup: THREE.Object3D,
+    meshOffsetY: number,
+    ev: GlassSmashEvent,
+    baseVel: THREE.Vector3 | null,
+  ): void {
+    ownerGroup.updateWorldMatrix(true, false);
+    this.tmpPartWorld.set(ev.center[0], ev.center[1] + meshOffsetY, ev.center[2]);
+    this.tmpPartWorld.applyMatrix4(ownerGroup.matrixWorld);
+    this.glassShards.spawnBurst(
+      this.tmpPartWorld.x,
+      this.tmpPartWorld.y,
+      this.tmpPartWorld.z,
+      ev.halfExtents,
+      CITY_CONFIG.softBody.glassShardCount,
+      baseVel ? baseVel.x : 0,
+      baseVel ? baseVel.y : 0,
+      baseVel ? baseVel.z : 0,
+    );
   }
 
   private replaceHeroModel(model: LoadedHeroCarModel): void {
@@ -491,6 +563,8 @@ export class DriveModeController {
     event: ImpactEvent,
     color: THREE.Color,
   ): void {
+    const glassSys = ownerKind === 'player' ? this.glassSystem : this.damagedParked.get(ownerPropUid)?.glass ?? null;
+    const glassIntact = !!part.glassMesh && !(glassSys?.isPartSmashed(part.id) ?? false);
     part.opaqueMesh.visible = false;
     if (part.glassMesh) part.glassMesh.visible = false;
     if (!this.jolt) return;
@@ -531,7 +605,7 @@ export class DriveModeController {
     this.scene.add(opaque);
 
     let glass: THREE.Mesh | null = null;
-    if (part.glassGeometry) {
+    if (part.glassGeometry && glassIntact) {
       const glassGeom = part.glassGeometry.clone();
       glassGeom.translate(-part.center[0], -part.center[1], -part.center[2]);
       glassGeom.computeBoundingSphere();
@@ -580,7 +654,8 @@ export class DriveModeController {
     _ownerGroup: THREE.Object3D,
   ): void {
     part.opaqueMesh.visible = true;
-    if (part.glassMesh) part.glassMesh.visible = true;
+    const glassSys = ownerKind === 'player' ? this.glassSystem : this.damagedParked.get(ownerPropUid)?.glass ?? null;
+    if (part.glassMesh) part.glassMesh.visible = !(glassSys?.isPartSmashed(part.id) ?? false);
     this.removeDebrisByKey(`${ownerKind}:${ownerPropUid}:${part.id}`);
   }
 
@@ -645,6 +720,10 @@ export class DriveModeController {
       onDetach: (part, ev) => this.handlePartDetach('parkedCar', propUid, group, part, ev, color),
       onReattach: (part) => this.handlePartReattach('parkedCar', propUid, part, group),
     });
+    const glass = new VehicleGlassSystem(createProceduralGlassTemplates(skinGeoms), softBody);
+    const onGlassSmash = (ev: GlassSmashEvent) => {
+      this.spawnGlassSmash(group, PARKED_CAR_MESH_OFFSET_Y, ev, null);
+    };
     const state: DamagedParkedCar = {
       propUid,
       colorHex,
@@ -653,6 +732,8 @@ export class DriveModeController {
       coreMesh,
       softBody,
       damage,
+      glass,
+      onGlassSmash,
       parts,
       ownedGeometries,
     };
@@ -695,7 +776,15 @@ export class DriveModeController {
       ev.inwardZ,
       ev.closingSpeedKmh,
     );
+    state.glass.applyImpact(
+      ev.localX,
+      ev.localY + PARKED_CAR_BODY_CENTER_Y,
+      ev.localZ,
+      ev.closingSpeedKmh,
+      state.onGlassSmash,
+    );
     state.damage.processImpact(ev, ev.localX, ev.localY + PARKED_CAR_BODY_CENTER_Y, ev.localZ);
+    state.glass.applyCollapsed();
   }
 
   /** Moves detached-part debris meshes from their Jolt bodies and prunes evicted ones. */
@@ -824,12 +913,15 @@ export class DriveModeController {
         parts: d.damage.getStates(),
         damagePct: d.softBody.telemetry.damagePct,
         active: d.softBody.telemetry.active,
+        glassSmashed: d.glass.getSmashedIds(),
       })),
       selectedDebugNode: this.softBody?.getSelectedDebugNode() ?? -1,
       selectedNodeOffset: this.getSelectedNodeOffset(),
       manualEditActive:
         (this.softBody?.getSelectedDebugNode() ?? -1) >= 0 && CITY_CONFIG.softBody.showCageDebug,
       detachedBodies: this.jolt?.detachedPartBodies.length ?? 0,
+      glassSmashed: this.glassSystem?.getSmashedIds() ?? [],
+      glassShards: this.glassShards.getActiveCount(),
     };
   }
 
@@ -879,6 +971,7 @@ export class DriveModeController {
       if (!part || !this.softBody) return null;
       const [cx, cy, cz] = part.center;
       this.softBody.injectImpact(cx, cy, cz, 0, 0, -1, speedKmh);
+      this.glassSystem?.applyImpact(cx, cy, cz, speedKmh, this.playerGlassSmashCb);
       return this.damageSystem!.processImpact(
         {
           kind: 'parkedCar',
@@ -908,7 +1001,8 @@ export class DriveModeController {
     this.jolt.getBodyWorldTransform(pc.id, state.group.position, state.group.quaternion);
     pc.moved = true;
     state.softBody.injectImpact(cx, cy, cz, 0, 0, -1, speedKmh);
-    return state.damage.processImpact(
+    state.glass.applyImpact(cx, cy, cz, speedKmh, state.onGlassSmash);
+    const res = state.damage.processImpact(
       {
         kind: 'parkedCar',
         intensity: Math.min(1, speedKmh / 100),
@@ -926,6 +1020,8 @@ export class DriveModeController {
       cy,
       cz,
     );
+    state.glass.applyCollapsed();
+    return res;
   }
 
   getParkedCarsDebugInfo() {
@@ -1161,11 +1257,33 @@ export class DriveModeController {
   repairCar(): void {
     if (this.damageSystem) this.damageSystem.repairAll();
     else this.softBody.repair();
+    this.glassSystem?.reset();
   }
 
   fireDirectionalImpact(): void {
     const ray = this.softBody.injectDirectionalTesterImpact();
     const t = CITY_CONFIG.softBody.tester;
+    // Route the tester through the exact same part-damage + glass-smash pipeline as live impacts.
+    if (this.damageSystem) {
+      this.damageSystem.processImpact(
+        {
+          kind: 'parkedCar',
+          intensity: Math.min(1, t.speedKmh / 100),
+          localX: ray.contactX,
+          localY: ray.contactY - this.meshOffsetAbs,
+          localZ: ray.contactZ,
+          inwardX: ray.inwardX,
+          inwardY: ray.inwardY,
+          inwardZ: ray.inwardZ,
+          closingSpeedKmh: t.speedKmh,
+          target: 'player',
+        },
+        ray.contactX,
+        ray.contactY,
+        ray.contactZ,
+      );
+    }
+    this.glassSystem?.applyImpact(ray.contactX, ray.contactY, ray.contactZ, t.speedKmh, this.playerGlassSmashCb);
     if (t.applyPhysicsImpulse && this.jolt) {
       this.jolt.applyLocalImpulse(ray.inwardX, ray.inwardY, ray.inwardZ, t.speedKmh);
     }
@@ -1353,10 +1471,18 @@ export class DriveModeController {
             ev.localY + this.meshOffsetAbs,
             ev.localZ,
           );
+          this.glassSystem?.applyImpact(
+            ev.localX,
+            ev.localY + this.meshOffsetAbs,
+            ev.localZ,
+            ev.closingSpeedKmh,
+            this.playerGlassSmashCb,
+          );
         }
       }
     }
     this.softBody.step(dt);
+    this.glassSystem?.checkDeformation(this.softBody, this.playerGlassSmashCb);
     this.updateHeroLightUniforms(this.autopilotOverride ? this.autopilotOverride.brake : this.input.brake);
     this.softBody.syncDebugCage(this.carGroup, this.active && CITY_CONFIG.softBody.showCageDebug);
     this.softBody.syncImpactPreviewArrow(this.carGroup, this.active && CITY_CONFIG.softBody.tester.previewVector);
@@ -1448,12 +1574,15 @@ export class DriveModeController {
           continue;
         }
         state.softBody.step(dt);
+        state.glass.checkDeformation(state.softBody, state.onGlassSmash);
+        state.glass.applyCollapsed();
         this.contactShadows.pushParked(state.group.position, state.group.quaternion, 0);
         if (this.propSink) this.propSink.updateDynamicProp(propUid, this.zeroScaleMat);
       }
     }
     this.contactShadows.endParkedFrame();
     this.syncDebrisVisuals();
+    this.glassShards.update(dt);
 
     this.skidmarks.update(
       this.jolt.wheelSkid,
@@ -1516,6 +1645,7 @@ export class DriveModeController {
     this.parkedPartTemplates = null;
     this.softBody?.dispose();
     this.contactShadows.dispose();
+    this.glassShards.dispose();
     this.jolt?.dispose();
     this.jolt = null;
     this.clearHeroVisuals();

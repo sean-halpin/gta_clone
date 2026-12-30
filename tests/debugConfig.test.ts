@@ -174,6 +174,13 @@ describe('CITY_CONFIG', () => {
     CITY_CONFIG.softBody.partHitMargin = 0.24;
     CITY_CONFIG.softBody.manualNodeMoveSpeed = 1.1;
     CITY_CONFIG.softBody.parkedCarDamageEnabled = false;
+    CITY_CONFIG.softBody.glassSmashEnabled = false;
+    CITY_CONFIG.softBody.glassSmashMinSpeedKmh = 33;
+    CITY_CONFIG.softBody.glassBreakDeformation = 0.07;
+    CITY_CONFIG.softBody.glassShardCount = 14;
+    CITY_CONFIG.driving.brakeBiasFront = 0.6;
+    CITY_CONFIG.driving.lateralPeakSlipDeg = 9.5;
+    CITY_CONFIG.driving.lateralHighSlipGrip = 0.78;
     const dumped = serializeCityConfig();
 
     resetCityConfig();
@@ -207,6 +214,13 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.softBody.partHitMargin).toBe(0.24);
     expect(CITY_CONFIG.softBody.manualNodeMoveSpeed).toBe(1.1);
     expect(CITY_CONFIG.softBody.parkedCarDamageEnabled).toBe(false);
+    expect(CITY_CONFIG.softBody.glassSmashEnabled).toBe(false);
+    expect(CITY_CONFIG.softBody.glassSmashMinSpeedKmh).toBe(33);
+    expect(CITY_CONFIG.softBody.glassBreakDeformation).toBe(0.07);
+    expect(CITY_CONFIG.softBody.glassShardCount).toBe(14);
+    expect(CITY_CONFIG.driving.brakeBiasFront).toBeCloseTo(0.6, 5);
+    expect(CITY_CONFIG.driving.lateralPeakSlipDeg).toBe(9.5);
+    expect(CITY_CONFIG.driving.lateralHighSlipGrip).toBeCloseTo(0.78, 5);
 
     expect(loadCityConfigFromJson('not json').ok).toBe(false);
     expect(loadCityConfigFromJson('[1,2,3]').ok).toBe(false);
