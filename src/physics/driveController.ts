@@ -257,6 +257,12 @@ export class DriveModeController {
         return;
       }
       if (!this.active) return;
+      if (e.code === 'Escape' && (this.softBody?.getSelectedDebugNode() ?? -1) >= 0) {
+        // Exit crash-cage node manipulation and return to normal driving controls.
+        e.preventDefault();
+        this.softBody.setSelectedDebugNode(-1);
+        return;
+      }
       if (e.code === 'KeyR') {
         e.preventDefault();
         this.resetCar();
@@ -536,6 +542,14 @@ export class DriveModeController {
       baseVel ? baseVel.y : 0,
       baseVel ? baseVel.z : 0,
     );
+    // Spatialized glass smash audio: pan from camera-right projection + distance attenuation.
+    const dx = this.tmpPartWorld.x - this.camera.position.x;
+    const dy = this.tmpPartWorld.y - this.camera.position.y;
+    const dz = this.tmpPartWorld.z - this.camera.position.z;
+    const dist = Math.hypot(dx, dy, dz);
+    const e = this.camera.matrixWorld.elements;
+    const pan = dist > 0.01 ? Math.max(-1, Math.min(1, ((dx * e[0] + dy * e[4] + dz * e[8]) / (dist + 0.6)) * 0.85)) : 0;
+    this.audio.playGlassSmash(ev.strength ?? 0.9, pan, dist);
   }
 
   private replaceHeroModel(model: LoadedHeroCarModel): void {
@@ -1289,6 +1303,7 @@ export class DriveModeController {
       );
     }
     this.glassSystem?.applyImpact(ray.contactX, ray.contactY, ray.contactZ, t.speedKmh, this.playerGlassSmashCb);
+    this.audio.playImpact('parkedCar', Math.max(0.15, Math.min(1, t.speedKmh / 100)));
     if (t.applyPhysicsImpulse && this.jolt) {
       this.jolt.applyLocalImpulse(ray.inwardX, ray.inwardY, ray.inwardZ, t.speedKmh);
     }
@@ -1340,9 +1355,13 @@ export class DriveModeController {
     if (editingNode) {
       const speed = Math.max(0, CITY_CONFIG.softBody.manualNodeMoveSpeed) * Math.max(0, dt);
       // A/Left -> +X (car left), D/Right -> -X (car right); D-pad right = +1 -> -X.
+      // Hold Shift to repurpose W/S (or Up/Down / D-pad Up/Down) onto the depth (Z) axis;
+      // Q/E always map to Z as well.
+      const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
       const xMove = -kbSteer - gp.dpadX;
-      const yMove = kbThrottle - kbBrake + gp.dpadY;
-      const zMove = (this.keys.has('KeyE') ? 1 : 0) - (this.keys.has('KeyQ') ? 1 : 0);
+      const verticalInput = kbThrottle - kbBrake + gp.dpadY;
+      const yMove = shiftHeld ? 0 : verticalInput;
+      const zMove = (this.keys.has('KeyE') ? 1 : 0) - (this.keys.has('KeyQ') ? 1 : 0) + (shiftHeld ? verticalInput : 0);
       if ((xMove !== 0 || yMove !== 0 || zMove !== 0) && speed > 0) {
         this.softBody.moveSelectedDebugNode(xMove * speed, yMove * speed, zMove * speed);
       }

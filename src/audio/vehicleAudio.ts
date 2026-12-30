@@ -1,12 +1,15 @@
 import { CITY_CONFIG } from '../config/cityConfig';
 import type { DriveTelemetry } from '../physics/joltWorld';
 import { ENGINE_WORKLET_CODE, ENGINE_WORKLET_NAME } from './engineWorklet';
+import { buildImpactVariantBank, type StereoRender } from './impactSynthesis';
 
 export interface VehicleAudioStatus {
   active: boolean;
   muted: boolean;
   squeal: number;
   boost: number;
+  impactsPlayed: number;
+  glassSmashesPlayed: number;
 }
 
 /**
@@ -22,12 +25,22 @@ export class VehicleAudioEngine {
   private initializing = false;
   private disposed = false;
   private driveActive = false;
+  private crashBuffers: AudioBuffer[] = [];
+  private glassBuffers: AudioBuffer[] = [];
+  private clangBuffers: AudioBuffer[] = [];
+  private lastCrashVariant = -1;
+  private lastGlassVariant = -1;
+  private lastClangVariant = -1;
+  private activeSfxVoices = 0;
+  private sfxRandomState = 0x13579bdf;
 
   readonly status: VehicleAudioStatus = {
     active: false,
     muted: false,
     squeal: 0,
     boost: 0,
+    impactsPlayed: 0,
+    glassSmashesPlayed: 0,
   };
 
   private readonly onVisibilityChange = () => {
@@ -95,6 +108,7 @@ export class VehicleAudioEngine {
       this.workletNode = node;
       this.compressor = comp;
       this.masterGain = gain;
+      this.buildImpactBuffers(ctx);
       this.status.active = true;
 
       if (!this.driveActive || CITY_CONFIG.audio.muted || document.hidden) {
@@ -168,47 +182,148 @@ export class VehicleAudioEngine {
     pm.get('canyonMix')?.setValueAtTime(cfg.canyonMix, t);
   }
 
-  /** Lightweight procedural crash/breakaway transient routed through the master compressor. */
-  playImpact(kind: 'parkedCar' | 'lampPost' | 'hydrant', intensity: number): void {
+  private buildImpactBuffers(ctx: AudioContext): void {
+    try {
+      const bank = buildImpactVariantBank(ctx.sampleRate);
+      const toBuffer = (r: StereoRender): AudioBuffer => {
+        const buf = ctx.createBuffer(2, r.left.length, r.sampleRate);
+        buf.copyToChannel(new Float32Array(r.left), 0);
+        buf.copyToChannel(new Float32Array(r.right), 1);
+        return buf;
+      };
+      this.crashBuffers = bank.crashes.map(toBuffer);
+      this.glassBuffers = bank.glass.map(toBuffer);
+      this.clangBuffers = bank.clangs.map(toBuffer);
+    } catch {
+      this.crashBuffers = [];
+      this.glassBuffers = [];
+      this.clangBuffers = [];
+    }
+  }
+
+  private nextSfxRandom(): number {
+    this.sfxRandomState = (Math.imul(this.sfxRandomState, 1664525) + 1013904223) >>> 0;
+    return this.sfxRandomState / 0xffffffff;
+  }
+
+  private pickVariant(count: number, last: number): number {
+    if (count <= 1) return 0;
+    const start = Math.floor(this.nextSfxRandom() * count);
+    let idx = start;
+    if (idx === last) idx = (idx + 1 + Math.floor(this.nextSfxRandom() * (count - 1))) % count;
+    return idx;
+  }
+
+  private triggerSfxBuffer(
+    buffer: AudioBuffer,
+    gainValue: number,
+    playbackRate: number,
+    pan: number,
+    distanceMeters = 0,
+  ): boolean {
     const ctx = this.ctx;
     const dest = this.compressor;
-    if (!ctx || !dest || CITY_CONFIG.audio.muted || !this.driveActive || ctx.state !== 'running') return;
-    if (!Number.isFinite(intensity) || intensity <= 0) return;
+    if (!ctx || !dest || this.activeSfxVoices >= 14) return false;
     const now = ctx.currentTime;
-    const gainScale = Math.max(0.05, Math.min(1.0, intensity)) * 0.42;
-
     try {
-      // Low weighty thump
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = kind === 'parkedCar' ? 'triangle' : 'sine';
-      const startFreq = Math.max(20, kind === 'parkedCar' ? 115 : kind === 'hydrant' ? 210 : 340);
-      const endFreq = Math.max(20, kind === 'parkedCar' ? 38 : kind === 'hydrant' ? 68 : 110);
-      osc.frequency.setValueAtTime(startFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(endFreq, now + (kind === 'parkedCar' ? 0.18 : 0.24));
-      g.gain.setValueAtTime(Math.max(1e-4, gainScale), now);
-      g.gain.exponentialRampToValueAtTime(1e-4, now + (kind === 'parkedCar' ? 0.22 : 0.28));
-      osc.connect(g);
-      g.connect(dest);
-      osc.start(now);
-      osc.stop(now + 0.30);
-
-      // Metallic shear/clang for lamp posts & hydrants
-      if (kind !== 'parkedCar') {
-        const clang = ctx.createOscillator();
-        const cg = ctx.createGain();
-        clang.type = 'square';
-        clang.frequency.setValueAtTime(kind === 'lampPost' ? 740 : 520, now);
-        clang.frequency.exponentialRampToValueAtTime(kind === 'lampPost' ? 420 : 280, now + 0.16);
-        cg.gain.setValueAtTime(Math.max(1e-4, gainScale * 0.24), now);
-        cg.gain.exponentialRampToValueAtTime(1e-4, now + 0.19);
-        clang.connect(cg);
-        cg.connect(dest);
-        clang.start(now);
-        clang.stop(now + 0.20);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = playbackRate;
+      const gain = ctx.createGain();
+      gain.gain.value = Math.max(0.0001, gainValue);
+      let tail: AudioNode = src;
+      // Air absorption for distant impacts (cheap low-pass, no effect up close).
+      const cutoff = 19000 - Math.min(15000, distanceMeters * 210);
+      if (cutoff < 16000 && typeof ctx.createBiquadFilter === 'function') {
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = Math.max(1400, cutoff);
+        lp.Q.value = 0.5;
+        src.connect(lp);
+        tail = lp;
       }
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      if (panner) {
+        panner.pan.value = Math.max(-1, Math.min(1, pan));
+        tail.connect(gain);
+        gain.connect(panner);
+        panner.connect(dest);
+      } else {
+        tail.connect(gain);
+        gain.connect(dest);
+      }
+      this.activeSfxVoices += 1;
+      src.onended = () => {
+        this.activeSfxVoices = Math.max(0, this.activeSfxVoices - 1);
+        try {
+          src.disconnect();
+          gain.disconnect();
+          panner?.disconnect();
+        } catch {
+          // Ignore disconnect errors after context teardown.
+        }
+      };
+      src.start(now);
+      return true;
     } catch {
-      // Never let a transient Web Audio error interrupt the render loop.
+      return false;
+    }
+  }
+
+  /**
+   * AAA layered procedural car-crash / metal-impact one-shot.
+   * Kind 'parkedCar' plays the multi-layer car crash bank; lampPost/hydrant use modal metal clangs.
+   */
+  playImpact(
+    kind: 'parkedCar' | 'lampPost' | 'hydrant',
+    intensity: number,
+    pan = 0,
+    distanceMeters = 0,
+  ): void {
+    const ctx = this.ctx;
+    if (!ctx || CITY_CONFIG.audio.muted || !this.driveActive || ctx.state !== 'running') return;
+    if (!Number.isFinite(intensity) || intensity <= 0) return;
+    const cfg = CITY_CONFIG.audio;
+    const clamped = Math.max(0.05, Math.min(1, intensity));
+    const distAtten = 1 / (1 + Math.max(0, distanceMeters) / 26);
+    const jitterRate = 0.965 + this.nextSfxRandom() * 0.07;
+    if (kind === 'parkedCar') {
+      if (this.crashBuffers.length === 0) return;
+      const idx = this.pickVariant(this.crashBuffers.length, this.lastCrashVariant);
+      this.lastCrashVariant = idx;
+      const gain = Math.pow(clamped, 0.72) * (cfg.impactMix ?? 1) * 0.96 * distAtten;
+      if (this.triggerSfxBuffer(this.crashBuffers[idx], gain, jitterRate, pan, distanceMeters)) {
+        this.status.impactsPlayed += 1;
+      }
+    } else {
+      if (this.clangBuffers.length === 0) return;
+      const idx = this.pickVariant(this.clangBuffers.length, this.lastClangVariant);
+      this.lastClangVariant = idx;
+      const gain = Math.pow(clamped, 0.7) * (cfg.impactMix ?? 1) * 0.7 * distAtten;
+      const rate = jitterRate * (kind === 'hydrant' ? 1.22 : 0.92);
+      if (this.triggerSfxBuffer(this.clangBuffers[idx], gain, rate, pan, distanceMeters)) {
+        this.status.impactsPlayed += 1;
+      }
+    }
+  }
+
+  /**
+   * Car-window glass smash one-shot: sharp crack/snap + pop thump + fracture modes + stereo shard scatter.
+   * Pan/distance derive from the smashed pane's world position relative to the camera.
+   */
+  playGlassSmash(intensity = 1, pan = 0, distanceMeters = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || CITY_CONFIG.audio.muted || !this.driveActive || ctx.state !== 'running') return;
+    if (this.glassBuffers.length === 0) return;
+    const cfg = CITY_CONFIG.audio;
+    const clamped = Math.max(0.05, Math.min(1, Number.isFinite(intensity) ? intensity : 1));
+    const distAtten = 1 / (1 + Math.max(0, distanceMeters) / 22);
+    const idx = this.pickVariant(this.glassBuffers.length, this.lastGlassVariant);
+    this.lastGlassVariant = idx;
+    const rate = 0.955 + this.nextSfxRandom() * 0.09;
+    const gain = Math.pow(clamped, 0.75) * (cfg.glassMix ?? 0.95) * 0.88 * distAtten;
+    if (this.triggerSfxBuffer(this.glassBuffers[idx], gain, rate, pan, distanceMeters)) {
+      this.status.glassSmashesPlayed += 1;
     }
   }
 
@@ -218,6 +333,9 @@ export class VehicleAudioEngine {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
+    this.crashBuffers = [];
+    this.glassBuffers = [];
+    this.clangBuffers = [];
     this.workletNode?.disconnect();
     this.compressor?.disconnect();
     this.masterGain?.disconnect();

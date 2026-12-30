@@ -26,6 +26,8 @@ export interface GlassSmashEvent {
   center: [number, number, number];
   halfExtents: [number, number, number];
   partId?: string;
+  /** 0..1 smash strength for audio/visual scaling. */
+  strength?: number;
 }
 
 interface GlassPaneRuntime {
@@ -122,7 +124,7 @@ export class VehicleGlassSystem {
     }
   }
 
-  private smashPane(pane: GlassPaneRuntime, onSmash?: (ev: GlassSmashEvent) => void): boolean {
+  private smashPane(pane: GlassPaneRuntime, onSmash?: (ev: GlassSmashEvent) => void, strength = 0.9): boolean {
     if (pane.smashed) return false;
     pane.smashed = true;
     if (pane.mesh) pane.mesh.visible = false;
@@ -133,6 +135,7 @@ export class VehicleGlassSystem {
         center: pane.center,
         halfExtents: pane.halfExtents,
         partId: pane.partId,
+        strength,
       });
     }
     return true;
@@ -161,7 +164,7 @@ export class VehicleGlassSystem {
         localZ >= b.min.z - margin &&
         localZ <= b.max.z + margin
       ) {
-        if (this.smashPane(pane, onSmash)) smashed.push(pane.id);
+        if (this.smashPane(pane, onSmash, Math.max(0.45, Math.min(1, speedKmh / 85)))) smashed.push(pane.id);
       }
     }
     return smashed;
@@ -185,7 +188,7 @@ export class VehicleGlassSystem {
         if (d > maxDisp) maxDisp = d;
         if (maxDisp >= threshold) break;
       }
-      if (maxDisp >= threshold && this.smashPane(pane, onSmash)) smashed.push(pane.id);
+      if (maxDisp >= threshold && this.smashPane(pane, onSmash, Math.max(0.5, Math.min(1, (maxDisp / threshold) * 0.75)))) smashed.push(pane.id);
     }
     return smashed;
   }

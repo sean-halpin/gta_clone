@@ -94,6 +94,8 @@ export interface DebugMenuCallbacks {
       muted: boolean;
       squeal: number;
       boost: number;
+      impactsPlayed?: number;
+      glassSmashesPlayed?: number;
     };
     colliderAudit?: {
       counts: { buildings: number; curbs: number; poles: number; parkedCars: number; total: number };
@@ -623,7 +625,7 @@ const SECTIONS: SectionDef[] = [
         ],
       },
       { kind: 'bool', key: 'repairOnReset', label: 'Repair on Reset [R]' },
-      { kind: 'bool', key: 'showCageDebug', label: 'Show Cage Nodes (Click Node · WASD / D-pad Edit)' },
+      { kind: 'bool', key: 'showCageDebug', label: 'Show Cage Nodes (Click Node · WASD / D-pad · Shift+W/S Z)' },
       { kind: 'range', key: 'partDetachSpeedKmh', label: '2nd-Hit Detach Speed (km/h)', min: 20, max: 140, step: 1 },
       { kind: 'range', key: 'partBendMinSpeedKmh', label: 'Part Bend Min Speed (km/h)', min: 5, max: 60, step: 1 },
       { kind: 'range', key: 'partHitMargin', label: 'Part Hit Margin (m)', min: 0, max: 0.6, step: 0.02 },
@@ -647,6 +649,8 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'tyreMix', label: 'Tyres / Road Mix', min: 0, max: 1.4, step: 0.02 },
       { kind: 'range', key: 'brakeMix', label: 'Brakes / ABS Mix', min: 0, max: 1.4, step: 0.02 },
       { kind: 'range', key: 'canyonMix', label: 'Canyon Reverb Mix', min: 0, max: 1.4, step: 0.02 },
+      { kind: 'range', key: 'impactMix', label: 'Crash / Metal Impact Mix', min: 0, max: 1.5, step: 0.02 },
+      { kind: 'range', key: 'glassMix', label: 'Glass Smash Mix', min: 0, max: 1.5, step: 0.02 },
     ],
   },
   {
@@ -2050,7 +2054,7 @@ export class DebugMenu {
             ? `${gp.isSwitchPro ? 'Switch Pro' : gp.name.slice(0, 18)} (${gp.mapping || 'raw'}${gp.isRawHidWarning ? ' ⚠' : ''}) [${gp.activeInput}]`
             : 'None [keyboard]';
           const auLabel = au
-            ? `${au.active ? (au.muted ? 'Muted' : 'Worklet ON') : 'Standby'} · Sq ${(au.squeal * 100).toFixed(0)}% · Boost ${(au.boost * 100).toFixed(0)}%`
+            ? `${au.active ? (au.muted ? 'Muted' : 'Worklet ON') : 'Standby'} · Sq ${(au.squeal * 100).toFixed(0)}% · Boost ${(au.boost * 100).toFixed(0)}% · Cr ${au.impactsPlayed ?? 0} · Gl ${au.glassSmashesPlayed ?? 0}`
             : 'Standby';
           lastPadTxt = setTxt(padAudioEl, `Pad: ${padLabel} | Audio: ${auLabel}`, lastPadTxt);
           const rep = dt.colliderAudit;
@@ -2260,7 +2264,7 @@ export class DebugMenu {
               const bent = dmg.parts.filter((p) => p.bent && !p.detached).length;
               const detached = dmg.parts.filter((p) => p.detached).length;
               const selTxt = dmg.selectedDebugNode >= 0
-                ? `#${dmg.selectedDebugNode} (WASD / D-pad move · Q/E Z)`
+                ? `#${dmg.selectedDebugNode} (WASD / D-pad · Shift+W/S or Q/E Z · Esc exit)`
                 : 'none (click a cage node)';
               const dp = dmg.damagedParked.length;
               const glassTxt = dmg.glassSmashed && dmg.glassSmashed.length > 0 ? ` · Glass:${dmg.glassSmashed.length} smashed` : '';

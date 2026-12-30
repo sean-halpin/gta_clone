@@ -230,7 +230,7 @@ const updateHudHints = (driving: boolean): void => {
   hudHintsElement.innerHTML = driving
     ? '<div>Drive Mode: WASD / Arrows or ZR/ZL + L-Stick &nbsp;•&nbsp; Space / R / B: Handbrake &nbsp;•&nbsp; F / L3: Horn &nbsp;•&nbsp; R / +: Reset</div>' +
       '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
-      '<div>Cage Debug: Click Node Select &nbsp;•&nbsp; WASD / D-pad: Move X/Y &nbsp;•&nbsp; Q/E: Z &nbsp;•&nbsp; 2nd Hit &gt;50 km/h: Detach Panel</div>'
+      '<div>Cage Debug: Click Node Select &nbsp;•&nbsp; WASD / D-pad: Move X/Y &nbsp;•&nbsp; Shift+W/S or Q/E: Z &nbsp;•&nbsp; Esc: Exit Node Edit &nbsp;•&nbsp; 2nd Hit &gt;50 km/h: Detach Panel</div>'
     : '<div>No-Clip: WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; Q: Down &nbsp;•&nbsp; Shift: Fast</div>' +
       '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
 };
@@ -861,6 +861,7 @@ if (import.meta.env.DEV) {
       stagePlayerRam: (propUid: string, speedKmh: number, distanceM?: number) =>
         driveController.debugStagePlayerRam(propUid, speedKmh, distanceM),
       shadowDebug: () => driveController.getShadowDebugInfo(),
+      audio: () => driveController.getAudioStatus(),
       pose: () => ({
         position: driveController.getCarPosition().toArray(),
         quaternion: driveController.carGroup.quaternion.toArray(),

@@ -327,6 +327,8 @@ export interface CityRuntimeConfig {
     tyreMix: number;
     brakeMix: number;
     canyonMix: number;
+    impactMix: number;
+    glassMix: number;
   };
   streaming: {
     lockLoadRadiusToFog: boolean;
@@ -702,6 +704,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       tyreMix: 0.75,
       brakeMix: 0.65,
       canyonMix: 0.52,
+      impactMix: 1.0,
+      glassMix: 0.95,
     },
     streaming: {
       lockLoadRadiusToFog: false,
