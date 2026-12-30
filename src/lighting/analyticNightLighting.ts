@@ -20,7 +20,7 @@ const initialSlotVec4s: THREE.Vector4[] = Array.from(
 export const CHUNK_VISIBILITY_UNIFORMS = {
   uChunkSlotVisible: { value: initialSlotVec4s },
   uPostSwapRampStart: { value: CITY_CONFIG.streaming.chunkLoadRadius },
-  uPostSwapRampWidth: { value: 25.0 },
+  uPostSwapRampWidth: { value: 45.0 },
 };
 
 export function setChunkSlotVisible(slotId: number, visible: boolean): void {
@@ -213,6 +213,8 @@ const VERTEX_PARS = /* glsl */ `
   uniform vec4 uChunkSlotVisible[${CHUNK_SLOT_VEC4_COUNT}];
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
+  uniform float uPostSwapRampStart;
+  uniform float uPostSwapRampWidth;
   uniform float uVertexGeoMorphEnabled;
   uniform float uAnalyticVertexMorph;
   varying vec3 vAnalyticWorldPos;
@@ -228,8 +230,11 @@ const DISTANCE_SHRINK_VERTEX = /* glsl */ `
     #else
       anShrinkOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
     #endif
-    float anShrink = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, length( anShrinkOrigin - cameraPosition ) );
+    float anShrinkDist = length( anShrinkOrigin - cameraPosition );
+    float anShrink = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anShrinkDist );
+    float anPropPostRamp = smoothstep( uPostSwapRampStart, max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), anShrinkDist );
     transformed *= anShrink;
+    transformed.y *= anPropPostRamp;
   }
 `;
 
@@ -644,8 +649,10 @@ const DIR_SHADOW_FEATHERED = /* glsl */ `
       vec3 anShCoord = vDirectionalShadowCoord[ i ].xyz / max( vDirectionalShadowCoord[ i ].w, 1e-4 );
       vec2 anShOffset = abs( anShCoord.xy - 0.5 ) * 2.0;
       float anShEdge = max( anShOffset.x, anShOffset.y );
-      // High facades and oblique sunlight can reach the projected edge inside the radial fade.
-      anShFeather = ( 1.0 - smoothstep( 0.78, 1.0, anShEdge ) ) * ( 1.0 - shadowFade );
+      // High facades and oblique sunlight can reach the projected edge inside the radial fade;
+      // also ramp cast shadow smoothly across 45m post-swap so rooftops never snap dark on commit.
+      float anShadowPostRamp = smoothstep( uPostSwapRampStart, max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), length( vAnalyticWorldPos - cameraPosition ) );
+      anShFeather = ( 1.0 - smoothstep( 0.78, 1.0, anShEdge ) ) * ( 1.0 - shadowFade ) * anShadowPostRamp;
       if ( anShFeather > 0.0 ) {
         shadow = getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] );
       }

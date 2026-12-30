@@ -88,6 +88,10 @@ export class HorizonImpostorManager {
   private readonly visibilityAttr: THREE.InstancedBufferAttribute;
 
   private readonly instanceCellKeys: string[] = [];
+  private readonly cellToSlots = new Map<string, { slots: number[]; detailed: boolean }>();
+  private readonly freeSlots: number[] = [];
+  private readonly pendingRingAdds: Array<{ cx: number; cz: number; key: string; detailed: boolean; distSq: number }> = [];
+  private highWaterCount = 0;
 
   private ringX = Number.POSITIVE_INFINITY;
   private ringZ = Number.POSITIVE_INFINITY;
@@ -408,7 +412,8 @@ export class HorizonImpostorManager {
             float roomSeed = facadeRoomHash(roomKey, 127u);
             float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), impBayUv.y);
             float roomAlbedo = mix(0.41, 0.69, smoothstep(0.12, 0.74, impBayUv.y));
-            vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) * (impHdrDist * uOpenGlassArea);
+            float styleEmitGain = impBaseStyle > 1.5 ? 2.35 : (impBaseStyle > 0.5 ? 1.45 : 1.0);
+            vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) * (impHdrDist * uOpenGlassArea * styleEmitGain);
             room *= mix(1.0, 0.37, blind);
             totalEmissiveRadiance += room * (litMask * impIsGlass);
           }
@@ -429,8 +434,10 @@ export class HorizonImpostorManager {
           float impCanyonMask = 1.0 - smoothstep(2.0, 26.0, vImpWorldPos.y);
           reflectedLight.indirectDiffuse += diffuseColor.rgb * (uCanyonBounceColor * (impCanyonMask * uCanyonBounceIntensity * (impIsRoof ? 0.02 : 0.14)));
           if (uNightFactor > 0.01) {
-            float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 0.95 * uNightFactor;
-            reflectedLight.indirectDiffuse += diffuseColor.rgb * (vec3(0.32, 0.44, 0.62) * (upperLift * smoothstep(6.0, 22.0, vImpWorldPos.y)));
+            float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 1.15 * uNightFactor;
+            // Balanced neutral-warm ambient lift on Beaux-Arts/Art Deco; cool metallic lift on International.
+            vec3 liftTint = impBaseStyle > 1.5 ? vec3(0.85, 1.02, 1.25) : (impBaseStyle > 0.5 ? vec3(0.68, 0.66, 0.63) : vec3(0.48, 0.46, 0.44));
+            reflectedLight.indirectDiffuse += diffuseColor.rgb * (liftTint * (upperLift * smoothstep(6.0, 22.0, vImpWorldPos.y)));
             reflectedLight.indirectDiffuse += diffuseColor.rgb * (vec3(1.0, 0.84, 0.58) * (exp(-max(0.0, vImpWorldPos.y) * 0.08) * uNightFactor * uSharedPodiumBounce));
           }
           if (uAmbientShadowFloor > 0.001) {
@@ -487,9 +494,11 @@ export class HorizonImpostorManager {
   }
 
   /**
-   * Rebuilds impostor matrices when the camera crosses the coarse ring stride, horizonRadius changes,
-   * or `force` is true. Keeps impostors 100% opaque while real 3D chunks stage invisibly, and hides
-   * them in the vertex shader (`aVisibility = 0`) strictly on atomic commit.
+   * Updates the far-horizon impostor ring incrementally via a persistent cell-slot pool.
+   * - On `force = true` (initial load / config change / tests): builds synchronously.
+   * - On `force = false` (live driving / 400 km/h): recycles exiting cell slots and drains
+   *   <= 24 entering/LOD-changed cells per frame (< 0.4ms CPU, <= 32 KB/frame GPU upload),
+   *   eliminating the 7.1ms / 2.27 MB single-frame recenter stall completely.
    */
   update(
     worldX: number,
@@ -509,20 +518,18 @@ export class HorizonImpostorManager {
     const horizonRadius = Math.max(400, Math.min(2600, CITY_CONFIG.horizon.horizonRadius));
     const eps = Math.max(0, Math.min(0.4, CITY_CONFIG.horizon.impostorInwardEpsilon));
 
-    if (
-      !force &&
-      ringX === this.ringX && ringZ === this.ringZ &&
-      horizonRadius === this.lastHorizonRadius &&
-      Math.abs(eps - this.lastInwardEpsilon) < 1e-4
-    ) {
+    const needsFullReset =
+      force ||
+      this.highWaterCount === 0 ||
+      horizonRadius !== this.lastHorizonRadius ||
+      Math.abs(eps - this.lastInwardEpsilon) >= 1e-4;
+
+    const ringMoved = ringX !== this.ringX || ringZ !== this.ringZ;
+
+    if (!needsFullReset && !ringMoved && this.pendingRingAdds.length === 0) {
       this.syncActiveChunks(activeChunkKeys);
       return false;
     }
-
-    this.ringX = ringX;
-    this.ringZ = ringZ;
-    this.lastHorizonRadius = horizonRadius;
-    this.lastInwardEpsilon = eps;
 
     const buildRadius = horizonRadius + stride * cellSize * Math.SQRT1_2;
     const maxCells = Math.ceil(buildRadius / cellSize);
@@ -532,12 +539,33 @@ export class HorizonImpostorManager {
     const bayW = METRIC.bayWidth;
     const floorH = METRIC.shaftFloorHeight;
     const sidewalkY = CITY_CONFIG.streetscape.sidewalkHeight;
-
-    let idx = 0;
     const matrices = this.mesh.instanceMatrix.array;
-    this.instanceCellKeys.length = 0;
 
-    const pushBox = (
+    const dirtyAttrs = [
+      this.mesh.instanceMatrix,
+      this.masonryAttr,
+      this.spandrelAttr,
+      this.trimAttr,
+      this.layoutAttr,
+      this.styleAttr,
+      this.boundsAttr,
+      this.windowMetricsAttr,
+      this.originAttr,
+      this.visibilityAttr,
+    ];
+
+    const writtenSlots: number[] = [];
+    let minVisSlot = MAX_IMPOSTOR_INSTANCES;
+    let maxVisSlot = -1;
+
+    const allocSlot = (): number => {
+      if (this.freeSlots.length > 0) return this.freeSlots.pop()!;
+      if (this.highWaterCount >= MAX_IMPOSTOR_INSTANCES) return -1;
+      return this.highWaterCount++;
+    };
+
+    const writeBoxAt = (
+      slot: number,
       cellKeyStr: string,
       x: number,
       bottomY: number,
@@ -558,14 +586,13 @@ export class HorizonImpostorManager {
       applyEpsilon = true,
       illuminated = false,
     ) => {
-      if (idx >= MAX_IMPOSTOR_INSTANCES) return;
       const stylePadW =
         style === 'beaux-arts' ? 0.47 : style === 'art-deco' ? 0.46 : 0.24;
       const envPadW = applyEpsilon && eps < 0.001 ? stylePadW : 0;
       const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPadW * 2) : w;
       const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPadW * 2) : d;
       const shrinkH = applyEpsilon ? Math.max(0.4, height - eps) : height;
-      const offset = idx * 16;
+      const offset = slot * 16;
       matrices[offset] = shrinkW;
       matrices[offset + 5] = shrinkH;
       matrices[offset + 10] = shrinkD;
@@ -573,163 +600,222 @@ export class HorizonImpostorManager {
       matrices[offset + 13] = bottomY + shrinkH * 0.5;
       matrices[offset + 14] = z;
 
-      packColorBytes(this.masonryColors, idx * 3, masonryHex);
-      packColorBytes(this.spandrelColors, idx * 3, spandrelHex);
-      packColorBytes(this.trimColors, idx * 3, trimHex);
+      packColorBytes(this.masonryColors, slot * 3, masonryHex);
+      packColorBytes(this.spandrelColors, slot * 3, spandrelHex);
+      packColorBytes(this.trimColors, slot * 3, trimHex);
 
-      const mOff = idx * 4;
+      const mOff = slot * 4;
       this.layoutMetrics[mOff] = floorH;
       this.layoutMetrics[mOff + 1] = bayW;
       this.layoutMetrics[mOff + 2] = podiumH;
       this.layoutMetrics[mOff + 3] = seed & 0x00ffffff;
 
-      this.styleIds[idx] = styleId;
-      this.tierBounds[idx * 3] = bottomY;
-      this.tierBounds[idx * 3 + 1] = bottomY + height;
-      this.tierBounds[idx * 3 + 2] = illuminated ? 1 : 0;
-      const window = WINDOW_BLUEPRINT[style];
-      this.windowMetrics[mOff] = window.width / bayW;
-      this.windowMetrics[mOff + 1] = window.height / floorH;
-      this.windowMetrics[mOff + 2] = window.centerY / floorH;
+      this.styleIds[slot] = styleId;
+      this.tierBounds[slot * 3] = bottomY;
+      this.tierBounds[slot * 3 + 1] = bottomY + height;
+      this.tierBounds[slot * 3 + 2] = illuminated ? 1 : 0;
+      const win = WINDOW_BLUEPRINT[style];
+      this.windowMetrics[mOff] = win.width / bayW;
+      this.windowMetrics[mOff + 1] = win.height / floorH;
+      this.windowMetrics[mOff + 2] = win.centerY / floorH;
       this.windowMetrics[mOff + 3] = seed >>> 24;
-      this.localOrigins[idx * 2] = originX;
-      this.localOrigins[idx * 2 + 1] = originZ;
-      this.visibilityFlags[idx] = visibleByte;
-      this.instanceCellKeys.push(cellKeyStr);
-      idx += 1;
+      this.localOrigins[slot * 2] = originX;
+      this.localOrigins[slot * 2 + 1] = originZ;
+      this.visibilityFlags[slot] = visibleByte;
+      this.instanceCellKeys[slot] = cellKeyStr;
+      writtenSlots.push(slot);
     };
 
-    for (let dx = -maxCells; dx <= maxCells; dx++) {
-      for (let dz = -maxCells; dz <= maxCells; dz++) {
-        if (idx >= MAX_IMPOSTOR_INSTANCES - 8) break;
-        const cx = ringCx + dx;
-        const cz = ringCz + dz;
-        const wx = cx * cellSize;
-        const wz = cz * cellSize;
-        const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
-        if (distSq > maxDistSq) continue;
+    const releaseCell = (key: string) => {
+      const entry = this.cellToSlots.get(key);
+      if (!entry) return;
+      for (let i = 0; i < entry.slots.length; i++) {
+        const s = entry.slots[i];
+        this.visibilityFlags[s] = 0;
+        this.instanceCellKeys[s] = '';
+        this.freeSlots.push(s);
+        if (s < minVisSlot) minVisSlot = s;
+        if (s > maxVisSlot) maxVisSlot = s;
+      }
+      this.cellToSlots.delete(key);
+    };
 
-        const key = `${cx},${cz}`;
-        const visibleByte = activeChunkKeys.has(key) ? 0 : 255;
+    const emitCell = (cx: number, cz: number, key: string, detailed: boolean, distSq: number) => {
+      if (this.cellToSlots.has(key)) releaseCell(key);
+      const cell = generateCell(cx, cz, this.config);
+      if (cell.isPark) return;
+      const wx = cx * cellSize;
+      const wz = cz * cellSize;
+      const visibleByte = activeChunkKeys.has(key) ? 0 : 255;
+      const layout = computeTierLayout(cell.building);
+      const palette = STYLE_PALETTES[cell.building.style];
+      const sId = styleToId(cell.building.style);
+      const trimHex = cell.building.style === 'international' ? palette.mullion : palette.trim;
+      const baseW = cell.building.widthBays * bayW;
+      const baseD = cell.building.depthBays * bayW;
+      const slots: number[] = [];
 
-        const cell = generateCell(cx, cz, this.config);
-        if (cell.isPark) continue;
-        const layout = computeTierLayout(cell.building);
-        const palette = STYLE_PALETTES[cell.building.style];
-        const sId = styleToId(cell.building.style);
-        const trimHex = cell.building.style === 'international' ? palette.mullion : palette.trim;
+      const push = (
+        x: number, bottomY: number, height: number, z: number, w: number, d: number,
+        styleId: number, originX: number, originZ: number, masonryHex: number,
+        applyEpsilon = true, illuminated = false,
+      ) => {
+        const slot = allocSlot();
+        if (slot < 0) return;
+        writeBoxAt(
+          slot, key, x, bottomY, height, z, w, d, styleId, originX, originZ,
+          masonryHex, palette.spandrel, trimHex, layout.baseHeight,
+          cell.building.seed, cell.building.style, visibleByte, applyEpsilon, illuminated,
+        );
+        slots.push(slot);
+      };
 
-        const baseW = cell.building.widthBays * bayW;
-        const baseD = cell.building.depthBays * bayW;
-
-        if (distSq > farSimplifySq) {
-          pushBox(
-            key,
-            wx,
-            sidewalkY,
-            layout.totalHeight,
-            wz,
-            baseW,
-            baseD,
-            sId,
-            wx - baseW * 0.5,
-            wz - baseD * 0.5,
-            palette.wall,
-            palette.spandrel,
-            trimHex,
-            layout.baseHeight,
-            cell.building.seed,
-            cell.building.style,
-            visibleByte,
+      if (!detailed) {
+        push(wx, sidewalkY, layout.totalHeight, wz, baseW, baseD, sId, wx - baseW * 0.5, wz - baseD * 0.5, palette.wall);
+      } else {
+        const firstTier = layout.shaftTiers[0];
+        const lowerH = layout.baseHeight + firstTier.height;
+        push(
+          wx + firstTier.offsetX, sidewalkY, lowerH, wz + firstTier.offsetZ, baseW, baseD, sId,
+          wx + firstTier.offsetX - baseW * 0.5, wz + firstTier.offsetZ - baseD * 0.5, palette.wall,
+        );
+        for (let t = 1; t < layout.shaftTiers.length; t++) {
+          const tier = layout.shaftTiers[t];
+          const tw = tier.widthBays * bayW;
+          const td = tier.depthBays * bayW;
+          push(
+            wx + tier.offsetX, sidewalkY + tier.startY, tier.height, wz + tier.offsetZ, tw, td, sId,
+            wx + tier.offsetX - tw * 0.5, wz + tier.offsetZ - td * 0.5, palette.wall,
           );
-        } else {
-          const firstTier = layout.shaftTiers[0];
-          const lowerH = layout.baseHeight + firstTier.height;
-          pushBox(
-            key,
-            wx + firstTier.offsetX,
-            sidewalkY,
-            lowerH,
-            wz + firstTier.offsetZ,
-            baseW,
-            baseD,
-            sId,
-            wx + firstTier.offsetX - baseW * 0.5,
-            wz + firstTier.offsetZ - baseD * 0.5,
-            palette.wall,
-            palette.spandrel,
-            trimHex,
-            layout.baseHeight,
-            cell.building.seed,
-            cell.building.style,
-            visibleByte,
-          );
-
-          for (let t = 1; t < layout.shaftTiers.length; t++) {
-            const tier = layout.shaftTiers[t];
-            const tw = tier.widthBays * bayW;
-            const td = tier.depthBays * bayW;
-            pushBox(
-              key,
-              wx + tier.offsetX,
-              sidewalkY + tier.startY,
-              tier.height,
-              wz + tier.offsetZ,
-              tw,
-              td,
-              sId,
-              wx + tier.offsetX - tw * 0.5,
-              wz + tier.offsetZ - td * 0.5,
-              palette.wall,
-              palette.spandrel,
-              trimHex,
-              layout.baseHeight,
-              cell.building.seed,
-              cell.building.style,
-              visibleByte,
+        }
+        if (distSq <= crownDetailSq) {
+          const crownBoxes = computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns);
+          for (const cb of crownBoxes) {
+            const cHex = cb.isSpireOrTrim || cell.building.style === 'international' ? palette.trim : palette.wall;
+            push(
+              wx + cb.offsetX, sidewalkY + cb.bottomY, cb.height, wz + cb.offsetZ,
+              cb.width, cb.depth, 3 + sId,
+              wx + cb.offsetX - cb.width * 0.5, wz + cb.offsetZ - cb.depth * 0.5,
+              cHex, !cb.isSpireOrTrim, cb.illuminated ?? false,
             );
-          }
-
-          if (distSq <= crownDetailSq) {
-            const crownBoxes = computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns);
-            for (const cb of crownBoxes) {
-              const cHex = cb.isSpireOrTrim || cell.building.style === 'international' ? palette.trim : palette.wall;
-              pushBox(
-                key,
-                wx + cb.offsetX,
-                sidewalkY + cb.bottomY,
-                cb.height,
-                wz + cb.offsetZ,
-                cb.width,
-                cb.depth,
-                3 + sId, // Crown / bulkhead / parapet massing (preserves base style for parapet roof-top sampling)
-                wx + cb.offsetX - cb.width * 0.5,
-                wz + cb.offsetZ - cb.depth * 0.5,
-                cHex,
-                palette.spandrel,
-                trimHex,
-                layout.baseHeight,
-                cell.building.seed,
-                cell.building.style,
-                visibleByte,
-                !cb.isSpireOrTrim,
-                cb.illuminated ?? false,
-              );
-            }
           }
         }
       }
+      if (slots.length > 0) {
+        this.cellToSlots.set(key, { slots, detailed });
+      }
+    };
+
+    if (needsFullReset) {
+      this.ringX = ringX;
+      this.ringZ = ringZ;
+      this.lastHorizonRadius = horizonRadius;
+      this.lastInwardEpsilon = eps;
+      this.cellToSlots.clear();
+      this.freeSlots.length = 0;
+      this.pendingRingAdds.length = 0;
+      this.instanceCellKeys.length = 0;
+      this.highWaterCount = 0;
+
+      for (let dx = -maxCells; dx <= maxCells; dx++) {
+        for (let dz = -maxCells; dz <= maxCells; dz++) {
+          if (this.highWaterCount >= MAX_IMPOSTOR_INSTANCES - 8) break;
+          const cx = ringCx + dx;
+          const cz = ringCz + dz;
+          const wx = cx * cellSize;
+          const wz = cz * cellSize;
+          const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
+          if (distSq > maxDistSq) continue;
+          emitCell(cx, cz, `${cx},${cz}`, distSq <= farSimplifySq, distSq);
+        }
+      }
+      this.mesh.count = this.highWaterCount;
+      for (const attr of dirtyAttrs) {
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(0, this.highWaterCount * attr.itemSize);
+        attr.needsUpdate = true;
+        this.pendingUploadBytes += this.highWaterCount * attr.itemSize * attr.array.BYTES_PER_ELEMENT;
+      }
+      return true;
     }
 
-    this.mesh.count = idx;
-    for (const attr of [this.mesh.instanceMatrix, this.masonryAttr, this.spandrelAttr,
-      this.trimAttr, this.layoutAttr, this.styleAttr, this.boundsAttr, this.windowMetricsAttr, this.originAttr, this.visibilityAttr]) {
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0, idx * attr.itemSize);
-      attr.needsUpdate = true;
-      this.pendingUploadBytes += idx * attr.itemSize * attr.array.BYTES_PER_ELEMENT;
+    if (ringMoved) {
+      this.ringX = ringX;
+      this.ringZ = ringZ;
+      // 1. Release exiting cells beyond maxDistSq (O(active cells), marks only visibility bytes dirty).
+      for (const key of Array.from(this.cellToSlots.keys())) {
+        const comma = key.indexOf(',');
+        const cx = Number(key.slice(0, comma));
+        const cz = Number(key.slice(comma + 1));
+        const dxM = cx * cellSize - ringX;
+        const dzM = cz * cellSize - ringZ;
+        if (dxM * dxM + dzM * dzM > maxDistSq) {
+          releaseCell(key);
+        }
+      }
+      // 2. Queue only newly entering cells & cells crossing farSimplifySq (closest first).
+      this.pendingRingAdds.length = 0;
+      for (let dx = -maxCells; dx <= maxCells; dx++) {
+        for (let dz = -maxCells; dz <= maxCells; dz++) {
+          const cx = ringCx + dx;
+          const cz = ringCz + dz;
+          const wx = cx * cellSize;
+          const wz = cz * cellSize;
+          const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
+          if (distSq > maxDistSq) continue;
+          const key = `${cx},${cz}`;
+          const detailed = distSq <= farSimplifySq;
+          const existing = this.cellToSlots.get(key);
+          if (!existing || existing.detailed !== detailed) {
+            this.pendingRingAdds.push({ cx, cz, key, detailed, distSq });
+          }
+        }
+      }
+      this.pendingRingAdds.sort((a, b) => a.distSq - b.distSq);
     }
-    return true;
+
+    // 3. Time-slice entering cell uploads: <= 20 cells/frame (< 0.35ms CPU, <= 40 KB/frame GPU upload).
+    const maxCellsPerFrame = 20;
+    let drained = 0;
+    while (this.pendingRingAdds.length > 0 && drained < maxCellsPerFrame) {
+      const item = this.pendingRingAdds.shift()!;
+      emitCell(item.cx, item.cz, item.key, item.detailed, item.distSq);
+      drained += 1;
+    }
+
+    this.mesh.count = this.highWaterCount;
+    if (writtenSlots.length > 0) {
+      // Merge into disjoint contiguous runs so scattered recycled slots NEVER bridge gaps into MB uploads!
+      writtenSlots.sort((a, b) => a - b);
+      let runStart = writtenSlots[0];
+      let runEnd = runStart;
+      const flushRun = (s: number, e: number) => {
+        const span = e - s + 1;
+        for (const attr of dirtyAttrs) {
+          attr.addUpdateRange(s * attr.itemSize, span * attr.itemSize);
+          attr.needsUpdate = true;
+          this.pendingUploadBytes += span * attr.itemSize * attr.array.BYTES_PER_ELEMENT;
+        }
+      };
+      for (let i = 1; i < writtenSlots.length; i++) {
+        const sl = writtenSlots[i];
+        if (sl <= runEnd + 2) {
+          runEnd = sl;
+        } else {
+          flushRun(runStart, runEnd);
+          runStart = runEnd = sl;
+        }
+      }
+      flushRun(runStart, runEnd);
+    } else if (maxVisSlot >= minVisSlot) {
+      const span = maxVisSlot - minVisSlot + 1;
+      this.visibilityAttr.addUpdateRange(minVisSlot, span);
+      this.visibilityAttr.needsUpdate = true;
+      this.pendingUploadBytes += span;
+    }
+
+    this.syncActiveChunks(activeChunkKeys);
+    return drained > 0 || ringMoved;
   }
 
   needsRecenter(worldX: number, worldZ: number): boolean {

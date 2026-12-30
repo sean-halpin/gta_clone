@@ -53,6 +53,7 @@ export class CityStreamer {
   private visibleChunks = 0;
   lastChunkGenMs = 0;
   lastBatchRebuildMs = 0;
+  lastCommitDistM = 0;
   private pendingUploadBytes = 0;
 
   // Reusable frustum culling scratch objects (zero per-frame allocations).
@@ -82,9 +83,18 @@ export class CityStreamer {
     this.lifecycle.advanceFrame();
     const leadX = priorityX - worldX;
     const leadZ = priorityZ - worldZ;
-    this.lastSpeedMs = Math.hypot(leadX, leadZ) * 2.0;
+    const leadLen = Math.hypot(leadX, leadZ);
+    this.lastSpeedMs = leadLen * 2.0;
+    const fwdX = leadLen > 0.5 ? leadX / leadLen : 0;
+    const fwdZ = leadLen > 0.5 ? leadZ / leadLen : 0;
+    const hasForwardDir = leadLen > 0.5;
     const swapDistM = Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius);
-    const stagingLeadM = computeStagingLeadDistance(this.lastSpeedMs);
+    // Velocity look-ahead lead: baseLead + speedMps * 0.45s so chunks hit READY before swapDist at 200-400 km/h.
+    const stagingLeadM = computeStagingLeadDistance(
+      this.lastSpeedMs,
+      38,
+      Math.max(60, Math.min(95, 38 + this.lastSpeedMs * 0.45)),
+    );
 
     if (centerKey !== this.lastCenterKey) {
       this.lastCenterKey = centerKey;
@@ -108,14 +118,23 @@ export class CityStreamer {
 
       const activeKeys = new Set(this.activeCells.keys());
       const { toAdd } = diffCells(activeKeys, desiredCoords);
-      // Queue entering chunks sorted closest to camera first so horizon ahead fills smoothly.
+      // Frustum-prioritized staging queue: in-frustum chunks along the camera look ray closest
+      // to the swap boundary ALWAYS stage first; out-of-frustum / behind-camera chunks defer.
       this.pendingAddQueue.length = 0;
       const cellSize = getCellSize(this.config);
-      toAdd.sort((a, b) => {
-        const da = Math.hypot(a.cx * cellSize - priorityX, a.cz * cellSize - priorityZ);
-        const db = Math.hypot(b.cx * cellSize - priorityX, b.cz * cellSize - priorityZ);
-        return da - db;
-      });
+      const scoreChunk = (cx: number, cz: number): number => {
+        const dx = cx * cellSize - worldX;
+        const dz = cz * cellSize - worldZ;
+        const dist = Math.hypot(dx, dz);
+        if (!hasForwardDir || dist < 1e-3) return dist;
+        const dot = (dx * fwdX + dz * fwdZ) / dist;
+        // Forward cone (~70 deg half-angle) gets top priority (-10000), ranked closest to swap boundary first.
+        if (dot >= 0.35) {
+          return -10000 + Math.abs(dist - swapDistM) * 0.6 + dist * 0.4 - dot * 30;
+        }
+        return dist + (1 - dot) * 80;
+      };
+      toAdd.sort((a, b) => scoreChunk(a.cx, a.cz) - scoreChunk(b.cx, b.cz));
       for (let i = 0; i < toAdd.length; i++) {
         const c = toAdd[i];
         this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key: cellKey(c.cx, c.cz) });
@@ -218,8 +237,11 @@ export class CityStreamer {
       const dz = cellGroup.position.z - worldZ;
       const distM = Math.hypot(dx, dz);
       const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq);
-      const lcEntry = this.lifecycle.beginStaging(cellData.key, swapDistM, 1, {
-        startCommitted: isInitialLoad && distM <= swapDistM,
+      // Deterministic radial jitter (+/-12m) breaks up straight rectangular chunk commit lines.
+      const cellHash = Math.abs((coord.cx * 73856093) ^ (coord.cz * 19349663)) % 25;
+      const radialUpgradeDistM = Math.max(40, swapDistM + (cellHash - 12));
+      const lcEntry = this.lifecycle.beginStaging(cellData.key, radialUpgradeDistM, 1, {
+        startCommitted: isInitialLoad && distM <= radialUpgradeDistM,
         hysteresisM: DEFAULT_HYSTERESIS_M,
       });
       this.pendingUploadBytes += this.batchPool.setChunk(
@@ -287,10 +309,15 @@ export class CityStreamer {
     } else {
       const queued = this.batchPool.getPendingUploadCount();
       if (queued > 0) {
-        const budget = Math.min(12, Math.max(6, Math.ceil(queued / 6)));
-        this.batchPool.flushDirtyUploads(budget, (key) => {
-          this.lifecycle.markReady(key);
-        });
+        const budget = Math.min(10, Math.max(4, Math.ceil(queued / 6)));
+        // Cap per-frame batcher GPU buffer upload to <= 200 KB/frame (leaves headroom for impostor slices <= 256 KB total).
+        this.batchPool.flushDirtyUploads(
+          budget,
+          (key) => {
+            this.lifecycle.markReady(key);
+          },
+          200 * 1024,
+        );
       }
     }
 
@@ -303,6 +330,7 @@ export class CityStreamer {
       }
       const distM = Math.hypot(cell.position.x - worldX, cell.position.z - worldZ);
       if (this.lifecycle.tryCommit(key, distM)) {
+        this.lastCommitDistM = Math.round(distM);
         commitChanged = true;
       } else if (this.lifecycle.shouldDowngrade(key, distM)) {
         this.lifecycle.demoteToReady(key);

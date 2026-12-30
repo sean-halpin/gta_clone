@@ -254,10 +254,17 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
 
 def evaluate_gates(scorecard: dict) -> dict:
     checks = []
-    # Impostor parity gates (true NVIDIA FLIP across all 4 presets x 5 archetypes)
+    # Impostor parity gates (true NVIDIA FLIP across all 4 presets x 5 archetypes + montage Grade F check)
     worst_flip = scorecard["impostorSummary"]["worstMeanFlip"]
     mean_flip_all = scorecard["impostorSummary"].get("meanFlipAcrossPairs", worst_flip)
     worst_sil = scorecard["impostorSummary"]["worstSilhouettePct"]
+    grade_f_count = scorecard["impostorSummary"].get("gradeFCount", 0)
+    checks.append({
+        "name": "tod_no_grade_f",
+        "value": grade_f_count,
+        "threshold": "== 0",
+        "pass": grade_f_count == 0,
+    })
     checks.append({
         "name": "mean_archetype_flip",
         "value": round(mean_flip_all, 4),
@@ -460,12 +467,15 @@ def main() -> int:
     tod_list = audit_report.get("timeOfDay", [])
     worst_flip = 0.0
     worst_sil = 0.0
+    grade_f_count = 0
     pair_flip_scores = []
     for preset_rep in tod_list:
         for t in preset_rep.get("tiles", []):
             sil = float(t.get("silhouetteMismatchPct", 0.0))
             if sil > worst_sil:
                 worst_sil = sil
+            if t.get("grade") == "F":
+                grade_f_count += 1
 
     pairs_manifest = in_dir / "pairs" / "pairs_manifest.json"
     if pairs_manifest.exists():
@@ -528,6 +538,7 @@ def main() -> int:
             "worstMeanFlip": round(worst_flip, 4),
             "meanFlipAcrossPairs": round(float(np.mean([p["meanFlip"] for p in pair_flip_scores])), 4) if pair_flip_scores else round(worst_flip, 4),
             "worstSilhouettePct": round(worst_sil, 2),
+            "gradeFCount": grade_f_count,
             "perPairFlip": pair_flip_scores,
             "recommendedSwapHint": "Auto-tuner when <= 0.10; structural fix when > 0.10",
         },

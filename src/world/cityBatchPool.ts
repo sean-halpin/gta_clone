@@ -166,15 +166,22 @@ class DirtyUploadQueue {
   }
 
   /**
-   * Flushes up to `maxCalls` dirty sub-ranges to Three.js (1 gl.bufferSubData each)
-   * using true FIFO round-robin so no buffer (windows, trim, cars, props) can ever starve.
+   * Flushes up to `maxCalls` dirty sub-ranges (and at most `maxBytes` total bytes,
+   * always flushing at least 1 range so a single large slice never deadlocks) to
+   * Three.js using true FIFO round-robin so no buffer can ever starve.
    */
-  flush(maxCalls: number, onChunkReady?: (chunkKey: string) => void): number {
+  flush(
+    maxCalls: number,
+    onChunkReady?: (chunkKey: string) => void,
+    maxBytes = Number.POSITIVE_INFINITY,
+  ): number {
     if (this.pending.size === 0 || maxCalls <= 0) return 0;
     let calls = 0;
+    let uploadedBytes = 0;
     let visited = 0;
     const totalBuffers = this.pending.size;
     while (calls < maxCalls && visited < totalBuffers && this.pending.size > 0) {
+      if (calls > 0 && uploadedBytes >= maxBytes) break;
       const iter = this.pending.entries().next();
       if (iter.done) break;
       const [buf, ranges] = iter.value;
@@ -189,10 +196,11 @@ class DirtyUploadQueue {
           const pr = pRanges.shift()!;
           markDirtyUpdateRange(prereq, pr.start, pr.count);
           this.finishRange(pr, onChunkReady);
+          uploadedBytes += pr.count * 4;
           calls += 1;
           if (pRanges.length > 0) this.pending.set(prereq, pRanges);
           // Re-queue target behind prereq if budget ran out.
-          if (calls >= maxCalls) {
+          if (calls >= maxCalls || uploadedBytes >= maxBytes) {
             this.pending.set(buf, ranges);
             break;
           }
@@ -203,6 +211,7 @@ class DirtyUploadQueue {
         const r = ranges.shift()!;
         markDirtyUpdateRange(buf, r.start, r.count);
         this.finishRange(r, onChunkReady);
+        uploadedBytes += r.count * 4;
         calls += 1;
       }
       if (ranges.length > 0) {
@@ -1164,8 +1173,12 @@ export class CityBatchPool {
   }
 
   /** Flushes at most `maxCalls` queued GPU `bufferSubData` ranges this frame. */
-  flushDirtyUploads(maxCalls: number, onChunkReady?: (chunkKey: string) => void): number {
-    return this.uploads.flush(maxCalls, onChunkReady);
+  flushDirtyUploads(
+    maxCalls: number,
+    onChunkReady?: (chunkKey: string) => void,
+    maxBytes = Number.POSITIVE_INFINITY,
+  ): number {
+    return this.uploads.flush(maxCalls, onChunkReady, maxBytes);
   }
 
   hasPendingUploads(): boolean {

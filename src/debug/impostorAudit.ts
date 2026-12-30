@@ -1012,7 +1012,8 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     const avenueX = cellSize * 0.5;
     const startZ = -cellSize * 2;
     const targetCx = 1;
-    const targetCz = Math.round((startZ + swapBoundaryM + cellSize * 1.5) / cellSize);
+    const effectiveApproachM = Math.min(swapBoundaryM, (config.viewRadius + 1) * cellSize);
+    const targetCz = Math.round((startZ + effectiveApproachM + cellSize * 1.2) / cellSize);
     const targetKey = cellKey(targetCx, targetCz);
     const targetWorldZ = targetCz * cellSize;
 
@@ -1060,6 +1061,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     }
 
     // Fallback if target didn't hit full opaque within maxSteps.
+    const missedApproachSwap = swapIdx < 0;
     if (swapIdx < 0) swapIdx = Math.max(0, frameHistory.length - 3);
     const swapZ = frameHistory[swapIdx]?.z ?? startZ;
 
@@ -1094,7 +1096,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     const lockReal = captureCroppedTile(gl, centerRect, cropW, cropScratch);
 
     const swapFlags: SwapGlitchFlags = {
-      hadEmptyBlinkFrame,
+      hadEmptyBlinkFrame: hadEmptyBlinkFrame || missedApproachSwap,
       hadDoubleRenderOverlap,
       swapDistanceM,
     };
