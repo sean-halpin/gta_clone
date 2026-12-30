@@ -48,6 +48,8 @@ interface QueuedRange {
   start: number;
   count: number;
   chunkKeys: string[];
+  alignment: number;
+  onComplete: Array<() => void>;
 }
 
 /**
@@ -57,11 +59,42 @@ interface QueuedRange {
  * Tracks exact per-chunk pending upload counts so `Stage Hidden, Commit Atomically` never exposes
  * a partially uploaded chunk.
  */
-class DirtyUploadQueue {
+export class DirtyUploadQueue {
   private readonly pending = new Map<UpdateableBuffer, QueuedRange[]>();
   private readonly companions = new Map<UpdateableBuffer, UpdateableBuffer>();
   private readonly chunkPending = new Map<string, number>();
   private readonly chunkTotal = new Map<string, number>();
+  private readonly bufferLabels = new WeakMap<object, string>();
+  private diagnosticsEnabled = false;
+  private readonly diagnostics = new Map<string, number>();
+
+  setDiagnosticsEnabled(enabled: boolean): void {
+    this.diagnosticsEnabled = enabled;
+    this.diagnostics.clear();
+  }
+
+  takeDiagnostics(): Array<{ buffer: string; bytes: number }> {
+    const result = Array.from(this.diagnostics, ([buffer, bytes]) => ({ buffer, bytes }));
+    result.sort((a, b) => b.bytes - a.bytes);
+    this.diagnostics.clear();
+    this.diagnosticsEnabled = false;
+    return result;
+  }
+
+  label(buf: UpdateableBuffer, name: string): void {
+    this.bufferLabels.set(buf as object, name);
+  }
+
+  private recordUpload(buf: UpdateableBuffer, bytes: number): void {
+    if (!this.diagnosticsEnabled || bytes <= 0) return;
+    const label = this.bufferLabels.get(buf as object) ?? 'unnamed city buffer';
+    this.diagnostics.set(label, (this.diagnostics.get(label) ?? 0) + bytes);
+  }
+
+  recordExternalUpload(label: string, bytes: number): void {
+    if (!this.diagnosticsEnabled || bytes <= 0) return;
+    this.diagnostics.set(label, (this.diagnostics.get(label) ?? 0) + bytes);
+  }
 
   /** Ensures `prereq` is flushed before `target` (e.g., vertex buffer before index buffer). */
   requireBefore(target: UpdateableBuffer, prereq: UpdateableBuffer): void {
@@ -85,6 +118,32 @@ class DirtyUploadQueue {
         this.chunkPending.set(key, next);
       }
     }
+    for (let i = 0; i < range.onComplete.length; i++) range.onComplete[i]();
+  }
+
+  cancelChunk(chunkKey: string): void {
+    let remaining = this.chunkPending.get(chunkKey) ?? 0;
+    for (const [buf, ranges] of this.pending) {
+      for (let i = ranges.length - 1; i >= 0; i--) {
+        const range = ranges[i];
+        let removed = 0;
+        for (let k = range.chunkKeys.length - 1; k >= 0; k--) {
+          if (range.chunkKeys[k] === chunkKey) {
+            range.chunkKeys.splice(k, 1);
+            removed++;
+          }
+        }
+        remaining -= removed;
+        // A merged range can cover adjacent live chunk slices. Keep it when
+        // another owner still needs that shared buffer upload; drop it when
+        // the evicted chunk was its only owner.
+        if (range.chunkKeys.length === 0 && range.onComplete.length === 0) ranges.splice(i, 1);
+      }
+      if (ranges.length === 0) this.pending.delete(buf);
+    }
+    if (remaining <= 0) this.chunkPending.delete(chunkKey);
+    else this.chunkPending.set(chunkKey, remaining);
+    this.chunkTotal.delete(chunkKey);
   }
 
   resetChunkStats(chunkKey: string): void {
@@ -98,8 +157,20 @@ class DirtyUploadQueue {
     return { flushed: Math.max(0, total - pending), total, pending };
   }
 
-  enqueue(buf: UpdateableBuffer, start: number, count: number, chunkKey?: string): void {
+  enqueue(
+    buf: UpdateableBuffer,
+    start: number,
+    count: number,
+    chunkKey?: string,
+    label?: string,
+    alignment = 1,
+    onComplete?: () => void,
+  ): void {
     if (count <= 0) return;
+    if (!Number.isInteger(alignment) || alignment < 1 || start % alignment !== 0 || count % alignment !== 0) {
+      throw new Error(`GPU upload range must align to ${alignment} elements (start=${start}, count=${count})`);
+    }
+    if (label) this.label(buf, label);
     const end = start + count;
     let list = this.pending.get(buf);
     if (!list) {
@@ -114,30 +185,14 @@ class DirtyUploadQueue {
         r.start = Math.min(r.start, start);
         r.count = Math.max(rEnd, end) - r.start;
         if (chunkKey) r.chunkKeys.push(chunkKey);
+        if (onComplete) r.onComplete.push(onComplete);
         return;
       }
     }
-    if (list.length < 8) {
-      list.push({ start, count, chunkKeys: chunkKey ? [chunkKey] : [] });
-    } else {
-      // Collapse nearest pair to stay bounded without bridging huge gaps.
-      let bestIdx = 0;
-      let bestGap = Infinity;
-      for (let i = 0; i < list.length; i++) {
-        const r = list[i];
-        const gap = start > r.start + r.count ? start - (r.start + r.count) : r.start - end;
-        if (gap < bestGap) {
-          bestGap = gap;
-          bestIdx = i;
-        }
-      }
-      const t = list[bestIdx];
-      const ns = Math.min(t.start, start);
-      const ne = Math.max(t.start + t.count, end);
-      t.start = ns;
-      t.count = ne - ns;
-      if (chunkKey) t.chunkKeys.push(chunkKey);
-    }
+    // Keep disjoint chunk slices disjoint. Collapsing after a fixed range count
+    // bridged unrelated storefront vertex spans, so flushing one urgent chunk
+    // could upload ~280KB from the shared VBO and still leave that chunk pending.
+    list.push({ start, count, chunkKeys: chunkKey ? [chunkKey] : [], alignment, onComplete: onComplete ? [onComplete] : [] });
   }
 
   removeBuffer(buf: UpdateableBuffer): void {
@@ -166,6 +221,10 @@ class DirtyUploadQueue {
     return total;
   }
 
+  getPendingChunkCount(): number {
+    return this.chunkPending.size;
+  }
+
   /**
    * Flushes up to `maxCalls` dirty sub-ranges and never exceeds `maxBytes` (large
    * ranges are split across frames) to
@@ -190,20 +249,27 @@ class DirtyUploadQueue {
       visited += 1;
 
       const prereq = this.companions.get(buf);
-      if (prereq) {
+      if (prereq && ranges.length > 0) {
         const pRanges = this.pending.get(prereq);
-        if (pRanges && pRanges.length > 0) {
+        const targetRange = ranges[0];
+        const pIndex = pRanges?.findIndex((candidate) =>
+          candidate.chunkKeys.some((key) => targetRange.chunkKeys.includes(key)),
+        ) ?? -1;
+        if (pRanges && pIndex >= 0) {
           this.pending.delete(prereq);
-          const pr = pRanges[0];
+          const pr = pRanges[pIndex];
           const byteSize = prereq.array.BYTES_PER_ELEMENT;
-          const takeCount = Math.min(pr.count, Math.floor((maxBytes - uploadedBytes) / byteSize));
+          const alignedBudget = Math.floor((maxBytes - uploadedBytes) / byteSize / pr.alignment) * pr.alignment;
+          const takeCount = Math.min(pr.count, alignedBudget);
           if (takeCount <= 0) {
             this.pending.set(buf, ranges);
             this.pending.set(prereq, pRanges);
             break;
           }
-          markDirtyUpdateRange(prereq, pr.start, takeCount);
-          uploadedBytes += takeCount * byteSize;
+          markDirtyUpdateRange(prereq, pr.start, takeCount, pr.alignment);
+          const bytes = takeCount * byteSize;
+          uploadedBytes += bytes;
+          this.recordUpload(prereq, bytes);
           calls += 1;
           if (takeCount < pr.count) {
             pr.start += takeCount;
@@ -212,9 +278,16 @@ class DirtyUploadQueue {
             this.pending.set(buf, ranges);
             break;
           }
-          pRanges.shift();
+          pRanges.splice(pIndex, 1);
           this.finishRange(pr, onChunkReady);
           if (pRanges.length > 0) this.pending.set(prereq, pRanges);
+          // A single chunk may own multiple vertex slices in this shared pool.
+          // Keep its index range queued until every matching prerequisite slice
+          // has reached the GPU, not just the first one.
+          if (pRanges.some((candidate) => candidate.chunkKeys.some((key) => targetRange.chunkKeys.includes(key)))) {
+            this.pending.set(buf, ranges);
+            break;
+          }
           if (calls >= maxCalls || uploadedBytes >= maxBytes) {
             this.pending.set(buf, ranges);
             break;
@@ -225,13 +298,16 @@ class DirtyUploadQueue {
       if (ranges.length > 0) {
         const r = ranges[0];
         const byteSize = buf.array.BYTES_PER_ELEMENT;
-        const takeCount = Math.min(r.count, Math.floor((maxBytes - uploadedBytes) / byteSize));
+        const alignedBudget = Math.floor((maxBytes - uploadedBytes) / byteSize / r.alignment) * r.alignment;
+        const takeCount = Math.min(r.count, alignedBudget);
         if (takeCount <= 0) {
           this.pending.set(buf, ranges);
           break;
         }
-        markDirtyUpdateRange(buf, r.start, takeCount);
-        uploadedBytes += takeCount * byteSize;
+        markDirtyUpdateRange(buf, r.start, takeCount, r.alignment);
+        const bytes = takeCount * byteSize;
+        uploadedBytes += bytes;
+        this.recordUpload(buf, bytes);
         calls += 1;
         if (takeCount < r.count) {
           r.start += takeCount;
@@ -266,21 +342,32 @@ class DirtyUploadQueue {
           const pRanges = this.pending.get(prereq);
           const pr = pRanges?.find((candidate) => candidate.chunkKeys.includes(chunkKey));
           if (pr && pRanges) {
-            const pCount = Math.min(pr.count, Math.floor((maxBytes - uploadedBytes) / prereq.array.BYTES_PER_ELEMENT));
+            const alignedBudget = Math.floor((maxBytes - uploadedBytes) / prereq.array.BYTES_PER_ELEMENT / pr.alignment) * pr.alignment;
+            const pCount = Math.min(pr.count, alignedBudget);
             if (pCount <= 0) break;
-            markDirtyUpdateRange(prereq, pr.start, pCount);
-            uploadedBytes += pCount * prereq.array.BYTES_PER_ELEMENT;
+            markDirtyUpdateRange(prereq, pr.start, pCount, pr.alignment);
+            const bytes = pCount * prereq.array.BYTES_PER_ELEMENT;
+            uploadedBytes += bytes;
+            this.recordUpload(prereq, bytes);
             if (pCount < pr.count) { pr.start += pCount; pr.count -= pCount; break; }
             pRanges.splice(pRanges.indexOf(pr), 1);
             this.finishRange(pr, onChunkReady);
             if (pRanges.length === 0) this.pending.delete(prereq);
+            if (pRanges.some((candidate) => candidate.chunkKeys.includes(chunkKey))) {
+              // Finish every vertex slice for this chunk before exposing any of
+              // its index ranges, even when the vertex slices span several pools.
+              break;
+            }
             if (uploadedBytes >= maxBytes) break;
           }
         }
-        const count = Math.min(r.count, Math.floor((maxBytes - uploadedBytes) / buf.array.BYTES_PER_ELEMENT));
+        const alignedBudget = Math.floor((maxBytes - uploadedBytes) / buf.array.BYTES_PER_ELEMENT / r.alignment) * r.alignment;
+        const count = Math.min(r.count, alignedBudget);
         if (count <= 0) break;
-        markDirtyUpdateRange(buf, r.start, count);
-        uploadedBytes += count * buf.array.BYTES_PER_ELEMENT;
+        markDirtyUpdateRange(buf, r.start, count, r.alignment);
+        const bytes = count * buf.array.BYTES_PER_ELEMENT;
+        uploadedBytes += bytes;
+        this.recordUpload(buf, bytes);
         if (count < r.count) { r.start += count; r.count -= count; break; }
         ranges.splice(i, 1);
         this.finishRange(r, onChunkReady);
@@ -309,6 +396,9 @@ interface InstancedSlice {
   kind: 'instanced';
   category: SliceCategory;
   pool: InstancedPool;
+  allocationKey: string;
+  chunkKey: string;
+  clearUploaded: boolean;
   start: number;
   count: number;
   propUids: string[];
@@ -319,6 +409,9 @@ interface MergedSlice {
   kind: 'merged';
   category: SliceCategory;
   pool: MergedPool;
+  allocationKey: string;
+  chunkKey: string;
+  clearUploaded: boolean;
   vStart: number;
   vCount: number;
   iStart: number;
@@ -363,6 +456,8 @@ class InstancedPool implements PoolEntryBase {
   private slotPool: ChunkSlotPool;
   private capacity: number;
   private hasColorBuffer: boolean;
+  private allocationSerial = 0;
+  private readonly retiredSlices: InstancedSlice[] = [];
   private blindAttr: THREE.InstancedBufferAttribute | null = null;
   private lightAttr: THREE.InstancedBufferAttribute | null = null;
   private seedAttr: THREE.InstancedBufferAttribute | null = null;
@@ -411,6 +506,7 @@ class InstancedPool implements PoolEntryBase {
       const fadeArr = new Float32Array(this.capacity);
       fadeArr.fill(1.0);
       this.fadeAttr = new THREE.InstancedBufferAttribute(fadeArr, 1).setUsage(THREE.DynamicDrawUsage);
+      this.fadeAttr.name = `${this.name}.aChunkFade`;
       winGeom.setAttribute('aBlindHeight', this.blindAttr);
       winGeom.setAttribute('aLightState', this.lightAttr);
       winGeom.setAttribute('aWindowSeed', this.seedAttr);
@@ -495,6 +591,7 @@ class InstancedPool implements PoolEntryBase {
       this.seedAttr = growAttr(this.seedAttr, 1);
       this.roomAttr = growAttr(this.roomAttr, 4);
       this.fadeAttr = growAttr(this.fadeAttr, 1);
+      this.fadeAttr.name = `${this.name}.aChunkFade`;
       this.geometry.setAttribute('aBlindHeight', this.blindAttr);
       this.geometry.setAttribute('aLightState', this.lightAttr);
       this.geometry.setAttribute('aWindowSeed', this.seedAttr);
@@ -545,11 +642,12 @@ class InstancedPool implements PoolEntryBase {
       this.mesh.instanceColor.needsUpdate = true;
     }
 
-    let range = this.slotPool.allocate(chunkKey, count);
+    const allocationKey = `${chunkKey}#${this.allocationSerial++}`;
+    let range = this.slotPool.allocate(allocationKey, count);
     if (!range) {
       const newCap = Math.max(this.capacity * 2, this.slotPool.highWaterMark + count + 64);
       this.replaceMeshWithLarger(newCap, parent, propSlotMap, chunkFadeBuffers);
-      range = this.slotPool.allocate(chunkKey, count)!;
+      range = this.slotPool.allocate(allocationKey, count)!;
     }
 
     const { start } = range;
@@ -583,10 +681,10 @@ class InstancedPool implements PoolEntryBase {
 
     let uploadBytes = count * 17 * 4;
     (this.slotAttr.array as Float32Array).fill(slotId, start, start + count);
-    uploads.enqueue(this.slotAttr, start, count, chunkKey);
-    uploads.enqueue(this.mesh.instanceMatrix, start * 16, count * 16, chunkKey);
+      uploads.enqueue(this.slotAttr, start, count, chunkKey, `${this.name}.aChunkSlot`, 1);
+    uploads.enqueue(this.mesh.instanceMatrix, start * 16, count * 16, chunkKey, `${this.name}.instanceMatrix`, 16);
     if (colAttr) {
-      uploads.enqueue(colAttr, start * 3, count * 3, chunkKey);
+      uploads.enqueue(colAttr, start * 3, count * 3, chunkKey, `${this.name}.instanceColor`, 3);
       uploadBytes += count * 3 * 4;
     }
 
@@ -597,11 +695,11 @@ class InstancedPool implements PoolEntryBase {
       (this.seedAttr.array as Float32Array).set(src.windowSeeds, start);
       (this.roomAttr.array as Float32Array).set(src.roomKeys, start * 4);
       (this.fadeAttr.array as Float32Array).fill(fadeVal, start, start + count);
-      uploads.enqueue(this.blindAttr, start, count, chunkKey);
-      uploads.enqueue(this.lightAttr, start, count, chunkKey);
-      uploads.enqueue(this.seedAttr, start, count, chunkKey);
-      uploads.enqueue(this.roomAttr, start * 4, count * 4, chunkKey);
-      uploads.enqueue(this.fadeAttr, start, count, chunkKey);
+      uploads.enqueue(this.blindAttr, start, count, chunkKey, `${this.name}.aBlindHeight`, 1);
+      uploads.enqueue(this.lightAttr, start, count, chunkKey, `${this.name}.aLightState`, 1);
+      uploads.enqueue(this.seedAttr, start, count, chunkKey, `${this.name}.aWindowSeed`, 1);
+      uploads.enqueue(this.roomAttr, start * 4, count * 4, chunkKey, `${this.name}.aRoomKey`, 4);
+      uploads.enqueue(this.fadeAttr, start, count, chunkKey, `${this.name}.aChunkFade`, 1);
       uploadBytes += count * 8 * 4;
       fadeRange = { attribute: this.fadeAttr, start, end: start + count };
       if (fadeVal < 0.999) {
@@ -613,13 +711,13 @@ class InstancedPool implements PoolEntryBase {
 
     this.mesh.count = this.slotPool.highWaterMark;
     return {
-      slice: { kind: 'instanced', category, pool: this, start, count, propUids: recordedUids, fadeRange },
+      slice: { kind: 'instanced', category, pool: this, allocationKey, chunkKey, clearUploaded: false, start, count, propUids: recordedUids, fadeRange },
       uploadBytes,
     };
   }
 
   releaseSlice(
-    chunkKey: string,
+    _chunkKey: string,
     slice: InstancedSlice,
     propSlotMap: Map<string, PropSlotRef[]>,
     uploads: DirtyUploadQueue,
@@ -628,12 +726,15 @@ class InstancedPool implements PoolEntryBase {
     for (let i = 0; i < slice.count; i++) {
       matArr.set(ZERO_SCALE_MATRIX.elements, (slice.start + i) * 16);
     }
-    uploads.enqueue(this.mesh.instanceMatrix, slice.start * 16, slice.count * 16);
+    uploads.enqueue(
+      this.mesh.instanceMatrix, slice.start * 16, slice.count * 16, undefined, `${this.name}.instanceMatrix`, 16,
+      () => { slice.clearUploaded = true; },
+    );
     let uploadBytes = slice.count * 16 * 4;
 
     if (this.isWindow && this.fadeAttr) {
       (this.fadeAttr.array as Float32Array).fill(1.0, slice.start, slice.start + slice.count);
-      uploads.enqueue(this.fadeAttr, slice.start, slice.count);
+      uploads.enqueue(this.fadeAttr, slice.start, slice.count, undefined, `${this.name}.aChunkFade`, 1);
       uploadBytes += slice.count * 4;
     }
 
@@ -649,9 +750,24 @@ class InstancedPool implements PoolEntryBase {
       if (refs.length === 0) propSlotMap.delete(uid);
     }
 
-    this.slotPool.release(chunkKey);
-    this.mesh.count = this.slotPool.highWaterMark;
+    this.retiredSlices.push(slice);
     return uploadBytes;
+  }
+
+  finalizeRetiredSlots(): void {
+    if (this.retiredSlices.length === 0 || !this.retiredSlices.every((slice) => slice.clearUploaded)) return;
+    if (this.mesh.instanceMatrix.updateRanges.length > 0) return;
+    for (let i = 0; i < this.retiredSlices.length; i++) this.slotPool.release(this.retiredSlices[i].allocationKey);
+    this.retiredSlices.length = 0;
+    this.mesh.count = this.slotPool.highWaterMark;
+  }
+
+  get hasRetiredSlots(): boolean {
+    return this.retiredSlices.length > 0;
+  }
+
+  hasRetiredSlotsForKey(key: string): boolean {
+    return this.retiredSlices.some((slice) => slice.chunkKey === key);
   }
 
   dispose(): void {
@@ -682,6 +798,8 @@ class MergedPool implements PoolEntryBase {
   private indexPool: ChunkSlotPool;
   private interleaved: THREE.InterleavedBuffer;
   private indexAttr: THREE.BufferAttribute;
+  private allocationSerial = 0;
+  private readonly retiredSlices: MergedSlice[] = [];
 
   constructor(
     key: string,
@@ -780,16 +898,17 @@ class MergedPool implements PoolEntryBase {
       totalI += g.index ? g.index.count : v;
     }
 
-    let vRange = this.vertexPool.allocate(chunkKey, totalV);
-    let iRange = this.indexPool.allocate(chunkKey, totalI);
+    const allocationKey = `${chunkKey}#${this.allocationSerial++}`;
+    let vRange = this.vertexPool.allocate(allocationKey, totalV);
+    let iRange = this.indexPool.allocate(allocationKey, totalI);
     if (!vRange || !iRange) {
-      if (vRange) this.vertexPool.release(chunkKey);
-      if (iRange) this.indexPool.release(chunkKey);
+      if (vRange) this.vertexPool.release(allocationKey);
+      if (iRange) this.indexPool.release(allocationKey);
       const nextVCap = !vRange ? Math.max(this.vCapacity * 2, this.vertexPool.highWaterMark + totalV + 1024) : this.vCapacity;
       const nextICap = !iRange ? Math.max(this.iCapacity * 2, this.indexPool.highWaterMark + totalI + 2048) : this.iCapacity;
       this.growBuffers(nextVCap, nextICap, uploads);
-      vRange = this.vertexPool.allocate(chunkKey, totalV)!;
-      iRange = this.indexPool.allocate(chunkKey, totalI)!;
+      vRange = this.vertexPool.allocate(allocationKey, totalV)!;
+      iRange = this.indexPool.allocate(allocationKey, totalI)!;
     }
 
     const vArr = this.interleaved.array as Float32Array;
@@ -860,8 +979,8 @@ class MergedPool implements PoolEntryBase {
       iOffset += iCount;
     }
 
-    uploads.enqueue(this.interleaved, vRange.start * VERT_STRIDE, totalV * VERT_STRIDE, chunkKey);
-    uploads.enqueue(this.indexAttr, iRange.start, totalI, chunkKey);
+    uploads.enqueue(this.interleaved, vRange.start * VERT_STRIDE, totalV * VERT_STRIDE, chunkKey, `${this.name}.interleavedVertex`, VERT_STRIDE);
+    uploads.enqueue(this.indexAttr, iRange.start, totalI, chunkKey, `${this.name}.index`, 3);
     this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
 
     const uploadBytes = (totalV * VERT_STRIDE + totalI) * 4;
@@ -870,6 +989,9 @@ class MergedPool implements PoolEntryBase {
         kind: 'merged',
         category,
         pool: this,
+        allocationKey,
+        chunkKey,
+        clearUploaded: false,
         vStart: vRange.start,
         vCount: totalV,
         iStart: iRange.start,
@@ -879,13 +1001,37 @@ class MergedPool implements PoolEntryBase {
     };
   }
 
-  releaseSlice(chunkKey: string, slice: MergedSlice, uploads: DirtyUploadQueue): number {
+  releaseSlice(_chunkKey: string, slice: MergedSlice, uploads: DirtyUploadQueue): number {
     (this.indexAttr.array as Uint32Array).fill(0, slice.iStart, slice.iStart + slice.iCount);
-    uploads.enqueue(this.indexAttr, slice.iStart, slice.iCount);
-    this.vertexPool.release(chunkKey);
-    this.indexPool.release(chunkKey);
-    this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
+    uploads.enqueue(
+      this.indexAttr, slice.iStart, slice.iCount, undefined, `${this.name}.index`, 3,
+      () => { slice.clearUploaded = true; },
+    );
+    // Keep storage quarantined until the zeroed index update was consumed by a
+    // render. Reusing these ranges while old GPU indices still reference them
+    // can connect a new building to stale vertices across the street.
+    this.retiredSlices.push(slice);
     return slice.iCount * 4;
+  }
+
+  finalizeRetiredSlots(): void {
+    if (this.retiredSlices.length === 0 || !this.retiredSlices.every((slice) => slice.clearUploaded)) return;
+    if (this.indexAttr.updateRanges.length > 0) return;
+    for (let i = 0; i < this.retiredSlices.length; i++) {
+      const slice = this.retiredSlices[i];
+      this.vertexPool.release(slice.allocationKey);
+      this.indexPool.release(slice.allocationKey);
+    }
+    this.retiredSlices.length = 0;
+    this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
+  }
+
+  get hasRetiredSlots(): boolean {
+    return this.retiredSlices.length > 0;
+  }
+
+  hasRetiredSlotsForKey(key: string): boolean {
+    return this.retiredSlices.some((slice) => slice.chunkKey === key);
   }
 
   dispose(): void {
@@ -1208,6 +1354,9 @@ export class CityBatchPool {
   ): number {
     const slices = this.chunkSlices.get(chunkKey);
     if (!slices) return 0;
+    // Drop queued writes for this evicted owner before queueing its clear ranges.
+    // If an adjacent range also belongs to a live chunk, cancelChunk preserves it.
+    this.uploads.cancelChunk(chunkKey);
     let uploadBytes = 0;
     for (let i = 0; i < slices.length; i++) {
       const s = slices[i];
@@ -1261,6 +1410,44 @@ export class CityBatchPool {
 
   getPendingUploadCount(): number {
     return this.uploads.getPendingCount();
+  }
+
+  getPendingUploadChunkCount(): number {
+    return this.uploads.getPendingChunkCount();
+  }
+
+  hasPendingUploadChunk(key: string): boolean {
+    return this.uploads.getChunkStats(key).pending > 0;
+  }
+
+  /** Recycles quarantined slices only after their clear range was rendered. */
+  finalizeRetiredSlots(): void {
+    for (const pool of this.instancedPools.values()) pool.finalizeRetiredSlots();
+    for (const pool of this.mergedPools.values()) pool.finalizeRetiredSlots();
+  }
+
+  hasPendingRetiredSlots(): boolean {
+    for (const pool of this.instancedPools.values()) if (pool.hasRetiredSlots) return true;
+    for (const pool of this.mergedPools.values()) if (pool.hasRetiredSlots) return true;
+    return false;
+  }
+
+  hasPendingRetiredSlotsForKey(key: string): boolean {
+    for (const pool of this.instancedPools.values()) if (pool.hasRetiredSlotsForKey(key)) return true;
+    for (const pool of this.mergedPools.values()) if (pool.hasRetiredSlotsForKey(key)) return true;
+    return false;
+  }
+
+  setUploadDiagnosticsEnabled(enabled: boolean): void {
+    this.uploads.setDiagnosticsEnabled(enabled);
+  }
+
+  takeUploadDiagnostics(): Array<{ buffer: string; bytes: number }> {
+    return this.uploads.takeDiagnostics();
+  }
+
+  recordExternalUpload(label: string, bytes: number): void {
+    this.uploads.recordExternalUpload(label, bytes);
   }
 
   getChunkPoolCount(chunkKey: string): number {

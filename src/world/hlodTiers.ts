@@ -1,0 +1,26 @@
+import {
+  HLOD_LOD1_PROXY_RADIUS_M,
+  HLOD_LOD2_HORIZON_RADIUS_M,
+} from '../config/cityConfig';
+
+export {
+  HLOD_LOD0_HERO_RADIUS_M,
+  HLOD_LOD1_PROXY_RADIUS_M,
+  HLOD_LOD2_HORIZON_RADIUS_M,
+} from '../config/cityConfig';
+
+export type HlodTier = 'lod0-hero' | 'lod1-proxy' | 'lod2-horizon' | 'outside';
+
+/** Chooses one opaque representation for a cell; committed LOD0 always owns visibility. */
+export function selectHlodTier(
+  distanceM: number,
+  lod0Committed: boolean,
+  lod1ProxyRadiusM = HLOD_LOD1_PROXY_RADIUS_M,
+  lod2HorizonRadiusM = HLOD_LOD2_HORIZON_RADIUS_M,
+): HlodTier {
+  if (!Number.isFinite(distanceM) || distanceM < 0) return 'outside';
+  if (lod0Committed) return 'lod0-hero';
+  if (distanceM <= lod1ProxyRadiusM) return 'lod1-proxy';
+  if (distanceM <= lod2HorizonRadiusM) return 'lod2-horizon';
+  return 'outside';
+}

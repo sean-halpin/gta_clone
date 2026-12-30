@@ -1,5 +1,15 @@
 # Things to Avoid
 
+## Pass 3 HLOD findings (2026-12-30)
+
+- Do not equate an active/staging city cell with a committed LOD0 cell. `HorizonImpostorManager` must consult the lifecycle's committed state before hiding either proxy tier; using `activeChunkKeys` as a committed set can create holes while 83 layers are still staging.
+- Lowering only the city background upload allowance does not guarantee a combined city + horizon cap. Measure the actual flushed frame total; current 400 km/h telemetry still reached `334,845B` after reducing the background allowance.
+- The current 400 km/h `missedAheadChunks` counter includes both hero-commit and Jolt readiness, while visible LOD1/L0 fallback ownership is a separate question. Keep these diagnostics distinct when interpreting a visual seam.
+- Do not cap the combined pending chunk count at 18 without preserving priority slots for the two center-lane hero cells. The attempted cap produced 2 missed hero crossings; the uncapped depth-first queue completed all 24. A final `belt-trim.index` VBO range can also upload on the same frame its chunk queue count reaches zero; treat that as completion work, not an idle leak.
+- Keep synthetic approach movement and its velocity look-ahead consistent. A 6m-per-50ms step labeled as 100 km/h inferred a 76m/s lead and overfilled streaming; use the actual speed-derived step and look-ahead.
+- Never cap dirty-range coalescing by bridging the nearest gap after 16 ranges. On a shared VBO that can cover hundreds of kilobytes and include stale slot indices. Keep disjoint ranges as separate `updateRanges` and align partial writes to an interleaved stride or complete triangle.
+- Do not return an evicted merged vertex/index slice to a free list when its zeroed index write is merely queued. Quarantine it until the clear is rendered, and cancel only pending ranges exclusively owned by the evicted chunk.
+
 Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Check this file before starting major work so we don't repeat mistakes.
 
 ## Known Pitfalls & Rules
@@ -85,4 +95,5 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Calling a heightfield recenter hitch fixed from only aggregate event counts.** The `groundRecenterCount` says how often the map moved, not how long those specific frames took. Preserve per-event `groundRecenterMs`, `rafDeltaMs`, upload bytes, and render time before claiming the stall is gone.
 - **Trusting source defaults to describe a live browser session.** `restoreCityConfig()` loads persisted JSON before scene creation, so a saved 320m boundary survived the source default moving to 280m and made browser captures disagree with clean audits. Version persisted-default migrations and report the active boundary with each visual run.
 - **Treating a pre-swept 8-bit shadow image as a heightfield.** It cannot support sun-direction shader ray marching or accurate low-resolution neighborhood queries. Keep raw normalized roof heights in R16F and trace in one shared receiver function used by real and impostor shaders.
+- **Collapsing too many disjoint GPU dirty ranges into one span.** The old fixed range-count fallback bridged unrelated chunk slices, could split packed attributes/indices at invalid boundaries, and left indices able to reference stale slot contents. Preserve disjoint ranges and gate index flushes on completion of all matching vertex ranges.
 - **Using unblurred pixel FLIP as a telephoto atlas grade.** Repeating impostor tiles cannot reproduce each randomized blind exactly. Gate isolated tiles on structural/color parity and sigma-6px alpha-clamped FLIP, while retaining unblurred FLIP for live handoffs and rooftop commit captures.

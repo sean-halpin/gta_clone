@@ -1,11 +1,11 @@
 # Tasks
 
-- [x] **Pass 2 checkpoint:** Commit shared lighting/AO parity and audit improvements. Defer the isolated test-booth Dusk/Night delta and sigma-6px/rooftop FLIP diagnostics; live rooftop RGB and requested browser budgets are passing. Begin Pass 3 3-tier HLOD.
+- [x] **Pass 2 checkpoint:** `c86fc88` records shared lighting/AO parity. Isolated test-booth Dusk/Night and FLIP remain diagnostic/deferred. Local push was rejected by approval review because the remote trust was not verified.
 
 ## Pass 2 Checkpoint (2026-12-30)
 
 - [x] Keep the Pass 2 live Dusk/Night roof/facade match, share outgoing-light staging, and record isolated audit/FLIP diagnostics for later HLOD verification.
-- [ ] Pass 3: replace the 280m box swap with hero LOD0, merged 3D LOD1 proxy, and distant LOD2 horizon tiers; resolve missed-ahead/late commits and verify the live Chrome budgets.
+- [ ] Pass 3: implement 130m LOD0 hero, 130–420m detailed LOD1 proxies, and 420–2500m LOD2 horizon. The city buffer integrity fix passes tests, idle uploads are `0B`, LOD0 reports `26`, hero/Jolt misses are `0`, and max upload is `308,680B`. HLOD queue peak remains `39`; do not mark the milestone complete from this streaming fix alone.
 - [x] Correct impostor audit accounting: count the atomic commit edge as a transition frame and sample `renderer.info.programs` after temporary audit archetype materials are disposed. The measured audit result is 44 programs / 102 draw calls; visual capture is 44 / 105.
 
 Track planned, active, and completed work here. Keep items short, specific, and linked to relevant files or experiments when helpful.
@@ -29,7 +29,7 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Blocked
 
-- Pass 2 acceptance and commit are blocked by the open visual and frame-time gates above. Pass 3 remains queued.
+- Pass 2 is checkpointed locally. Pass 3 is active; Pass 4 Grade F tiles are deferred, but the latest 400 km/h LOD0 population, queue, frame-time, and rooftop capture gates remain open. Do not mark Pass 3 complete until its streaming gates pass.
 
 ## Done
 
@@ -208,3 +208,4 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 - [x] Fix horizon-to-chunk mismatch & pop-in: switched to opaque-impostor fade order (`HorizonImpostorManager` 100% opaque with `impostorInwardEpsilon: 0.08m`, zero `discard` -> full Early-Z) while transitioning 3D chunks dither in via `aChunkFade` `0 -> 1` using transitioning-only material variants (`getChunkFadeMaterial`, `chunkShellDitherEnabled: true`) that merge back into zero-`discard` Early-Z batches once settled; added deterministic rooftop crown/ziggurat/spire/bulkhead boxes (`computeRooftopSilhouetteBoxes`), building-local window bay origin alignment (`aLocalOrigin`), and scene-driven PBR sun/hemi/ambient + Schlick Fresnel sky-dome glass reflections (`impostorLightScale`, `impostorGlassFresnel`) to `HorizonImpostorManager`; padded `outerDetailRadius` & `streetDetailRadius` by `outerDetailPadding: 60m` (`~235m`) and routed all culled detail meshes (`window-*`, `facade-*`, `roof-hvac-*`, `roof-water-tower-*`, `prop-*`, `storefront-*`) through `ensureDistanceFadeMaterial()`; wired all new controls into Debug Menu and updated `AGENTS.md`, `docs/TASKS.md`, and `docs/STATUS.md`.
 - [x] Performance-first Early-Z `HorizonImpostorManager` upgrade: kept custom `ShaderMaterial` with zero `discard`, vertex-shader instance hiding (`aVisibility` `Uint8Array`, fast-path `syncActiveChunks`), `renderOrder = 10` (`impostorEarlyZOrder: true`) after real city chunks, normalized `Uint8Array` blueprint colors (`aMasonryColor`, `aSpandrelColor`, `aTrimColor`), `vec4` `aLayoutMetrics(floorHeight, bayWidth, podiumHeight, buildingSeed)`, vertex-shader street-canyon & tier-seam AO (`vAo`, `impostorVertexAoIntensity`), axis-aligned analytic bevels + jamb recess shadows (zero TBN matrix, `impostorBevelStrength`), Schlick Fresnel + Blinn-Phong sun glint (`impostorGlassSpecular`), `fwidth()`-filtered hashed per-window blinds & night lights (`impostorNightWindowEmissive`), built-in Three.js `<tonemapping_fragment>`, `<colorspace_fragment>`, and `<fog_fragment>`, Debug Menu controls, and updated tests & docs.
 - [x] Fix impostor over-fogging & horizon skyline brightness mismatch: removed Three.js's built-in linear `#include <fog_fragment>` (`fog: false`) from `HorizonImpostorManager` (which was double/over-fogging against `scene.fog.far = 148.96m` at startup), extracted and shared the exact per-fragment `computeSharedHeightFogFactor()` (`SHARED_HEIGHT_FOG_GLSL`) between `analyticNightLighting.ts` and `horizonImpostors.ts` running right after `<tonemapping_fragment>` + `<colorspace_fragment>`, blended the `220m` outer horizon feather into the exact sky-dome ray gradient (`mix(uFogColor, uSkyZenithColor, pow(clamp(rayDir.y, 0.0, 1.0), 0.55))`), synced `environment.applyLiveConfig(renderer)` at startup in `main.ts`, added **Impostor Shared Height Fog** (`impostorFogEnabled`) toggle in Debug Menu, and updated tests & docs.
+- [ ] Pass 3 streaming integrity follow-up: retain the `<=24` pending visual/upload ceiling and zero missed 400 km/h crossings; the 100/200 km/h filmstrips now commit at 130m, but the rooftop audit still fails to observe a target row commit. Resolve that capture before checkpointing. Buffer queue tests cover aligned ranges, vertex-before-index ordering, and 50-chunk stream/evict integrity.

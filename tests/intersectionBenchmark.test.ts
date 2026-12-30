@@ -19,7 +19,7 @@ describe('intersection stress benchmark', () => {
   });
 
   it('keeps predictive lookahead above the safety floor and within the active window', () => {
-    expect(computeVelocityLookAheadDistance(400, 38)).toBe(38 * 4);
+    expect(computeVelocityLookAheadDistance(400, 38)).toBeCloseTo((400 / 3.6) * 2.5, 6);
     expect(computeVelocityLookAheadDistance(0, 38)).toBe(38 * 0.3);
     expect(computeVelocityLookAheadDistance(200, 38)).toBeGreaterThan(38 * 0.3);
   });

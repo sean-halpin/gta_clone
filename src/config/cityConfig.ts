@@ -6,6 +6,9 @@ import {
 
 export const SHADOW_HALF_EXTENT = 95;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
+export const HLOD_LOD0_HERO_RADIUS_M = 130;
+export const HLOD_LOD1_PROXY_RADIUS_M = 420;
+export const HLOD_LOD2_HORIZON_RADIUS_M = 2500;
 
 export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
 
@@ -335,6 +338,8 @@ export interface CityRuntimeConfig {
     impostorEarlyZOrder: boolean;
     impostorFogEnabled: boolean;
     horizonRadius: number;
+    /** Radius where detailed 3D stepped proxies become simplified horizon silhouettes. */
+    lod1ProxyRadiusM: number;
     impostorInwardEpsilon: number;
     impostorLightScale: number;
     impostorGlassFresnel: number;
@@ -666,8 +671,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       canyonMix: 0.52,
     },
     streaming: {
-      lockLoadRadiusToFog: true,
-      chunkLoadRadius: 280,
+      lockLoadRadiusToFog: false,
+      chunkLoadRadius: HLOD_LOD0_HERO_RADIUS_M,
       streetDetailRadius: 150,
       outerDetailRadius: 165,
       outerDetailPadding: 45,
@@ -693,7 +698,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorShaderDetail: true,
       impostorEarlyZOrder: true,
       impostorFogEnabled: true,
-      horizonRadius: 2000,
+      horizonRadius: HLOD_LOD2_HORIZON_RADIUS_M,
+      lod1ProxyRadiusM: HLOD_LOD1_PROXY_RADIUS_M,
       impostorInwardEpsilon: 0.0,
       impostorLightScale: 0.86,
       impostorGlassFresnel: 1.5,
@@ -722,8 +728,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       fogDensity: 0.00065,
       heightFogFalloff: 0.78,
       maxMidFogOpacity: 0.62,
-      outerHorizonFadeStart: 1400,
-      outerHorizonFadeEnd: 2000,
+      outerHorizonFadeStart: 1900,
+      outerHorizonFadeEnd: 2500,
     },
   };
 }
@@ -849,8 +855,8 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.horizon.fogDensity = 0.00065;
       c.horizon.heightFogFalloff = 0.78;
       c.horizon.maxMidFogOpacity = 0.62;
-      c.horizon.outerHorizonFadeStart = 1400;
-      c.horizon.outerHorizonFadeEnd = 2000;
+      c.horizon.outerHorizonFadeStart = 1900;
+      c.horizon.outerHorizonFadeEnd = 2500;
       c.interiors.litRatioUpper = 0.35;
       c.interiors.litRatioStorefront = 0.85;
       c.interiors.glassReflection = 0.58;
@@ -898,8 +904,8 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.horizon.fogDensity = 0.00095;
       c.horizon.heightFogFalloff = 0.72;
       c.horizon.maxMidFogOpacity = 0.7;
-      c.horizon.outerHorizonFadeStart = 1350;
-      c.horizon.outerHorizonFadeEnd = 2000;
+      c.horizon.outerHorizonFadeStart = 1900;
+      c.horizon.outerHorizonFadeEnd = 2500;
       c.interiors.glassReflection = 0.56;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;
@@ -941,8 +947,8 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.horizon.fogDensity = 0.00085;
       c.horizon.heightFogFalloff = 0.74;
       c.horizon.maxMidFogOpacity = 0.68;
-      c.horizon.outerHorizonFadeStart = 1400;
-      c.horizon.outerHorizonFadeEnd = 2000;
+      c.horizon.outerHorizonFadeStart = 1900;
+      c.horizon.outerHorizonFadeEnd = 2500;
     },
   },
   {
@@ -975,8 +981,8 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.horizon.fogDensity = 0.0019;
       c.horizon.heightFogFalloff = 0.45;
       c.horizon.maxMidFogOpacity = 0.85;
-      c.horizon.outerHorizonFadeStart = 1200;
-      c.horizon.outerHorizonFadeEnd = 1900;
+      c.horizon.outerHorizonFadeStart = 1900;
+      c.horizon.outerHorizonFadeEnd = 2500;
       c.interiors.glassReflection = 0.52;
       c.interiors.litWindowBrightness = 0.75;
       c.interiors.unlitWindowBrightness = 0.04;

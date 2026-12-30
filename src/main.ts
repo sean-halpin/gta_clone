@@ -198,6 +198,7 @@ horizonImpostors.update(
   seamFrozen ? seamAnchor.y : camera.position.z,
   cityStreamer.getActiveCellKeys(),
   true,
+  (key) => cityStreamer.isChunkCommitted(key),
 );
 
 // Bake the initial Sky-View LUT + PMREM environment before compiling scene shaders so Three.js
@@ -443,6 +444,8 @@ const applyCameraNear = () => {
 };
 
 const benchProfiler = new IntersectionBenchmarkProfiler();
+let idleCityUploadDiagnosticLogged = false;
+let benchPrestageSpeedKmh = 0;
 let benchResolve: ((r: IntersectionBenchReport | null) => void) | null = null;
 
 async function runIntersectionBenchmark(speedKmh: number, crossings: number): Promise<IntersectionBenchReport | null> {
@@ -452,7 +455,10 @@ async function runIntersectionBenchmark(speedKmh: number, crossings: number): Pr
     await driveController.enter();
   }
   const roadCenterX = driveController.snapToAvenueCenterline(0);
-  driveController.setRailMode(roadCenterX, speedKmh);
+  benchPrestageSpeedKmh = speedKmh;
+  // Hold position while the velocity-aware streaming corridor is prepared. The
+  // prior warmup drove at target speed and continuously replaced the queue.
+  driveController.setRailMode(roadCenterX, 0);
   // Let the normal frame-budgeted streamer finish mounting the drive-mode neighborhood before
   // measurements begin. This keeps initial scene construction out of the crossing sample.
   let waitFrames = 0;
@@ -464,6 +470,7 @@ async function runIntersectionBenchmark(speedKmh: number, crossings: number): Pr
   for (let i = 0; i < 8; i++) {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   }
+  driveController.setRailMode(roadCenterX, speedKmh);
   const pos = driveController.getCarPosition();
   const c = worldToCell(pos.x, pos.z, config);
   benchProfiler.start(roadCenterX, cellKey(c.cx, c.cz), crossings, speedKmh, getCellSize(config));
@@ -483,6 +490,12 @@ const finishBench = (aborted = false): void => {
   driveController.setAutopilotInput(null);
   const report = benchProfiler.stop();
   (report as unknown as Record<string, unknown>).visibleHorizonImpostorCount = horizonImpostors.getVisibleInstanceCount();
+  report.hlod = {
+    lod0HeroRadiusM: CITY_CONFIG.streaming.chunkLoadRadius,
+    lod1ProxyRadiusM: CITY_CONFIG.horizon.lod1ProxyRadiusM,
+    lod2HorizonRadiusM: CITY_CONFIG.horizon.horizonRadius,
+    visibleCells: horizonImpostors.getHlodTierCounts((key) => cityStreamer.isChunkCommitted(key)),
+  };
   (window as unknown as Record<string, unknown>).__lastRenderBreakdown = computeRenderBreakdown(scene, renderer, camera);
   (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
   if (!aborted) {
@@ -491,6 +504,7 @@ const finishBench = (aborted = false): void => {
   }
   const res = benchResolve;
   benchResolve = null;
+  benchPrestageSpeedKmh = 0;
   res?.(aborted ? null : report);
 };
 
@@ -512,6 +526,11 @@ async function runImpostorAuditNow(): Promise<ImpostorAuditResult | null> {
         renderer.info.reset();
         if (useBloom()) composer.render();
         else renderer.render(scene, camera);
+        // The audit advances city streaming in a synchronous synthetic frame
+        // loop, outside the live RAF telemetry drain. Consume its per-frame
+        // upload counters here so later audit frames keep their full budget.
+        cityStreamer.takeUploadedBufferBytes();
+        horizonImpostors.takeUploadedBufferBytes();
       },
       syncPresetLive: () => {
         environment.applyLiveConfig(renderer);
@@ -614,6 +633,7 @@ const debugMenu = new DebugMenu({
         seamFrozen ? seamAnchor.y : camera.position.z,
         cityStreamer.getActiveCellKeys(),
         true,
+        (key) => cityStreamer.isChunkCommitted(key),
       ) || rebuiltSinceRender;
     }
     if (section === 'flyby' && (key === 'heroSeedOffset' || key === 'skylineHeightAboveRoofs' || key === 'storefrontStandoff' || key === 'windowClimbStandoff' || key === 'streetAltitude')) {
@@ -647,7 +667,7 @@ const debugMenu = new DebugMenu({
     environment.applyLiveConfig(renderer);
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
-    horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true);
+    horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true, (key) => cityStreamer.isChunkCommitted(key));
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
   },
@@ -688,7 +708,7 @@ const debugMenu = new DebugMenu({
       rebuildCity: () => {
         rebuiltSinceRender = true;
         cityStreamer.rebuildAll(camera.position.x, camera.position.z);
-        horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true);
+        horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true, (key) => cityStreamer.isChunkCommitted(key));
         renderer.shadowMap.needsUpdate = true;
       },
       getRenderInfo: () => ({
@@ -1036,7 +1056,7 @@ if (import.meta.env.DEV) {
     }
     camera.updateProjectionMatrix();
     cityStreamer.update(camera.position.x, camera.position.z);
-    horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true);
+    horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true, (key) => cityStreamer.isChunkCommitted(key));
     infiniteGround.update(camera.position.x, camera.position.z);
     renderer.shadowMap.needsUpdate = true;
     renderer.info.reset();
@@ -1223,15 +1243,23 @@ function animate(now: number): void {
   const tFadeStart = performance.now();
   const fadeFinished = !seamFrozen && cityStreamer.updateFade(dt);
   lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
-  const benchLead = benchProfiler.active ? computeVelocityLookAheadDistance(benchProfiler.speedTargetKmh, getCellSize(config)) : 0;
+  const prestageSpeedKmh = benchProfiler.active ? benchProfiler.speedTargetKmh : benchPrestageSpeedKmh;
+  const benchLead = prestageSpeedKmh > 0
+    ? computeVelocityLookAheadDistance(prestageSpeedKmh, getCellSize(config))
+    : 0;
   // Keep the immediate next cell at the front of the generation queue while maintaining a
   // speed-derived lead target for the Jolt collider corridor.
-  const visualPriorityLead = Math.min(benchLead, getCellSize(config));
+  const visualPriorityLead = prestageSpeedKmh > 0 ? benchLead : Math.min(benchLead, getCellSize(config));
+  cityStreamer.setUploadDiagnosticsEnabled(
+    benchProfiler.active && !idleCityUploadDiagnosticLogged,
+  );
   const chunksChanged = !seamFrozen && cityStreamer.update(
     focusPos.x,
     focusPos.z,
     focusPos.x,
     focusPos.z + visualPriorityLead,
+    prestageSpeedKmh > 0 ? 2.5 : 0.5,
+    287 * 1024,
   );
   lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;
   lastPassTimings.batchRebuildMs = cityStreamer.lastBatchRebuildMs;
@@ -1245,6 +1273,9 @@ function animate(now: number): void {
       focusPos.x,
       focusPos.z,
       cityStreamer.getActiveCellKeys(),
+      false,
+      (key) => cityStreamer.isChunkCommitted(key),
+      Math.max(0, 315 * 1024 - cityStreamer.getFrameUploadedBufferBytes()),
     );
   }
   if (chunksChanged || fadeFinished) {
@@ -1355,7 +1386,27 @@ function animate(now: number): void {
   lastPassTimings.shadowBakeMs = shadowWillBake ? totalRenderMs : 0;
   lastPassTimings.renderMs = totalRenderMs;
 
-  const uploadedBufferBytes = cityStreamer.takeUploadedBufferBytes() + horizonImpostors.takeUploadedBufferBytes();
+  const cityUploadedBufferBytes = cityStreamer.takeUploadedBufferBytes();
+  const horizonUploadedBufferBytes = horizonImpostors.takeUploadedBufferBytes();
+  const uploadedBufferBytes = cityUploadedBufferBytes + horizonUploadedBufferBytes;
+  // The pending queue can reach zero on the same frame its final GPU range is
+  // flushed. Count that completion frame as visual work, not as an idle upload.
+  const pendingVisualChunksForTelemetry = Math.max(
+    cityStreamer.getPendingVisualCount(), cityUploadedBufferBytes > 0 ? 1 : 0,
+  );
+  if (
+    benchProfiler.active && !idleCityUploadDiagnosticLogged &&
+    pendingVisualChunksForTelemetry === 0 && cityUploadedBufferBytes > 4 * 1024
+  ) {
+    idleCityUploadDiagnosticLogged = true;
+    console.info('[cityUploadIdleTrace]', JSON.stringify({
+      cityUploadedBufferBytes,
+      pendingVisualChunks: pendingVisualChunksForTelemetry,
+      pendingCellQueueChunks: cityStreamer.getPendingCellQueueCount(),
+      pendingUploadChunks: cityStreamer.getPendingUploadChunkCount(),
+      buffers: cityStreamer.takeUploadDiagnostics(),
+    }));
+  }
   if (benchProfiler.active && drivingActive) {
     const cp = driveController.getCarPosition();
     const cellSize = getCellSize(config);
@@ -1363,14 +1414,22 @@ function animate(now: number): void {
     const cellX0 = Math.floor(cp.x / cellSize);
     const cellZ = Math.round(cp.z / cellSize);
     const crossed = benchProfiler.updateCell(cellX0, cellZ);
-    let missedAhead = 0;
-    if (
-      crossed &&
-      (!cityStreamer.isChunkCommitted(`${cellX0},${cellZ + 1}`) ||
-        !cityStreamer.isChunkCommitted(`${cellX0 + 1},${cellZ + 1}`) ||
-        !driveController.hasJoltChunk(cellX0, cellZ + 1) ||
-        !driveController.hasJoltChunk(cellX0 + 1, cellZ + 1))
-    ) missedAhead = 1;
+    const missedHeroAhead = crossed && (
+      !cityStreamer.isChunkCommitted(`${cellX0},${cellZ + 1}`) ||
+      !cityStreamer.isChunkCommitted(`${cellX0 + 1},${cellZ + 1}`)
+    ) ? 1 : 0;
+    const missedJoltAhead = crossed && (
+      !driveController.hasJoltChunk(cellX0, cellZ + 1) ||
+      !driveController.hasJoltChunk(cellX0 + 1, cellZ + 1)
+    ) ? 1 : 0;
+    if (crossed && missedHeroAhead > 0 && benchProfiler.crossings === 1) {
+      const missedKeys = [`${cellX0},${cellZ + 1}`, `${cellX0 + 1},${cellZ + 1}`];
+      console.error('[heroCrossingMiss]', JSON.stringify({
+        crossing: 1,
+        cells: missedKeys.map((key) => ({ key, ...cityStreamer.getChunkUploadProgress(key) })),
+      }));
+    }
+    const missedAhead = missedHeroAhead || missedJoltAhead ? 1 : 0;
     const driveTelemetry = driveController.getTelemetry();
     const joltStreamMs = driveController.getJoltStreamMs();
     const joltStepMs = driveTelemetry?.joltSimulationMs ?? 0;
@@ -1382,8 +1441,11 @@ function animate(now: number): void {
       lastPassTimings.impostorUpdateMs, joltStreamMs, joltStepMs, groundRecenterMs, vehicleCamAudioMs,
       totalRenderMs, uploadedBufferBytes, sceneRenderStats.calls, sceneRenderStats.triangles,
       renderer.info.programs?.length ?? 0, driveTelemetry?.speedKmh ?? 0,
-      cityStreamer.getPendingVisualCount(), driveController.getPendingJoltItems(), missedAhead,
+      pendingVisualChunksForTelemetry, driveController.getPendingJoltItems(), missedAhead,
       shadowWillBake, driveTelemetry?.groundRecentered ?? false, crossed,
+      cityUploadedBufferBytes, horizonUploadedBufferBytes,
+      missedHeroAhead, missedJoltAhead,
+      cityStreamer.getPendingCellQueueCount(), cityStreamer.getPendingUploadChunkCount(),
     );
     if (done) finishBench(false);
   }
@@ -1422,7 +1484,7 @@ function animate(now: number): void {
         const x = camera.position.x;
         const z = camera.position.z;
         cityStreamer.rebuildAll(x, z);
-        horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true);
+        horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true, (key) => cityStreamer.isChunkCommitted(key));
         renderer.shadowMap.needsUpdate = true;
         audit.resolve(summarizeFlybyFrameSamples(audit.samples));
       }

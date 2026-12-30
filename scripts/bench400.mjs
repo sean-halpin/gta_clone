@@ -31,6 +31,8 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   page.on('console', (msg) => {
+    if (msg.text().includes('[cityUploadIdleTrace]')) console.log(msg.text());
+    if (msg.text().includes('[heroCrossingMiss]')) console.log(msg.text());
     if (msg.type() === 'warning' && msg.text().includes('CityBatchPool')) console.log('[warn]', msg.text());
   });
   await page.goto(URL);

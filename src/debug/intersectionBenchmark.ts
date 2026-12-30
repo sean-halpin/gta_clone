@@ -16,13 +16,21 @@ export interface BenchFrameSample {
   vehicleCamAudioMs: number;
   threeRenderMs: number;
   uploadedBufferBytes: number;
+  cityUploadedBufferBytes?: number;
+  horizonUploadedBufferBytes?: number;
   drawCalls: number;
   triangles: number;
   programs: number;
   speedKmh: number;
   maxPendingVisualChunks: number;
+  maxPendingCellQueueChunks?: number;
+  maxPendingCityUploadChunks?: number;
+  idleVisualFrameCount?: number;
+  maxCityUploadedWhenVisualIdle?: number;
   maxPendingJoltItems: number;
   missedAheadChunks: number;
+  missedHeroAheadChunks?: number;
+  missedJoltAheadChunks?: number;
   shadowRebaked: boolean;
   groundRecentered: boolean;
   chunkBoundaryCrossed: boolean;
@@ -54,6 +62,8 @@ export interface PrevBenchFrame {
   threeRenderMs: number;
   unaccountedJsMs: number;
   uploadedBufferBytes: number;
+  missedHeroAheadChunks: number;
+  missedJoltAheadChunks: number;
   shadowRebaked: boolean;
   groundRecentered: boolean;
   drawCalls: number;
@@ -86,6 +96,8 @@ export interface WorstBenchFrame {
   pendingVisualChunks: number;
   pendingJoltItems: number;
   missedAheadChunks: number;
+  missedHeroAheadChunks: number;
+  missedJoltAheadChunks: number;
   drawCalls: number;
   triangles: number;
   programs: number;
@@ -109,13 +121,29 @@ export interface IntersectionBenchReport {
   maxJoltStreamMs: number;
   maxBatcherMs: number;
   maxPendingVisualChunks: number;
+  maxPendingCellQueueChunks: number;
+  maxPendingCityUploadChunks: number;
+  idleVisualFrameCount: number;
+  maxCityUploadedWhenVisualIdle: number;
   maxPendingJoltItems: number;
   missedAheadChunks: number;
+  missedHeroAheadChunks: number;
+  missedJoltAheadChunks: number;
+  missedAheadEvents: Array<{ frameIndex: number; crossingIndex: number; offsetFromCrossing: number; heroMissing: boolean; joltMissing: boolean }>;
   shadowRebakeCount: number;
   groundRecenterCount: number;
   maxPrograms: number;
   maxDrawCalls: number;
   maxUploadedBufferBytes: number;
+  maxCityUploadedBufferBytes: number;
+  maxHorizonUploadedBufferBytes: number;
+  meanHorizonUploadBytesWhenCityIdle: number;
+  hlod?: {
+    lod0HeroRadiusM: number;
+    lod1ProxyRadiusM: number;
+    lod2HorizonRadiusM: number;
+    visibleCells: { lod0HeroCells: number; lod1ProxyCells: number; lod2HorizonCells: number };
+  };
   worstFrames: WorstBenchFrame[];
   offsetBreakdown: OffsetBucketStats[];
 }
@@ -133,11 +161,10 @@ export function computeOnRailsPose(currentZ: number, dtSeconds: number, speedKmh
   };
 }
 
-/** Speed-based build lead, capped so the active visual window still covers the car. */
+/** Time-based staging lead: a full 2.5 seconds of forward travel at target speed. */
 export function computeVelocityLookAheadDistance(speedKmh: number, cellSize: number, leadSeconds = 2.5): number {
   const floor = cellSize * 0.3;
-  const maxLead = cellSize * 4;
-  return Math.min(maxLead, Math.max(floor, Math.max(0, speedKmh) / 3.6 * Math.max(0, leadSeconds)));
+  return Math.max(floor, Math.max(0, speedKmh) / 3.6 * Math.max(0, leadSeconds));
 }
 
 /** Legacy PD controller retained for non-rail benchmark experiments. */
@@ -175,6 +202,8 @@ export class IntersectionBenchmarkProfiler {
   private readonly vehicleCamAudio = new Float32Array(BENCH_RING_CAPACITY);
   private readonly render = new Float32Array(BENCH_RING_CAPACITY);
   private readonly uploadedBytes = new Uint32Array(BENCH_RING_CAPACITY);
+  private readonly cityUploadedBytes = new Uint32Array(BENCH_RING_CAPACITY);
+  private readonly horizonUploadedBytes = new Uint32Array(BENCH_RING_CAPACITY);
   private readonly drawCalls = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly triangles = new Uint32Array(BENCH_RING_CAPACITY);
   private readonly programs = new Uint8Array(BENCH_RING_CAPACITY);
@@ -182,12 +211,18 @@ export class IntersectionBenchmarkProfiler {
   private readonly pendingVisual = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly pendingJolt = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly missedAhead = new Uint8Array(BENCH_RING_CAPACITY);
+  private readonly missedHeroAhead = new Uint8Array(BENCH_RING_CAPACITY);
+  private readonly missedJoltAhead = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly shadowRebaked = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly groundRecentered = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly crossingIndices = new Uint16Array(BENCH_RING_CAPACITY);
 
   private count = 0;
   private crossingCount = 0;
+  private maxPendingCellQueueChunks = 0;
+  private maxPendingCityUploadChunks = 0;
+  private idleVisualFrameCount = 0;
+  private maxCityUploadedWhenVisualIdle = 0;
   active = false;
   roadCenterX = 0;
   targetCrossings = BENCH_TARGET_CROSSINGS;
@@ -200,6 +235,10 @@ export class IntersectionBenchmarkProfiler {
   start(roadCenterX: number, initialCellKey: string, targetCrossings = BENCH_TARGET_CROSSINGS, speedTargetKmh = BENCH_TARGET_SPEED_KMH, cellSizeM = 38): void {
     this.count = 0;
     this.crossingCount = 0;
+    this.maxPendingCellQueueChunks = 0;
+    this.maxPendingCityUploadChunks = 0;
+    this.idleVisualFrameCount = 0;
+    this.maxCityUploadedWhenVisualIdle = 0;
     this.roadCenterX = roadCenterX;
     this.lastCellKey = initialCellKey;
     const comma = initialCellKey.indexOf(',');
@@ -240,6 +279,10 @@ export class IntersectionBenchmarkProfiler {
       sample.threeRenderMs, sample.uploadedBufferBytes, sample.drawCalls, sample.triangles, sample.programs,
       sample.speedKmh, sample.maxPendingVisualChunks, sample.maxPendingJoltItems, sample.missedAheadChunks,
       sample.shadowRebaked, sample.groundRecentered, sample.chunkBoundaryCrossed,
+      sample.cityUploadedBufferBytes ?? sample.uploadedBufferBytes,
+      sample.horizonUploadedBufferBytes ?? 0,
+      sample.missedHeroAheadChunks ?? sample.missedAheadChunks,
+      sample.missedJoltAheadChunks ?? 0,
     );
   }
 
@@ -249,6 +292,9 @@ export class IntersectionBenchmarkProfiler {
     threeRenderMs: number, uploadedBufferBytes: number, drawCalls: number, triangles: number, programs: number,
     speedKmh: number, pendingVisualChunks: number, pendingJoltItems: number, missedAheadChunks: number,
     shadowRebaked: boolean, groundRecentered: boolean, chunkBoundaryCrossed: boolean,
+    cityUploadedBufferBytes = uploadedBufferBytes, horizonUploadedBufferBytes = 0,
+    missedHeroAheadChunks = missedAheadChunks, missedJoltAheadChunks = 0,
+    pendingCellQueueChunks = pendingVisualChunks, pendingCityUploadChunks = 0,
   ): boolean {
     if (!this.active) return false;
     const i = this.count;
@@ -271,13 +317,23 @@ export class IntersectionBenchmarkProfiler {
     this.vehicleCamAudio[i] = vehicleCamAudioMs;
     this.render[i] = threeRenderMs;
     this.uploadedBytes[i] = Math.max(0, uploadedBufferBytes);
+    this.cityUploadedBytes[i] = Math.max(0, cityUploadedBufferBytes);
+    this.horizonUploadedBytes[i] = Math.max(0, horizonUploadedBufferBytes);
     this.drawCalls[i] = Math.max(0, drawCalls);
     this.triangles[i] = Math.max(0, triangles);
     this.programs[i] = Math.max(0, programs);
     this.speeds[i] = speedKmh;
     this.pendingVisual[i] = Math.max(0, pendingVisualChunks);
+    this.maxPendingCellQueueChunks = Math.max(this.maxPendingCellQueueChunks, pendingCellQueueChunks);
+    this.maxPendingCityUploadChunks = Math.max(this.maxPendingCityUploadChunks, pendingCityUploadChunks);
+    if (pendingVisualChunks === 0) {
+      this.idleVisualFrameCount += 1;
+      this.maxCityUploadedWhenVisualIdle = Math.max(this.maxCityUploadedWhenVisualIdle, cityUploadedBufferBytes);
+    }
     this.pendingJolt[i] = Math.max(0, pendingJoltItems);
     this.missedAhead[i] = missedAheadChunks > 0 ? 1 : 0;
+    this.missedHeroAhead[i] = missedHeroAheadChunks > 0 ? 1 : 0;
+    this.missedJoltAhead[i] = missedJoltAheadChunks > 0 ? 1 : 0;
     this.shadowRebaked[i] = shadowRebaked ? 1 : 0;
     this.groundRecentered[i] = groundRecentered ? 1 : 0;
     if (chunkBoundaryCrossed) this.crossingIndices[this.crossingCount++] = i;
@@ -292,9 +348,15 @@ export class IntersectionBenchmarkProfiler {
         timestampIso: new Date().toISOString(), speedTargetKmh: this.speedTargetKmh, crossings: 0, frameCount: 0,
         averageDistanceM: 0, avgFps: 0, onePctLowFps: 0, zeroPointOnePctLowFps: 0, p99FrameMs: 0,
         worstFrameMs: 0, framesOver95Ms: 0, avgCpuWorkMs: 0, avgSpeedKmh: 0, minSpeedKmh: 0,
-        maxJoltStreamMs: 0, maxBatcherMs: 0, maxPendingVisualChunks: 0, maxPendingJoltItems: 0,
-        missedAheadChunks: 0, shadowRebakeCount: 0, groundRecenterCount: 0, maxPrograms: 0,
-        maxDrawCalls: 0, maxUploadedBufferBytes: 0, worstFrames: [], offsetBreakdown: [],
+        maxJoltStreamMs: 0, maxBatcherMs: 0, maxPendingVisualChunks: 0,
+        maxPendingCellQueueChunks: 0, maxPendingCityUploadChunks: 0,
+        idleVisualFrameCount: 0, maxCityUploadedWhenVisualIdle: 0, maxPendingJoltItems: 0,
+        missedAheadChunks: 0, missedHeroAheadChunks: 0, missedJoltAheadChunks: 0,
+        missedAheadEvents: [],
+        shadowRebakeCount: 0, groundRecenterCount: 0, maxPrograms: 0,
+        maxDrawCalls: 0, maxUploadedBufferBytes: 0, maxCityUploadedBufferBytes: 0,
+        maxHorizonUploadedBufferBytes: 0, meanHorizonUploadBytesWhenCityIdle: 0,
+        worstFrames: [], offsetBreakdown: [],
       };
     }
 
@@ -302,7 +364,10 @@ export class IntersectionBenchmarkProfiler {
     let sumRaf = 0, sumCpu = 0, sumSpeed = 0, minSpeed = Infinity;
     let framesOver95Ms = 0, maxJoltStreamMs = 0, maxBatcherMs = 0;
     let maxPendingVisualChunks = 0, maxPendingJoltItems = 0, missedAheadChunks = 0;
+    let missedHeroAheadChunks = 0, missedJoltAheadChunks = 0;
     let shadowRebakeCount = 0, groundRecenterCount = 0, maxPrograms = 0, maxDrawCalls = 0, maxUploadedBufferBytes = 0;
+    let maxCityUploadedBufferBytes = 0, maxHorizonUploadedBufferBytes = 0;
+    let horizonBytesWhenCityIdle = 0, cityIdleFrames = 0;
     for (let i = 0; i < n; i++) {
       const raf = this.rafDelta[i];
       sumRaf += raf;
@@ -315,11 +380,19 @@ export class IntersectionBenchmarkProfiler {
       if (this.pendingVisual[i] > maxPendingVisualChunks) maxPendingVisualChunks = this.pendingVisual[i];
       if (this.pendingJolt[i] > maxPendingJoltItems) maxPendingJoltItems = this.pendingJolt[i];
       missedAheadChunks += this.missedAhead[i];
+      missedHeroAheadChunks += this.missedHeroAhead[i];
+      missedJoltAheadChunks += this.missedJoltAhead[i];
       shadowRebakeCount += this.shadowRebaked[i];
       groundRecenterCount += this.groundRecentered[i];
       if (this.programs[i] > maxPrograms) maxPrograms = this.programs[i];
       if (this.drawCalls[i] > maxDrawCalls) maxDrawCalls = this.drawCalls[i];
       if (this.uploadedBytes[i] > maxUploadedBufferBytes) maxUploadedBufferBytes = this.uploadedBytes[i];
+      if (this.cityUploadedBytes[i] > maxCityUploadedBufferBytes) maxCityUploadedBufferBytes = this.cityUploadedBytes[i];
+      if (this.horizonUploadedBytes[i] > maxHorizonUploadedBufferBytes) maxHorizonUploadedBufferBytes = this.horizonUploadedBytes[i];
+      if (this.cityBatcher[i] === 0 && this.pendingVisual[i] === 0) {
+        horizonBytesWhenCityIdle += this.horizonUploadedBytes[i];
+        cityIdleFrames++;
+      }
     }
 
     const avgMs = sumRaf / n;
@@ -353,6 +426,28 @@ export class IntersectionBenchmarkProfiler {
     });
 
     const sortedIndices = Array.from({ length: n }, (_, i) => i).sort((a, b) => this.rafDelta[a] - this.rafDelta[b]);
+    const missedAheadEvents: IntersectionBenchReport['missedAheadEvents'] = [];
+    for (let frameIndex = 0; frameIndex < n; frameIndex++) {
+      if (!this.missedAhead[frameIndex]) continue;
+      let closestCrossing = -1;
+      let offsetFromCrossing = -1;
+      let closestDistance = Infinity;
+      for (let k = 0; k < this.crossingCount; k++) {
+        const dist = frameIndex - this.crossingIndices[k];
+        if (Math.abs(dist) < closestDistance) {
+          closestDistance = Math.abs(dist);
+          closestCrossing = k + 1;
+          offsetFromCrossing = dist;
+        }
+      }
+      missedAheadEvents.push({
+        frameIndex,
+        crossingIndex: closestCrossing,
+        offsetFromCrossing,
+        heroMissing: this.missedHeroAhead[frameIndex] > 0,
+        joltMissing: this.missedJoltAhead[frameIndex] > 0,
+      });
+    }
     const worstFrames: WorstBenchFrame[] = [];
     for (let wi = n - 1; wi >= Math.max(0, n - 5); wi--) {
       const frameIndex = sortedIndices[wi];
@@ -375,6 +470,7 @@ export class IntersectionBenchmarkProfiler {
         threeRenderMs: this.render[pi], unaccountedJsMs: this.unaccountedJs[pi],
         uploadedBufferBytes: this.uploadedBytes[pi], shadowRebaked: this.shadowRebaked[pi] !== 0,
         groundRecentered: this.groundRecentered[pi] !== 0, drawCalls: this.drawCalls[pi],
+        missedHeroAheadChunks: this.missedHeroAhead[pi], missedJoltAheadChunks: this.missedJoltAhead[pi],
         triangles: this.triangles[pi], programs: this.programs[pi],
       };
       worstFrames.push({
@@ -388,6 +484,7 @@ export class IntersectionBenchmarkProfiler {
         uploadedBufferBytes: this.uploadedBytes[frameIndex], shadowRebaked: this.shadowRebaked[frameIndex] !== 0,
         groundRecentered: this.groundRecentered[frameIndex] !== 0, pendingVisualChunks: this.pendingVisual[frameIndex],
         pendingJoltItems: this.pendingJolt[frameIndex], missedAheadChunks: this.missedAhead[frameIndex],
+        missedHeroAheadChunks: this.missedHeroAhead[frameIndex], missedJoltAheadChunks: this.missedJoltAhead[frameIndex],
         drawCalls: this.drawCalls[frameIndex], triangles: this.triangles[frameIndex], programs: this.programs[frameIndex],
       });
     }
@@ -400,7 +497,16 @@ export class IntersectionBenchmarkProfiler {
       p99FrameMs, worstFrameMs, framesOver95Ms, avgCpuWorkMs: sumCpu / n,
       avgSpeedKmh: sumSpeed / n, minSpeedKmh: Number.isFinite(minSpeed) ? minSpeed : 0,
       maxJoltStreamMs, maxBatcherMs, maxPendingVisualChunks, maxPendingJoltItems, missedAheadChunks,
-      shadowRebakeCount, groundRecenterCount, maxPrograms, maxDrawCalls, maxUploadedBufferBytes, worstFrames, offsetBreakdown,
+      maxPendingCellQueueChunks: this.maxPendingCellQueueChunks,
+      maxPendingCityUploadChunks: this.maxPendingCityUploadChunks,
+      idleVisualFrameCount: this.idleVisualFrameCount,
+      maxCityUploadedWhenVisualIdle: this.maxCityUploadedWhenVisualIdle,
+      missedHeroAheadChunks, missedJoltAheadChunks,
+      missedAheadEvents,
+      shadowRebakeCount, groundRecenterCount, maxPrograms, maxDrawCalls, maxUploadedBufferBytes,
+      maxCityUploadedBufferBytes, maxHorizonUploadedBufferBytes,
+      meanHorizonUploadBytesWhenCityIdle: cityIdleFrames > 0 ? horizonBytesWhenCityIdle / cityIdleFrames : 0,
+      worstFrames, offsetBreakdown,
     };
   }
 }

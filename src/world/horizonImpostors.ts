@@ -14,6 +14,7 @@ import {
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { WINDOW_PANE_LIGHTING_GLSL } from '../lighting/windowPaneLighting';
 import { HorizonShadowMap } from './horizonShadowMap';
+import { selectHlodTier } from './hlodTiers';
 import {
   computeRooftopSilhouetteBoxes,
   computeTierLayout,
@@ -25,6 +26,12 @@ import { canHideImpostorForChunk } from './chunkLifecycle';
 
 const MAX_IMPOSTOR_INSTANCES = 28000;
 const IMPOSTOR_REBUILD_STRIDE_CELLS = 5;
+
+export interface HlodTierCounts {
+  lod0HeroCells: number;
+  lod1ProxyCells: number;
+  lod2HorizonCells: number;
+}
 
 function styleToId(style: ArchitecturalStyle): number {
   return style === 'international' ? 2 : style === 'beaux-arts' ? 1 : 0;
@@ -630,6 +637,8 @@ export class HorizonImpostorManager {
     worldZ: number,
     activeChunkKeys: ReadonlySet<string>,
     force = false,
+    isChunkCommitted?: (key: string) => boolean,
+    uploadBudgetBytes = 315 * 1024,
   ): boolean {
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
     if (!this.mesh.visible) return false;
@@ -652,14 +661,17 @@ export class HorizonImpostorManager {
     const ringMoved = ringX !== this.ringX || ringZ !== this.ringZ;
 
     if (!needsFullReset && !ringMoved && this.pendingRingAdds.length === 0) {
-      this.syncActiveChunks(activeChunkKeys);
+      this.syncActiveChunks(activeChunkKeys, isChunkCommitted);
       return false;
     }
 
     const buildRadius = horizonRadius + stride * cellSize * Math.SQRT1_2;
     const maxCells = Math.ceil(buildRadius / cellSize);
     const maxDistSq = buildRadius * buildRadius;
-    const farSimplifySq = Math.pow(horizonRadius * 0.55, 2);
+    // LOD1 uses the existing stepped 3D block proxies (same opaque instanced mesh,
+    // atlas PBR material, shared shadows/AO/fog). Beyond 420m, LOD2 uses one simple
+    // block per building. Both tiers share this ring and never overlap per cell.
+    const lod1Radius = THREE.MathUtils.clamp(CITY_CONFIG.horizon.lod1ProxyRadiusM, 130, horizonRadius);
     const crownDetailSq = Math.pow(Math.min(horizonRadius, 1200), 2);
     const bayW = METRIC.bayWidth;
     const floorH = METRIC.shaftFloorHeight;
@@ -771,7 +783,9 @@ export class HorizonImpostorManager {
       if (cell.isPark) return;
       const wx = cx * cellSize;
       const wz = cz * cellSize;
-      const visibleByte = activeChunkKeys.has(key) ? 0 : 255;
+      const visibleByte = canHideImpostorForChunk(
+        isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key),
+      ) ? 0 : 255;
       const layout = computeTierLayout(cell.building);
       const palette = STYLE_PALETTES[cell.building.style];
       const sId = styleToId(cell.building.style);
@@ -851,7 +865,13 @@ export class HorizonImpostorManager {
           const wz = cz * cellSize;
           const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
           if (distSq > maxDistSq) continue;
-          emitCell(cx, cz, `${cx},${cz}`, distSq <= farSimplifySq, distSq);
+          emitCell(
+            cx,
+            cz,
+            `${cx},${cz}`,
+            selectHlodTier(Math.sqrt(distSq), false, lod1Radius, horizonRadius) === 'lod1-proxy',
+            distSq,
+          );
         }
       }
       this.mesh.count = this.highWaterCount;
@@ -889,7 +909,7 @@ export class HorizonImpostorManager {
           const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
           if (distSq > maxDistSq) continue;
           const key = `${cx},${cz}`;
-          const detailed = distSq <= farSimplifySq;
+          const detailed = selectHlodTier(Math.sqrt(distSq), false, lod1Radius, horizonRadius) === 'lod1-proxy';
           const existing = this.cellToSlots.get(key);
           if (!existing || existing.detailed !== detailed) {
             this.pendingRingAdds.push({ cx, cz, key, detailed, distSq });
@@ -900,11 +920,34 @@ export class HorizonImpostorManager {
     }
 
     // 3. Time-slice entering cell uploads: <= 20 cells/frame (< 0.35ms CPU, <= 40 KB/frame GPU upload).
+    const bytesPerSlot = 127;
+    const estimateItemBytes = (item: (typeof this.pendingRingAdds)[number]): number => {
+      const oldCount = this.cellToSlots.get(item.key)?.slots.length ?? 0;
+      const cell = generateCell(item.cx, item.cz, this.config);
+      if (cell.isPark) return oldCount;
+      let slots = 1;
+      if (item.detailed) {
+        const layout = computeTierLayout(cell.building);
+        slots = layout.shaftTiers.length;
+        if (item.distSq <= crownDetailSq) {
+          slots += computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns).length;
+        }
+      }
+      return Math.max(slots, oldCount) * bytesPerSlot + oldCount;
+    };
+    // Apply chunk-commit visibility first, then spend only the remaining shared
+    // city+horizon frame allowance on ring slot replacement uploads.
+    this.syncActiveChunks(activeChunkKeys, isChunkCommitted);
+    let remainingUploadBytes = Math.max(0, uploadBudgetBytes - this.pendingUploadBytes);
     const maxCellsPerFrame = 20;
     let drained = 0;
     while (this.pendingRingAdds.length > 0 && drained < maxCellsPerFrame) {
-      const item = this.pendingRingAdds.shift()!;
+      const item = this.pendingRingAdds[0];
+      const estimatedBytes = estimateItemBytes(item);
+      if (estimatedBytes > remainingUploadBytes) break;
+      this.pendingRingAdds.shift();
       emitCell(item.cx, item.cz, item.key, item.detailed, item.distSq);
+      remainingUploadBytes -= estimatedBytes;
       drained += 1;
     }
 
@@ -939,7 +982,6 @@ export class HorizonImpostorManager {
       this.pendingUploadBytes += span;
     }
 
-    this.syncActiveChunks(activeChunkKeys);
     return drained > 0 || ringMoved;
   }
 
@@ -962,6 +1004,20 @@ export class HorizonImpostorManager {
       if (this.visibilityFlags[i] >= 128) visible += 1;
     }
     return visible;
+  }
+
+  /** One-shot audit snapshot of the mutually exclusive cell representations. */
+  getHlodTierCounts(isChunkCommitted: (key: string) => boolean): HlodTierCounts {
+    const counts: HlodTierCounts = { lod0HeroCells: 0, lod1ProxyCells: 0, lod2HorizonCells: 0 };
+    for (const [key, entry] of this.cellToSlots) {
+      if (isChunkCommitted(key)) {
+        counts.lod0HeroCells++;
+      } else if (entry.slots.length && this.visibilityFlags[entry.slots[0]] >= 128) {
+        if (entry.detailed) counts.lod1ProxyCells++;
+        else counts.lod2HorizonCells++;
+      }
+    }
+    return counts;
   }
 
   syncActiveChunks(

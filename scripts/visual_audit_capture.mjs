@@ -26,7 +26,17 @@ function writeDataUrl(filePath, dataUrl) {
   fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
 }
 
+function removeJpegFiles(dir) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const filePath = path.join(dir, entry.name);
+    if (entry.isDirectory()) removeJpegFiles(filePath);
+    else if (/\.jpe?g$/i.test(entry.name)) fs.rmSync(filePath);
+  }
+}
+
 fs.mkdirSync(OUT_DIR, { recursive: true });
+removeJpegFiles(OUT_DIR);
 const server = spawn('npx', ['vite', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
 let browser;
 try {
@@ -38,7 +48,12 @@ try {
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
-  page.on('console', (m) => { if (m.type() === 'error') console.log('[browser console]', m.text()); });
+  page.on('console', (m) => {
+    if (m.text().includes('[handoffPriorityTrace]')) console.log(m.text());
+    if (m.text().includes('[rooftopTargetMiss]')) console.log(m.text());
+    if (m.text().includes('[approachSwapMiss]')) console.log(m.text());
+    if (m.type() === 'error') console.log('[browser console]', m.text());
+  });
   await page.goto(BASE_URL);
   await page.waitForFunction(() => typeof window.__captureLookDevFrame === 'function' && typeof window.__runVisualAudit === 'function', null, { timeout: 60000 });
   await page.waitForTimeout(800);

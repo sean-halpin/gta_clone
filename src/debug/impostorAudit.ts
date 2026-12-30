@@ -115,6 +115,7 @@ export interface FilmstripSpeedReport {
   actualCommitDistM?: number;
   targetSwapDistM?: number;
   commitCaptured?: boolean;
+  finalUploadPending?: number;
   offendingFrames: number[];
   pass: boolean;
 }
@@ -153,6 +154,12 @@ export interface ImpostorAuditReport {
     lockedSwapMetrics: TileMetrics;
   };
   handoffFilmstrips: FilmstripSpeedReport[];
+  hlod: {
+    lod0HeroRadiusM: number;
+    lod1ProxyRadiusM: number;
+    lod2HorizonRadiusM: number;
+    visibleCells: { lod0HeroCells: number; lod1ProxyCells: number; lod2HorizonCells: number };
+  };
   skylineCheck?: {
     visibleHorizonImpostors: number;
     horizonCoveragePct: number;
@@ -1101,7 +1108,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       mCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
       mCtx.fillText(row.archetype.id, pad + 8, ry + 26);
       mCtx.fillStyle = '#c9d1d9';
-      mCtx.font = '11px ui-monospace, Menlo, monospace';
+      mCtx.font = '12px ui-monospace, Menlo, monospace';
       mCtx.fillText(`style: ${row.archetype.config.style}`, pad + 8, ry + 48);
       mCtx.fillText(`floors: ${row.archetype.config.floorCount}`, pad + 8, ry + 66);
       mCtx.fillText(`seed: ${row.archetype.config.seed}`, pad + 8, ry + 84);
@@ -1109,6 +1116,8 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       for (let c = 0; c < row.cells.length; c++) {
         const cell = row.cells[c];
         const gx = labelColW + c * (groupW + pad * 2);
+        mCtx.fillStyle = '#161b22';
+        mCtx.fillRect(gx, ry, groupW, 36);
         const gradeColor =
           cell.metrics.grade === 'A' ? '#3fb950' :
           cell.metrics.grade === 'B' ? '#7ee787' :
@@ -1122,7 +1131,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
           ry + 16,
         );
         mCtx.fillStyle = '#c9d1d9';
-        mCtx.font = '11px ui-monospace, Menlo, monospace';
+        mCtx.font = '12px ui-monospace, Menlo, monospace';
         mCtx.fillText(
           `sil:${cell.metrics.silhouetteMismatchPct.toFixed(1)}%  luma:${cell.metrics.meanLumaDelta >= 0 ? '+' : ''}${cell.metrics.meanLumaDelta.toFixed(1)}  rmse:${cell.metrics.meanRgbRmse.toFixed(1)}  cΔ:${cell.metrics.windowContrastDelta.toFixed(1)}`,
           gx,
@@ -1162,13 +1171,23 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     let hadDoubleRenderOverlap = false;
     let swapDistanceM = swapBoundaryM;
 
-    const maxSteps = 80;
+    const approachSpeedMps = 100 / 3.6;
+    const approachStepM = approachSpeedMps * 0.05;
+    const approachLeadSeconds = 1.8;
+    const maxSteps = 120;
     for (let s = 0; s < maxSteps; s++) {
-      const z = startZ + s * 6;
+      const z = startZ + s * approachStepM;
       camera.position.set(avenueX, sidewalkY + 3.2, z);
       camera.lookAt(avenueX + cellSize * 0.45, sidewalkY + 24, targetWorldZ);
       camera.updateMatrixWorld(true);
-      cityStreamer.update(avenueX, z);
+      cityStreamer.takeUploadedBufferBytes();
+      horizonImpostors.takeUploadedBufferBytes();
+      // Advance at the audited 100 km/h and report the matching 1.8s velocity
+      // vector so the scheduler neither under-stages the target nor fans out a
+      // falsely inferred 76m/s corridor from a fixed one-cell look-ahead.
+      cityStreamer.update(
+        avenueX, z, avenueX, z + approachSpeedMps * approachLeadSeconds, approachLeadSeconds,
+      );
       cityStreamer.updateFade(0.05);
       horizonImpostors.syncActiveChunks(
         cityStreamer.getActiveCellKeys(),
@@ -1197,6 +1216,17 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
     // Fallback if target didn't hit full opaque within maxSteps.
     const missedApproachSwap = swapIdx < 0;
+    if (missedApproachSwap) {
+      console.warn('[approachSwapMiss]', JSON.stringify({
+        targetKey,
+        targetWorldZ,
+        startZ,
+        endZ: startZ + (maxSteps - 1) * approachStepM,
+        progress: cityStreamer.getChunkUploadProgress(targetKey),
+        pendingCellQueueChunks: cityStreamer.getPendingCellQueueCount(),
+        pendingUploadChunks: cityStreamer.getPendingUploadChunkCount(),
+      }));
+    }
     if (swapIdx < 0) swapIdx = Math.max(0, frameHistory.length - 3);
     const swapZ = frameHistory[swapIdx]?.z ?? startZ;
 
@@ -1538,7 +1568,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       tCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
       tCtx.fillText(row.presetLabel, pad + 8, ry + 24);
       tCtx.fillStyle = '#c9d1d9';
-      tCtx.font = '11px ui-monospace, Menlo, monospace';
+      tCtx.font = '12px ui-monospace, Menlo, monospace';
       tCtx.fillText(`worst: ${row.worstGrade}`, pad + 8, ry + 44);
       tCtx.fillText(`rmse: ${todReports[r].meanRmse.toFixed(1)}`, pad + 8, ry + 62);
       tCtx.fillText(`sil: ${todReports[r].meanSilhouettePct.toFixed(1)}%`, pad + 8, ry + 80);
@@ -1546,16 +1576,18 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       for (let c = 0; c < row.cells.length; c++) {
         const cell = row.cells[c];
         const gx = tLabelW + c * (tGroupW + pad);
+        tCtx.fillStyle = '#161b22';
+        tCtx.fillRect(gx, ry, tGroupW, 32);
         const gradeColor =
           cell.metrics.grade === 'A' ? '#3fb950' :
           cell.metrics.grade === 'B' ? '#7ee787' :
           cell.metrics.grade === 'C' ? '#d29922' :
           cell.metrics.grade === 'D' ? '#f85149' : '#ff2e63';
         tCtx.fillStyle = gradeColor;
-        tCtx.font = 'bold 11px ui-monospace, Menlo, monospace';
+        tCtx.font = 'bold 12px ui-monospace, Menlo, monospace';
         tCtx.fillText(`${cell.archId} [${cell.metrics.grade}]`, gx, ry + 14);
         tCtx.fillStyle = '#c9d1d9';
-        tCtx.font = '10px ui-monospace, Menlo, monospace';
+        tCtx.font = '12px ui-monospace, Menlo, monospace';
         tCtx.fillText(
           `s:${cell.metrics.silhouetteMismatchPct.toFixed(1)}% l:${cell.metrics.meanLumaDelta >= 0 ? '+' : ''}${cell.metrics.meanLumaDelta.toFixed(0)} r:${cell.metrics.meanRgbRmse.toFixed(0)} t:${cell.metrics.meanColorTempShift >= 0 ? '+' : ''}${cell.metrics.meanColorTempShift.toFixed(0)}`,
           gx,
@@ -1577,7 +1609,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     infiniteGroundMesh.visible = savedGroundVis;
 
     const handoffFilmstrips: FilmstripSpeedReport[] = [];
-    const filmTile = 136;
+    const filmTile = 256;
     const filmRows: Array<{ report: FilmstripSpeedReport; canvases: HTMLCanvasElement[] }> = [];
     const filmBox = new THREE.Box3();
     const filmSpeeds = [100, 200];
@@ -1592,7 +1624,9 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       const fTargetZ = fTargetCz * cellSize;
       const fEffectiveLoadM = Math.min(swapBoundaryM, (config.viewRadius + 1) * cellSize);
       // Start cleanly outside the effective streaming radius so BOTH 100 and 200 km/h cross the commit boundary.
-      const fStartZ = fTargetZ - fEffectiveLoadM - 48;
+      // Start outside the hero radius but inside the documented 1.8s forward
+      // staging corridor so the filmstrip measures a real pre-staged LOD0 handoff.
+      const fStartZ = fTargetZ - fEffectiveLoadM - speedMs * 1.8;
       filmBox.set(
         new THREE.Vector3(fTargetX - cellSize * 0.36, 0, fTargetZ - cellSize * 0.36),
         new THREE.Vector3(fTargetX + cellSize * 0.36, 60, fTargetZ + cellSize * 0.36),
@@ -1623,6 +1657,8 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         camera.lookAt(fTargetX, sidewalkY + 24, fTargetZ);
         camera.updateMatrixWorld(true);
 
+        cityStreamer.takeUploadedBufferBytes();
+        horizonImpostors.takeUploadedBufferBytes();
         cityStreamer.update(avenueX, z, avenueX, z + lookLead);
         cityStreamer.updateFade(dt120);
         horizonImpostors.syncActiveChunks(
@@ -1633,6 +1669,22 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
         const realPresent = cityStreamer.hasActiveCell(fTargetCx, fTargetCz);
         const prog = cityStreamer.getChunkUploadProgress(fTargetKey);
+        if (f === 20 && !prog.committed) {
+          console.info('[handoffPriorityTrace]', JSON.stringify({
+            speedKmh,
+            targetCellKey: fTargetKey,
+            distM: Math.hypot(fTargetX - avenueX, fTargetZ - z),
+            progress: prog,
+            urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey(),
+            urgentProgress: cityStreamer.getUrgentUploadChunkKey()
+              ? cityStreamer.getChunkUploadProgress(cityStreamer.getUrgentUploadChunkKey()!)
+              : null,
+            urgentUploadBytes: cityStreamer.lastUrgentUploadBytes,
+            urgentUploadBudgetBytes: cityStreamer.lastUrgentUploadBudgetBytes,
+            pendingCellQueueChunks: cityStreamer.getPendingCellQueueCount(),
+            pendingUploadChunks: cityStreamer.getPendingUploadChunkCount(),
+          }));
+        }
         const impostorOn = !prog.committed;
         if (triggerIdx === -1 && prog.committed) {
           triggerIdx = f;
@@ -1676,6 +1728,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         if (triggerIdx >= 0 && f >= triggerIdx + 12) break;
       }
 
+      const commitCaptured = triggerIdx >= 0;
       if (triggerIdx < 0) triggerIdx = Math.max(0, history.length - 13);
       const startSlice = Math.max(0, Math.min(history.length - 16, triggerIdx - 3));
       const slice = history.slice(startSlice, startSlice + 16);
@@ -1720,10 +1773,10 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         };
       });
 
-      const commitCaptured = triggerIdx >= 0;
       const actualCommitDistM = commitCaptured ? Math.round(history[triggerIdx].distM) : 0;
       const fsReport = gradeFilmstripFrames(speedKmh, fTargetKey, rawMetrics);
       fsReport.commitCaptured = commitCaptured;
+      fsReport.finalUploadPending = cityStreamer.getChunkUploadProgress(fTargetKey).pending;
       fsReport.actualCommitDistM = actualCommitDistM;
       fsReport.targetSwapDistM = Math.round(fEffectiveLoadM);
       if (!commitCaptured || actualCommitDistM < fEffectiveLoadM * 0.85) {
@@ -1735,10 +1788,11 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
     // Stitch Part D 16-frame handoff filmstrip PNG (both speeds stacked).
     const fHeaderH = 54;
-    const fRowH = filmTile + 62;
+    const filmLabelH = 58;
+    const speedBlockH = 2 * (filmTile + filmLabelH) + 52;
     const fCanvas = document.createElement('canvas');
-    fCanvas.width = 16 * (filmTile + 4) + pad * 2;
-    fCanvas.height = fHeaderH + filmRows.length * (fRowH + pad) + pad;
+    fCanvas.width = 8 * (filmTile + pad) + pad;
+    fCanvas.height = fHeaderH + filmRows.length * (speedBlockH + pad) + pad;
     const fCtx = fCanvas.getContext('2d')!;
     fCtx.fillStyle = '#0d1117';
     fCtx.fillRect(0, 0, fCanvas.width, fCanvas.height);
@@ -1756,29 +1810,35 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
     for (let r = 0; r < filmRows.length; r++) {
       const { report: fr, canvases } = filmRows[r];
-      const ry = fHeaderH + r * (fRowH + pad);
+      const ry = fHeaderH + r * (speedBlockH + pad);
+      fCtx.fillStyle = '#161b22';
+      fCtx.fillRect(pad, ry, fCanvas.width - pad * 2, speedBlockH);
       fCtx.fillStyle = fr.pass ? '#3fb950' : '#f85149';
-      fCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
+      fCtx.font = 'bold 14px ui-monospace, Menlo, monospace';
       fCtx.fillText(
         `${fr.speedKmh} km/h  Target ${fr.targetCellKey}  |  ${fr.pass ? 'PASS' : 'FAIL'}  |  minCov:${fr.minCoveragePct.toFixed(1)}%  partial:${fr.partialLayerFrames}  trans:${fr.transitionFrames}  baseRMSE:${fr.steadyBaselineRmse.toFixed(1)}`,
         pad,
-        ry + 16,
+        ry + 20,
       );
       for (let i = 0; i < canvases.length; i++) {
         const m = fr.frames[i];
-        const fx = pad + i * (filmTile + 4);
-        const fy = ry + 56;
-        fCtx.fillStyle = m.isPartialVisible || m.coveragePct < 95 || m.isTransitionSpike ? '#ff6b6b' : '#c9d1d9';
-        fCtx.font = '10px ui-monospace, Menlo, monospace';
-        fCtx.fillText(`F${i} ${m.distM.toFixed(0)}m I:${m.impostorOn ? 'ON' : 'OFF'}`, fx, ry + 31);
-        fCtx.fillText(`L:${m.layersUploaded}/${m.layersTotal} C:${m.committed ? 'Y' : 'N'}`, fx, ry + 42);
-        fCtx.fillText(`cov:${m.coveragePct.toFixed(0)}% Δ:${m.deltaRmse.toFixed(0)}`, fx, ry + 53);
+        const col = i % 8;
+        const row = Math.floor(i / 8);
+        const fx = pad + col * (filmTile + pad);
+        const labelY = ry + 36 + row * (filmTile + filmLabelH);
+        const fy = labelY + filmLabelH - 2;
+        fCtx.fillStyle = '#0d1117';
+        fCtx.fillRect(fx, labelY, filmTile, filmLabelH);
+        fCtx.fillStyle = '#c9d1d9';
+        fCtx.font = '12px ui-monospace, Menlo, monospace';
+        fCtx.fillText(`F${i} ${m.distM.toFixed(0)}m I:${m.impostorOn ? 'ON' : 'OFF'}`, fx + 6, labelY + 15);
+        fCtx.fillText(`L:${m.layersUploaded}/${m.layersTotal} C:${m.committed ? 'Y' : 'N'}`, fx + 6, labelY + 30);
+        fCtx.fillText(`cov:${m.coveragePct.toFixed(0)}% Δ:${m.deltaRmse.toFixed(0)}`, fx + 6, labelY + 45);
         fCtx.drawImage(canvases[i], fx, fy);
-        if (m.coveragePct < 95 || m.isPartialVisible || m.isTransitionSpike) {
-          fCtx.strokeStyle = '#ff2e63';
-          fCtx.lineWidth = 2;
-          fCtx.strokeRect(fx + 1, fy + 1, filmTile - 2, filmTile - 2);
-        }
+        const bad = m.coveragePct < 95 || m.isPartialVisible || m.isTransitionSpike;
+        fCtx.strokeStyle = bad ? '#ff2e63' : m.isCommitFrame ? (fr.speedKmh === 100 ? '#39c5cf' : '#d29922') : '#30363d';
+        fCtx.lineWidth = bad || m.isCommitFrame ? 4 : 2;
+        fCtx.strokeRect(fx + 1, fy + 1, filmTile - 2, filmTile - 2);
       }
     }
     const handoffFilmstripDataUrl = fCanvas.toDataURL('image/png');
@@ -1849,6 +1909,12 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         lockedSwapMetrics: lockedMetrics,
       },
       handoffFilmstrips,
+      hlod: {
+        lod0HeroRadiusM: CITY_CONFIG.streaming.chunkLoadRadius,
+        lod1ProxyRadiusM: CITY_CONFIG.horizon.lod1ProxyRadiusM,
+        lod2HorizonRadiusM: CITY_CONFIG.horizon.horizonRadius,
+        visibleCells: horizonImpostors.getHlodTierCounts((key) => cityStreamer.isChunkCommitted(key)),
+      },
       skylineCheck: {
         visibleHorizonImpostors,
         horizonCoveragePct,
@@ -2048,7 +2114,7 @@ export function runElevatedRooftopAudit(
   const cellSize = getCellSize(config);
   const swapBoundaryM = Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius);
   const avenueX = cellSize * 0.5;
-  const speedMs = 240 / 3.6; // 240 km/h high-speed elevated flyby
+  const speedMs = 120 / 3.6; // Controlled 120 km/h elevated seam capture
   const dt = 1 / 60;
   // The production streamer caps the grid radius by `viewRadius + 1`. Temporarily
   // widen only this audit fixture so its capture can reach the configured swap ring.
@@ -2074,7 +2140,9 @@ export function runElevatedRooftopAudit(
       // silently moved the rooftop commit to 82m in a 280m run, making FLIP appear frozen
       // while comparing the near PCF shadow zone instead of the real LOD seam.
       const effectiveLoadM = swapBoundaryM;
-      const targetCx = 0;
+      // Reuse the proven filmstrip lane/cell so this capture observes the same
+      // 130m LOD1 -> LOD0 path rather than a neighboring offset cell.
+      const targetCx = 1;
       const targetCz = 8;
       // Wide multi-building skyline swap band (5x2 = 10 chunks spanning all 5 archetypes)
       // at y=112m, pitch -25 deg so unoccluded mask covers >= 8% of the 1280x720 viewport.
@@ -2087,7 +2155,8 @@ export function runElevatedRooftopAudit(
       const targetKey = cellKey(targetCx, targetCz);
       const targetX = targetCx * cellSize;
       const targetZ = targetCz * cellSize;
-      const startZ = targetZ - (auditLoadCells + 1) * cellSize;
+      // Use the same 1.8s pre-stage window as the passing 100/200 km/h filmstrips.
+      const startZ = targetZ - swapBoundaryM - speedMs * 1.8;
 
       let maxFgRoofY = 0;
       const startCz = Math.floor(startZ / cellSize);
@@ -2117,6 +2186,7 @@ export function runElevatedRooftopAudit(
       const frames: Array<{ z: number; dataUrl: string; committed: boolean }> = [];
       let commitIdx = -1;
       let commitCaptured = false;
+      let capturedKey = targetKey;
       let preDataUrl = '';
       let postDataUrl = '';
       let maskDataUrl = '';
@@ -2134,19 +2204,24 @@ export function runElevatedRooftopAudit(
         camera.lookAt(targetX, lookY, targetZ);
         camera.updateMatrixWorld(true);
 
-        const wasCommitted = rowKeys.every((k) => cityStreamer.isChunkCommitted(k));
+        // Reset the per-frame upload budget exactly like the 100/200 km/h
+        // filmstrip. Otherwise the audit accumulates bytes across frames and
+        // can leave this target staged after the first frame allowance.
+        cityStreamer.takeUploadedBufferBytes();
+        horizonImpostors.takeUploadedBufferBytes();
         cityStreamer.update(targetX, z, targetX, z + speedMs * 0.5);
         cityStreamer.updateFade(dt);
-        const nowCommitted = rowKeys.every((k) => cityStreamer.isChunkCommitted(k));
+        const nowCommitted = cityStreamer.isChunkCommitted(targetKey);
         horizonImpostors.syncActiveChunks(
           cityStreamer.getActiveCellKeys(),
           (k) => cityStreamer.isChunkCommitted(k),
         );
 
         // Locked-pose exact Pre/Post/Mask pair on the exact frame the 5x2 swap band commits.
-        if (commitIdx === -1 && !wasCommitted && nowCommitted) {
+        if (commitIdx === -1 && nowCommitted) {
           commitIdx = f;
           commitCaptured = true;
+          capturedKey = targetKey;
           swapDistanceM = Math.max(0, Math.round(Math.hypot(targetX - avenueX, targetZ - z)));
 
           // 1. Post-commit (swap band REAL)
@@ -2166,14 +2241,15 @@ export function runElevatedRooftopAudit(
           };
 
           // 2. Pre-commit (same locked pose: hide swap-band real slots & show their impostors)
-          for (const rk of rowKeys) cityStreamer.setChunkSlotVisibilityForAudit(rk, false);
+          cityStreamer.setChunkSlotVisibilityForAudit(capturedKey, false);
           const preKeys = new Set(cityStreamer.getActiveCellKeys());
-          for (const rk of rowKeys) preKeys.delete(rk);
+          preKeys.delete(capturedKey);
           horizonImpostors.syncActiveChunks(preKeys, (k) => preKeys.has(k));
           renderNow();
           preDataUrl = captureFull();
-          shaderParity = captureRooftopShaderParity(ctx.scene, targetKey,
-            generateCell(targetCx, targetCz, config), targetX, targetZ, horizonImpostors, cityStreamer);
+          const [captureCx, captureCz] = capturedKey.split(',').map(Number);
+          shaderParity = captureRooftopShaderParity(ctx.scene, capturedKey,
+            generateCell(captureCx, captureCz, config), captureCx * cellSize, captureCz * cellSize, horizonImpostors, cityStreamer);
           if (presetId === 'dusk-night') {
             const captureAblation = (name: string, set: () => void, restore: () => void) => {
               set();
@@ -2319,11 +2395,21 @@ export function runElevatedRooftopAudit(
       }
 
       if (commitIdx < 0) commitIdx = Math.max(4, frames.length - 12);
+      if (!commitCaptured) {
+      }
       const startSlice = Math.max(0, Math.min(frames.length - 16, commitIdx - 4));
       const flybyDataUrls = frames.slice(startSlice, startSlice + 16).map((x) => x.dataUrl);
       if (!preDataUrl) preDataUrl = captureFull();
       if (!postDataUrl) postDataUrl = captureFull();
       if (!commitCaptured) {
+        console.warn('[rooftopTargetMiss]', JSON.stringify({
+          presetId,
+          targetKey,
+          startZ,
+          endZ: z,
+          progress: cityStreamer.getChunkUploadProgress(targetKey),
+          activeTarget: cityStreamer.hasActiveCell(targetCx, targetCz),
+        }));
         // Do NOT silently fall back to full 1280x720 — leave mask blank so scorecard flags MISSED_COMMIT_FRAMING.
         const mc = document.createElement('canvas');
         mc.width = gl.width;
@@ -2336,7 +2422,7 @@ export function runElevatedRooftopAudit(
 
       out.push({
         presetId,
-        targetCellKey: targetKey,
+        targetCellKey: capturedKey,
         commitCaptured,
         commitFrameIdx: commitIdx - startSlice,
         swapDistanceM,

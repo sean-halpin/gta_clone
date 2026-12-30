@@ -166,8 +166,8 @@ export class ChunkSlotPool {
 
 /**
  * Adds a dirty `[offset, offset + count)` GPU buffer range to a `BufferAttribute`.
- * Coalesces overlapping/adjacent ranges (or caps total ranges at 16) without bridging
- * huge disjoint gaps between a released low slot and a newly allocated high slot.
+ * Coalesces only overlapping/adjacent aligned ranges. Disjoint slices stay independent
+ * regardless of range count so a retired slot can never be dragged into a live upload.
  */
 export function markDirtyUpdateRange(
   attr: {
@@ -177,8 +177,12 @@ export function markDirtyUpdateRange(
   },
   offset: number,
   count: number,
+  alignment = 1,
 ): void {
   if (count <= 0) return;
+  if (!Number.isInteger(alignment) || alignment < 1 || offset % alignment !== 0 || count % alignment !== 0) {
+    throw new Error(`Dirty update range must align to ${alignment} elements (offset=${offset}, count=${count})`);
+  }
   const end = offset + count;
   const ranges = attr.updateRanges;
 
@@ -194,26 +198,8 @@ export function markDirtyUpdateRange(
     }
   }
 
-  // Keep disjoint ranges separate so we never re-upload the entire buffer between two chunks.
-  if (ranges.length < 16) {
-    attr.addUpdateRange(offset, count);
-  } else {
-    // Fallback if heavily fragmented: expand the nearest range by span.
-    let bestIdx = 0;
-    let bestGap = Infinity;
-    for (let i = 0; i < ranges.length; i++) {
-      const r = ranges[i];
-      const gap = offset > r.start + r.count ? offset - (r.start + r.count) : r.start - end;
-      if (gap < bestGap) {
-        bestGap = gap;
-        bestIdx = i;
-      }
-    }
-    const target = ranges[bestIdx];
-    const newStart = Math.min(target.start, offset);
-    const newEnd = Math.max(target.start + target.count, end);
-    target.start = newStart;
-    target.count = newEnd - newStart;
-  }
+  // Never bridge unrelated chunk slices. Range count is allowed to grow: three.js
+  // consumes each explicit range independently, while spanning gaps reuploads stale slots.
+  attr.addUpdateRange(offset, count);
   attr.needsUpdate = true;
 }

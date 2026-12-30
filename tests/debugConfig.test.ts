@@ -43,13 +43,13 @@ describe('CITY_CONFIG', () => {
     expect(defaults.diagnostics.unifiedCorners).toBe(true);
     expect(defaults.bloom.threshold).toBeGreaterThanOrEqual(0.85);
     expect(defaults.horizon.horizonImpostorsEnabled).toBe(true);
-    expect(defaults.horizon.horizonRadius).toBe(2000);
+    expect(defaults.horizon.horizonRadius).toBe(2500);
     expect(defaults.horizon.fogStart).toBe(240);
     expect(defaults.horizon.fogDensity).toBe(0.00065);
     expect(defaults.horizon.heightFogFalloff).toBe(0.78);
     expect(defaults.horizon.maxMidFogOpacity).toBe(0.62);
-    expect(defaults.horizon.outerHorizonFadeStart).toBe(1400);
-    expect(defaults.horizon.outerHorizonFadeEnd).toBe(2000);
+    expect(defaults.horizon.outerHorizonFadeStart).toBe(1900);
+    expect(defaults.horizon.outerHorizonFadeEnd).toBe(2500);
     expect(defaults.zoning.enabled).toBe(true);
     expect(defaults.zoning.parkDensity).toBe(0.1);
   });

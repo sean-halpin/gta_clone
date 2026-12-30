@@ -9,6 +9,11 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 
 ## Architecture
 
+### Three-Tier HLOD Telemetry
+- Use the LOD0 / LOD1 / LOD2 radii from `CITY_CONFIG` (`130m / 420m / 2500m`) as the source for the live streamer, proxy ring, debug menu, and audits.
+- Proxy visibility is owned by lifecycle commitment, not by whether a full city chunk has been allocated or is staging. Audit reports should include visible tier cell counts and both seam radii.
+- The benchmark's uploaded-byte sample is the sum of actual city and horizon attribute flushes in that rendered frame. Keep the aggregate, not each subsystem separately, under the configured upload budget.
+
 - Separate **simulation/state** (movement, physics, collision, input state, rules) from **rendering** (Three.js scene graph, meshes, materials, cameras, lights).
 - Use a fixed timestep (or clamped delta time) for simulation updates.
 - Keep modules small and focused by responsibility.
@@ -41,6 +46,10 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 ## Real and Impostor Parity
 
 The Debug Menu impostor audit must sample program count after disposing temporary archetype materials; draw calls must still refer to the audit scene frame. A successful atomic commit edge counts as one transition frame even without an RMSE spike. Isolated 256px telephoto tiles grade silhouette, luma, and color temperature; sigma-6px alpha-clamped FLIP remains diagnostic for the 280m box-swap crops. Rooftop FLIP is diagnostic while Pass 3 replaces that swap with the 3D HLOD proxy; handoff coverage, atomicity, and temporal continuity remain hard gates. Preserve original pixels outside the geometric mask and normalize blur by blurred mask weight inside it. The shared horizon shadow map stores raw R16F building heights; real and impostor receivers use the same sun-direction raymarch and map domain. At 512², keep a 2km square domain (4m texels). Worker rasterization/publication and texture disposal must stay off the frame hot path and be covered by cleanup.
+
+For city upload telemetry, classify a frame that flushes the last queued VBO range as active visual work even if that flush makes the pending queue zero before the sample is recorded. Keep the final buffer name and byte count in the one-shot idle trace; only frames with no queued work and no upload count as idle. Do not impose a hard pending-chunk cap without verifying the dead-ahead hero cells still complete before the 130m seam.
+
+City batch dirty ranges must align to the pooled attribute element width (12 float scalars for the merged interleaved vertex, 16 for an instance matrix, and 3 indices per triangle). Keep disjoint ranges separate regardless of count. Flush every vertex slice for a chunk before its associated index slice. Evicted slot storage remains quarantined until its zero-index or zero-matrix upload has been rendered; do not return it to the allocator on enqueue alone.
 
 Keep footprints, tier and podium heights, crowns, spires, bulkheads, rooftop footprints, and facade colors in a shared blueprint. A room key comprises the building seed, floor index, and face-indexed bay index. Both render paths use the shared window dimensions, room occupancy and palette, emissive limits, selective bloom, glass area, crown flags and uplighting, and podium bounce. Update shadow handoff, rooftop and cloud shadows, AO, environment ambient lift, sun and hemisphere light, directional elevation fog, and the linear-to-ACES pipeline together.
 
@@ -163,3 +172,4 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 
 - **Window Pane GLSL Parity:** Shared room occupancy/emission lives in `facadeLighting.ts`; pane reflection/mullion and parallax-room helpers in `windowPaneLighting.ts` currently serve `interiorWindows.ts`. Do not claim horizon parity until `HorizonImpostorManager` consumes those helpers with matching room keys, per-style depths/Fresnel, window blueprint ratios, atlas UV orientation, pane tangent basis, and tone-map/output handling, and `npm run audit:visual` passes under identical preset/boundary/viewport/DPR.
 - **400 km/h Upload Cap:** Count actual flushed bytes across city batcher and horizon uploads. Urgent atomic chunk uploads precede background work. Do not raise a flush cap while dirty ranges can fragment-write VBO ranges already being drawn; use staged or inactive chunk slots and require zero missed-ahead commits in the full-skyline benchmark.
+- **City Buffer Integrity:** Dirty ranges must align to the full interleaved attribute element or triangle index group, and remain disjoint across unrelated chunk slots. Upload all matching vertex slices before exposing indices; evicted index slots must be excluded/zeroed before recycling and slot reuse waits for the clear upload/render. Keep pending visual/upload chunks at or below 24 and preserve the narrow velocity corridor and depth-first cell completion.

@@ -14,7 +14,6 @@ import {
 import {
   ChunkLifecycleManager,
   DEFAULT_HYSTERESIS_M,
-  computeStagingLeadDistance,
 } from './chunkLifecycle';
 import { setChunkSlotVisible } from '../lighting/analyticNightLighting';
 import { markDirtyUpdateRange } from './chunkSlotPool';
@@ -22,8 +21,13 @@ import { CityCellBuilder } from './cityBuilder';
 import { type CityConfig, getCellSize } from './config';
 import { cellKey, diffCells, generateCell, parseCellKey, worldToCell } from './cityLayout';
 
-const URGENT_CITY_UPLOAD_BUDGET_BYTES = 256 * 1024;
-const BACKGROUND_CITY_UPLOAD_BUDGET_BYTES = 64 * 1024;
+const URGENT_CITY_UPLOAD_BUDGET_BYTES = 300 * 1024;
+// Leave headroom for same-frame horizon-slot updates so combined city + HLOD
+// uploads remain below the 320 KiB pass budget.
+const BACKGROUND_CITY_UPLOAD_BUDGET_BYTES = 48 * 1024;
+// Leave staging headroom inside the user-visible <=24 ceiling. The old wide
+// admission filled every slot on initial load before adjacent forward cells could enter.
+const MAX_PENDING_VISUAL_CHUNKS = 8;
 
 /**
  * Streams a bounded window of procedurally generated city cells around a world position.
@@ -36,7 +40,12 @@ export class CityStreamer {
   private readonly builder: CityCellBuilder;
   private readonly batchPool = new CityBatchPool();
   private readonly activeCells = new Map<string, THREE.Group>();
+  private readonly pendingLifecycleReleases = new Set<string>();
+  private readonly enqueueFrameByKey = new Map<string, number>();
+  private updateFrameSerial = 0;
   private readonly chunkFadeProgress = new Map<string, number>();
+  private readonly fadeKeys: string[] = [];
+  private fadeCursor = 0;
   private readonly chunkFadeBuffers = new Map<string, ChunkFadeBufferRange[]>();
   private readonly propSlotMap = new Map<string, PropSlotRef[]>();
   private readonly displacedProps = new Map<string, THREE.Matrix4>();
@@ -48,8 +57,14 @@ export class CityStreamer {
   private readonly pendingRemoveQueue: string[] = [];
   private readonly pendingTierQueue: string[] = [];
   private readonly lifecycle = new ChunkLifecycleManager(setChunkSlotVisible);
+  private readonly markChunkReady = (key: string): void => this.lifecycle.markReady(key);
   private readonly committedKeysCache = new Set<string>();
   private lastCenterKey: string | null = null;
+  private lastPlanHasForwardDir = false;
+  private lastForwardX = 0;
+  private lastForwardZ = 0;
+  private lastLookAheadRadiusM = 0;
+  private deferredCellAdds = false;
   private lastCamX = 0;
   private lastCamZ = 0;
   private lastSpeedMs = 0;
@@ -57,7 +72,10 @@ export class CityStreamer {
   lastChunkGenMs = 0;
   lastBatchRebuildMs = 0;
   lastCommitDistM = 0;
+  lastUrgentUploadBytes = 0;
+  lastUrgentUploadBudgetBytes = 0;
   private pendingUploadBytes = 0;
+  private urgentUploadChunkKey: string | null = null;
 
   // Reusable frustum culling scratch objects (zero per-frame allocations).
   private readonly frustum = new THREE.Frustum();
@@ -76,46 +94,90 @@ export class CityStreamer {
    * Streams cells around (worldX, worldZ). Returns true if any cell was added or removed
    * so callers using on-demand shadow maps can trigger `renderer.shadowMap.needsUpdate = true`.
    */
-  update(worldX: number, worldZ: number, priorityX = worldX, priorityZ = worldZ): boolean {
+  update(
+    worldX: number,
+    worldZ: number,
+    priorityX = worldX,
+    priorityZ = worldZ,
+    priorityLeadSeconds = 0.5,
+    maxUploadBytes = 315 * 1024,
+  ): boolean {
+    this.updateFrameSerial += 1;
     this.lastCamX = worldX;
     this.lastCamZ = worldZ;
     const center = worldToCell(worldX, worldZ, this.config);
     const centerKey = cellKey(center.cx, center.cz);
     this.lastChunkGenMs = 0;
     this.lastBatchRebuildMs = 0;
+    this.lastUrgentUploadBytes = 0;
     this.lifecycle.advanceFrame();
+    this.batchPool.finalizeRetiredSlots();
+    for (const key of this.pendingLifecycleReleases) {
+      if (this.batchPool.hasPendingRetiredSlotsForKey(key)) continue;
+      if (!this.activeCells.has(key)) this.lifecycle.release(key);
+      this.pendingLifecycleReleases.delete(key);
+    }
     const leadX = priorityX - worldX;
     const leadZ = priorityZ - worldZ;
     const leadLen = Math.hypot(leadX, leadZ);
-    this.lastSpeedMs = leadLen * 2.0;
+    // Benchmark/live callers pass a 2.5s velocity look-ahead point. Recover its
+    // speed estimate in m/s instead of treating the look-ahead distance as 0.5s.
+    this.lastSpeedMs = leadLen / Math.max(0.1, priorityLeadSeconds);
     const fwdX = leadLen > 0.5 ? leadX / leadLen : 0;
     const fwdZ = leadLen > 0.5 ? leadZ / leadLen : 0;
     const hasForwardDir = leadLen > 0.5;
     const swapDistM = Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius);
-    // Velocity look-ahead lead: baseLead + speedMps * 0.45s so chunks hit READY before swapDist at 200-400 km/h.
-    const stagingLeadM = computeStagingLeadDistance(
-      this.lastSpeedMs,
-      38,
-      Math.max(60, Math.min(95, 38 + this.lastSpeedMs * 0.45)),
-    );
+    // Keep a narrow, depth-prioritized forward corridor with enough lead time
+    // to finish one 83-layer cell under the bounded per-frame upload budget.
+    const stagingLeadM = Math.max(38, this.lastSpeedMs * 4.2);
 
-    if (centerKey !== this.lastCenterKey) {
+    const cellSize = getCellSize(this.config);
+    const cellSupportM = cellSize * Math.SQRT1_2;
+    const coreLoadRadiusM = swapDistM;
+    const lookAheadRadiusM = swapDistM + stagingLeadM + cellSupportM;
+    const directionChanged = hasForwardDir !== this.lastPlanHasForwardDir || (
+      hasForwardDir && (fwdX * this.lastForwardX + fwdZ * this.lastForwardZ) < 0.995
+    );
+    const lookAheadChanged = Math.abs(lookAheadRadiusM - this.lastLookAheadRadiusM) >= cellSize;
+    const retryDeferredAdds = this.deferredCellAdds && this.pendingAddQueue.length === 0 &&
+      this.getPendingUniqueUploadCount() < MAX_PENDING_VISUAL_CHUNKS;
+    if (centerKey !== this.lastCenterKey || directionChanged || lookAheadChanged || retryDeferredAdds) {
       this.lastCenterKey = centerKey;
+      this.lastPlanHasForwardDir = hasForwardDir;
+      this.lastForwardX = fwdX;
+      this.lastForwardZ = fwdZ;
+      this.lastLookAheadRadiusM = lookAheadRadiusM;
 
       const desiredRadius = computeEffectiveChunkRadius(
-        getCellSize(this.config),
-        swapDistM + stagingLeadM,
+        cellSize,
+        lookAheadRadiusM,
         {
-          lockLoadRadiusToFog: CITY_CONFIG.streaming.lockLoadRadiusToFog,
-          chunkLoadRadius: swapDistM + stagingLeadM,
-          maxCells: this.config.viewRadius + 1,
+          lockLoadRadiusToFog: false,
+          chunkLoadRadius: lookAheadRadiusM,
+          maxCells: Math.max(2, Math.ceil(lookAheadRadiusM / cellSize)),
         },
       );
 
       const desiredCoords: Array<{ cx: number; cz: number }> = [];
       for (let dx = -desiredRadius.loadRadiusCells; dx <= desiredRadius.loadRadiusCells; dx++) {
         for (let dz = -desiredRadius.loadRadiusCells; dz <= desiredRadius.loadRadiusCells; dz++) {
-          desiredCoords.push({ cx: center.cx + dx, cz: center.cz + dz });
+          const cx = center.cx + dx;
+          const cz = center.cz + dz;
+          const wx = cx * cellSize - worldX;
+          const wz = cz * cellSize - worldZ;
+          const dist = Math.hypot(wx, wz);
+          if (dist <= coreLoadRadiusM) {
+            desiredCoords.push({ cx, cz });
+            continue;
+          }
+          if (hasForwardDir && dist <= lookAheadRadiusM) {
+            const forwardDot = (wx * fwdX + wz * fwdZ) / Math.max(dist, 1e-3);
+            const lateralM = Math.abs(wx * fwdZ - wz * fwdX);
+            // Outside the hero ring, stage a two-block-wide velocity corridor.
+            // The one-block half-width excluded cells whose centers sit on an
+            // adjacent avenue lane, leaving them to start uploads too close to 130m.
+            if (forwardDot >= 0.72 && lateralM <= cellSize) desiredCoords.push({ cx, cz });
+          }
         }
       }
 
@@ -124,21 +186,33 @@ export class CityStreamer {
       // Frustum-prioritized staging queue: in-frustum chunks along the camera look ray closest
       // to the swap boundary ALWAYS stage first; out-of-frustum / behind-camera chunks defer.
       this.pendingAddQueue.length = 0;
-      const cellSize = getCellSize(this.config);
       const scoreChunk = (cx: number, cz: number): number => {
         const dx = cx * cellSize - worldX;
         const dz = cz * cellSize - worldZ;
         const dist = Math.hypot(dx, dz);
         if (!hasForwardDir || dist < 1e-3) return dist;
         const dot = (dx * fwdX + dz * fwdZ) / dist;
-        // Forward cone (~70 deg half-angle) gets top priority (-10000), ranked closest to swap boundary first.
-        if (dot >= 0.35) {
-          return -10000 + Math.abs(dist - swapDistM) * 0.6 + dist * 0.4 - dot * 30;
+        // Dead-ahead hero chunks get pre-staged first, ordered by time-to-intercept
+        // at the 130m seam. A lateral penalty defers peripheral cells.
+        if (dot >= 0.72) {
+          const longitudinalM = dx * fwdX + dz * fwdZ;
+          const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
+          const timeToSeamSec = (longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs);
+          // Finish cells nearest the seam first on either side of it. Raw signed
+          // time put already-overdue interior cells ahead of a still-ahead target,
+          // filling the bounded queue before the target could be admitted.
+          return -20000 + Math.abs(timeToSeamSec) * 300 + lateralM * 2 - dot * 20;
         }
         return dist + (1 - dot) * 80;
       };
       toAdd.sort((a, b) => scoreChunk(a.cx, a.cz) - scoreChunk(b.cx, b.cz));
-      for (let i = 0; i < toAdd.length; i++) {
+      this.pendingRemoveQueue.length = 0;
+      const addCapacity = Math.max(
+        0,
+        MAX_PENDING_VISUAL_CHUNKS - this.getPendingUniqueUploadCount(),
+      );
+      this.deferredCellAdds = toAdd.length > addCapacity;
+      for (let i = 0; i < Math.min(toAdd.length, addCapacity); i++) {
         const c = toAdd[i];
         this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key: cellKey(c.cx, c.cz) });
       }
@@ -147,8 +221,14 @@ export class CityStreamer {
       this.pendingRemoveQueue.length = 0;
       for (const key of activeKeys) {
         const { cx, cz } = parseCellKey(key);
-        const distCells = Math.max(Math.abs(cx - center.cx), Math.abs(cz - center.cz));
-        if (distCells > desiredRadius.unloadRadiusCells) {
+        const dx = cx * cellSize - worldX;
+        const dz = cz * cellSize - worldZ;
+        const dist = Math.hypot(dx, dz);
+        const forwardDot = hasForwardDir ? (dx * fwdX + dz * fwdZ) / Math.max(dist, 1e-3) : -1;
+        // Keep the 1.5-cell hysteresis on the core ring and look-ahead corridor,
+        // while allowing the 420m LOD1 proxies to replace unnecessary full hero chunks.
+        const unloadRadiusM = (forwardDot >= 0.35 ? lookAheadRadiusM : coreLoadRadiusM) + cellSize * 1.5;
+        if (dist > unloadRadiusM) {
           this.pendingRemoveQueue.push(key);
         }
       }
@@ -192,7 +272,9 @@ export class CityStreamer {
       const key = this.pendingRemoveQueue.shift()!;
       const cellGroup = this.activeCells.get(key);
       if (cellGroup) {
-        this.lifecycle.release(key);
+        // Hide committed geometry immediately, but retain its lifecycle slot
+        // until all pooled index clears have reached and passed through a render.
+        this.lifecycle.demoteToReady(key);
         this.batchPool.removeChunk(
           key,
           this.propSlotMap,
@@ -200,6 +282,8 @@ export class CityStreamer {
         );
         this.builder.disposeCell(cellGroup);
         this.activeCells.delete(key);
+        this.pendingLifecycleReleases.add(key);
+        this.enqueueFrameByKey.delete(key);
         this.cellFades.delete(key);
         this.chunkFadeProgress.delete(key);
         this.cellBounds.delete(key);
@@ -215,7 +299,10 @@ export class CityStreamer {
     let added = 0;
     let genTimeMs = 0;
     let poolTimeMs = 0;
-    while (this.pendingAddQueue.length > 0 && added < maxAdds) {
+    while (
+      this.pendingAddQueue.length > 0 && added < maxAdds &&
+      this.getPendingVisualCount() <= MAX_PENDING_VISUAL_CHUNKS
+    ) {
       const coord = this.pendingAddQueue.shift()!;
       if (this.activeCells.has(coord.key)) continue;
       const g0 = performance.now();
@@ -224,6 +311,7 @@ export class CityStreamer {
       genTimeMs += performance.now() - g0;
       cellGroup.userData.cellKey = cellData.key;
       this.activeCells.set(cellData.key, cellGroup);
+      this.enqueueFrameByKey.set(cellData.key, this.updateFrameSerial);
       this.cellBounds.set(
         cellData.key,
         new THREE.Box3(
@@ -233,7 +321,10 @@ export class CityStreamer {
       );
       const startFade = !isInitialLoad && CITY_CONFIG.streaming.ditherFadeEnabled ? 0.0 : 1.0;
       this.cellFades.set(cellData.key, startFade);
-      if (startFade === 0) this.chunkFadeProgress.set(cellData.key, 0);
+      if (startFade === 0) {
+        this.chunkFadeProgress.set(cellData.key, 0);
+        this.fadeKeys.push(cellData.key);
+      }
 
       const p0 = performance.now();
       const dx = cellGroup.position.x - worldX;
@@ -242,7 +333,10 @@ export class CityStreamer {
       const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq);
       // Deterministic radial jitter (+/-12m) breaks up straight rectangular chunk commit lines.
       const cellHash = Math.abs((coord.cx * 73856093) ^ (coord.cz * 19349663)) % 25;
-      const radialUpgradeDistM = Math.max(40, swapDistM + (cellHash - 12));
+      // LOD0 may commit only at/inside the 130m hero ring. Keep a small inward
+      // jitter so cell seams are not perfectly straight, but never let a full hero
+      // chunk own visibility beyond the proxy seam.
+      const radialUpgradeDistM = Math.max(40, swapDistM - (cellHash % 7));
       const lcEntry = this.lifecycle.beginStaging(cellData.key, radialUpgradeDistM, 1, {
         startCommitted: isInitialLoad && distM <= radialUpgradeDistM,
         hysteresisM: DEFAULT_HYSTERESIS_M,
@@ -272,7 +366,10 @@ export class CityStreamer {
       const maxTierUpdates = added > 0 ? 1 : 2;
       let updated = 0;
       const p0 = performance.now();
-      while (this.pendingTierQueue.length > 0 && updated < maxTierUpdates) {
+      while (
+        this.pendingTierQueue.length > 0 && updated < maxTierUpdates &&
+        this.getPendingVisualCount() < MAX_PENDING_VISUAL_CHUNKS
+      ) {
         const key = this.pendingTierQueue.shift()!;
         const cellGroup = this.activeCells.get(key);
         if (!cellGroup) continue;
@@ -282,6 +379,13 @@ export class CityStreamer {
         if (this.batchPool.getChunkTier(key) !== tier) {
           const fadeVal = this.chunkFadeProgress.has(key) ? (this.cellFades.get(key) ?? 1) : 1;
           const slotId = this.lifecycle.getSlotId(key);
+          const lifecycleEntry = this.lifecycle.getEntry(key);
+          if (lifecycleEntry?.state === 'COMMITTED') {
+            // A tier change adds new GPU slices. Hide the old LOD0 slot before
+            // writing those slices, then recommit only after the refreshed
+            // chunk's full upload queue reaches READY.
+            this.lifecycle.demoteToReady(key);
+          }
           this.batchPool.setChunk(
             key,
             cellGroup,
@@ -292,6 +396,13 @@ export class CityStreamer {
             this.chunkFadeBuffers,
             slotId,
           );
+          const stats = this.batchPool.getChunkUploadStats(key);
+          if (lifecycleEntry) {
+            this.lifecycle.beginStaging(key, lifecycleEntry.upgradeDistM, Math.max(1, stats.total), {
+              hysteresisM: lifecycleEntry.downgradeDistM - lifecycleEntry.upgradeDistM,
+            });
+            if (stats.pending === 0) this.lifecycle.markReady(key);
+          }
           updated += 1;
           changed = true;
         }
@@ -306,30 +417,69 @@ export class CityStreamer {
       this.applyLiveConfig();
     }
     let flushedUploadBytes = 0;
+    const streamUploadBudgetBytes = Math.max(0, maxUploadBytes - this.pendingUploadBytes);
+    const urgentBudgetBytes = Math.min(URGENT_CITY_UPLOAD_BUDGET_BYTES, streamUploadBudgetBytes);
+    this.lastUrgentUploadBudgetBytes = urgentBudgetBytes;
     if (isInitialLoad) {
       flushedUploadBytes += this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY, (key) => {
         this.lifecycle.markReady(key);
-      });
+      }, streamUploadBudgetBytes);
+    }
+
+    // Drain exactly one highest-priority staged hero cell per frame. Finish all
+    // of its 83-layer dirty slices before spending bytes on farther cells.
+    let commitChanged = false;
+    let urgentChunkKey = this.urgentUploadChunkKey;
+    if (
+      urgentChunkKey &&
+      (!this.activeCells.has(urgentChunkKey) || this.lifecycle.getState(urgentChunkKey) !== 'STAGING')
+    ) {
+      urgentChunkKey = null;
+      this.urgentUploadChunkKey = null;
+    }
+    let bestTimeToSeam = Number.POSITIVE_INFINITY;
+    if (!urgentChunkKey && hasForwardDir) {
+      for (const [key, cell] of this.activeCells) {
+        if (this.lifecycle.getState(key) !== 'STAGING') continue;
+        const dx = cell.position.x - worldX;
+        const dz = cell.position.z - worldZ;
+        const distM = Math.hypot(dx, dz);
+        if (distM > swapDistM + stagingLeadM) continue;
+        const forwardDot = (dx * fwdX + dz * fwdZ) / Math.max(distM, 1e-3);
+        const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
+        if (forwardDot < 0.72 || lateralM > cellSize) continue;
+        const longitudinalM = dx * fwdX + dz * fwdZ;
+        const timeToSeam = Math.abs((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs));
+        if (timeToSeam < bestTimeToSeam) {
+          bestTimeToSeam = timeToSeam;
+          urgentChunkKey = key;
+        }
+      }
+      this.urgentUploadChunkKey = urgentChunkKey;
+    }
+    let urgentChunkIncomplete = false;
+    if (urgentChunkKey) {
+      const remainingUploadBudget = Math.max(0, urgentBudgetBytes - flushedUploadBytes);
+      this.lastUrgentUploadBytes = this.batchPool.flushChunkUploads(
+        urgentChunkKey,
+        this.markChunkReady,
+        remainingUploadBudget,
+      );
+      flushedUploadBytes += this.lastUrgentUploadBytes;
+      urgentChunkIncomplete = this.batchPool.getChunkUploadStats(urgentChunkKey).pending > 0;
+      if (!urgentChunkIncomplete) this.urgentUploadChunkKey = null;
     }
 
     // Atomic Stage-Hidden -> Commit / Hysteresis Downgrade check for all active chunks.
-    // Any STAGING chunk within <= 115m gets immediate urgent flush so dead-ahead chunks NEVER commit late.
-    let commitChanged = false;
     for (const [key, cell] of this.activeCells) {
-      const distM = Math.hypot(cell.position.x - worldX, cell.position.z - worldZ);
-      if (distM <= 115 && this.lifecycle.getState(key) === 'STAGING') {
-        const remainingUploadBudget = Math.max(0, URGENT_CITY_UPLOAD_BUDGET_BYTES - flushedUploadBytes);
-        flushedUploadBytes += this.batchPool.flushChunkUploads(
-          key,
-          (k) => this.lifecycle.markReady(k),
-          remainingUploadBudget,
-        );
-      }
+      const dx = cell.position.x - worldX;
+      const dz = cell.position.z - worldZ;
+      const distM = Math.hypot(dx, dz);
       const stats = this.batchPool.getChunkUploadStats(key);
       if (stats.pending === 0 && this.lifecycle.getState(key) === 'STAGING') {
         this.lifecycle.markReady(key);
       }
-      if (this.lifecycle.tryCommit(key, distM)) {
+      if (!this.batchPool.hasPendingRetiredSlotsForKey(key) && this.lifecycle.tryCommit(key, distM)) {
         this.lastCommitDistM = Math.round(distM);
         commitChanged = true;
       } else if (this.lifecycle.shouldDowngrade(key, distM)) {
@@ -341,9 +491,10 @@ export class CityStreamer {
       const queued = this.batchPool.getPendingUploadCount();
       const remainingUploadBudget = Math.min(
         BACKGROUND_CITY_UPLOAD_BUDGET_BYTES,
-        Math.max(0, URGENT_CITY_UPLOAD_BUDGET_BYTES - flushedUploadBytes),
+        Math.max(0, urgentBudgetBytes - flushedUploadBytes),
+        Math.max(0, streamUploadBudgetBytes - flushedUploadBytes),
       );
-      if (queued > 0 && remainingUploadBudget > 0) {
+      if (queued > 0 && remainingUploadBudget > 0 && !urgentChunkIncomplete) {
         // Flush dead-ahead atomic chunks first, then spend the remaining shared-frame budget on background cells.
         const budget = Math.min(12, Math.max(6, Math.ceil(queued / 4)));
         flushedUploadBytes += this.batchPool.flushDirtyUploads(
@@ -361,28 +512,45 @@ export class CityStreamer {
    * Smoothly animates ONLY newly mounted perimeter chunks (`0.0 -> 1.0`). Already-mounted chunks stay locked at `1.0`.
    * Returns true if any chunk just reached `1.0` so HorizonImpostorManager can hide its overlapping impostor.
    */
-  updateFade(dt: number): boolean {
+  updateFade(dt: number, maxUploadBytes = 28 * 1024): boolean {
     if (dt <= 0 || this.chunkFadeProgress.size === 0) return false;
     const configuredDuration = CITY_CONFIG.streaming.chunkFadeDuration;
     const duration = Number.isFinite(configuredDuration) ? Math.max(0.05, configuredDuration) : 2;
     const step = CITY_CONFIG.streaming.ditherFadeEnabled ? dt / duration : 1;
     let anyFinished = false;
-
-    for (const [key, progress] of this.chunkFadeProgress) {
+    let remainingUploadBytes = Math.max(0, maxUploadBytes);
+    const visitCount = this.fadeKeys.length;
+    let visited = 0;
+    while (this.fadeKeys.length > 0 && visited < visitCount && remainingUploadBytes > 0) {
+      if (this.fadeCursor >= this.fadeKeys.length) this.fadeCursor = 0;
+      const key = this.fadeKeys[this.fadeCursor++];
+      visited++;
+      const progress = this.chunkFadeProgress.get(key);
+      if (progress === undefined) continue;
+      const ranges = this.chunkFadeBuffers.get(key);
+      let uploadBytes = 0;
+      if (ranges) {
+        for (const r of ranges) uploadBytes += (r.end - r.start) * r.attribute.array.BYTES_PER_ELEMENT;
+      }
+      if (uploadBytes > remainingUploadBytes) continue;
       const next = Math.min(1, progress + step);
       const finished = next >= 1 - 1e-9;
       // Preserve the full ramp before crossing the shared 0.999 handoff threshold.
       const fade = finished ? 1 : Math.fround(0.9989999 * THREE.MathUtils.smoothstep(next, 0, 1));
       if (fade !== this.cellFades.get(key)) {
         this.cellFades.set(key, fade);
-        const ranges = this.chunkFadeBuffers.get(key);
         if (ranges) {
           for (const { attribute, start, end } of ranges) {
             (attribute.array as Float32Array).fill(fade, start, end);
             markDirtyUpdateRange(attribute, start, end - start);
-            this.pendingUploadBytes += (end - start) * attribute.array.BYTES_PER_ELEMENT;
             this.dirtyFadeAttributes.add(attribute);
+            this.batchPool.recordExternalUpload(
+              attribute.name || 'city-window.aChunkFade',
+              (end - start) * attribute.array.BYTES_PER_ELEMENT,
+            );
           }
+          this.pendingUploadBytes += uploadBytes;
+          remainingUploadBytes -= uploadBytes;
         }
       }
       if (finished) {
@@ -392,6 +560,16 @@ export class CityStreamer {
       } else {
         this.chunkFadeProgress.set(key, next);
       }
+    }
+
+    if (this.fadeKeys.length > this.chunkFadeProgress.size * 2 + 32) {
+      let write = 0;
+      for (let i = 0; i < this.fadeKeys.length; i++) {
+        const key = this.fadeKeys[i];
+        if (this.chunkFadeProgress.has(key)) this.fadeKeys[write++] = key;
+      }
+      this.fadeKeys.length = write;
+      this.fadeCursor %= Math.max(1, write);
     }
 
     for (const attribute of this.dirtyFadeAttributes) attribute.needsUpdate = true;
@@ -404,7 +582,36 @@ export class CityStreamer {
   }
 
   getPendingVisualCount(): number {
+    let pending = this.pendingAddQueue.length + this.batchPool.getPendingUploadChunkCount();
+    for (const key of this.chunkFadeProgress.keys()) {
+      if (!this.batchPool.hasPendingUploadChunk(key)) pending++;
+    }
+    for (let i = 0; i < this.pendingRemoveQueue.length; i++) {
+      const key = this.pendingRemoveQueue[i];
+      if (!this.batchPool.hasPendingUploadChunk(key) && !this.chunkFadeProgress.has(key)) pending++;
+    }
+    return pending;
+  }
+
+  getPendingCellQueueCount(): number {
     return this.pendingAddQueue.length + this.pendingRemoveQueue.length;
+  }
+
+
+  getPendingUploadChunkCount(): number {
+    return this.getPendingUniqueUploadCount();
+  }
+
+  private getPendingUniqueUploadCount(): number {
+    let pending = this.batchPool.getPendingUploadChunkCount();
+    for (const key of this.chunkFadeProgress.keys()) {
+      if (!this.batchPool.hasPendingUploadChunk(key)) pending++;
+    }
+    return pending;
+  }
+
+  getUrgentUploadChunkKey(): string | null {
+    return this.urgentUploadChunkKey;
   }
 
   hasActiveCell(cx: number, cz: number): boolean {
@@ -487,18 +694,51 @@ export class CityStreamer {
   /**
    * Read-only layer upload progress for the handoff filmstrip audit.
    */
-  getChunkUploadProgress(key: string): { uploaded: number; total: number; committed: boolean } {
+  getChunkUploadProgress(key: string): {
+    uploaded: number;
+    total: number;
+    pending: number;
+    committed: boolean;
+    state: string;
+    slotId: number;
+    enqueuedFrame: number;
+    distanceM: number;
+  } {
     const stats = this.batchPool.getChunkUploadStats(key);
     const total = Math.max(1, stats.total);
     const uploaded = Math.min(total, stats.flushed);
     const committed = this.lifecycle.isCommitted(key);
-    return { uploaded, total, committed };
+    const cell = this.activeCells.get(key);
+    const distanceM = cell ? Math.hypot(cell.position.x - this.lastCamX, cell.position.z - this.lastCamZ) : Number.POSITIVE_INFINITY;
+    return {
+      uploaded,
+      total,
+      pending: stats.pending,
+      committed,
+      state: this.lifecycle.getState(key),
+      slotId: this.lifecycle.getSlotId(key),
+      enqueuedFrame: this.enqueueFrameByKey.get(key) ?? -1,
+      distanceM,
+    };
   }
 
   takeUploadedBufferBytes(): number {
     const bytes = this.pendingUploadBytes;
     this.pendingUploadBytes = 0;
     return bytes;
+  }
+
+  setUploadDiagnosticsEnabled(enabled: boolean): void {
+    this.batchPool.setUploadDiagnosticsEnabled(enabled);
+  }
+
+  takeUploadDiagnostics(): Array<{ buffer: string; bytes: number }> {
+    return this.batchPool.takeUploadDiagnostics();
+  }
+
+  /** Actual city attribute bytes flushed so far in the current rendered frame. */
+  getFrameUploadedBufferBytes(): number {
+    return this.pendingUploadBytes;
   }
 
   hasActiveFade(): boolean {
@@ -509,7 +749,9 @@ export class CityStreamer {
     return (
       this.pendingAddQueue.length > 0 ||
       this.pendingRemoveQueue.length > 0 ||
-      this.pendingTierQueue.length > 0
+      this.pendingTierQueue.length > 0 ||
+      (this.deferredCellAdds && this.pendingAddQueue.length === 0 &&
+        this.getPendingUniqueUploadCount() < MAX_PENDING_VISUAL_CHUNKS)
     );
   }
 
@@ -636,8 +878,11 @@ export class CityStreamer {
 
   /** Clears and rebuilds all active cells using the latest CITY_CONFIG parameters. */
   rebuildAll(worldX: number, worldZ: number): void {
+    this.urgentUploadChunkKey = null;
+    this.pendingUploadBytes = 0;
     this.builder.rebuildCaches();
     this.lifecycle.clear();
+    this.pendingLifecycleReleases.clear();
     this.batchPool.clear(this.propSlotMap, this.chunkFadeBuffers);
     for (const cellGroup of this.activeCells.values()) {
       this.builder.disposeCell(cellGroup);
@@ -645,6 +890,8 @@ export class CityStreamer {
     this.activeCells.clear();
     this.cellFades.clear();
     this.chunkFadeProgress.clear();
+    this.fadeKeys.length = 0;
+    this.fadeCursor = 0;
     this.cellBounds.clear();
     this.pendingAddQueue.length = 0;
     this.pendingRemoveQueue.length = 0;
@@ -656,6 +903,7 @@ export class CityStreamer {
 
   dispose(): void {
     this.lifecycle.clear();
+    this.pendingLifecycleReleases.clear();
     this.batchPool.dispose(this.propSlotMap, this.chunkFadeBuffers);
     for (const cellGroup of this.activeCells.values()) {
       this.builder.disposeCell(cellGroup);
@@ -663,6 +911,8 @@ export class CityStreamer {
     this.activeCells.clear();
     this.cellFades.clear();
     this.chunkFadeProgress.clear();
+    this.fadeKeys.length = 0;
+    this.fadeCursor = 0;
     this.cellBounds.clear();
     this.pendingAddQueue.length = 0;
     this.pendingRemoveQueue.length = 0;
@@ -720,7 +970,7 @@ export class CityStreamer {
     for (let i = 0; i < refs.length; i++) {
       const r = refs[i];
       r.mesh.setMatrixAt(r.index, r.isShadow ? this.zeroScaleMat : matrix);
-      markDirtyUpdateRange(r.mesh.instanceMatrix, r.index * 16, 16);
+      markDirtyUpdateRange(r.mesh.instanceMatrix, r.index * 16, 16, 16);
     }
     return true;
   }
