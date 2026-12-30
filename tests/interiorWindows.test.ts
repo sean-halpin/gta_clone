@@ -98,8 +98,8 @@ describe('interiorWindows', () => {
     const ring = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
     const real = createInteriorWindowMaterial('art-deco');
     expect(real.vertexShader).toContain(ROOM_OCCUPANCY_GLSL);
-    expect(ring.material.fragmentShader).toContain(ROOM_OCCUPANCY_GLSL);
-    expect(real.uniforms.uWindowEmission).toBe(ring.material.uniforms.uWindowEmission);
+    expect(ring.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(real.uniforms.uWindowEmission).toBe(ring.uniforms.uWindowEmission);
     expect(real.vertexShader).toContain('vWindowFogDepth = -mvPosition.z');
     building.traverse(obj => { if (obj instanceof THREE.InstancedMesh) obj.dispose(); });
     generator.dispose();

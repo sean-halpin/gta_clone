@@ -134,7 +134,6 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
         post = np.array(Image.open(post_p).convert("RGB"))
         mask = np.array(Image.open(mask_p).convert("L")) > 127
         mask_pct = float(np.mean(mask) * 100.0)
-        commit_captured = bool(m.get("commitCaptured", False)) and (1.0 <= mask_pct <= 65.0)
 
         if HAS_FLIP:
             err_map, _, _ = flip_evaluator.evaluate(
@@ -151,6 +150,8 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
         masked_err = err_map[mask] if np.any(mask) else err_map.reshape(-1)
         mean_flip = float(np.mean(masked_err))
         p95_flip = float(np.percentile(masked_err, 95))
+        # Hard sanity assertions: >= 8.0% unoccluded viewport mask AND p95 >= mean (bans static-rect false passes!)
+        commit_captured = bool(m.get("commitCaptured", False)) and (8.0 <= mask_pct <= 70.0) and (p95_flip >= mean_flip)
 
         # Split mask vertically: Top 25% = Roof zone, Bottom 75% = Mid/Lower Facade zone
         ys = np.where(mask)[0]
@@ -240,6 +241,7 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
             diff_img.paste(r, (0, cy))
             cy += r.height + 8
         diff_img.save(in_dir / "rooftop-commit-diff.png")
+        diff_img.save(in_dir / "skyline-commit-diff.png")
 
     summary = {
         "worstCommitMeanFlip": round(worst_mean, 4),
@@ -252,14 +254,21 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
 
 def evaluate_gates(scorecard: dict) -> dict:
     checks = []
-    # Impostor parity gate (convert RMSE 0..255 proxy when raw per-tile pairs aren't separate)
+    # Impostor parity gates (true NVIDIA FLIP across all 4 presets x 5 archetypes)
     worst_flip = scorecard["impostorSummary"]["worstMeanFlip"]
+    mean_flip_all = scorecard["impostorSummary"].get("meanFlipAcrossPairs", worst_flip)
     worst_sil = scorecard["impostorSummary"]["worstSilhouettePct"]
     checks.append({
-        "name": "impostor_mean_flip",
+        "name": "mean_archetype_flip",
+        "value": round(mean_flip_all, 4),
+        "threshold": "<= 0.075",
+        "pass": mean_flip_all <= 0.075,
+    })
+    checks.append({
+        "name": "max_archetype_flip",
         "value": round(worst_flip, 4),
-        "threshold": f"<= {GATE_MEAN_FLIP}",
-        "pass": worst_flip <= GATE_MEAN_FLIP,
+        "threshold": "<= 0.095",
+        "pass": worst_flip <= 0.095,
     })
     checks.append({
         "name": "impostor_silhouette_pct",
@@ -447,18 +456,57 @@ def main() -> int:
             entry["refPhotoOklabDist"] = ref_dist
         lookdev_results[preset] = entry
 
-    # Derive impostor parity summary from impostor-audit-report.json (RMSE 0..255 -> normalized 0..1 proxy)
+    # Evaluate TRUE NVIDIA FLIP on exported raw (real, impostor, union_mask) pairs across all 4 presets x 5 archetypes.
     tod_list = audit_report.get("timeOfDay", [])
     worst_flip = 0.0
     worst_sil = 0.0
+    pair_flip_scores = []
     for preset_rep in tod_list:
         for t in preset_rep.get("tiles", []):
-            flip_proxy = float(t.get("meanRgbRmse", 0.0)) / 255.0
-            if flip_proxy > worst_flip:
-                worst_flip = flip_proxy
             sil = float(t.get("silhouetteMismatchPct", 0.0))
             if sil > worst_sil:
                 worst_sil = sil
+
+    pairs_manifest = in_dir / "pairs" / "pairs_manifest.json"
+    if pairs_manifest.exists():
+        for entry in json.loads(pairs_manifest.read_text()):
+            prefix = entry["prefix"]
+            rp = in_dir / "pairs" / f"{prefix}_real.png"
+            ip = in_dir / "pairs" / f"{prefix}_impostor.png"
+            mp = in_dir / "pairs" / f"{prefix}_mask.png"
+            if not (rp.exists() and ip.exists() and mp.exists()):
+                continue
+            r_img = np.array(Image.open(rp).convert("RGB"))
+            i_img = np.array(Image.open(ip).convert("RGB"))
+            m_arr = np.array(Image.open(mp).convert("L")) > 127
+            if HAS_FLIP:
+                emap, _, _ = flip_evaluator.evaluate(
+                    np.clip(r_img.astype(np.float32) / 255.0, 0.0, 1.0),
+                    np.clip(i_img.astype(np.float32) / 255.0, 0.0, 1.0),
+                    "LDR",
+                )
+                emap = np.asarray(emap, dtype=np.float32)
+                if emap.ndim == 3:
+                    emap = emap.mean(axis=-1)
+            else:
+                emap = np.clip(np.mean(np.abs(r_img.astype(np.float32) - i_img.astype(np.float32)), axis=-1) / 255.0, 0.0, 1.0)
+            vals = emap[m_arr] if np.any(m_arr) else emap.reshape(-1)
+            m_flip = float(np.mean(vals))
+            p95_f = float(np.percentile(vals, 95))
+            pair_flip_scores.append({
+                "presetId": entry["presetId"],
+                "archetypeId": entry["archetypeId"],
+                "meanFlip": round(m_flip, 4),
+                "p95Flip": round(p95_f, 4),
+            })
+            if m_flip > worst_flip:
+                worst_flip = m_flip
+    else:
+        for preset_rep in tod_list:
+            for t in preset_rep.get("tiles", []):
+                flip_proxy = float(t.get("meanRgbRmse", 0.0)) / 255.0
+                if flip_proxy > worst_flip:
+                    worst_flip = flip_proxy
 
     filmstrips = audit_report.get("handoffFilmstrips", [])
     min_cov = min((f.get("minCoveragePct", 100.0) for f in filmstrips), default=100.0)
@@ -478,7 +526,9 @@ def main() -> int:
         "lookdev": lookdev_results,
         "impostorSummary": {
             "worstMeanFlip": round(worst_flip, 4),
+            "meanFlipAcrossPairs": round(float(np.mean([p["meanFlip"] for p in pair_flip_scores])), 4) if pair_flip_scores else round(worst_flip, 4),
             "worstSilhouettePct": round(worst_sil, 2),
+            "perPairFlip": pair_flip_scores,
             "recommendedSwapHint": "Auto-tuner when <= 0.10; structural fix when > 0.10",
         },
         "handoffSummary": {

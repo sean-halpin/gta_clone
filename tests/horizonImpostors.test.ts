@@ -26,23 +26,13 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     // Zero per-frame work when camera stays inside the same chunk coordinate.
     expect(manager.update(2, 2, activeKeys, false)).toBe(false);
 
-    // 100% opaque Early-Z impostors (zero discard, vertex-shader handoff hiding, renderOrder > real chunks),
-    // packed Uint8 colors + vec4 layout metrics, vertex AO, axis-aligned bevels, shared custom height-fog
-    // (NOT Three.js built-in linear fog_fragment), and sky-dome-matched outer horizon feather.
+    // 100% opaque Early-Z MeshStandardMaterial + onBeforeCompile impostors (zero discard,
+    // vertex-shader handoff hiding, renderOrder > real chunks, native PBR + shared height fog).
     expect(manager.mesh.renderOrder).toBeGreaterThan(0);
-    expect(manager.material.fog).toBe(false);
+    expect(manager.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(manager.material.fog).toBe(true);
     expect(manager.material.toneMapped).toBe(true);
-    expect(manager.material.fragmentShader).not.toContain('discard');
-    expect(manager.material.fragmentShader).not.toContain('#include <fog_fragment>');
-    expect(manager.material.fragmentShader).toContain('computeSharedHeightFogFactor');
-    expect(manager.material.fragmentShader).toContain('skyAtRay');
-    expect(manager.material.vertexShader).toContain('aVisibility');
-    expect(manager.material.vertexShader).toContain('vAo');
-    expect(manager.material.fragmentShader).toContain('vLocalOrigin');
-    expect(manager.material.fragmentShader).toContain('vLayoutMetrics');
-    expect(manager.material.fragmentShader).toContain('axisRight');
-    expect(manager.material.fragmentShader).toContain('#include <tonemapping_fragment>');
-    expect(manager.material.fragmentShader).toContain('#include <colorspace_fragment>');
+    expect(manager.material.transparent).toBe(false);
     expect(manager.mesh.geometry.getAttribute('aMasonryColor').array).toBeInstanceOf(Uint8Array);
     expect(manager.mesh.geometry.getAttribute('aSpandrelColor').array).toBeInstanceOf(Uint8Array);
     expect(manager.mesh.geometry.getAttribute('aTrimColor').array).toBeInstanceOf(Uint8Array);
@@ -52,7 +42,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.mesh.geometry.index?.count).toBe(30);
     expect(manager.mesh.matrixAutoUpdate).toBe(false);
     expect(manager.mesh.receiveShadow).toBe(false);
-    expect(manager.material.uniforms.uSunPerMeter).toBeDefined();
+    expect(manager.uniforms.uSunPerMeter).toBeDefined();
 
     // A same-size swap must hide the replacement and restore the unloaded impostor without repacking.
     const vis = manager.mesh.geometry.getAttribute('aVisibility') as THREE.InstancedBufferAttribute;
@@ -62,9 +52,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(manager.mesh.instanceMatrix.version).toBe(matrixVersion);
     expect(before.some((v, i) => v === 0 && vis.array[i] === 255)).toBe(true);
     expect(before.some((v, i) => v === 255 && vis.array[i] === 0)).toBe(true);
-    expect(manager.material.fragmentShader).toContain('shadeRoof');
-    expect(manager.material.fragmentShader).toContain('sampleMacroShadow');
-    expect(manager.material.uniforms.uShaderLodDistance.value).toBe(800);
+    expect(manager.uniforms.uShaderLodDistance.value).toBe(800);
 
     manager.dispose();
   });

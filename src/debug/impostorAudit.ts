@@ -139,12 +139,21 @@ export interface ImpostorAuditReport {
   };
 }
 
+export interface RawImpostorPair {
+  presetId: MoodPresetId;
+  archetypeId: string;
+  realDataUrl: string;
+  impostorDataUrl: string;
+  maskDataUrl: string;
+}
+
 export interface ImpostorAuditResult {
   report: ImpostorAuditReport;
   archetypeMontageDataUrl: string;
   approachStripDataUrl: string;
   timeOfDayMontageDataUrl: string;
   handoffFilmstripDataUrl: string;
+  rawPairs: RawImpostorPair[];
 }
 
 export interface ImpostorAuditContext {
@@ -530,7 +539,7 @@ function buildIsolatedImpostorMesh(
   worldX: number,
   worldZ: number,
   sidewalkY: number,
-  sharedMaterial: THREE.ShaderMaterial,
+  sharedMaterial: THREE.Material,
 ): THREE.InstancedMesh {
   const layout = computeTierLayout(bCfg);
   const palette = STYLE_PALETTES[bCfg.style];
@@ -1147,6 +1156,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     // -------------------------------------------------------------------
     HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = 0;
     const todReports: TimeOfDayPresetReport[] = [];
+    const rawPairs: RawImpostorPair[] = [];
     const todRows: Array<{
       presetLabel: string;
       presetId: MoodPresetId;
@@ -1270,11 +1280,17 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         const maskedReal = new Uint8ClampedArray(realData);
         const maskedImp = new Uint8ClampedArray(impData);
         const maskedBg = new Uint8ClampedArray(bgData);
+        const unionMaskRgba = new Uint8ClampedArray(todTile * todTile * 4);
         for (let p = 0; p < todTile * todTile; p++) {
           const o = p * 4;
           const inR = !(realMaskRgba[o] > 235 && realMaskRgba[o + 1] < 25 && realMaskRgba[o + 2] > 235);
           const inI = !(impMaskRgba[o] > 235 && impMaskRgba[o + 1] < 25 && impMaskRgba[o + 2] > 235);
-          if (!inR && !inI) {
+          const inU = inR || inI;
+          unionMaskRgba[o] = inU ? 255 : 0;
+          unionMaskRgba[o + 1] = inU ? 255 : 0;
+          unionMaskRgba[o + 2] = inU ? 255 : 0;
+          unionMaskRgba[o + 3] = 255;
+          if (!inU) {
             maskedReal[o] = maskedImp[o] = maskedBg[o] = 0;
             maskedReal[o + 1] = maskedImp[o + 1] = maskedBg[o + 1] = 0;
             maskedReal[o + 2] = maskedImp[o + 2] = maskedBg[o + 2] = 0;
@@ -1293,6 +1309,16 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
           todTile * todTile,
           { bgTolerance: 10 },
         );
+        const realCanvas = rgbaToCanvas(realData, todTile);
+        const impCanvas = rgbaToCanvas(impData, todTile);
+        const maskCanvas = rgbaToCanvas(unionMaskRgba, todTile);
+        rawPairs.push({
+          presetId: preset.id,
+          archetypeId: arch.id,
+          realDataUrl: realCanvas.toDataURL('image/png'),
+          impostorDataUrl: impCanvas.toDataURL('image/png'),
+          maskDataUrl: maskCanvas.toDataURL('image/png'),
+        });
         pGrades[metrics.grade] += 1;
         pTiles.push({
           archetypeId: arch.id,
@@ -1307,8 +1333,8 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         });
         pCells.push({
           archId: arch.id,
-          realCanvas: rgbaToCanvas(realData, todTile),
-          impCanvas: rgbaToCanvas(impData, todTile),
+          realCanvas,
+          impCanvas,
           diffCanvas: rgbaToCanvas(diffRgba, todTile),
           metrics,
         });
@@ -1651,7 +1677,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       },
     };
 
-    return { report, archetypeMontageDataUrl, approachStripDataUrl, timeOfDayMontageDataUrl, handoffFilmstripDataUrl };
+    return { report, archetypeMontageDataUrl, approachStripDataUrl, timeOfDayMontageDataUrl, handoffFilmstripDataUrl, rawPairs };
   } finally {
     HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = savedMacroShadowStrength;
     generator.dispose();
@@ -1703,9 +1729,6 @@ export function runElevatedRooftopAudit(
   const avenueX = cellSize * 0.5;
   const speedMs = 240 / 3.6; // 240 km/h high-speed elevated flyby
   const dt = 1 / 60;
-  const pitchRad = THREE.MathUtils.degToRad(14);
-  const lookDist = 280;
-  const baseCamY = 122; // minimum altitude above mid-rise roofline
   const out: RooftopPresetCapture[] = [];
 
   const captureFull = (): string => gl.toDataURL('image/png');
@@ -1725,28 +1748,37 @@ export function runElevatedRooftopAudit(
       const effectiveLoadM = Math.min(swapBoundaryM, (config.viewRadius + 1) * cellSize);
       const targetCx = 0;
       const targetCz = 8;
+      // Wide multi-building skyline swap band (5x2 = 10 chunks spanning all 5 archetypes)
+      // at y=112m, pitch -25 deg so unoccluded mask covers >= 8% of the 1280x720 viewport.
+      const rowCxs = [-2, -1, 0, 1, 2];
+      const rowCzs = [6, 7, 8];
+      const rowKeys: string[] = [];
+      for (const rcz of rowCzs) {
+        for (const rcx of rowCxs) rowKeys.push(cellKey(rcx, rcz));
+      }
       const targetKey = cellKey(targetCx, targetCz);
       const targetX = targetCx * cellSize;
       const targetZ = targetCz * cellSize;
-      // Start strictly outside the effective streaming radius so the target chunk is guaranteed
-      // to begin EMPTY -> STAGING -> READY -> COMMITTED cleanly centered in view.
       const startZ = targetZ - effectiveLoadM - 38;
-      // Query blueprint along corridor so camera always flies strictly above foreground rooftops.
+
       let maxFgRoofY = 0;
       const startCz = Math.floor(startZ / cellSize);
-      for (let cz = startCz; cz < targetCz; cz++) {
-        const cData = generateCell(targetCx, cz, config);
-        if (cData.building && !cData.isPark) {
-          const lay = computeTierLayout(cData.building);
-          if (lay.totalHeight > maxFgRoofY) maxFgRoofY = lay.totalHeight;
+      for (let cz = startCz; cz < rowCzs[0]; cz++) {
+        for (const cx of [-1, 0, 1]) {
+          const cData = generateCell(cx, cz, config);
+          if (cData.building && !cData.isPark) {
+            const lay = computeTierLayout(cData.building);
+            if (lay.totalHeight > maxFgRoofY) maxFgRoofY = lay.totalHeight;
+          }
         }
       }
-      const camY = Math.max(baseCamY, maxFgRoofY + 42);
-      const lookY = Math.max(22, camY - Math.tan(pitchRad) * lookDist);
+      const camY = Math.max(112, maxFgRoofY + 24);
+      const elevPitchRad = THREE.MathUtils.degToRad(25);
+      const lookY = Math.max(14, camY - Math.tan(elevPitchRad) * (effectiveLoadM * 0.90));
 
       const targetBox = new THREE.Box3(
-        new THREE.Vector3(targetX - cellSize * 0.42, 0, targetZ - cellSize * 0.42),
-        new THREE.Vector3(targetX + cellSize * 0.42, 95, targetZ + cellSize * 0.42),
+        new THREE.Vector3(targetX - cellSize * 2.5, 0, (rowCzs[0] - 0.5) * cellSize),
+        new THREE.Vector3(targetX + cellSize * 2.5, 110, (rowCzs[1] + 0.5) * cellSize),
       );
 
       camera.fov = 70;
@@ -1767,53 +1799,107 @@ export function runElevatedRooftopAudit(
       for (let f = 0; f < 360; f++) {
         z += speedMs * dt;
         camera.position.set(targetX, camY, z);
-        camera.lookAt(targetX, Math.max(22, lookY), targetZ);
+        camera.lookAt(targetX, lookY, targetZ);
         camera.updateMatrixWorld(true);
 
-        const wasCommitted = cityStreamer.isChunkCommitted(targetKey);
+        const wasCommitted = rowKeys.every((k) => cityStreamer.isChunkCommitted(k));
         cityStreamer.update(targetX, z, targetX, z + speedMs * 0.5);
         cityStreamer.updateFade(dt);
-        const nowCommitted = cityStreamer.isChunkCommitted(targetKey);
+        const nowCommitted = rowKeys.every((k) => cityStreamer.isChunkCommitted(k));
         horizonImpostors.syncActiveChunks(
           cityStreamer.getActiveCellKeys(),
           (k) => cityStreamer.isChunkCommitted(k),
         );
 
-        // Locked-pose exact Pre/Post/Mask pair on the exact frame targetKey commits.
+        // Locked-pose exact Pre/Post/Mask pair on the exact frame the 5x2 swap band commits.
         if (commitIdx === -1 && !wasCommitted && nowCommitted) {
           commitIdx = f;
           commitCaptured = true;
           swapDistanceM = Math.max(0, Math.round(Math.hypot(targetX - avenueX, targetZ - z)));
 
-          // Post-commit (target chunk real, others unchanged)
+          // 1. Post-commit (swap band REAL)
           renderNow();
           postDataUrl = captureFull();
 
-          // Pre-commit (same camera pose: hide real chunk slot via uChunkSlotVisible + show impostor)
-          cityStreamer.setChunkSlotVisibilityForAudit(targetKey, false);
+          // 2. Pre-commit (same locked pose: hide swap-band real slots & show their impostors)
+          for (const rk of rowKeys) cityStreamer.setChunkSlotVisibilityForAudit(rk, false);
           const preKeys = new Set(cityStreamer.getActiveCellKeys());
-          preKeys.delete(targetKey);
+          for (const rk of rowKeys) preKeys.delete(rk);
           horizonImpostors.syncActiveChunks(preKeys, (k) => preKeys.has(k));
           renderNow();
           preDataUrl = captureFull();
 
-          // Restore real committed state
-          cityStreamer.setChunkSlotVisibilityForAudit(targetKey, true);
+          // 3. Exact depth-tested unoccluded geometric mask (foreground occluders write depth only,
+          //    committing swap-band buildings render pure white #ffffff with depthTest = true).
+          const prevBg = ctx.scene.background;
+          const prevFog = ctx.scene.fog;
+          const prevTone = renderer.toneMapping;
+          const prevClear = new THREE.Color();
+          renderer.getClearColor(prevClear);
+          const prevClearAlpha = renderer.getClearAlpha();
+          const prevOverride = ctx.scene.overrideMaterial;
+          const prevAutoClear = renderer.autoClear;
+
+          const depthOnlyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
+          const whiteMaskMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: true, depthWrite: true });
+          const maskGroup = new THREE.Group();
+          for (const rcz of rowCzs) {
+            for (const cx of rowCxs) {
+              const cData = generateCell(cx, rcz, config);
+              if (cData.building && !cData.isPark) {
+                const wx = cx * cellSize;
+                const wz = rcz * cellSize;
+                const m = buildIsolatedImpostorMesh(cData.building, wx, wz, CITY_CONFIG.streetscape.sidewalkHeight, whiteMaskMat);
+                maskGroup.add(m);
+              }
+            }
+          }
+
+          const occluderKeys = new Set(cityStreamer.getActiveCellKeys());
+          for (const rk of rowKeys) {
+            cityStreamer.setChunkSlotVisibilityForAudit(rk, false);
+            occluderKeys.add(rk);
+          }
+          horizonImpostors.syncActiveChunks(occluderKeys, (k) => occluderKeys.has(k));
+
+          ctx.scene.background = null;
+          ctx.scene.fog = null;
+          renderer.toneMapping = THREE.NoToneMapping;
+          renderer.setRenderTarget(null);
+          renderer.setClearColor(0x000000, 1.0);
+          renderer.autoClear = false;
+          renderer.clear(true, true, false);
+
+          ctx.scene.overrideMaterial = depthOnlyMat;
+          renderer.render(ctx.scene, camera);
+
+          ctx.scene.overrideMaterial = null;
+          const savedChildVis = ctx.scene.children.map((ch) => ({ ch, vis: ch.visible }));
+          for (const ch of ctx.scene.children) ch.visible = false;
+          ctx.scene.add(maskGroup);
+          renderer.render(ctx.scene, camera);
+          maskDataUrl = captureFull();
+
+          ctx.scene.remove(maskGroup);
+          maskGroup.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose();
+          });
+          depthOnlyMat.dispose();
+          whiteMaskMat.dispose();
+          for (const { ch, vis } of savedChildVis) ch.visible = vis;
+          ctx.scene.overrideMaterial = prevOverride;
+          ctx.scene.background = prevBg;
+          ctx.scene.fog = prevFog;
+          renderer.toneMapping = prevTone;
+          renderer.setClearColor(prevClear, prevClearAlpha);
+          renderer.autoClear = prevAutoClear;
+
+          for (const rk of rowKeys) cityStreamer.setChunkSlotVisibilityForAudit(rk, true);
           horizonImpostors.syncActiveChunks(
             cityStreamer.getActiveCellKeys(),
             (k) => cityStreamer.isChunkCommitted(k),
           );
-
-          targetRect = projectBoxToScreenRect(targetBox, camera, gl.width, gl.height, 0.06);
-          const mc = document.createElement('canvas');
-          mc.width = gl.width;
-          mc.height = gl.height;
-          const mctx = mc.getContext('2d')!;
-          mctx.fillStyle = '#000000';
-          mctx.fillRect(0, 0, mc.width, mc.height);
-          mctx.fillStyle = '#ffffff';
-          mctx.fillRect(targetRect.x, targetRect.y, targetRect.w, targetRect.h);
-          maskDataUrl = mc.toDataURL('image/png');
+          targetRect = projectBoxToScreenRect(targetBox, camera, gl.width, gl.height, 0.04);
         } else {
           renderNow();
         }

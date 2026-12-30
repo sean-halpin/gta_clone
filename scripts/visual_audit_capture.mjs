@@ -75,6 +75,19 @@ try {
   writeDataUrl(path.join(OUT_DIR, 'impostor-time-of-day-montage.png'), audit.timeOfDayMontageDataUrl);
   writeDataUrl(path.join(OUT_DIR, 'impostor-handoff-filmstrip.png'), audit.handoffFilmstripDataUrl);
   fs.writeFileSync(path.join(OUT_DIR, 'impostor-audit-report.json'), JSON.stringify(audit.report, null, 2));
+  if (Array.isArray(audit.rawPairs) && audit.rawPairs.length > 0) {
+    const pairsDir = path.join(OUT_DIR, 'pairs');
+    fs.mkdirSync(pairsDir, { recursive: true });
+    const manifest = [];
+    for (const pair of audit.rawPairs) {
+      const prefix = `pair_${pair.presetId}_${pair.archetypeId}`;
+      writeDataUrl(path.join(pairsDir, `${prefix}_real.png`), pair.realDataUrl);
+      writeDataUrl(path.join(pairsDir, `${prefix}_impostor.png`), pair.impostorDataUrl);
+      writeDataUrl(path.join(pairsDir, `${prefix}_mask.png`), pair.maskDataUrl);
+      manifest.push({ presetId: pair.presetId, archetypeId: pair.archetypeId, prefix });
+    }
+    fs.writeFileSync(path.join(pairsDir, 'pairs_manifest.json'), JSON.stringify(manifest, null, 2));
+  }
 
   // 4. Elevated Rooftop Flyby Audit (y=85m, pitch -18deg, 120 km/h)
   const rooftop = await page.evaluate(async () => await window.__runRooftopAudit());
