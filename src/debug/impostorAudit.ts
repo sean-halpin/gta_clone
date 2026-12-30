@@ -86,6 +86,33 @@ export interface TimeOfDayPresetReport {
   meanSilhouettePct: number;
 }
 
+export interface FilmstripFrameMetric {
+  frameIndex: number;
+  speedKmh: number;
+  distM: number;
+  impostorOn: boolean;
+  realPresent: boolean;
+  layersUploaded: number;
+  layersTotal: number;
+  committed: boolean;
+  coveragePct: number;
+  deltaRmse: number;
+  isPartialVisible: boolean;
+  isTransitionSpike: boolean;
+}
+
+export interface FilmstripSpeedReport {
+  speedKmh: number;
+  targetCellKey: string;
+  frames: FilmstripFrameMetric[];
+  minCoveragePct: number;
+  partialLayerFrames: number;
+  transitionFrames: number;
+  steadyBaselineRmse: number;
+  offendingFrames: number[];
+  pass: boolean;
+}
+
 export interface ImpostorAuditReport {
   timestampIso: string;
   swapBoundaryM: number;
@@ -102,6 +129,7 @@ export interface ImpostorAuditReport {
     swapGlitchFlags: SwapGlitchFlags;
     lockedSwapMetrics: TileMetrics;
   };
+  handoffFilmstrips: FilmstripSpeedReport[];
   summary: {
     totalTiles: number;
     gradeCounts: Record<PopGrade, number>;
@@ -116,6 +144,7 @@ export interface ImpostorAuditResult {
   archetypeMontageDataUrl: string;
   approachStripDataUrl: string;
   timeOfDayMontageDataUrl: string;
+  handoffFilmstripDataUrl: string;
 }
 
 export interface ImpostorAuditContext {
@@ -157,6 +186,77 @@ export function gradePopSeverity(
   if (s < 10 && rmse < 30) return 'C';
   if (s < 20 && rmse < 48) return 'D';
   return 'F';
+}
+
+/**
+ * Pure filmstrip grading helper (Node-testable).
+ * Evaluates 16 consecutive live-approach handoff frames against:
+ *  - minCoveragePct >= 95% (zero disappearance/blink frames)
+ *  - partialLayerFrames === 0 (no visible real building with 0 < k < N layers uploaded)
+ *  - transitionFrames <= 1 (at most one atomic handoff spike above steady-approach baseline)
+ */
+export function gradeFilmstripFrames(
+  speedKmh: number,
+  targetCellKey: string,
+  rawFrames: Array<{
+    distM: number;
+    impostorOn: boolean;
+    realPresent: boolean;
+    layersUploaded: number;
+    layersTotal: number;
+    committed: boolean;
+    coveragePct: number;
+    deltaRmse: number;
+  }>,
+): FilmstripSpeedReport {
+  const deltas = rawFrames.slice(1).map((f) => f.deltaRmse).sort((a, b) => a - b);
+  const steadyBaselineRmse = deltas.length > 0 ? deltas[Math.floor(deltas.length * 0.4)] : 0;
+  const spikeThreshold = Math.max(12, steadyBaselineRmse * 2.5 + 8);
+
+  let minCoveragePct = 100;
+  let partialLayerFrames = 0;
+  let transitionFrames = 0;
+  const offendingFrames: number[] = [];
+
+  const frames: FilmstripFrameMetric[] = rawFrames.map((f, idx) => {
+    const cov = Number(Math.max(0, Math.min(100, f.coveragePct)).toFixed(1));
+    if (cov < minCoveragePct) minCoveragePct = cov;
+    const realVisible = f.realPresent && (f.committed || !f.impostorOn);
+    const isPartialVisible = realVisible && f.layersUploaded > 0 && f.layersUploaded < f.layersTotal;
+    if (isPartialVisible) partialLayerFrames += 1;
+    const isTransitionSpike = idx > 0 && f.deltaRmse > spikeThreshold;
+    if (isTransitionSpike) transitionFrames += 1;
+    if (cov < 95 || isPartialVisible || isTransitionSpike) {
+      offendingFrames.push(idx);
+    }
+    return {
+      frameIndex: idx,
+      speedKmh,
+      distM: Number(f.distM.toFixed(1)),
+      impostorOn: f.impostorOn,
+      realPresent: f.realPresent,
+      layersUploaded: f.layersUploaded,
+      layersTotal: f.layersTotal,
+      committed: f.committed,
+      coveragePct: cov,
+      deltaRmse: Number(f.deltaRmse.toFixed(2)),
+      isPartialVisible,
+      isTransitionSpike,
+    };
+  });
+
+  const pass = minCoveragePct >= 95 && partialLayerFrames === 0 && transitionFrames <= 1;
+  return {
+    speedKmh,
+    targetCellKey,
+    frames,
+    minCoveragePct: Number(minCoveragePct.toFixed(1)),
+    partialLayerFrames,
+    transitionFrames,
+    steadyBaselineRmse: Number(steadyBaselineRmse.toFixed(2)),
+    offendingFrames,
+    pass,
+  };
 }
 
 export function classifyLikelyCause(
@@ -923,7 +1023,10 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       camera.updateMatrixWorld(true);
       cityStreamer.update(avenueX, z);
       cityStreamer.updateFade(0.05);
-      horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
+      horizonImpostors.syncActiveChunks(
+        cityStreamer.getActiveCellKeys(),
+        (k) => cityStreamer.isChunkCommitted(k),
+      );
       renderNow();
 
       const snap = document.createElement('canvas');
@@ -931,8 +1034,8 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       snap.height = 144;
       snap.getContext('2d')!.drawImage(gl, 0, 0, snap.width, snap.height);
 
-      const hasReal = cityStreamer.hasActiveCell(targetCx, targetCz);
-      const isOpaqueReal = cityStreamer.getActiveCellKeys().has(targetKey);
+      const isOpaqueReal = cityStreamer.isChunkCommitted(targetKey);
+      const hasReal = isOpaqueReal;
       const hasImp = !isOpaqueReal;
       if (!hasReal && !hasImp) hadEmptyBlinkFrame = true;
       if (hasReal && hasImp) hadDoubleRenderOverlap = true;
@@ -1238,6 +1341,206 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     }
     const timeOfDayMontageDataUrl = tCanvas.toDataURL('image/png');
 
+    // -------------------------------------------------------------------
+    // Part D: 16-Frame Live-Approach Handoff Filmstrip (100 km/h & 200 km/h)
+    // -------------------------------------------------------------------
+    HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = savedMacroShadowStrength;
+    cityStreamer.group.visible = savedStreamerVis;
+    horizonImpostors.mesh.visible = savedImpostorVis;
+    infiniteGroundMesh.visible = savedGroundVis;
+
+    const handoffFilmstrips: FilmstripSpeedReport[] = [];
+    const filmTile = 136;
+    const filmRows: Array<{ report: FilmstripSpeedReport; canvases: HTMLCanvasElement[] }> = [];
+    const filmBox = new THREE.Box3();
+    const filmSpeeds = [100, 200];
+    const dt120 = 1 / 60;
+
+    for (const speedKmh of filmSpeeds) {
+      const speedMs = speedKmh / 3.6;
+      const fTargetCx = 1;
+      const fTargetCz = 8;
+      const fTargetKey = cellKey(fTargetCx, fTargetCz);
+      const fTargetX = fTargetCx * cellSize;
+      const fTargetZ = fTargetCz * cellSize;
+      // Start cleanly outside the swap + staging lead radius so BOTH 100 and 200 km/h cross the handoff.
+      const fStartZ = fTargetZ - swapBoundaryM - 68;
+      filmBox.set(
+        new THREE.Vector3(fTargetX - cellSize * 0.36, 0, fTargetZ - cellSize * 0.36),
+        new THREE.Vector3(fTargetX + cellSize * 0.36, 60, fTargetZ + cellSize * 0.36),
+      );
+
+      cityStreamer.rebuildAll(avenueX, fStartZ);
+      horizonImpostors.update(avenueX, fStartZ, cityStreamer.getActiveCellKeys(), true);
+
+      const history: Array<{
+        canvas: HTMLCanvasElement;
+        rgba: Uint8ClampedArray;
+        bgMask: Uint8ClampedArray;
+        distM: number;
+        impostorOn: boolean;
+        realPresent: boolean;
+        layersUploaded: number;
+        layersTotal: number;
+        committed: boolean;
+      }> = [];
+      let triggerIdx = -1;
+
+      const maxFrames = 360;
+      let z = fStartZ;
+      for (let f = 0; f < maxFrames; f++) {
+        z += speedMs * dt120;
+        const lookLead = Math.max(0, speedMs * 0.5);
+        camera.position.set(avenueX, sidewalkY + 3.2, z);
+        camera.lookAt(fTargetX, sidewalkY + 24, fTargetZ);
+        camera.updateMatrixWorld(true);
+
+        cityStreamer.update(avenueX, z, avenueX, z + lookLead);
+        cityStreamer.updateFade(dt120);
+        horizonImpostors.syncActiveChunks(
+          cityStreamer.getActiveCellKeys(),
+          (k) => cityStreamer.isChunkCommitted(k),
+        );
+        renderNow();
+
+        const realPresent = cityStreamer.hasActiveCell(fTargetCx, fTargetCz);
+        const prog = cityStreamer.getChunkUploadProgress(fTargetKey);
+        const impostorOn = !prog.committed;
+        if (triggerIdx === -1 && prog.committed) {
+          triggerIdx = f;
+        }
+
+        const rect = projectBoxToScreenRect(filmBox, camera, gl.width, gl.height, 0.15);
+        const rgba = captureCroppedTile(gl, rect, filmTile, cropScratch);
+        const canvas = rgbaToCanvas(rgba, filmTile);
+        const bgMask = new Uint8ClampedArray(filmTile * filmTile);
+        // Simple edge-contrast silhouette detector relative to sky top-row average.
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        for (let x = 0; x < filmTile; x++) {
+          const o = x * 4;
+          sr += rgba[o];
+          sg += rgba[o + 1];
+          sb += rgba[o + 2];
+        }
+        sr /= filmTile;
+        sg /= filmTile;
+        sb /= filmTile;
+        for (let p = 0; p < filmTile * filmTile; p++) {
+          const o = p * 4;
+          const d = Math.max(Math.abs(rgba[o] - sr), Math.abs(rgba[o + 1] - sg), Math.abs(rgba[o + 2] - sb));
+          bgMask[p] = d > 14 ? 1 : 0;
+        }
+
+        history.push({
+          canvas,
+          rgba,
+          bgMask,
+          distM: Math.max(0, Math.hypot(fTargetX - avenueX, fTargetZ - z)),
+          impostorOn,
+          realPresent,
+          layersUploaded: prog.uploaded,
+          layersTotal: prog.total,
+          committed: prog.committed,
+        });
+
+        if (triggerIdx >= 0 && f >= triggerIdx + 12) break;
+      }
+
+      if (triggerIdx < 0) triggerIdx = Math.max(0, history.length - 13);
+      const startSlice = Math.max(0, Math.min(history.length - 16, triggerIdx - 3));
+      const slice = history.slice(startSlice, startSlice + 16);
+      // Reference occupancy = median occupied pixel count across slice (robust to forward camera shift).
+      const occCounts = slice.map((item) => {
+        let c = 0;
+        for (let p = 0; p < item.bgMask.length; p++) c += item.bgMask[p];
+        return c;
+      });
+      const sortedOcc = [...occCounts].sort((a, b) => a - b);
+      const refCount = Math.max(1, sortedOcc[Math.floor(sortedOcc.length / 2)] ?? 1);
+
+      const rawMetrics = slice.map((item, idx) => {
+        let sq = 0;
+        let cnt = 0;
+        const prev = idx > 0 ? slice[idx - 1].rgba : item.rgba;
+        for (let p = 0; p < item.bgMask.length; p++) {
+          if (item.bgMask[p]) {
+            const o = p * 4;
+            const dr = item.rgba[o] - prev[o];
+            const dg = item.rgba[o + 1] - prev[o + 1];
+            const db = item.rgba[o + 2] - prev[o + 2];
+            sq += (dr * dr + dg * dg + db * db) / 3;
+            cnt += 1;
+          }
+        }
+        return {
+          distM: item.distM,
+          impostorOn: item.impostorOn,
+          realPresent: item.realPresent,
+          layersUploaded: item.layersUploaded,
+          layersTotal: item.layersTotal,
+          committed: item.committed,
+          coveragePct: Math.min(100, (occCounts[idx] / refCount) * 100),
+          deltaRmse: idx === 0 ? 0 : Math.sqrt(sq / Math.max(1, cnt)),
+        };
+      });
+
+      const fsReport = gradeFilmstripFrames(speedKmh, fTargetKey, rawMetrics);
+      handoffFilmstrips.push(fsReport);
+      filmRows.push({ report: fsReport, canvases: slice.map((s) => s.canvas) });
+    }
+
+    // Stitch Part D 16-frame handoff filmstrip PNG (both speeds stacked).
+    const fHeaderH = 54;
+    const fRowH = filmTile + 62;
+    const fCanvas = document.createElement('canvas');
+    fCanvas.width = 16 * (filmTile + 4) + pad * 2;
+    fCanvas.height = fHeaderH + filmRows.length * (fRowH + pad) + pad;
+    const fCtx = fCanvas.getContext('2d')!;
+    fCtx.fillStyle = '#0d1117';
+    fCtx.fillRect(0, 0, fCanvas.width, fCanvas.height);
+
+    fCtx.fillStyle = '#f0f6fc';
+    fCtx.font = 'bold 18px ui-monospace, Menlo, monospace';
+    fCtx.fillText(
+      `16-Frame Live-Approach Handoff Filmstrip  |  Swap=${Math.round(swapBoundaryM)}m  |  Targets: minCov>=95%, partial=0, trans<=1`,
+      pad,
+      26,
+    );
+    fCtx.fillStyle = '#8b949e';
+    fCtx.font = '12px ui-monospace, Menlo, monospace';
+    fCtx.fillText('Red border = blink / partial visible layers / multi-frame transition spike', pad, 44);
+
+    for (let r = 0; r < filmRows.length; r++) {
+      const { report: fr, canvases } = filmRows[r];
+      const ry = fHeaderH + r * (fRowH + pad);
+      fCtx.fillStyle = fr.pass ? '#3fb950' : '#f85149';
+      fCtx.font = 'bold 13px ui-monospace, Menlo, monospace';
+      fCtx.fillText(
+        `${fr.speedKmh} km/h  Target ${fr.targetCellKey}  |  ${fr.pass ? 'PASS' : 'FAIL'}  |  minCov:${fr.minCoveragePct.toFixed(1)}%  partial:${fr.partialLayerFrames}  trans:${fr.transitionFrames}  baseRMSE:${fr.steadyBaselineRmse.toFixed(1)}`,
+        pad,
+        ry + 16,
+      );
+      for (let i = 0; i < canvases.length; i++) {
+        const m = fr.frames[i];
+        const fx = pad + i * (filmTile + 4);
+        const fy = ry + 56;
+        fCtx.fillStyle = m.isPartialVisible || m.coveragePct < 95 || m.isTransitionSpike ? '#ff6b6b' : '#c9d1d9';
+        fCtx.font = '10px ui-monospace, Menlo, monospace';
+        fCtx.fillText(`F${i} ${m.distM.toFixed(0)}m I:${m.impostorOn ? 'ON' : 'OFF'}`, fx, ry + 31);
+        fCtx.fillText(`L:${m.layersUploaded}/${m.layersTotal} C:${m.committed ? 'Y' : 'N'}`, fx, ry + 42);
+        fCtx.fillText(`cov:${m.coveragePct.toFixed(0)}% Δ:${m.deltaRmse.toFixed(0)}`, fx, ry + 53);
+        fCtx.drawImage(canvases[i], fx, fy);
+        if (m.coveragePct < 95 || m.isPartialVisible || m.isTransitionSpike) {
+          fCtx.strokeStyle = '#ff2e63';
+          fCtx.lineWidth = 2;
+          fCtx.strokeRect(fx + 1, fy + 1, filmTile - 2, filmTile - 2);
+        }
+      }
+    }
+    const handoffFilmstripDataUrl = fCanvas.toDataURL('image/png');
+
     // Summary report
     const rankedWorst = rankWorstTiles(allTileReports);
     const gradeCounts: Record<PopGrade, number> = { A: 0, B: 0, C: 0, D: 0, F: 0 };
@@ -1270,6 +1573,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         swapGlitchFlags: swapFlags,
         lockedSwapMetrics: lockedMetrics,
       },
+      handoffFilmstrips,
       summary: {
         totalTiles: allTileReports.length,
         gradeCounts,
@@ -1279,7 +1583,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       },
     };
 
-    return { report, archetypeMontageDataUrl, approachStripDataUrl, timeOfDayMontageDataUrl };
+    return { report, archetypeMontageDataUrl, approachStripDataUrl, timeOfDayMontageDataUrl, handoffFilmstripDataUrl };
   } finally {
     HORIZON_SHADOW_UNIFORMS.uMacroShadowStrength.value = savedMacroShadowStrength;
     generator.dispose();

@@ -241,7 +241,7 @@ const flyby = new CinematicFlybyController(camera, renderer, config, {
     const changed = cityStreamer.update(worldX, worldZ);
     infiniteGround.update(worldX, worldZ);
     if (changed) {
-      horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
+      horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k));
       renderer.shadowMap.needsUpdate = true;
     }
   },
@@ -1043,7 +1043,7 @@ function animate(now: number): void {
   if (!seamFrozen) infiniteGround.update(focusPos.x, focusPos.z);
   const tImpostorStart = performance.now();
   if (chunksChanged || fadeFinished) {
-    horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys());
+    horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k));
   } else if (!seamFrozen && !rebuiltSinceRender && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
     // Repack the padded impostor ring separately from the detailed chunk upload.
     rebuiltSinceRender = horizonImpostors.update(

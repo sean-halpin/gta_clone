@@ -43,21 +43,61 @@ interface UpdateableBuffer {
   needsUpdate: boolean;
 }
 
+interface QueuedRange {
+  start: number;
+  count: number;
+  chunkKeys: string[];
+}
+
 /**
  * Queues dirty `[start, start + count)` ranges on CPU without calling `needsUpdate = true` yet.
  * `CityBatchPool.flushDirtyUploads(maxCalls)` drains a bounded number of `gl.bufferSubData` calls
  * per frame to eliminate Chromium IPC / ANGLE Metal pipeline stalls.
+ * Tracks exact per-chunk pending upload counts so `Stage Hidden, Commit Atomically` never exposes
+ * a partially uploaded chunk.
  */
 class DirtyUploadQueue {
-  private readonly pending = new Map<UpdateableBuffer, Array<{ start: number; count: number }>>();
+  private readonly pending = new Map<UpdateableBuffer, QueuedRange[]>();
   private readonly companions = new Map<UpdateableBuffer, UpdateableBuffer>();
+  private readonly chunkPending = new Map<string, number>();
+  private readonly chunkTotal = new Map<string, number>();
 
   /** Ensures `prereq` is flushed before `target` (e.g., vertex buffer before index buffer). */
   requireBefore(target: UpdateableBuffer, prereq: UpdateableBuffer): void {
     this.companions.set(target, prereq);
   }
 
-  enqueue(buf: UpdateableBuffer, start: number, count: number): void {
+  private bumpChunkPending(chunkKey?: string): void {
+    if (!chunkKey) return;
+    this.chunkPending.set(chunkKey, (this.chunkPending.get(chunkKey) ?? 0) + 1);
+    this.chunkTotal.set(chunkKey, (this.chunkTotal.get(chunkKey) ?? 0) + 1);
+  }
+
+  private finishRange(range: QueuedRange, onChunkReady?: (chunkKey: string) => void): void {
+    for (let i = 0; i < range.chunkKeys.length; i++) {
+      const key = range.chunkKeys[i];
+      const next = (this.chunkPending.get(key) ?? 1) - 1;
+      if (next <= 0) {
+        this.chunkPending.delete(key);
+        onChunkReady?.(key);
+      } else {
+        this.chunkPending.set(key, next);
+      }
+    }
+  }
+
+  resetChunkStats(chunkKey: string): void {
+    this.chunkPending.delete(chunkKey);
+    this.chunkTotal.delete(chunkKey);
+  }
+
+  getChunkStats(chunkKey: string): { flushed: number; total: number; pending: number } {
+    const pending = this.chunkPending.get(chunkKey) ?? 0;
+    const total = Math.max(pending, this.chunkTotal.get(chunkKey) ?? 0);
+    return { flushed: Math.max(0, total - pending), total, pending };
+  }
+
+  enqueue(buf: UpdateableBuffer, start: number, count: number, chunkKey?: string): void {
     if (count <= 0) return;
     const end = start + count;
     let list = this.pending.get(buf);
@@ -65,17 +105,19 @@ class DirtyUploadQueue {
       list = [];
       this.pending.set(buf, list);
     }
+    this.bumpChunkPending(chunkKey);
     for (let i = 0; i < list.length; i++) {
       const r = list[i];
       const rEnd = r.start + r.count;
       if (start <= rEnd && end >= r.start) {
         r.start = Math.min(r.start, start);
         r.count = Math.max(rEnd, end) - r.start;
+        if (chunkKey) r.chunkKeys.push(chunkKey);
         return;
       }
     }
     if (list.length < 8) {
-      list.push({ start, count });
+      list.push({ start, count, chunkKeys: chunkKey ? [chunkKey] : [] });
     } else {
       // Collapse nearest pair to stay bounded without bridging huge gaps.
       let bestIdx = 0;
@@ -93,16 +135,28 @@ class DirtyUploadQueue {
       const ne = Math.max(t.start + t.count, end);
       t.start = ns;
       t.count = ne - ns;
+      if (chunkKey) t.chunkKeys.push(chunkKey);
     }
   }
 
   removeBuffer(buf: UpdateableBuffer): void {
+    const ranges = this.pending.get(buf);
+    if (ranges) {
+      for (let i = 0; i < ranges.length; i++) {
+        this.finishRange(ranges[i]);
+      }
+    }
     this.pending.delete(buf);
     this.companions.delete(buf);
   }
 
   hasPending(): boolean {
     return this.pending.size > 0;
+  }
+
+  hasPendingFor(buf: UpdateableBuffer): boolean {
+    const list = this.pending.get(buf);
+    return !!list && list.length > 0;
   }
 
   getPendingCount(): number {
@@ -115,7 +169,7 @@ class DirtyUploadQueue {
    * Flushes up to `maxCalls` dirty sub-ranges to Three.js (1 gl.bufferSubData each)
    * using true FIFO round-robin so no buffer (windows, trim, cars, props) can ever starve.
    */
-  flush(maxCalls: number): number {
+  flush(maxCalls: number, onChunkReady?: (chunkKey: string) => void): number {
     if (this.pending.size === 0 || maxCalls <= 0) return 0;
     let calls = 0;
     let visited = 0;
@@ -134,6 +188,7 @@ class DirtyUploadQueue {
           this.pending.delete(prereq);
           const pr = pRanges.shift()!;
           markDirtyUpdateRange(prereq, pr.start, pr.count);
+          this.finishRange(pr, onChunkReady);
           calls += 1;
           if (pRanges.length > 0) this.pending.set(prereq, pRanges);
           // Re-queue target behind prereq if budget ran out.
@@ -147,6 +202,7 @@ class DirtyUploadQueue {
       if (ranges.length > 0) {
         const r = ranges.shift()!;
         markDirtyUpdateRange(buf, r.start, r.count);
+        this.finishRange(r, onChunkReady);
         calls += 1;
       }
       if (ranges.length > 0) {
@@ -159,6 +215,8 @@ class DirtyUploadQueue {
   clear(): void {
     this.pending.clear();
     this.companions.clear();
+    this.chunkPending.clear();
+    this.chunkTotal.clear();
   }
 }
 
@@ -231,6 +289,7 @@ class InstancedPool implements PoolEntryBase {
   private seedAttr: THREE.InstancedBufferAttribute | null = null;
   private roomAttr: THREE.InstancedBufferAttribute | null = null;
   private fadeAttr: THREE.InstancedBufferAttribute | null = null;
+  private slotAttr: THREE.InstancedBufferAttribute;
 
   constructor(
     key: string,
@@ -252,10 +311,13 @@ class InstancedPool implements PoolEntryBase {
     this.isWindow = isWindow;
     this.isDynamic = isDynamic;
     this.isShadowMesh = name === 'prop-car-contact-shadow';
-    this.ownsGeometry = isWindow;
+    this.ownsGeometry = true;
     this.capacity = Math.max(32, initialCapacity);
     this.slotPool = new ChunkSlotPool(this.capacity);
     this.hasColorBuffer = wantsColors;
+
+    const slotArr = new Float32Array(this.capacity);
+    this.slotAttr = new THREE.InstancedBufferAttribute(slotArr, 1).setUsage(THREE.DynamicDrawUsage);
 
     if (isWindow) {
       const winGeom = new THREE.BufferGeometry();
@@ -275,9 +337,16 @@ class InstancedPool implements PoolEntryBase {
       winGeom.setAttribute('aWindowSeed', this.seedAttr);
       winGeom.setAttribute('aRoomKey', this.roomAttr);
       winGeom.setAttribute('aChunkFade', this.fadeAttr);
+      winGeom.setAttribute('aChunkSlot', this.slotAttr);
       this.geometry = winGeom;
     } else {
-      this.geometry = baseGeometry;
+      const wrapped = new THREE.BufferGeometry();
+      wrapped.setIndex(baseGeometry.getIndex());
+      for (const [attrName, attr] of Object.entries(baseGeometry.attributes)) {
+        wrapped.setAttribute(attrName, attr);
+      }
+      wrapped.setAttribute('aChunkSlot', this.slotAttr);
+      this.geometry = wrapped;
     }
 
     this.mesh = this.createMesh(this.capacity);
@@ -327,6 +396,12 @@ class InstancedPool implements PoolEntryBase {
       newMesh.instanceColor.needsUpdate = true;
     }
 
+    const nextSlotArr = new Float32Array(newCap);
+    nextSlotArr.set(this.slotAttr.array as Float32Array);
+    this.slotAttr = new THREE.InstancedBufferAttribute(nextSlotArr, 1).setUsage(THREE.DynamicDrawUsage);
+    this.slotAttr.needsUpdate = true;
+    this.geometry.setAttribute('aChunkSlot', this.slotAttr);
+
     if (this.isWindow && this.blindAttr && this.lightAttr && this.seedAttr && this.roomAttr && this.fadeAttr) {
       const growAttr = (oldAttr: THREE.InstancedBufferAttribute, itemSize: number) => {
         const nextArr = new Float32Array(newCap * itemSize);
@@ -375,6 +450,7 @@ class InstancedPool implements PoolEntryBase {
     category: SliceCategory,
     src: InstancedSource,
     fadeVal: number,
+    slotId: number,
     displacedProps: ReadonlyMap<string, THREE.Matrix4>,
     propSlotMap: Map<string, PropSlotRef[]>,
     chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
@@ -426,10 +502,12 @@ class InstancedPool implements PoolEntryBase {
       }
     }
 
-    let uploadBytes = count * 16 * 4;
-    uploads.enqueue(this.mesh.instanceMatrix, start * 16, count * 16);
+    let uploadBytes = count * 17 * 4;
+    (this.slotAttr.array as Float32Array).fill(slotId, start, start + count);
+    uploads.enqueue(this.slotAttr, start, count, chunkKey);
+    uploads.enqueue(this.mesh.instanceMatrix, start * 16, count * 16, chunkKey);
     if (colAttr) {
-      uploads.enqueue(colAttr, start * 3, count * 3);
+      uploads.enqueue(colAttr, start * 3, count * 3, chunkKey);
       uploadBytes += count * 3 * 4;
     }
 
@@ -440,11 +518,11 @@ class InstancedPool implements PoolEntryBase {
       (this.seedAttr.array as Float32Array).set(src.windowSeeds, start);
       (this.roomAttr.array as Float32Array).set(src.roomKeys, start * 4);
       (this.fadeAttr.array as Float32Array).fill(fadeVal, start, start + count);
-      uploads.enqueue(this.blindAttr, start, count);
-      uploads.enqueue(this.lightAttr, start, count);
-      uploads.enqueue(this.seedAttr, start, count);
-      uploads.enqueue(this.roomAttr, start * 4, count * 4);
-      uploads.enqueue(this.fadeAttr, start, count);
+      uploads.enqueue(this.blindAttr, start, count, chunkKey);
+      uploads.enqueue(this.lightAttr, start, count, chunkKey);
+      uploads.enqueue(this.seedAttr, start, count, chunkKey);
+      uploads.enqueue(this.roomAttr, start * 4, count * 4, chunkKey);
+      uploads.enqueue(this.fadeAttr, start, count, chunkKey);
       uploadBytes += count * 8 * 4;
       fadeRange = { attribute: this.fadeAttr, start, end: start + count };
       if (fadeVal < 0.999) {
@@ -509,7 +587,7 @@ interface MergedItem {
   color: THREE.Color | null;
 }
 
-const VERT_STRIDE = 11; // position(3) + normal(3) + uv(2) + color(3)
+const VERT_STRIDE = 12; // position(3) + normal(3) + uv(2) + color(3) + aChunkSlot(1)
 
 class MergedPool implements PoolEntryBase {
   readonly key: string;
@@ -559,6 +637,7 @@ class MergedPool implements PoolEntryBase {
     this.geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 3));
     this.geometry.setAttribute('uv', new THREE.InterleavedBufferAttribute(this.interleaved, 2, 6));
     this.geometry.setAttribute('color', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 8));
+    this.geometry.setAttribute('aChunkSlot', new THREE.InterleavedBufferAttribute(this.interleaved, 1, 11));
     this.geometry.setDrawRange(0, 0);
 
     // 1-instance InstancedMesh with identity matrix shares USE_INSTANCING shader variants (0 extra programs).
@@ -589,6 +668,7 @@ class MergedPool implements PoolEntryBase {
       this.geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 3));
       this.geometry.setAttribute('uv', new THREE.InterleavedBufferAttribute(this.interleaved, 2, 6));
       this.geometry.setAttribute('color', new THREE.InterleavedBufferAttribute(this.interleaved, 3, 8));
+      this.geometry.setAttribute('aChunkSlot', new THREE.InterleavedBufferAttribute(this.interleaved, 1, 11));
       this.vCapacity = newVCap;
       this.vertexPool = this.vertexPool.cloneWithCapacity(newVCap);
     }
@@ -609,6 +689,7 @@ class MergedPool implements PoolEntryBase {
     chunkKey: string,
     category: SliceCategory,
     items: MergedItem[],
+    slotId: number,
     uploads: DirtyUploadQueue,
   ): { slice: MergedSlice; uploadBytes: number } {
     let totalV = 0;
@@ -684,6 +765,7 @@ class MergedPool implements PoolEntryBase {
           vArr[o + 9] = ig;
           vArr[o + 10] = ib;
         }
+        vArr[o + 11] = slotId;
       }
 
       if (srcIdx) {
@@ -699,8 +781,8 @@ class MergedPool implements PoolEntryBase {
       iOffset += iCount;
     }
 
-    uploads.enqueue(this.interleaved, vRange.start * VERT_STRIDE, totalV * VERT_STRIDE);
-    uploads.enqueue(this.indexAttr, iRange.start, totalI);
+    uploads.enqueue(this.interleaved, vRange.start * VERT_STRIDE, totalV * VERT_STRIDE, chunkKey);
+    uploads.enqueue(this.indexAttr, iRange.start, totalI, chunkKey);
     this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
 
     const uploadBytes = (totalV * VERT_STRIDE + totalI) * 4;
@@ -776,6 +858,7 @@ export class CityBatchPool {
     displacedProps: ReadonlyMap<string, THREE.Matrix4>,
     propSlotMap: Map<string, PropSlotRef[]>,
     chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+    slotId = 0,
   ): number {
     const oldTier = this.chunkTiers.get(chunkKey);
     if (oldTier === tierMask) return 0;
@@ -989,7 +1072,7 @@ export class CityBatchPool {
         this.mergedPools.set(mKey, pool);
         this.group.add(pool.mesh);
       }
-      const res = pool.writeSlice(chunkKey, group.category, group.items, this.uploads);
+      const res = pool.writeSlice(chunkKey, group.category, group.items, slotId, this.uploads);
       slices.push(res.slice);
       uploadBytes += res.uploadBytes;
     }
@@ -1024,6 +1107,7 @@ export class CityBatchPool {
         entry.category,
         entry.src,
         fadeVal,
+        slotId,
         displacedProps,
         propSlotMap,
         chunkFadeBuffers,
@@ -1080,8 +1164,8 @@ export class CityBatchPool {
   }
 
   /** Flushes at most `maxCalls` queued GPU `bufferSubData` ranges this frame. */
-  flushDirtyUploads(maxCalls: number): number {
-    return this.uploads.flush(maxCalls);
+  flushDirtyUploads(maxCalls: number, onChunkReady?: (chunkKey: string) => void): number {
+    return this.uploads.flush(maxCalls, onChunkReady);
   }
 
   hasPendingUploads(): boolean {
@@ -1090,6 +1174,19 @@ export class CityBatchPool {
 
   getPendingUploadCount(): number {
     return this.uploads.getPendingCount();
+  }
+
+  getChunkPoolCount(chunkKey: string): number {
+    const slices = this.chunkSlices.get(chunkKey);
+    return slices ? slices.length : 0;
+  }
+
+  getChunkUploadStats(chunkKey: string): { flushed: number; total: number; pending: number } {
+    return this.uploads.getChunkStats(chunkKey);
+  }
+
+  getChunkPendingUploadCount(chunkKey: string): number {
+    return this.uploads.getChunkStats(chunkKey).pending;
   }
 
   clear(

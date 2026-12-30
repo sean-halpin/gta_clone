@@ -44,9 +44,24 @@ try {
   if (res.timeOfDayMontageDataUrl) {
     writeDataUrl(path.join(OUT_DIR, 'impostor-time-of-day-montage.png'), res.timeOfDayMontageDataUrl);
   }
+  if (res.handoffFilmstripDataUrl) {
+    writeDataUrl(path.join(OUT_DIR, 'impostor-handoff-filmstrip.png'), res.handoffFilmstripDataUrl);
+  }
   fs.writeFileSync(path.join(OUT_DIR, 'impostor-audit-report.json'), JSON.stringify(res.report, null, 2));
   console.log('Saved audit artifacts to', OUT_DIR);
   console.log('Summary:', JSON.stringify(res.report.summary, null, 2));
+  if (res.report.handoffFilmstrips) {
+    console.log('Handoff filmstrips:', JSON.stringify(res.report.handoffFilmstrips.map((f) => ({
+      speedKmh: f.speedKmh,
+      target: f.targetCellKey,
+      pass: f.pass,
+      minCoveragePct: f.minCoveragePct,
+      partialLayerFrames: f.partialLayerFrames,
+      transitionFrames: f.transitionFrames,
+      steadyBaselineRmse: f.steadyBaselineRmse,
+      offendingFrames: f.offendingFrames,
+    })), null, 2));
+  }
   if (res.report.timeOfDay) {
     console.log('Time-of-day:', JSON.stringify(res.report.timeOfDay.map((p) => ({
       preset: p.presetId,

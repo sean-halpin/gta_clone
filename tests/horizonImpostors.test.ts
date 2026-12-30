@@ -98,6 +98,10 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
       expect(streamer.getActiveCellKeys().has('3,0')).toBe(false);
 
       expect(streamer.updateFade(1)).toBe(true);
+      // Stage-Hidden, Commit-Atomically: flush queued GPU ranges before chunk commits.
+      for (let t = 0; t < 30 && !streamer.isChunkCommitted('3,0'); t++) {
+        streamer.update(38, 0);
+      }
       expect(streamer.getActiveCellKeys().has('3,0')).toBe(true);
       const settled = streamer.group.getObjectByName('interior-windows-art-deco') as THREE.InstancedMesh;
       expect(settled.geometry.getAttribute('aChunkFade').array.every(value => value === 1)).toBe(true);

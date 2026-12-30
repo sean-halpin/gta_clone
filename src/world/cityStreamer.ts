@@ -11,6 +11,12 @@ import {
   TIER_PARKED_CARS,
   TIER_PROPS,
 } from './cityBatchPool';
+import {
+  ChunkLifecycleManager,
+  DEFAULT_HYSTERESIS_M,
+  computeStagingLeadDistance,
+} from './chunkLifecycle';
+import { setChunkSlotVisible } from '../lighting/analyticNightLighting';
 import { markDirtyUpdateRange } from './chunkSlotPool';
 import { CityCellBuilder } from './cityBuilder';
 import { type CityConfig, getCellSize } from './config';
@@ -38,9 +44,12 @@ export class CityStreamer {
   private readonly pendingAddQueue: Array<{ cx: number; cz: number; key: string }> = [];
   private readonly pendingRemoveQueue: string[] = [];
   private readonly pendingTierQueue: string[] = [];
+  private readonly lifecycle = new ChunkLifecycleManager(setChunkSlotVisible);
+  private readonly committedKeysCache = new Set<string>();
   private lastCenterKey: string | null = null;
   private lastCamX = 0;
   private lastCamZ = 0;
+  private lastSpeedMs = 0;
   private visibleChunks = 0;
   lastChunkGenMs = 0;
   lastBatchRebuildMs = 0;
@@ -70,16 +79,22 @@ export class CityStreamer {
     const centerKey = cellKey(center.cx, center.cz);
     this.lastChunkGenMs = 0;
     this.lastBatchRebuildMs = 0;
+    this.lifecycle.advanceFrame();
+    const leadX = priorityX - worldX;
+    const leadZ = priorityZ - worldZ;
+    this.lastSpeedMs = Math.hypot(leadX, leadZ) * 2.0;
+    const swapDistM = Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius);
+    const stagingLeadM = computeStagingLeadDistance(this.lastSpeedMs);
 
     if (centerKey !== this.lastCenterKey) {
       this.lastCenterKey = centerKey;
 
       const desiredRadius = computeEffectiveChunkRadius(
         getCellSize(this.config),
-        Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius),
+        swapDistM + stagingLeadM,
         {
           lockLoadRadiusToFog: CITY_CONFIG.streaming.lockLoadRadiusToFog,
-          chunkLoadRadius: CITY_CONFIG.streaming.chunkLoadRadius,
+          chunkLoadRadius: swapDistM + stagingLeadM,
           maxCells: this.config.viewRadius + 1,
         },
       );
@@ -140,20 +155,22 @@ export class CityStreamer {
       this.pendingAddQueue.length > 0 ||
       this.pendingRemoveQueue.length > 0 ||
       this.pendingTierQueue.length > 0 ||
-      this.batchPool.hasPendingUploads();
+      this.batchPool.hasPendingUploads() ||
+      this.activeCells.size > 0;
     if (!hasPending) {
       return false;
     }
 
     let changed = false;
     const batchStart = performance.now();
-    // Drain exiting chunks immediately (cheap index zeroing / matrix zero-scale).
+    // Drain exiting chunks immediately: reverse handoff (hide slot FIRST) before recycling.
     const maxRemoves = isInitialLoad ? 999 : 4;
     let removed = 0;
     while (this.pendingRemoveQueue.length > 0 && removed < maxRemoves) {
       const key = this.pendingRemoveQueue.shift()!;
       const cellGroup = this.activeCells.get(key);
       if (cellGroup) {
+        this.lifecycle.release(key);
         this.pendingUploadBytes += this.batchPool.removeChunk(
           key,
           this.propSlotMap,
@@ -199,7 +216,12 @@ export class CityStreamer {
       const p0 = performance.now();
       const dx = cellGroup.position.x - worldX;
       const dz = cellGroup.position.z - worldZ;
+      const distM = Math.hypot(dx, dz);
       const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq);
+      const lcEntry = this.lifecycle.beginStaging(cellData.key, swapDistM, 1, {
+        startCommitted: isInitialLoad && distM <= swapDistM,
+        hysteresisM: DEFAULT_HYSTERESIS_M,
+      });
       this.pendingUploadBytes += this.batchPool.setChunk(
         cellData.key,
         cellGroup,
@@ -208,7 +230,13 @@ export class CityStreamer {
         this.displacedProps,
         this.propSlotMap,
         this.chunkFadeBuffers,
+        lcEntry.slotId,
       );
+      const stats = this.batchPool.getChunkUploadStats(cellData.key);
+      this.lifecycle.setLayerCount(cellData.key, Math.max(1, stats.total));
+      if (stats.pending === 0) {
+        this.lifecycle.markReady(cellData.key);
+      }
       poolTimeMs += performance.now() - p0;
       added += 1;
       changed = true;
@@ -228,6 +256,7 @@ export class CityStreamer {
         const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq);
         if (this.batchPool.getChunkTier(key) !== tier) {
           const fadeVal = this.chunkFadeProgress.has(key) ? (this.cellFades.get(key) ?? 1) : 1;
+          const slotId = this.lifecycle.getSlotId(key);
           this.pendingUploadBytes += this.batchPool.setChunk(
             key,
             cellGroup,
@@ -236,6 +265,7 @@ export class CityStreamer {
             this.displacedProps,
             this.propSlotMap,
             this.chunkFadeBuffers,
+            slotId,
           );
           updated += 1;
           changed = true;
@@ -251,15 +281,35 @@ export class CityStreamer {
       this.applyLiveConfig();
     }
     if (isInitialLoad) {
-      this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY);
+      this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY, (key) => {
+        this.lifecycle.markReady(key);
+      });
     } else {
       const queued = this.batchPool.getPendingUploadCount();
       if (queued > 0) {
         const budget = Math.min(12, Math.max(6, Math.ceil(queued / 6)));
-        this.batchPool.flushDirtyUploads(budget);
+        this.batchPool.flushDirtyUploads(budget, (key) => {
+          this.lifecycle.markReady(key);
+        });
       }
     }
-    return changed;
+
+    // Atomic Stage-Hidden -> Commit / Hysteresis Downgrade check for all active chunks.
+    let commitChanged = false;
+    for (const [key, cell] of this.activeCells) {
+      const stats = this.batchPool.getChunkUploadStats(key);
+      if (stats.pending === 0 && this.lifecycle.getState(key) === 'STAGING') {
+        this.lifecycle.markReady(key);
+      }
+      const distM = Math.hypot(cell.position.x - worldX, cell.position.z - worldZ);
+      if (this.lifecycle.tryCommit(key, distM)) {
+        commitChanged = true;
+      } else if (this.lifecycle.shouldDowngrade(key, distM)) {
+        this.lifecycle.demoteToReady(key);
+        commitChanged = true;
+      }
+    }
+    return changed || commitChanged;
   }
 
   /**
@@ -316,6 +366,25 @@ export class CityStreamer {
     return this.activeCells.has(cellKey(cx, cz));
   }
 
+  /**
+   * Read-only chunk commit state for audits and HorizonImpostorManager.
+   * Strictly true ONLY after N/N layers flushed and chunk atomically committed.
+   */
+  isChunkCommitted(key: string): boolean {
+    return this.lifecycle.isCommitted(key);
+  }
+
+  /**
+   * Read-only layer upload progress for the handoff filmstrip audit.
+   */
+  getChunkUploadProgress(key: string): { uploaded: number; total: number; committed: boolean } {
+    const stats = this.batchPool.getChunkUploadStats(key);
+    const total = Math.max(1, stats.total);
+    const uploaded = Math.min(total, stats.flushed);
+    const committed = this.lifecycle.isCommitted(key);
+    return { uploaded, total, committed };
+  }
+
   takeUploadedBufferBytes(): number {
     const bytes = this.pendingUploadBytes;
     this.pendingUploadBytes = 0;
@@ -339,19 +408,12 @@ export class CityStreamer {
   }
 
   /**
-   * Returns cell keys whose full-detail chunks have finished fading to 1.0 (or are mounted
-   * and opaque when `chunkShellDitherEnabled` is false, ensuring an atomic 1-frame handoff
-   * with zero double-render overlap against opaque HorizonImpostorManager boxes).
+   * Returns ONLY cell keys that have completed N/N layer uploads AND atomically committed
+   * (zero allocations per frame via cached Set). Impostors MUST remain visible for any
+   * STAGING or READY chunk.
    */
   getActiveCellKeys(): ReadonlySet<string> {
-    const out = new Set<string>();
-    const shellOpaqueImmediately = !CITY_CONFIG.streaming.chunkShellDitherEnabled;
-    for (const key of this.activeCells.keys()) {
-      if (shellOpaqueImmediately || (this.cellFades.get(key) ?? 1.0) >= 0.999) {
-        out.add(key);
-      }
-    }
-    return out;
+    return this.lifecycle.fillCommittedKeys(this.committedKeysCache);
   }
 
   getChunkStats(): { visible: number; total: number } {
@@ -459,6 +521,7 @@ export class CityStreamer {
   /** Clears and rebuilds all active cells using the latest CITY_CONFIG parameters. */
   rebuildAll(worldX: number, worldZ: number): void {
     this.builder.rebuildCaches();
+    this.lifecycle.clear();
     this.batchPool.clear(this.propSlotMap, this.chunkFadeBuffers);
     for (const cellGroup of this.activeCells.values()) {
       this.builder.disposeCell(cellGroup);
@@ -476,6 +539,7 @@ export class CityStreamer {
   }
 
   dispose(): void {
+    this.lifecycle.clear();
     this.batchPool.dispose(this.propSlotMap, this.chunkFadeBuffers);
     for (const cellGroup of this.activeCells.values()) {
       this.builder.disposeCell(cellGroup);
@@ -573,6 +637,7 @@ export class CityStreamer {
         this.displacedProps,
         this.propSlotMap,
         this.chunkFadeBuffers,
+        this.lifecycle.getSlotId(key),
       );
     }
     this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY);

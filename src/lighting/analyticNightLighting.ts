@@ -4,6 +4,46 @@ import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from
 import { CROWN_UPLIGHT_GLSL, FACADE_LIGHT_UNIFORMS, updateFacadeLightUniforms } from './facadeLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
 import { BAYER_4X4_GLSL, CHUNK_FADE_GLSL } from '../utils/spatialHash';
+import { CHUNK_SLOT_VEC4_COUNT, MAX_CHUNK_SLOTS } from '../world/chunkLifecycle';
+
+/**
+ * Shared chunk visibility uniform array (`vec4[64]` packing 256 chunk slots)
+ * for two-phase "Stage Hidden, Commit Atomically" rendering with zero shader variants
+ * and zero fragment `discard`.
+ * Slot 0 is permanently 1.0 (always visible) for non-pooled meshes.
+ */
+const initialSlotVec4s: THREE.Vector4[] = Array.from(
+  { length: CHUNK_SLOT_VEC4_COUNT },
+  () => new THREE.Vector4(1, 1, 1, 1),
+);
+
+export const CHUNK_VISIBILITY_UNIFORMS = {
+  uChunkSlotVisible: { value: initialSlotVec4s },
+  uPostSwapRampStart: { value: CITY_CONFIG.streaming.chunkLoadRadius },
+  uPostSwapRampWidth: { value: 25.0 },
+};
+
+export function setChunkSlotVisible(slotId: number, visible: boolean): void {
+  if (slotId <= 0 || slotId >= MAX_CHUNK_SLOTS) return;
+  const vecIdx = slotId >> 2;
+  const comp = slotId & 3;
+  const v = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value[vecIdx];
+  const val = visible ? 1.0 : 0.0;
+  if (comp === 0) v.x = val;
+  else if (comp === 1) v.y = val;
+  else if (comp === 2) v.z = val;
+  else v.w = val;
+}
+
+export function resetAllChunkSlotVisibility(visible = true): void {
+  const val = visible ? 1.0 : 0.0;
+  const arr = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value;
+  for (let i = 0; i < arr.length; i++) {
+    arr[i].set(val, val, val, val);
+  }
+  // Slot 0 is permanently always visible for non-pooled meshes.
+  arr[0].x = 1.0;
+}
 
 /**
  * Shared live uniform block for zero-cost C1-continuous analytic Manhattan Blue-Hour lighting
@@ -160,6 +200,7 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uRooftopWeathering.value = CITY_CONFIG.horizon.rooftopWeathering;
   ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled.value = CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
   ANALYTIC_NIGHT_UNIFORMS.uSeamCalibration.value = CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0;
+  CHUNK_VISIBILITY_UNIFORMS.uPostSwapRampStart.value = CITY_CONFIG.streaming.chunkLoadRadius;
   TREE_FOLIAGE_UNIFORMS.uTreeImpostorDistance.value = Math.max(5, CITY_CONFIG.trees.impostorDistance);
   TREE_FOLIAGE_UNIFORMS.uTreeImpostorTransition.value = Math.max(0, CITY_CONFIG.trees.impostorTransition);
   TREE_FOLIAGE_UNIFORMS.uTreeImpostorEnabled.value = CITY_CONFIG.trees.impostorEnabled ? 1.0 : 0.0;
@@ -168,6 +209,8 @@ export function updateAnalyticNightUniforms(): void {
 }
 
 const VERTEX_PARS = /* glsl */ `
+  attribute float aChunkSlot;
+  uniform vec4 uChunkSlotVisible[${CHUNK_SLOT_VEC4_COUNT}];
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
   uniform float uVertexGeoMorphEnabled;
@@ -191,6 +234,19 @@ const DISTANCE_SHRINK_VERTEX = /* glsl */ `
 `;
 
 const VERTEX_BODY = /* glsl */ `
+  {
+    int anSlot = int( aChunkSlot + 0.5 );
+    if ( anSlot > 0 && anSlot < ${MAX_CHUNK_SLOTS} ) {
+      int anVecIdx = anSlot / 4;
+      int anComp = anSlot - anVecIdx * 4;
+      vec4 anVisVec = uChunkSlotVisible[anVecIdx];
+      float anVis = anComp == 0 ? anVisVec.x : ( anComp == 1 ? anVisVec.y : ( anComp == 2 ? anVisVec.z : anVisVec.w ) );
+      if ( anVis < 0.5 ) {
+        gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+        return;
+      }
+    }
+  }
   {
     vec4 anPrePos = vec4( transformed, 1.0 );
     #ifdef USE_INSTANCING
@@ -268,6 +324,8 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uAnOuterHorizonFadeEnd;
   uniform float uMasonryWeathering;
   uniform float uRooftopWeathering;
+  uniform float uPostSwapRampStart;
+  uniform float uPostSwapRampWidth;
   uniform float uAnHeightFogEnabled;
   uniform float uBlockPitch;
   uniform float uBuildingHalf;
@@ -413,7 +471,10 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
   // Analytical world-space masonry bay relief & close-up weathering (zero extra texture lookups).
   if ( uAnalyticIsBuilding > 0.5 ) {
     float anCamWDist = length( vAnalyticWorldPos - cameraPosition );
-    float anWeatherNear = 1.0 - smoothstep( 180.0, 320.0, anCamWDist );
+    // Opaque, Early-Z-safe post-swap micro-detail distance ramp (0 at swapDist -> 1 at swapDist - 25m).
+    float anDetailRamp = smoothstep( uPostSwapRampStart, max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), anCamWDist );
+    float anMicroContrast = mix( 0.35, 1.0, anDetailRamp );
+    float anWeatherNear = ( 1.0 - smoothstep( 180.0, 320.0, anCamWDist ) ) * anMicroContrast;
     if ( uMasonryWeathering > 0.001 && anWeatherNear > 0.001 ) {
       float anIsTop = smoothstep( 0.55, 0.85, vAnalyticWorldNormal.y );
       float anMacro = sin( vAnalyticWorldPos.x * 0.14 + vAnalyticWorldPos.z * 0.09 ) * 0.5
@@ -663,7 +724,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
 
 
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS);
+    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS, CHUNK_VISIBILITY_UNIFORMS);
     shader.uniforms.uSharedPodiumBounce = FACADE_LIGHT_UNIFORMS.uSharedPodiumBounce;
     if (crownLit) shader.uniforms.uSharedCrown = FACADE_LIGHT_UNIFORMS.uSharedCrown;
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
@@ -724,7 +785,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v16-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${chunkFade}-${treeFoliageFlag}`;
+    `analytic-night-v17-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${chunkFade}-${treeFoliageFlag}`;
   return material;
 }
 

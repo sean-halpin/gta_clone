@@ -20,6 +20,7 @@ import {
 import { type ArchitecturalStyle, METRIC, STYLE_PALETTES } from './manhattan/types';
 import { stripHiddenBottomFaces } from './manhattan/geometryUtils';
 import { RENDER_ORDER } from '../rendering/renderOrder';
+import { canHideImpostorForChunk } from './chunkLifecycle';
 
 const MAX_IMPOSTOR_INSTANCES = 28000;
 const IMPOSTOR_REBUILD_STRIDE_CELLS = 5;
@@ -843,12 +844,20 @@ export class HorizonImpostorManager {
     );
   }
 
-  /** Hides impostor instances in the vertex shader (`aVisibility = 0`) once their 3D chunk reaches `aChunkFade == 1.0`. */
-  syncActiveChunks(activeChunkKeys: ReadonlySet<string>): void {
+  /**
+   * Hides impostor instances in the vertex shader (`aVisibility = 0`) strictly when
+   * `canHideImpostorForChunk(isCommitted)` is true. Never hides based on distance alone.
+   */
+  syncActiveChunks(
+    activeChunkKeys: ReadonlySet<string>,
+    isChunkCommitted?: (key: string) => boolean,
+  ): void {
     let start = this.mesh.count;
     let end = -1;
     for (let i = 0; i < this.instanceCellKeys.length; i++) {
-      const target = activeChunkKeys.has(this.instanceCellKeys[i]) ? 0 : 255;
+      const key = this.instanceCellKeys[i];
+      const committed = isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key);
+      const target = canHideImpostorForChunk(committed) ? 0 : 255;
       if (this.visibilityFlags[i] !== target) {
         this.visibilityFlags[i] = target;
         start = Math.min(start, i);
