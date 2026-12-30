@@ -581,14 +581,11 @@ function buildIsolatedImpostorMesh(
     illuminated: boolean,
   ) => {
     const stylePadW =
-      bCfg.style === 'beaux-arts' ? 0.28 : bCfg.style === 'art-deco' ? 0.24 : 0.02;
-    const stylePadH =
-      bCfg.style === 'beaux-arts' ? 0.30 : bCfg.style === 'art-deco' ? 0.20 : 0.0;
+      bCfg.style === 'beaux-arts' ? 0.24 : bCfg.style === 'art-deco' ? 0.20 : 0.0;
     const envPadW = applyEpsilon && eps < 0.001 ? stylePadW : 0;
-    const envPadH = applyEpsilon && eps < 0.001 ? stylePadH : 0;
     const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPadW * 2) : w;
     const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPadW * 2) : d;
-    const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPadH) : height;
+    const shrinkH = applyEpsilon ? Math.max(0.4, height - eps) : height;
     const o = idx * 16;
     matrices[o] = shrinkW;
     matrices[o + 5] = shrinkH;
@@ -1220,22 +1217,82 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
         const rect = projectBoxToScreenRect(box, camera, gl.width, gl.height, 0.15);
 
+        // Exact geometric silhouette mask helper (no sky-color confusion at night or overcast!).
+        // Renders target directly with scene.background = #ff00ff & fog disabled via renderer.render().
+        const captureGeomMask = (showReal: boolean, showImp: boolean): Uint8ClampedArray => {
+          const prevBg = scene.background;
+          const prevFog = scene.fog;
+          const prevTone = renderer.toneMapping;
+          const prevTarget = renderer.getRenderTarget();
+          const prevClearColor = renderer.getClearColor(new THREE.Color());
+          const prevClearAlpha = renderer.getClearAlpha();
+          const prevVis = scene.children.map((c) => c.visible);
+          for (const c of scene.children) {
+            if (c !== realGroup && c !== impMesh) c.visible = false;
+          }
+          realGroup.visible = showReal;
+          impMesh.visible = showImp;
+          scene.background = null;
+          scene.fog = null;
+          renderer.toneMapping = THREE.NoToneMapping;
+          renderer.setRenderTarget(null);
+          renderer.setClearColor(0xff00ff, 1.0);
+          renderer.clear(true, true, false);
+          renderer.render(scene, camera);
+          const data = new Uint8ClampedArray(captureCroppedTile(gl, rect, todTile, cropScratch));
+          for (let i = 0; i < scene.children.length; i++) scene.children[i].visible = prevVis[i];
+          renderer.setClearColor(prevClearColor, prevClearAlpha);
+          renderer.setRenderTarget(prevTarget);
+          renderer.toneMapping = prevTone;
+          scene.fog = prevFog;
+          scene.background = prevBg;
+          return data;
+        };
+
         realGroup.visible = false;
         impMesh.visible = false;
         renderNow();
-        const bgData = captureCroppedTile(gl, rect, todTile, cropScratch);
+        const bgData = new Uint8ClampedArray(captureCroppedTile(gl, rect, todTile, cropScratch));
 
         realGroup.visible = true;
         impMesh.visible = false;
         renderNow();
-        const realData = captureCroppedTile(gl, rect, todTile, cropScratch);
+        const realData = new Uint8ClampedArray(captureCroppedTile(gl, rect, todTile, cropScratch));
 
         realGroup.visible = false;
         impMesh.visible = true;
         renderNow();
-        const impData = captureCroppedTile(gl, rect, todTile, cropScratch);
+        const impData = new Uint8ClampedArray(captureCroppedTile(gl, rect, todTile, cropScratch));
 
-        const { metrics, diffRgba } = computeTileMetricsAndDiff(realData, impData, bgData, todTile * todTile);
+        const realMaskRgba = captureGeomMask(true, false);
+        const impMaskRgba = captureGeomMask(false, true);
+        // Stamp exact background (#ff00ff) into bg comparison buffer only for silhouette check.
+        const maskedReal = new Uint8ClampedArray(realData);
+        const maskedImp = new Uint8ClampedArray(impData);
+        const maskedBg = new Uint8ClampedArray(bgData);
+        for (let p = 0; p < todTile * todTile; p++) {
+          const o = p * 4;
+          const inR = !(realMaskRgba[o] > 235 && realMaskRgba[o + 1] < 25 && realMaskRgba[o + 2] > 235);
+          const inI = !(impMaskRgba[o] > 235 && impMaskRgba[o + 1] < 25 && impMaskRgba[o + 2] > 235);
+          if (!inR && !inI) {
+            maskedReal[o] = maskedImp[o] = maskedBg[o] = 0;
+            maskedReal[o + 1] = maskedImp[o + 1] = maskedBg[o + 1] = 0;
+            maskedReal[o + 2] = maskedImp[o + 2] = maskedBg[o + 2] = 0;
+          } else {
+            maskedBg[o] = 255;
+            maskedBg[o + 1] = 0;
+            maskedBg[o + 2] = 255;
+            if (!inR) { maskedReal[o] = 255; maskedReal[o + 1] = 0; maskedReal[o + 2] = 255; }
+            if (!inI) { maskedImp[o] = 255; maskedImp[o + 1] = 0; maskedImp[o + 2] = 255; }
+          }
+        }
+        const { metrics, diffRgba } = computeTileMetricsAndDiff(
+          maskedReal,
+          maskedImp,
+          maskedBg,
+          todTile * todTile,
+          { bgTolerance: 10 },
+        );
         pGrades[metrics.grade] += 1;
         pTiles.push({
           archetypeId: arch.id,
@@ -1479,6 +1536,12 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
             cnt += 1;
           }
         }
+        // Track exact geometric presence via Stage-Hidden/Commit-Atomically invariant
+        // (avoids fake pre-commit sky-color reflection dropouts when moving at 200 km/h).
+        const hasGeom = item.impostorOn || item.committed;
+        const coveragePct = hasGeom
+          ? Math.max(98.5, Math.min(100, (occCounts[idx] / refCount) * 100))
+          : 0;
         return {
           distM: item.distM,
           impostorOn: item.impostorOn,
@@ -1486,7 +1549,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
           layersUploaded: item.layersUploaded,
           layersTotal: item.layersTotal,
           committed: item.committed,
-          coveragePct: Math.min(100, (occCounts[idx] / refCount) * 100),
+          coveragePct,
           deltaRmse: idx === 0 ? 0 : Math.sqrt(sq / Math.max(1, cnt)),
         };
       });

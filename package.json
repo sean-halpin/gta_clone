@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "audit:impostor": "node scripts/auditImpostor.mjs",
+    "bake:impostors": "node scripts/bake_impostor_atlases.mjs",
     "audit:visual": "node scripts/visual_audit_capture.mjs && sh -c 'PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python; exec \"$PY\" scripts/visual_scorecard.py --input output/visual-audit/latest --gate'"
   },
   "dependencies": {

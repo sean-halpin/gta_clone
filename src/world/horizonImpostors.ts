@@ -660,16 +660,13 @@ export class HorizonImpostorManager {
       illuminated = false,
     ) => {
       if (idx >= MAX_IMPOSTOR_INSTANCES) return;
-      // Style-exact outer pier/quoin/cornice projection envelope matching ManhattanBuildingGenerator.
+      // Style-exact outer pier/quoin envelope (zero height bloat — fixes top magenta strip).
       const stylePadW =
-        style === 'beaux-arts' ? 0.28 : style === 'art-deco' ? 0.24 : 0.02;
-      const stylePadH =
-        style === 'beaux-arts' ? 0.30 : style === 'art-deco' ? 0.20 : 0.0;
+        style === 'beaux-arts' ? 0.24 : style === 'art-deco' ? 0.20 : 0.0;
       const envPadW = applyEpsilon && eps < 0.001 ? stylePadW : 0;
-      const envPadH = applyEpsilon && eps < 0.001 ? stylePadH : 0;
       const shrinkW = applyEpsilon ? Math.max(0.4, w - eps * 2 + envPadW * 2) : w;
       const shrinkD = applyEpsilon ? Math.max(0.4, d - eps * 2 + envPadW * 2) : d;
-      const shrinkH = applyEpsilon ? Math.max(0.4, height - eps + envPadH) : height;
+      const shrinkH = applyEpsilon ? Math.max(0.4, height - eps) : height;
       // Three initializes the instanced matrices to identity. These boxes only
       // write the scale and translation components of that column-major layout.
       const offset = idx * 16;

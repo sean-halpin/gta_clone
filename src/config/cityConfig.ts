@@ -695,7 +695,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorFogEnabled: true,
       horizonRadius: 2000,
       impostorInwardEpsilon: 0.0,
-      impostorLightScale: 1.0,
+      impostorLightScale: 0.88,
       impostorGlassFresnel: 1.0,
       impostorGlassSpecular: 0.35,
       impostorBevelStrength: 0.45,
