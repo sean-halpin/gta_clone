@@ -19,27 +19,28 @@
   },
   "hero": {
     "file": "output/sports_coupe_hero.glb",
-    "total_vertices": 24107,
-    "total_triangles": 19694,
+    "total_vertices": 19515,
+    "total_triangles": 19132,
     "bounds_gltf_m": {
       "min": [
-        -1.077,
+        -1.096,
         0.0,
-        -2.3139
+        -2.3651
       ],
       "max": [
-        1.077,
+        1.096,
         1.4394,
-        2.3198
+        2.369
       ],
       "size": [
-        2.154,
+        2.192,
         1.4394,
-        4.6338
+        4.7341
       ]
     },
     "nodes": [
       "chassis_root",
+      "steering_wheel_pivot",
       "wheel_spin_template",
       "brake_caliper_template",
       "wheel_anchor_FL",
@@ -47,6 +48,45 @@
       "wheel_anchor_RL",
       "wheel_anchor_RR"
     ],
+    "detachable_panels": [
+      "panel_bumper_front",
+      "panel_bumper_rear",
+      "panel_hood",
+      "panel_fender_FL",
+      "panel_fender_FR",
+      "panel_quarter_RL",
+      "panel_quarter_RR"
+    ],
+    "mirror_glass_nodes": [
+      "mirror_glass_L",
+      "mirror_glass_R",
+      "mirror_glass_interior"
+    ],
+    "light_nodes": [
+      "headlight_FL",
+      "headlight_FR",
+      "taillight_RL",
+      "taillight_RR"
+    ],
+    "steering_wheel_rig": {
+      "pivot_blender": [
+        -0.36,
+        -0.31,
+        0.785
+      ],
+      "pivot_gltf": [
+        -0.36,
+        0.785,
+        0.31
+      ],
+      "column_pitch_deg": 22.0,
+      "pivot_rotation_euler_deg_blender": [
+        -68.0,
+        0.0,
+        0.0
+      ],
+      "spin_axis": "local Z"
+    },
     "meshes": [
       {
         "name": "boot_lid",
@@ -58,32 +98,32 @@
       },
       {
         "name": "chassis_alloy_rim",
-        "vertices": 5976,
-        "triangles": 3068,
+        "vertices": 1656,
+        "triangles": 908,
         "materials": [
           "alloy_rim"
         ]
       },
       {
-        "name": "chassis_body_paint",
-        "vertices": 2064,
-        "triangles": 2608,
-        "materials": [
-          "body_paint"
-        ]
-      },
-      {
         "name": "chassis_chrome_metal",
-        "vertices": 1894,
-        "triangles": 1400,
+        "vertices": 1712,
+        "triangles": 1220,
         "materials": [
           "chrome_metal"
         ]
       },
       {
+        "name": "chassis_core",
+        "vertices": 764,
+        "triangles": 792,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
         "name": "chassis_dark_trim",
-        "vertices": 4558,
-        "triangles": 3464,
+        "vertices": 3932,
+        "triangles": 2972,
         "materials": [
           "dark_trim"
         ]
@@ -97,57 +137,25 @@
         ]
       },
       {
-        "name": "chassis_headlight_FL",
-        "vertices": 1056,
-        "triangles": 568,
-        "materials": [
-          "headlight_FL"
-        ]
-      },
-      {
-        "name": "chassis_headlight_FR",
-        "vertices": 1056,
-        "triangles": 568,
-        "materials": [
-          "headlight_FR"
-        ]
-      },
-      {
         "name": "chassis_interior_dark",
-        "vertices": 2462,
-        "triangles": 2872,
+        "vertices": 2654,
+        "triangles": 3012,
         "materials": [
           "interior_dark"
         ]
       },
       {
-        "name": "chassis_taillight_RL",
-        "vertices": 72,
-        "triangles": 36,
-        "materials": [
-          "taillight_RL"
-        ]
-      },
-      {
-        "name": "chassis_taillight_RR",
-        "vertices": 72,
-        "triangles": 36,
-        "materials": [
-          "taillight_RR"
-        ]
-      },
-      {
         "name": "chassis_underbody_matte",
-        "vertices": 1524,
-        "triangles": 1250,
+        "vertices": 1564,
+        "triangles": 1254,
         "materials": [
           "underbody_matte"
         ]
       },
       {
         "name": "door_L",
-        "vertices": 130,
-        "triangles": 162,
+        "vertices": 84,
+        "triangles": 102,
         "materials": [
           "body_paint"
         ]
@@ -162,8 +170,8 @@
       },
       {
         "name": "door_R",
-        "vertices": 130,
-        "triangles": 162,
+        "vertices": 84,
+        "triangles": 102,
         "materials": [
           "body_paint"
         ]
@@ -177,11 +185,123 @@
         ]
       },
       {
-        "name": "hood_panel",
-        "vertices": 270,
-        "triangles": 464,
+        "name": "headlight_FL",
+        "vertices": 528,
+        "triangles": 296,
+        "materials": [
+          "headlight_FL"
+        ]
+      },
+      {
+        "name": "headlight_FR",
+        "vertices": 528,
+        "triangles": 296,
+        "materials": [
+          "headlight_FR"
+        ]
+      },
+      {
+        "name": "mirror_glass_interior",
+        "vertices": 4,
+        "triangles": 2,
+        "materials": [
+          "mirror_glass"
+        ]
+      },
+      {
+        "name": "mirror_glass_L",
+        "vertices": 4,
+        "triangles": 2,
+        "materials": [
+          "mirror_glass"
+        ]
+      },
+      {
+        "name": "mirror_glass_R",
+        "vertices": 4,
+        "triangles": 2,
+        "materials": [
+          "mirror_glass"
+        ]
+      },
+      {
+        "name": "panel_bumper_front",
+        "vertices": 357,
+        "triangles": 424,
         "materials": [
           "body_paint"
+        ]
+      },
+      {
+        "name": "panel_bumper_rear",
+        "vertices": 363,
+        "triangles": 424,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
+        "name": "panel_fender_FL",
+        "vertices": 478,
+        "triangles": 892,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
+        "name": "panel_fender_FR",
+        "vertices": 478,
+        "triangles": 892,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
+        "name": "panel_hood",
+        "vertices": 422,
+        "triangles": 612,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
+        "name": "panel_quarter_RL",
+        "vertices": 417,
+        "triangles": 784,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
+        "name": "panel_quarter_RR",
+        "vertices": 417,
+        "triangles": 784,
+        "materials": [
+          "body_paint"
+        ]
+      },
+      {
+        "name": "steering_wheel_mesh",
+        "vertices": 406,
+        "triangles": 660,
+        "materials": [
+          "interior_dark"
+        ]
+      },
+      {
+        "name": "taillight_RL",
+        "vertices": 72,
+        "triangles": 36,
+        "materials": [
+          "taillight_RL"
+        ]
+      },
+      {
+        "name": "taillight_RR",
+        "vertices": 72,
+        "triangles": 36,
+        "materials": [
+          "taillight_RR"
         ]
       },
       {
@@ -210,16 +330,16 @@
       },
       {
         "name": "window_windshield",
-        "vertices": 159,
-        "triangles": 184,
+        "vertices": 63,
+        "triangles": 96,
         "materials": [
           "glass_tinted"
         ]
       },
       {
         "name": "wheel_spin_template",
-        "vertices": 2248,
-        "triangles": 2372,
+        "vertices": 2016,
+        "triangles": 2052,
         "materials": [
           "tyre_rubber",
           "alloy_rim",
@@ -239,7 +359,7 @@
   },
   "lod": {
     "file": "output/sports_coupe_lod.glb",
-    "total_vertices": 1652,
+    "total_vertices": 1648,
     "total_triangles": 1628,
     "bounds_gltf_m": {
       "min": [
@@ -250,12 +370,12 @@
       "max": [
         1.065,
         1.3837,
-        2.31
+        2.3513
       ],
       "size": [
         2.13,
         1.3837,
-        4.62
+        4.6613
       ]
     },
     "materials": [
@@ -306,6 +426,7 @@
     "headlight_FL",
     "headlight_FR",
     "interior_dark",
+    "mirror_glass",
     "taillight_RL",
     "taillight_RR",
     "tyre_rubber",
