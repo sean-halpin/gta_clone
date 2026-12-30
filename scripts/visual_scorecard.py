@@ -143,6 +143,13 @@ def evaluate_gates(scorecard: dict) -> dict:
         "threshold": f"== {GATE_PARTIAL_FRAMES}",
         "pass": partial == GATE_PARTIAL_FRAMES,
     })
+    temp_spike = scorecard["handoffSummary"].get("temporalFlipSpike", 0.0)
+    checks.append({
+        "name": "handoff_temporal_flip_spike",
+        "value": round(temp_spike, 4),
+        "threshold": f"<= {GATE_TEMPORAL_SPIKE}",
+        "pass": temp_spike <= GATE_TEMPORAL_SPIKE,
+    })
     # Look-Dev sanity (daytime presets)
     day_ev = max(abs(scorecard["lookdev"][p]["graded"]["evDrift"]) for p in ["crisp-morning", "golden-hour", "overcast-rainy"] if p in scorecard["lookdev"])
     max_clip = max(scorecard["lookdev"][p]["graded"]["highlightClipPct"] for p in scorecard["lookdev"])
@@ -291,6 +298,13 @@ def main() -> int:
     min_cov = min((f.get("minCoveragePct", 100.0) for f in filmstrips), default=100.0)
     partial_frames = sum(int(f.get("partialLayerFrames", 0)) for f in filmstrips)
     trans_frames = max((int(f.get("transitionFrames", 0)) for f in filmstrips), default=0)
+    temporal_spike = 0.0
+    for f in filmstrips:
+        base = float(f.get("steadyBaselineRmse", 0.0))
+        peak = max((float(fr.get("deltaRmse", 0.0)) for fr in f.get("frames", [])[1:]), default=base)
+        spike_norm = max(0.0, (peak - base) / 255.0)
+        if spike_norm > temporal_spike:
+            temporal_spike = spike_norm
 
     scorecard = {
         "backend": "nvidia-flip" if HAS_FLIP else "cielab-sobel-fallback",
@@ -305,6 +319,7 @@ def main() -> int:
             "minCoveragePct": round(min_cov, 1),
             "partialLayerFrames": partial_frames,
             "transitionFrames": trans_frames,
+            "temporalFlipSpike": round(temporal_spike, 4),
             "hadEmptyBlinkFrame": audit_report.get("approach", {}).get("swapGlitchFlags", {}).get("hadEmptyBlinkFrame", False),
             "hadDoubleRenderOverlap": audit_report.get("approach", {}).get("swapGlitchFlags", {}).get("hadDoubleRenderOverlap", False),
         },

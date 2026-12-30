@@ -502,7 +502,8 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
       float anSillBand = smoothstep( 0.19, 0.23, anFloorFrac ) * ( 1.0 - smoothstep( 0.24, 0.29, anFloorFrac ) );
       float anLintelShadow = smoothstep( 0.84, 0.88, anFloorFrac ) * ( 1.0 - smoothstep( 0.89, 0.94, anFloorFrac ) );
       float anReliefAO = 1.0 - anGroove * 0.16 - anLintelShadow * 0.14 + anBevelTop * 0.05 + anSillBand * 0.07;
-      outgoingLight *= anReliefAO;
+      // Ease high-frequency relief & mullion sharpness in over the 25m after atomic commit.
+      outgoingLight *= mix( 1.0, anReliefAO, anDetailRamp );
     }
   }
   if ( uNightFactor > 0.01 ) {
