@@ -109,8 +109,28 @@ export interface FilmstripSpeedReport {
   partialLayerFrames: number;
   transitionFrames: number;
   steadyBaselineRmse: number;
+  actualCommitDistM?: number;
+  targetSwapDistM?: number;
+  commitCaptured?: boolean;
   offendingFrames: number[];
   pass: boolean;
+}
+
+export interface ImpostorAuditGateGroup {
+  name: string;
+  pass: boolean;
+  summary: string;
+}
+
+export interface ImpostorAuditGateReport {
+  pass: boolean;
+  failedCount: number;
+  groups: {
+    skyline: ImpostorAuditGateGroup;
+    handoff: ImpostorAuditGateGroup;
+    visualParity: ImpostorAuditGateGroup;
+    perf: ImpostorAuditGateGroup;
+  };
 }
 
 export interface ImpostorAuditReport {
@@ -130,6 +150,14 @@ export interface ImpostorAuditReport {
     lockedSwapMetrics: TileMetrics;
   };
   handoffFilmstrips: FilmstripSpeedReport[];
+  skylineCheck?: {
+    visibleHorizonImpostors: number;
+    horizonCoveragePct: number;
+  };
+  perfSnapshot?: {
+    programs: number;
+    drawCalls: number;
+  };
   summary: {
     totalTiles: number;
     gradeCounts: Record<PopGrade, number>;
@@ -428,6 +456,84 @@ export function rankWorstTiles(tiles: readonly ArchetypeTileReport[]): Archetype
     if (Math.abs(sDiff) > 0.01) return sDiff;
     return b.meanRgbRmse - a.meanRgbRmse;
   });
+}
+
+/**
+ * Shared false-green-proof Pass/Fail gate evaluator rendered in the Debug Menu
+ * and mirrored by `npm run audit:visual`.
+ */
+export function evaluateImpostorAuditGates(report: ImpostorAuditReport): ImpostorAuditGateReport {
+  const visImp = report.skylineCheck?.visibleHorizonImpostors ?? 0;
+  const horCov = report.skylineCheck?.horizonCoveragePct ?? 0;
+  const skylinePass = visImp > 0 && horCov >= 25.0;
+
+  const strips = report.handoffFilmstrips ?? [];
+  const fl = report.approach.swapGlitchFlags;
+  const minCov = strips.length > 0 ? Math.min(...strips.map((s) => s.minCoveragePct)) : 0;
+  const partialTotal = strips.reduce((acc, s) => acc + s.partialLayerFrames, 0);
+  const allCommitted = strips.length > 0 && strips.every(
+    (s) => (s.commitCaptured ?? false) && (s.actualCommitDistM ?? 0) >= (s.targetSwapDistM ?? 1) * 0.85,
+  );
+  const minCommitRatio = strips.length > 0
+    ? Math.min(...strips.map((s) => ((s.actualCommitDistM ?? 0) / Math.max(1, s.targetSwapDistM ?? 1))))
+    : 0;
+  const minCommitDist = strips.length > 0 ? Math.min(...strips.map((s) => s.actualCommitDistM ?? 0)) : 0;
+  const swapRef = strips[0]?.targetSwapDistM ?? report.swapBoundaryM;
+  const handoffPass =
+    allCommitted &&
+    minCov >= 98.0 &&
+    partialTotal === 0 &&
+    !fl.hadEmptyBlinkFrame &&
+    !fl.hadDoubleRenderOverlap;
+
+  const todTiles = (report.timeOfDay ?? []).flatMap((p) => p.tiles ?? []);
+  const gradeCounts: Record<PopGrade, number> = { A: 0, B: 0, C: 0, D: 0, F: 0 };
+  let maxSil = 0;
+  let maxAbsLuma = 0;
+  let maxAbsTemp = 0;
+  let worstRmse = 0;
+  let worstTile: ArchetypeTileReport | null = null;
+  for (const t of todTiles) {
+    gradeCounts[t.grade] += 1;
+    if (t.silhouetteMismatchPct > maxSil) maxSil = t.silhouetteMismatchPct;
+    if (Math.abs(t.meanLumaDelta) > maxAbsLuma) maxAbsLuma = Math.abs(t.meanLumaDelta);
+    if (Math.abs(t.meanColorTempShift) > maxAbsTemp) maxAbsTemp = Math.abs(t.meanColorTempShift);
+    if (t.meanRgbRmse > worstRmse) {
+      worstRmse = t.meanRgbRmse;
+      worstTile = t;
+    }
+  }
+  const visualPass = todTiles.length > 0 && gradeCounts.F === 0 && maxSil <= 2.0 && worstRmse <= 22.0;
+
+  const programs = report.perfSnapshot?.programs ?? 0;
+  const drawCalls = report.perfSnapshot?.drawCalls ?? 0;
+  const perfPass = programs > 0 && programs <= 50 && drawCalls > 0 && drawCalls <= 110;
+
+  const groups = {
+    skyline: {
+      name: 'Skyline & Visibility',
+      pass: skylinePass,
+      summary: `impostors:${visImp} (>0) | horizon:${horCov.toFixed(1)}% (>=25%)`,
+    },
+    handoff: {
+      name: 'Streaming & Handoff',
+      pass: handoffPass,
+      summary: `commit:${minCommitDist}m/${swapRef}m (${(minCommitRatio * 100).toFixed(0)}%) | cov:${minCov.toFixed(1)}% | partial:${partialTotal} | blink:${fl.hadEmptyBlinkFrame} dbl:${fl.hadDoubleRenderOverlap}`,
+    },
+    visualParity: {
+      name: 'Visual Parity (4x5)',
+      pass: visualPass,
+      summary: `A:${gradeCounts.A} B:${gradeCounts.B} C:${gradeCounts.C} D:${gradeCounts.D} F:${gradeCounts.F} | sil:${maxSil.toFixed(2)}% | |L|:${maxAbsLuma.toFixed(1)} |T|:${maxAbsTemp.toFixed(1)} rmse:${worstRmse.toFixed(1)}${worstTile ? ` (${worstTile.archetypeId} ${worstTile.likelyCause})` : ''}`,
+    },
+    perf: {
+      name: 'Performance Budgets',
+      pass: perfPass,
+      summary: `programs:${programs}/50 | drawCalls:${drawCalls}/110`,
+    },
+  };
+
+  const failedCount = Object.values(groups).filter((g) => !g.pass).length;
+  return { pass: failedCount === 0, failedCount, groups };
 }
 
 // ---------------------------------------------------------------------------
@@ -1453,8 +1559,9 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       const fTargetKey = cellKey(fTargetCx, fTargetCz);
       const fTargetX = fTargetCx * cellSize;
       const fTargetZ = fTargetCz * cellSize;
-      // Start cleanly outside the swap + staging lead radius so BOTH 100 and 200 km/h cross the handoff.
-      const fStartZ = fTargetZ - swapBoundaryM - 68;
+      const fEffectiveLoadM = Math.min(swapBoundaryM, (config.viewRadius + 1) * cellSize);
+      // Start cleanly outside the effective streaming radius so BOTH 100 and 200 km/h cross the commit boundary.
+      const fStartZ = fTargetZ - fEffectiveLoadM - 48;
       filmBox.set(
         new THREE.Vector3(fTargetX - cellSize * 0.36, 0, fTargetZ - cellSize * 0.36),
         new THREE.Vector3(fTargetX + cellSize * 0.36, 60, fTargetZ + cellSize * 0.36),
@@ -1582,7 +1689,15 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         };
       });
 
+      const commitCaptured = triggerIdx >= 0;
+      const actualCommitDistM = commitCaptured ? Math.round(history[triggerIdx].distM) : 0;
       const fsReport = gradeFilmstripFrames(speedKmh, fTargetKey, rawMetrics);
+      fsReport.commitCaptured = commitCaptured;
+      fsReport.actualCommitDistM = actualCommitDistM;
+      fsReport.targetSwapDistM = Math.round(fEffectiveLoadM);
+      if (!commitCaptured || actualCommitDistM < fEffectiveLoadM * 0.85) {
+        fsReport.pass = false;
+      }
       handoffFilmstrips.push(fsReport);
       filmRows.push({ report: fsReport, canvases: slice.map((s) => s.canvas) });
     }
@@ -1653,6 +1768,39 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     const dbgInfo = glCtx.getExtension('WEBGL_debug_renderer_info');
     const rendererInfo = dbgInfo ? String(glCtx.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : 'unknown';
 
+    // Capture quick elevated horizon presence + perf snapshot so in-app Debug Menu has full Pass/Fail gates.
+    camera.position.set(savedPos.x, 120, savedPos.z);
+    camera.lookAt(savedPos.x, 105, savedPos.z + 400);
+    camera.updateMatrixWorld(true);
+    cityStreamer.rebuildAll(savedPos.x, savedPos.z);
+    horizonImpostors.update(savedPos.x, savedPos.z, cityStreamer.getActiveCellKeys(), true);
+    renderNow();
+    const visibleHorizonImpostors = horizonImpostors.getVisibleInstanceCount();
+    const horCanvas = document.createElement('canvas');
+    horCanvas.width = 160;
+    horCanvas.height = 90;
+    const hCtx = horCanvas.getContext('2d')!;
+    hCtx.drawImage(gl, 0, 0, 160, 90);
+    const hData = hCtx.getImageData(0, 0, 160, 90).data;
+    let skyR = 0; let skyG = 0; let skyB = 0;
+    for (let x = 0; x < 160; x++) {
+      const o = x * 4;
+      skyR += hData[o]; skyG += hData[o + 1]; skyB += hData[o + 2];
+    }
+    skyR /= 160; skyG /= 160; skyB /= 160;
+    let horHits = 0; let horTot = 0;
+    for (let y = 22; y < 50; y++) {
+      for (let x = 0; x < 160; x++) {
+        const o = (y * 160 + x) * 4;
+        const dist = Math.hypot(hData[o] - skyR, hData[o + 1] - skyG, hData[o + 2] - skyB);
+        if (dist > 18) horHits += 1;
+        horTot += 1;
+      }
+    }
+    const horizonCoveragePct = Number(((horHits / Math.max(1, horTot)) * 100).toFixed(1));
+    const livePrograms = renderer.info.programs?.length ?? 0;
+    const liveDrawCalls = renderer.info.render.calls;
+
     const report: ImpostorAuditReport = {
       timestampIso: new Date().toISOString(),
       swapBoundaryM: Math.round(swapBoundaryM),
@@ -1670,6 +1818,14 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         lockedSwapMetrics: lockedMetrics,
       },
       handoffFilmstrips,
+      skylineCheck: {
+        visibleHorizonImpostors,
+        horizonCoveragePct,
+      },
+      perfSnapshot: {
+        programs: livePrograms,
+        drawCalls: liveDrawCalls,
+      },
       summary: {
         totalTiles: allTileReports.length,
         gradeCounts,

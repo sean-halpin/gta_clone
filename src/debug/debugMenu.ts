@@ -38,7 +38,7 @@ import {
   formatTriangles,
 } from './perfProfiler';
 import type { IntersectionBenchReport } from './intersectionBenchmark';
-import type { ImpostorAuditResult } from './impostorAudit';
+import { evaluateImpostorAuditGates, type ImpostorAuditResult } from './impostorAudit';
 
 export interface DebugMenuCallbacks {
   onLiveUpdate: (section: CityConfigSection, key: string) => void;
@@ -2572,12 +2572,35 @@ export class DebugMenu {
           return b;
         };
         let lastImpResult: ImpostorAuditResult | null = null;
+        const impCopyBtn = document.createElement('button');
+        impCopyBtn.type = 'button';
+        impCopyBtn.className = 'dd-btn';
+        impCopyBtn.style.flex = '1 1 30%';
+        impCopyBtn.textContent = 'Copy JSON';
+        impCopyBtn.addEventListener('click', async () => {
+          if (!lastImpResult) return;
+          const payload = JSON.stringify({
+            gates: evaluateImpostorAuditGates(lastImpResult.report),
+            report: lastImpResult.report,
+          }, null, 2);
+          try {
+            await navigator.clipboard.writeText(payload);
+            impCopyBtn.textContent = 'Copied!';
+            setTimeout(() => { impCopyBtn.textContent = 'Copy JSON'; }, 1400);
+          } catch {
+            console.log('[IMPOSTOR AUDIT REPORT]', payload);
+            impCopyBtn.textContent = 'Logged';
+            setTimeout(() => { impCopyBtn.textContent = 'Copy JSON'; }, 1400);
+          }
+        });
         impDownloads.append(
           makeDlBtn('Archetypes PNG', 'impostor-archetype-montage.png', () => lastImpResult?.archetypeMontageDataUrl ?? null),
           makeDlBtn('Approach PNG', 'impostor-approach-strip.png', () => lastImpResult?.approachStripDataUrl ?? null),
           makeDlBtn('ToD PNG', 'impostor-time-of-day-montage.png', () => lastImpResult?.timeOfDayMontageDataUrl ?? null),
+          makeDlBtn('Filmstrip PNG', 'impostor-handoff-filmstrip.png', () => lastImpResult?.handoffFilmstripDataUrl ?? null),
           makeDlBtn('Report JSON', 'impostor-audit-report.json', () =>
             lastImpResult ? `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(lastImpResult.report, null, 2))}` : null),
+          impCopyBtn,
         );
         impAuditBtn.addEventListener('click', async () => {
           impAuditBtn.disabled = true;
@@ -2588,10 +2611,21 @@ export class DebugMenu {
             if (res) {
               lastImpResult = res;
               impDownloads.style.display = 'flex';
-              const s = res.report.summary;
-              const fl = res.report.approach.swapGlitchFlags;
-              impAuditOut.textContent =
-                `Worst: ${s.worstArchetype} (${s.worstGrade}) | Grades A:${s.gradeCounts.A} B:${s.gradeCounts.B} C:${s.gradeCounts.C} D:${s.gradeCounts.D} F:${s.gradeCounts.F} | swap=${fl.swapDistanceM}m blink=${fl.hadEmptyBlinkFrame} double=${fl.hadDoubleRenderOverlap}`;
+              const gates = evaluateImpostorAuditGates(res.report);
+              const banner = gates.pass
+                ? '[PASS — ALL 4 GATE GROUPS GREEN]'
+                : `[FAIL — ${gates.failedCount}/4 GATE GROUPS FAILED]`;
+              const g = gates.groups;
+              const fmt = (grp: { name: string; pass: boolean; summary: string }) =>
+                `${grp.pass ? 'PASS' : 'FAIL'} ${grp.name}: ${grp.summary}`;
+              impAuditOut.style.whiteSpace = 'pre-wrap';
+              impAuditOut.textContent = [
+                banner,
+                fmt(g.skyline),
+                fmt(g.handoff),
+                fmt(g.visualParity),
+                fmt(g.perf),
+              ].join('\n');
             } else {
               impAuditOut.textContent = 'Impostor audit failed or cancelled.';
             }

@@ -4,10 +4,11 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## In Progress
 
-- _None currently._
+- _None currently (Pass 1 complete; Pass 2 queued in Backlog)._
 
 ## Backlog
 
+- [ ] **Pass 2 — Impostor Perceptual Parity & 400 km/h 1% Low Optimization:** Eliminate the final 1 Grade F tile (`beaux-arts` Dusk/Night `windowContrastDelta: +12.97`), close per-pixel NVIDIA FLIP (`mean_archetype_flip: 0.3175`, `rooftop_commit_mean_flip: 0.5804`), and tighten 400 km/h `onePctLowFps` (`29.6 -> >= 95`) / steady `worstFrameMs` (`29.4 ms -> <= 12 ms`).
 - [ ] Bring the measured sky and cloud GPU cost below 0.45ms and verify 120 FPS during movement.
 
 - [ ] Add street markings, sidewalks, and crosswalks between blocks.
@@ -20,6 +21,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 - _None currently._
 
 ## Done
+
+- [x] **Pass 1 Complete — Debug Menu 4-Group Pass/Fail Audit Panel, Filmstrip Commit-Distance Fix & Twilight Sheen** (`src/debug/impostorAudit.ts`, `src/debug/debugMenu.ts`, `src/world/horizonImpostors.ts`, `docs/STATUS.md`, `docs/TASKS.md`): added `evaluateImpostorAuditGates()` + inline 4-group Pass/Fail banner (`Skyline & Visibility`, `Streaming & Handoff`, `Visual Parity 4x5`, `Performance Budgets`) and **Copy JSON** button in `debugMenu.ts`, fixed `handoffFilmstrips` start distance (`fEffectiveLoadM`) and added `actualCommitDistM`/`commitCaptured` hard-fail checks (`100 km/h: 202m/190m PASS`, `200 km/h: 190m/190m PASS`, `partialLayerFrames: 0`, `minCoveragePct: 98.5–99.1%`), added International Dusk/Night sky-reflection sheen (`tod_no_grade_f: 4 -> 2 -> 1`, `visibleHorizonImpostors: 17,152`, `horizonCoveragePct: 97–100%`, `impostor_silhouette_pct: 1.26%`, `programs: 44`, `drawCalls: 105`).
 
 - [x] **Restore Distant Horizon Impostors, Eliminate `cityBatcher` Starvation & Enforce Benchmark Honesty Guards** (`src/world/horizonImpostors.ts`, `src/main.ts`, `src/world/cityBatchPool.ts`, `src/world/cityStreamer.ts`, `scripts/visual_scorecard.py`): fixed the `needsRecenter()` + `main.ts` `else if (chunksChanged)` starvation bug that prevented `pendingRingAdds` from draining after recenter (`visibleHorizonImpostorCount: 16,249`, `horizon_presence_pct: 100.0% PASS`), added `flushForChunk()` urgent dead-ahead chunk flushing (`distM <= 115 m`) matching `r.chunkKeys.includes(chunkKey)` so honest `isChunkCommitted`-gated `missedAheadChunks` dropped **`20 -> 0`** at 400 km/h (`avgFps: 109.27`, `T-1 avgRafMs: 8.02 ms`, `impostorMs: 0.5–0.7 ms`, `drawCalls: 98`, `maxPrograms: 46`), and tightened daytime window contrast & baked AO (`uAtlasAoStrength: 0.72`).
 

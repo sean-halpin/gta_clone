@@ -435,9 +435,14 @@ export class HorizonImpostorManager {
           reflectedLight.indirectDiffuse += diffuseColor.rgb * (uCanyonBounceColor * (impCanyonMask * uCanyonBounceIntensity * (impIsRoof ? 0.02 : 0.14)));
           if (uNightFactor > 0.01) {
             float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 1.15 * uNightFactor;
-            // Balanced neutral-warm ambient lift on Beaux-Arts/Art Deco; cool metallic lift on International.
-            vec3 liftTint = impBaseStyle > 1.5 ? vec3(0.85, 1.02, 1.25) : (impBaseStyle > 0.5 ? vec3(0.68, 0.66, 0.63) : vec3(0.48, 0.46, 0.44));
+            // Balanced neutral-warm ambient lift on Beaux-Arts/Art Deco; cool metallic sky-reflection lift on International.
+            vec3 liftTint = impBaseStyle > 1.5 ? vec3(0.85, 1.02, 1.25) : (impBaseStyle > 0.5 ? vec3(0.82, 0.78, 0.74) : vec3(0.48, 0.46, 0.44));
             reflectedLight.indirectDiffuse += diffuseColor.rgb * (liftTint * (upperLift * smoothstep(6.0, 22.0, vImpWorldPos.y)));
+            // Real interiorWindows.ts adds direct sky Fresnel + cool ambient to International glass at night
+            // (independent of dark 0.028 glass albedo) so unlit curtain-wall panes match real twilight sheen.
+            if (!impIsRoof && !impIsCrown && impBaseStyle > 1.5) {
+              reflectedLight.indirectSpecular += vec3(0.055, 0.082, 0.118) * (uNightFactor * mix(0.45, 1.0, impIsGlass));
+            }
             reflectedLight.indirectDiffuse += diffuseColor.rgb * (vec3(1.0, 0.84, 0.58) * (exp(-max(0.0, vImpWorldPos.y) * 0.08) * uNightFactor * uSharedPodiumBounce));
           }
           if (uAmbientShadowFloor > 0.001) {
