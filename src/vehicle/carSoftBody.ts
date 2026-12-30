@@ -126,6 +126,7 @@ export interface SoftBodyTelemetry {
   stepMs: number;
   activeNodes: number;
   lightsIntact: [boolean, boolean, boolean, boolean]; // FL, FR, RL, RR
+  selectedNode: number;
   lastImpact: {
     face: string;
     speedKmh: number;
@@ -185,8 +186,13 @@ export class CarSoftBody {
   private previewGroup: THREE.Group | null = null;
   private previewLine: THREE.Line | null = null;
   private previewHead: THREE.Mesh | null = null;
+  private selectedDebugNode = -1;
+  private readonly manualEdited = new Uint8Array(SOFT_BODY_NODE_COUNT);
+  private readonly debugRaycaster = new THREE.Raycaster();
+  private readonly debugNdc = new THREE.Vector2();
   private readonly tmpMat = new THREE.Matrix4();
   private readonly tmpColor = new THREE.Color();
+  private readonly tmpScale = new THREE.Vector3();
 
   readonly telemetry: SoftBodyTelemetry = {
     active: false,
@@ -194,6 +200,7 @@ export class CarSoftBody {
     stepMs: 0,
     activeNodes: 0,
     lightsIntact: [true, true, true, true],
+    selectedNode: -1,
     lastImpact: null,
   };
 
@@ -204,20 +211,7 @@ export class CarSoftBody {
     this.meshOffsetY = meshOffsetY;
     const geoms = Array.isArray(chassisGeoms) ? chassisGeoms : [chassisGeoms];
     for (const geom of geoms) {
-      const posAttr = geom.getAttribute('position') as THREE.BufferAttribute;
-      if (!posAttr) continue;
-      posAttr.setUsage(THREE.DynamicDrawUsage);
-      const normAttr = geom.getAttribute('normal') as THREE.BufferAttribute | undefined;
-      const vertCount = posAttr.count;
-      this.bindings.push({
-        geom,
-        posAttr,
-        restVerts: new Float32Array(posAttr.array as Float32Array),
-        restNormals: normAttr ? new Float32Array(normAttr.array as Float32Array) : null,
-        vertNodeIdx: new Uint8Array(vertCount * 4),
-        vertNodeW: new Float32Array(vertCount * 4),
-        vertCount,
-      });
+      this.createBinding(geom);
     }
 
     // 1. Build 3×3×5 local-space control cage wrapping the BMW chassis
@@ -265,13 +259,56 @@ export class CarSoftBody {
     this.rebakeSkinWeights();
   }
 
+  private createBinding(geom: THREE.BufferGeometry): GeometryBinding | null {
+    const posAttr = geom.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!posAttr) return null;
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    const normAttr = geom.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    const vertCount = posAttr.count;
+    const binding: GeometryBinding = {
+      geom,
+      posAttr,
+      restVerts: new Float32Array(posAttr.array as Float32Array),
+      restNormals: normAttr ? new Float32Array(normAttr.array as Float32Array) : null,
+      vertNodeIdx: new Uint8Array(vertCount * 4),
+      vertNodeW: new Float32Array(vertCount * 4),
+      vertCount,
+    };
+    this.bindings.push(binding);
+    return binding;
+  }
+
+  /** Attaches an additional geometry to the cage (used by detachable panels / repair). */
+  addGeometry(geom: THREE.BufferGeometry): boolean {
+    if (this.bindings.some((b) => b.geom === geom)) return false;
+    const binding = this.createBinding(geom);
+    if (!binding) return false;
+    this.computeBindingWeights(binding);
+    return true;
+  }
+
+  /** Detaches a geometry from cage skinning without disposing it (debris keeps its last dent). */
+  removeGeometry(geom: THREE.BufferGeometry): boolean {
+    const idx = this.bindings.findIndex((b) => b.geom === geom);
+    if (idx < 0) return false;
+    this.bindings.splice(idx, 1);
+    return true;
+  }
+
+  hasGeometry(geom: THREE.BufferGeometry): boolean {
+    return this.bindings.some((b) => b.geom === geom);
+  }
+
   /** Computes normalized top-4 Inverse Distance Weights with wheel-well guard attenuation. */
   rebakeSkinWeights(): void {
+    for (const binding of this.bindings) this.computeBindingWeights(binding);
+  }
+
+  private computeBindingWeights(binding: GeometryBinding): void {
     const guardFactor = CITY_CONFIG.softBody.wheelWellGuard;
     const topIdx = [0, 0, 0, 0];
     const topDistSq = [Infinity, Infinity, Infinity, Infinity];
-
-    for (const binding of this.bindings) {
+    {
       const { restVerts, vertCount, vertNodeIdx, vertNodeW } = binding;
       for (let v = 0; v < vertCount; v++) {
         const vx = restVerts[v * 3];
@@ -456,6 +493,89 @@ export class CarSoftBody {
     }
   }
 
+  getSelectedDebugNode(): number {
+    return this.selectedDebugNode;
+  }
+
+  setSelectedDebugNode(index: number): void {
+    this.selectedDebugNode = index >= 0 && index < SOFT_BODY_NODE_COUNT ? index : -1;
+    this.telemetry.selectedNode = this.selectedDebugNode;
+  }
+
+  /** Raycasts the visible debug cage spheres; returns instance index or -1. */
+  pickDebugNode(camera: THREE.PerspectiveCamera, ndcX: number, ndcY: number): number {
+    if (!this.debugGroup || !this.debugGroup.visible || !this.debugNodesMesh || !this.debugNodesMesh.visible) {
+      return -1;
+    }
+    this.debugNdc.set(ndcX, ndcY);
+    this.debugRaycaster.setFromCamera(this.debugNdc, camera);
+    this.debugNodesMesh.updateWorldMatrix(true, false);
+    const hits = this.debugRaycaster.intersectObject(this.debugNodesMesh, false);
+    if (hits.length === 0) return -1;
+    const id = hits[0].instanceId;
+    if (id === undefined || id < 0 || id >= SOFT_BODY_NODE_COUNT) return -1;
+    this.setSelectedDebugNode(id);
+    return id;
+  }
+
+  /**
+   * Manual debug edit: moves one cage node immediately through the plastic deformation system.
+   * Bypasses yield/maxDent/lattice limits for the edited node; returns false if index invalid.
+   */
+  applyManualNodeOffset(node: number, dx: number, dy: number, dz: number): boolean {
+    if (node < 0 || node >= SOFT_BODY_NODE_COUNT) return false;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) return false;
+    if (dx === 0 && dy === 0 && dz === 0) return true;
+    const i3 = node * 3;
+    this.plasticOffset[i3] += dx;
+    this.plasticOffset[i3 + 1] += dy;
+    this.plasticOffset[i3 + 2] += dz;
+    this.elasticOffset[i3] = 0;
+    this.elasticOffset[i3 + 1] = 0;
+    this.elasticOffset[i3 + 2] = 0;
+    this.velocity[i3] = 0;
+    this.velocity[i3 + 1] = 0;
+    this.velocity[i3 + 2] = 0;
+    this.manualEdited[node] = 1;
+    this.applySkinning();
+    this.recomputeNormals();
+    return true;
+  }
+
+  moveSelectedDebugNode(dx: number, dy: number, dz: number): boolean {
+    return this.applyManualNodeOffset(this.selectedDebugNode, dx, dy, dz);
+  }
+
+  private applySkinning(): void {
+    for (const binding of this.bindings) {
+      const arr = binding.posAttr.array as Float32Array;
+      const restVerts = binding.restVerts;
+      const { vertCount, vertNodeIdx, vertNodeW } = binding;
+      for (let v = 0; v < vertCount; v++) {
+        const v3 = v * 3;
+        const b4 = v * 4;
+        let dx = 0;
+        let dy = 0;
+        let dz = 0;
+        for (let k = 0; k < 4; k++) {
+          const n3 = vertNodeIdx[b4 + k] * 3;
+          const w = vertNodeW[b4 + k];
+          dx += w * (this.plasticOffset[n3] + this.elasticOffset[n3]);
+          dy += w * (this.plasticOffset[n3 + 1] + this.elasticOffset[n3 + 1]);
+          dz += w * (this.plasticOffset[n3 + 2] + this.elasticOffset[n3 + 2]);
+        }
+        arr[v3] = restVerts[v3] + dx;
+        arr[v3 + 1] = restVerts[v3 + 1] + dy;
+        arr[v3 + 2] = restVerts[v3 + 2] + dz;
+      }
+      binding.posAttr.needsUpdate = true;
+    }
+  }
+
+  private recomputeNormals(): void {
+    for (const binding of this.bindings) binding.geom.computeVertexNormals();
+  }
+
   /** Zero-allocation wheel-arch displacement query driven by the nearest lower fender cage node. */
   sampleWheelShift(wheelX: number, wheelZ: number, out: { x: number; y: number; z: number }): void {
     const cfg = CITY_CONFIG.softBody;
@@ -540,9 +660,10 @@ export class CarSoftBody {
           this.restPos[nodeIndex(ix, iy, 2) * 3 + 2] +
           this.plasticOffset[nodeIndex(ix, iy, 2) * 3 + 2];
         for (let iz = 3; iz < NZ; iz++) {
-          const i3 = nodeIndex(ix, iy, iz) * 3;
+          const node = nodeIndex(ix, iy, iz);
+          const i3 = node * 3;
           const curZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
-          if (curZ < prevZ + minGapZ) {
+          if (!this.manualEdited[node] && curZ < prevZ + minGapZ) {
             this.plasticOffset[i3 + 2] = prevZ + minGapZ - this.restPos[i3 + 2];
           }
           prevZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
@@ -552,9 +673,10 @@ export class CarSoftBody {
           this.restPos[nodeIndex(ix, iy, 2) * 3 + 2] +
           this.plasticOffset[nodeIndex(ix, iy, 2) * 3 + 2];
         for (let iz = 1; iz >= 0; iz--) {
-          const i3 = nodeIndex(ix, iy, iz) * 3;
+          const node = nodeIndex(ix, iy, iz);
+          const i3 = node * 3;
           const curZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
-          if (curZ > prevZ - minGapZ) {
+          if (!this.manualEdited[node] && curZ > prevZ - minGapZ) {
             this.plasticOffset[i3 + 2] = prevZ - minGapZ - this.restPos[i3 + 2];
           }
           prevZ = this.restPos[i3 + 2] + this.plasticOffset[i3 + 2];
@@ -563,12 +685,14 @@ export class CarSoftBody {
 
       // X-tier centerline guard: left (ix=0) <= -minHalfX, right (ix=2) >= +minHalfX
       for (let iz = 0; iz < NZ; iz++) {
-        const l3 = nodeIndex(0, iy, iz) * 3;
-        if (this.restPos[l3] + this.plasticOffset[l3] > -minHalfX) {
+        const lNode = nodeIndex(0, iy, iz);
+        const l3 = lNode * 3;
+        if (!this.manualEdited[lNode] && this.restPos[l3] + this.plasticOffset[l3] > -minHalfX) {
           this.plasticOffset[l3] = -minHalfX - this.restPos[l3];
         }
-        const r3 = nodeIndex(2, iy, iz) * 3;
-        if (this.restPos[r3] + this.plasticOffset[r3] < minHalfX) {
+        const rNode = nodeIndex(2, iy, iz);
+        const r3 = rNode * 3;
+        if (!this.manualEdited[rNode] && this.restPos[r3] + this.plasticOffset[r3] < minHalfX) {
           this.plasticOffset[r3] = minHalfX - this.restPos[r3];
         }
       }
@@ -581,12 +705,14 @@ export class CarSoftBody {
         const mid3 = nodeIndex(ix, 1, iz) * 3;
         const beltY = this.restPos[mid3 + 1] + this.plasticOffset[mid3 + 1];
 
-        const top3 = nodeIndex(ix, 2, iz) * 3;
-        if (this.restPos[top3 + 1] + this.plasticOffset[top3 + 1] < beltY + minGapY) {
+        const topNode = nodeIndex(ix, 2, iz);
+        const top3 = topNode * 3;
+        if (!this.manualEdited[topNode] && this.restPos[top3 + 1] + this.plasticOffset[top3 + 1] < beltY + minGapY) {
           this.plasticOffset[top3 + 1] = beltY + minGapY - this.restPos[top3 + 1];
         }
-        const bot3 = nodeIndex(ix, 0, iz) * 3;
-        if (this.restPos[bot3 + 1] + this.plasticOffset[bot3 + 1] > beltY - minGapY) {
+        const botNode = nodeIndex(ix, 0, iz);
+        const bot3 = botNode * 3;
+        if (!this.manualEdited[botNode] && this.restPos[bot3 + 1] + this.plasticOffset[bot3 + 1] > beltY - minGapY) {
           this.plasticOffset[bot3 + 1] = beltY - minGapY - this.restPos[bot3 + 1];
         }
       }
@@ -685,7 +811,7 @@ export class CarSoftBody {
           this.plasticOffset[i3 + 1],
           this.plasticOffset[i3 + 2],
         );
-        if (pMag > maxDent && pMag > 0) {
+        if (!this.manualEdited[n] && pMag > maxDent && pMag > 0) {
           const s = maxDent / pMag;
           this.plasticOffset[i3] *= s;
           this.plasticOffset[i3 + 1] *= s;
@@ -711,36 +837,14 @@ export class CarSoftBody {
     }
 
     // 2. Skin all bound chassis/glass vertices from restPos + sum(w_k * (plastic + elastic))
-    for (const binding of this.bindings) {
-      const arr = binding.posAttr.array as Float32Array;
-      const restVerts = binding.restVerts;
-      const { vertCount, vertNodeIdx, vertNodeW } = binding;
-      for (let v = 0; v < vertCount; v++) {
-        const v3 = v * 3;
-        const b4 = v * 4;
-        let dx = 0;
-        let dy = 0;
-        let dz = 0;
-        for (let k = 0; k < 4; k++) {
-          const n3 = vertNodeIdx[b4 + k] * 3;
-          const w = vertNodeW[b4 + k];
-          dx += w * (this.plasticOffset[n3] + this.elasticOffset[n3]);
-          dy += w * (this.plasticOffset[n3 + 1] + this.elasticOffset[n3 + 1]);
-          dz += w * (this.plasticOffset[n3 + 2] + this.elasticOffset[n3 + 2]);
-        }
-        arr[v3] = restVerts[v3] + dx;
-        arr[v3 + 1] = restVerts[v3 + 1] + dy;
-        arr[v3 + 2] = restVerts[v3 + 2] + dz;
-      }
-      binding.posAttr.needsUpdate = true;
-    }
+    this.applySkinning();
 
     // 3. Sleep automatically when settled (+ guaranteed final normal pass!)
     const settled = maxVel < Math.max(0.01, sleepEps * 10) && maxEl < sleepEps;
     this.activeFrames += 1;
     const interval = Math.max(1, Math.round(cfg.normalRecomputeInterval));
     if (settled || this.activeFrames % interval === 0) {
-      for (const binding of this.bindings) binding.geom.computeVertexNormals();
+      this.recomputeNormals();
     }
     if (settled) {
       this.elasticOffset.fill(0);
@@ -778,6 +882,9 @@ export class CarSoftBody {
     this.plasticOffset.fill(0);
     this.elasticOffset.fill(0);
     this.velocity.fill(0);
+    this.manualEdited.fill(0);
+    this.selectedDebugNode = -1;
+    this.telemetry.selectedNode = -1;
     for (const binding of this.bindings) {
       (binding.posAttr.array as Float32Array).set(binding.restVerts);
       binding.posAttr.needsUpdate = true;
@@ -870,12 +977,13 @@ export class CarSoftBody {
   syncDebugCage(parent: THREE.Object3D, enabled: boolean): void {
     if (!enabled) {
       if (this.debugGroup) this.debugGroup.visible = false;
+      if (this.selectedDebugNode !== -1) this.setSelectedDebugNode(-1);
       return;
     }
     if (!this.debugGroup) {
       this.debugGroup = new THREE.Group();
       this.debugGroup.name = 'softbody-cage-debug';
-      const sg = new THREE.SphereGeometry(0.055, 6, 6);
+      const sg = new THREE.SphereGeometry(0.07, 8, 8);
       const sm = new THREE.MeshBasicMaterial({ color: 0xffffff });
       this.debugNodesMesh = new THREE.InstancedMesh(sg, sm, SOFT_BODY_NODE_COUNT);
       this.debugNodesMesh.position.y = this.meshOffsetY;
@@ -904,8 +1012,21 @@ export class CarSoftBody {
 
         const pMag = Math.hypot(this.plasticOffset[i3], this.plasticOffset[i3 + 1], this.plasticOffset[i3 + 2]);
         const eMag = Math.hypot(this.elasticOffset[i3], this.elasticOffset[i3 + 1], this.elasticOffset[i3 + 2]);
-        this.tmpColor.setHex(pMag > 0.02 ? 0xef4444 : eMag > 0.005 ? 0xfacc15 : 0x22c55e);
+        this.tmpColor.setHex(
+          n === this.selectedDebugNode
+            ? 0x22d3ee
+            : pMag > 0.02
+              ? 0xef4444
+              : eMag > 0.005
+                ? 0xfacc15
+                : 0x22c55e,
+        );
         this.debugNodesMesh.setColorAt(n, this.tmpColor);
+        if (n === this.selectedDebugNode) {
+          this.tmpScale.setScalar(1.35);
+          this.tmpMat.scale(this.tmpScale);
+          this.debugNodesMesh.setMatrixAt(n, this.tmpMat);
+        }
       }
       this.debugNodesMesh.instanceMatrix.needsUpdate = true;
       if (this.debugNodesMesh.instanceColor) this.debugNodesMesh.instanceColor.needsUpdate = true;

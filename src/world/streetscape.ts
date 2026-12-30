@@ -937,6 +937,7 @@ export class StreetscapeLibrary {
     this.carShadowMaterial = new THREE.MeshBasicMaterial({
       map: contactShadowTex,
       transparent: true,
+      opacity: CITY_CONFIG.ultraRealism.carContactShadowOpacity,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -1252,6 +1253,7 @@ export class StreetscapeLibrary {
     this.roadMaterial.envMapIntensity = env * (0.75 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35);
     this.sidewalkMaterial.envMapIntensity = env * 0.22; // Keep sidewalks neutral grey, never dyed blue at night.
     this.carCoupeMaterial.envMapIntensity = env * 1.35;
+    this.carShadowMaterial.opacity = CITY_CONFIG.ultraRealism.carContactShadowOpacity;
     updateSportCoupeUniforms();
   }
 

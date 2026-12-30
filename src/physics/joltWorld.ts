@@ -8,6 +8,7 @@ import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityL
 import { type CityConfig, getCellSize } from '../world/config';
 import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
 import {
+  PARKED_CAR_BODY_CENTER_Y,
   PLAYER_WHEEL_POSITIONS,
   PLAYER_WHEEL_RADIUS,
   PLAYER_WHEEL_WIDTH,
@@ -151,6 +152,9 @@ export interface ImpactEvent {
   inwardY: number;
   inwardZ: number;
   closingSpeedKmh: number;
+  /** Target vehicle for damage routing; omitted means the player car (backwards-compatible). */
+  target?: 'player' | 'parkedCar';
+  targetPropUid?: string;
 }
 
 /**
@@ -291,6 +295,15 @@ export interface DynamicParkedCarRecord {
   lastX: number;
   lastY: number;
   lastZ: number;
+  lastFaceHitMs: number[];
+}
+
+export interface DetachedPartBodyRecord {
+  id: JoltNS.BodyID;
+  ownerKind: 'player' | 'parkedCar';
+  ownerPropUid: string;
+  partId: string;
+  halfExtents: [number, number, number];
 }
 
 interface BreakableStaticMeta {
@@ -400,6 +413,7 @@ export class JoltPhysicsWorld {
   private readonly parkedCarByBodyIdx = new Map<number, DynamicParkedCarRecord>();
   readonly brokenPropIds = new Set<string>();
   readonly dynamicParkedCars: DynamicParkedCarRecord[] = [];
+  readonly detachedPartBodies: DetachedPartBodyRecord[] = [];
   readonly brokenLamps: DynamicPropRecord[] = [];
   readonly brokenHydrants: DynamicPropRecord[] = [];
   private readonly breakQueue: BreakableStaticMeta[] = [];
@@ -745,7 +759,103 @@ export class JoltPhysicsWorld {
     this.contactListener = new Jolt.ContactListenerJS();
     this.contactListener.OnContactValidate = () => Jolt.ValidateResult_AcceptAllContactsForThisBodyPair;
     this.contactListener.OnContactRemoved = () => {};
-    const lastFaceHitMs = [0, 0, 0, 0, 0, 0];
+    const lastPlayerFaceHitMs = [0, 0, 0, 0, 0, 0];
+    const playerIdx = this.carBodyId.GetIndex();
+
+    // Shared contact -> damage-event extraction for the player car and dynamic parked cars.
+    const processVehicleTarget = (
+      targetKind: 'player' | 'parkedCar',
+      targetRecord: DynamicParkedCarRecord | null,
+      targetIsBody1: boolean,
+      otherIdx: number,
+      wnX: number, wnY: number, wnZ: number,
+      cpX: number, cpY: number, cpZ: number,
+      tPosX: number, tPosY: number, tPosZ: number,
+      tRotX: number, tRotY: number, tRotZ: number, tRotW: number,
+      tVelX: number, tVelY: number, tVelZ: number,
+      tAngX: number, tAngY: number, tAngZ: number,
+      oPosX: number, oPosY: number, oPosZ: number,
+      oVelX: number, oVelY: number, oVelZ: number,
+      oAngX: number, oAngY: number, oAngZ: number,
+      isPersisted: boolean,
+    ): void => {
+      const imp = computeOmniDirectionalImpact({
+        carIsBody1: targetIsBody1,
+        worldNormalX: wnX,
+        worldNormalY: wnY,
+        worldNormalZ: wnZ,
+        contactX: cpX,
+        contactY: cpY,
+        contactZ: cpZ,
+        carPosX: tPosX,
+        carPosY: tPosY,
+        carPosZ: tPosZ,
+        carQuatX: tRotX,
+        carQuatY: tRotY,
+        carQuatZ: tRotZ,
+        carQuatW: tRotW,
+        carLinVelX: tVelX,
+        carLinVelY: tVelY,
+        carLinVelZ: tVelZ,
+        carAngVelX: tAngX,
+        carAngVelY: tAngY,
+        carAngVelZ: tAngZ,
+        otherPosX: oPosX,
+        otherPosY: oPosY,
+        otherPosZ: oPosZ,
+        otherLinVelX: oVelX,
+        otherLinVelY: oVelY,
+        otherLinVelZ: oVelZ,
+        otherAngVelX: oAngX,
+        otherAngVelY: oAngY,
+        otherAngVelZ: oAngZ,
+      });
+
+      const isGround = otherIdx === this.groundBodyId.GetIndex();
+      const isRoofHit = imp.localY > 0.15;
+      const minSpdKmh = isGround && isRoofHit ? 8 : CITY_CONFIG.softBody.minImpactSpeedKmh;
+      if (!Number.isFinite(imp.closingSpeedKmh) || imp.closingSpeedKmh < minSpdKmh) return;
+
+      const ax = Math.abs(imp.inwardX);
+      const ay = Math.abs(imp.inwardY);
+      const az = Math.abs(imp.inwardZ);
+      let faceIdx = 0;
+      if (ay > ax && ay > az) faceIdx = imp.inwardY < 0 ? 4 : 5;
+      else if (ax > az) faceIdx = imp.inwardX < 0 ? 2 : 3;
+      else faceIdx = imp.inwardZ < 0 ? 0 : 1;
+
+      const hitTimes = targetRecord ? targetRecord.lastFaceHitMs : lastPlayerFaceHitMs;
+      const now = performance.now();
+      const throttleMs = isPersisted ? 120 : 45;
+      if (now - hitTimes[faceIdx] < throttleMs) return;
+      hitTimes[faceIdx] = now;
+
+      const otherIsVehicle = otherIdx === playerIdx || this.parkedCarByBodyIdx.has(otherIdx);
+      const kind: ImpactEvent['kind'] = otherIsVehicle
+        ? 'parkedCar'
+        : isGround
+          ? 'ground'
+          : this.breakableByBodyIdx.has(otherIdx)
+            ? this.breakableByBodyIdx.get(otherIdx)!.kind
+            : 'static';
+
+      if (this.impactEvents.length < 32) {
+        const ev: ImpactEvent = {
+          kind,
+          intensity: Math.max(0.1, Math.min(1, imp.closingSpeedKmh / 100)),
+          localX: imp.localX,
+          localY: imp.localY,
+          localZ: imp.localZ,
+          inwardX: imp.inwardX,
+          inwardY: imp.inwardY,
+          inwardZ: imp.inwardZ,
+          closingSpeedKmh: imp.closingSpeedKmh,
+          target: targetKind,
+        };
+        if (targetKind === 'parkedCar' && targetRecord) ev.targetPropUid = targetRecord.propUid;
+        this.impactEvents.push(ev);
+      }
+    };
 
     const handleCarContact = (
       inBody1Ptr: number,
@@ -756,7 +866,6 @@ export class JoltPhysicsWorld {
       try {
         // CRITICAL: Emscripten `Jolt.wrapPointer(ptr, Jolt.Body)` returns a SINGLE cached wrapper!
         // Read ALL values from body1 into plain JS numbers BEFORE wrapping body2.
-        const carIdx = this.carBodyId.GetIndex();
         const b1 = Jolt.wrapPointer(inBody1Ptr, Jolt.Body);
         const idx1 = b1.GetID().GetIndex();
         const b1Pos = b1.GetPosition();
@@ -770,7 +879,11 @@ export class JoltPhysicsWorld {
 
         const b2 = Jolt.wrapPointer(inBody2Ptr, Jolt.Body);
         const idx2 = b2.GetID().GetIndex();
-        if (idx1 !== carIdx && idx2 !== carIdx) return;
+        const parked1 = this.parkedCarByBodyIdx.get(idx1);
+        const parked2 = this.parkedCarByBodyIdx.get(idx2);
+        const body1IsVehicle = idx1 === playerIdx || !!parked1;
+        const body2IsVehicle = idx2 === playerIdx || !!parked2;
+        if (!body1IsVehicle && !body2IsVehicle) return;
 
         const b2Pos = b2.GetPosition();
         const b2PosX = b2Pos.GetX(), b2PosY = b2Pos.GetY(), b2PosZ = b2Pos.GetZ();
@@ -781,11 +894,9 @@ export class JoltPhysicsWorld {
         const b2Ang = b2.GetAngularVelocity();
         const b2AngX = b2Ang.GetX(), b2AngY = b2Ang.GetY(), b2AngZ = b2Ang.GetZ();
 
-        const carIsBody1 = idx1 === carIdx;
-        const otherIdx = carIsBody1 ? idx2 : idx1;
-
-        // Breakable props queue (only on initial contact)
-        if (!isPersisted) {
+        // Breakable props queue (only when player is involved, preserving prior behavior).
+        if (!isPersisted && (idx1 === playerIdx || idx2 === playerIdx)) {
+          const otherIdx = idx1 === playerIdx ? idx2 : idx1;
           const meta = this.breakableByBodyIdx.get(otherIdx);
           if (meta && CITY_CONFIG.driving.breakablePropsEnabled) {
             if (this.breakQueue.length < 16) this.breakQueue.push(meta);
@@ -795,78 +906,42 @@ export class JoltPhysicsWorld {
         const manifold = Jolt.wrapPointer(inManifoldPtr, Jolt.ContactManifold);
         const wn = manifold.get_mWorldSpaceNormal();
         const cp = manifold.GetWorldSpaceContactPointOn1(0);
+        const wnX = wn.GetX(), wnY = wn.GetY(), wnZ = wn.GetZ();
+        const cpX = cp.GetX(), cpY = cp.GetY(), cpZ = cp.GetZ();
 
-        const imp = computeOmniDirectionalImpact({
-          carIsBody1,
-          worldNormalX: wn.GetX(),
-          worldNormalY: wn.GetY(),
-          worldNormalZ: wn.GetZ(),
-          contactX: cp.GetX(),
-          contactY: cp.GetY(),
-          contactZ: cp.GetZ(),
-          carPosX: carIsBody1 ? b1PosX : b2PosX,
-          carPosY: carIsBody1 ? b1PosY : b2PosY,
-          carPosZ: carIsBody1 ? b1PosZ : b2PosZ,
-          carQuatX: carIsBody1 ? b1RotX : b2RotX,
-          carQuatY: carIsBody1 ? b1RotY : b2RotY,
-          carQuatZ: carIsBody1 ? b1RotZ : b2RotZ,
-          carQuatW: carIsBody1 ? b1RotW : b2RotW,
-          carLinVelX: carIsBody1 ? b1VelX : b2VelX,
-          carLinVelY: carIsBody1 ? b1VelY : b2VelY,
-          carLinVelZ: carIsBody1 ? b1VelZ : b2VelZ,
-          carAngVelX: carIsBody1 ? b1AngX : b2AngX,
-          carAngVelY: carIsBody1 ? b1AngY : b2AngY,
-          carAngVelZ: carIsBody1 ? b1AngZ : b2AngZ,
-          otherPosX: carIsBody1 ? b2PosX : b1PosX,
-          otherPosY: carIsBody1 ? b2PosY : b1PosY,
-          otherPosZ: carIsBody1 ? b2PosZ : b1PosZ,
-          otherLinVelX: carIsBody1 ? b2VelX : b1VelX,
-          otherLinVelY: carIsBody1 ? b2VelY : b1VelY,
-          otherLinVelZ: carIsBody1 ? b2VelZ : b1VelZ,
-          otherAngVelX: carIsBody1 ? b2AngX : b1AngX,
-          otherAngVelY: carIsBody1 ? b2AngY : b1AngY,
-          otherAngVelZ: carIsBody1 ? b2AngZ : b1AngZ,
-        });
-
-        const isGround = otherIdx === this.groundBodyId.GetIndex();
-        const isRoofHit = imp.localY > 0.15;
-        const minSpdKmh = isGround && isRoofHit ? 8 : CITY_CONFIG.softBody.minImpactSpeedKmh;
-        if (!Number.isFinite(imp.closingSpeedKmh) || imp.closingSpeedKmh < minSpdKmh) return;
-
-        // Classify dominant face index (0:+Z, 1:-Z, 2:+X, 3:-X, 4:+Y roof, 5:-Y bottom)
-        const ax = Math.abs(imp.inwardX);
-        const ay = Math.abs(imp.inwardY);
-        const az = Math.abs(imp.inwardZ);
-        let faceIdx = 0;
-        if (ay > ax && ay > az) faceIdx = imp.inwardY < 0 ? 4 : 5;
-        else if (ax > az) faceIdx = imp.inwardX < 0 ? 2 : 3;
-        else faceIdx = imp.inwardZ < 0 ? 0 : 1;
-
-        const now = performance.now();
-        const throttleMs = isPersisted ? 120 : 45;
-        if (now - lastFaceHitMs[faceIdx] < throttleMs) return;
-        lastFaceHitMs[faceIdx] = now;
-
-        const kind: ImpactEvent['kind'] = this.parkedCarByBodyIdx.has(otherIdx)
-          ? 'parkedCar'
-          : isGround
-            ? 'ground'
-            : this.breakableByBodyIdx.has(otherIdx)
-              ? this.breakableByBodyIdx.get(otherIdx)!.kind
-              : 'static';
-
-        if (this.impactEvents.length < 24) {
-          this.impactEvents.push({
-            kind,
-            intensity: Math.max(0.1, Math.min(1, imp.closingSpeedKmh / 100)),
-            localX: imp.localX,
-            localY: imp.localY,
-            localZ: imp.localZ,
-            inwardX: imp.inwardX,
-            inwardY: imp.inwardY,
-            inwardZ: imp.inwardZ,
-            closingSpeedKmh: imp.closingSpeedKmh,
-          });
+        if (body1IsVehicle) {
+          processVehicleTarget(
+            idx1 === playerIdx ? 'player' : 'parkedCar',
+            parked1 ?? null,
+            true,
+            idx2,
+            wnX, wnY, wnZ, cpX, cpY, cpZ,
+            b1PosX, b1PosY, b1PosZ,
+            b1RotX, b1RotY, b1RotZ, b1RotW,
+            b1VelX, b1VelY, b1VelZ,
+            b1AngX, b1AngY, b1AngZ,
+            b2PosX, b2PosY, b2PosZ,
+            b2VelX, b2VelY, b2VelZ,
+            b2AngX, b2AngY, b2AngZ,
+            isPersisted,
+          );
+        }
+        if (body2IsVehicle) {
+          processVehicleTarget(
+            idx2 === playerIdx ? 'player' : 'parkedCar',
+            parked2 ?? null,
+            false,
+            idx1,
+            wnX, wnY, wnZ, cpX, cpY, cpZ,
+            b2PosX, b2PosY, b2PosZ,
+            b2RotX, b2RotY, b2RotZ, b2RotW,
+            b2VelX, b2VelY, b2VelZ,
+            b2AngX, b2AngY, b2AngZ,
+            b1PosX, b1PosY, b1PosZ,
+            b1VelX, b1VelY, b1VelZ,
+            b1AngX, b1AngY, b1AngZ,
+            isPersisted,
+          );
         }
       } catch (err) {
         // Never allow JS exceptions to escape Emscripten WASM trampoline.
@@ -1228,6 +1303,7 @@ export class JoltPhysicsWorld {
           }
           for (let i = this.dynamicParkedCars.length - 1; i >= 0; i--) {
             if (this.dynamicParkedCars[i].chunkKey === key) {
+              this.removeDetachedPartsForOwner('parkedCar', this.dynamicParkedCars[i].propUid);
               this.dynamicParkedCars.splice(i, 1);
             }
           }
@@ -1372,10 +1448,20 @@ export class JoltPhysicsWorld {
   ): void {
     const { Jolt } = this;
     const drag = CITY_CONFIG.driving.parkedCarDrag;
-    const boxSettings = new Jolt.BoxShapeSettings(new Jolt.Vec3(0.92, 0.62, 2.31));
+    // Same tapered 16-vertex coupe hull as the player car (widened ±1.06m envelope),
+    // with the floor plane extended to ground (`-0.833m`) since parked cars have no wheel
+    // ray-cast suspension. Rest body origin therefore matches `PARKED_CAR_BODY_CENTER_Y`.
+    const hullSettings = new Jolt.ConvexHullShapeSettings();
+    const pts = hullSettings.mPoints;
+    pts.clear();
+    for (const [vx, vy, vz] of PLAYER_HULL_VERTICES) {
+      const gy = vy < -0.5 ? -PARKED_CAR_BODY_CENTER_Y : vy;
+      pts.push_back(new Jolt.Vec3(vx, gy, vz));
+    }
+    hullSettings.mMaxConvexRadius = 0.04;
     const comSettings = new Jolt.OffsetCenterOfMassShapeSettings(
-      new Jolt.Vec3(0, -0.18, 0),
-      boxSettings,
+      new Jolt.Vec3(0, -0.22, 0.055),
+      hullSettings,
     );
     const shape = comSettings.Create().Get();
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
@@ -1389,8 +1475,8 @@ export class JoltPhysicsWorld {
     settings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
     settings.mMassPropertiesOverride.mMass = 1650;
     settings.mAllowSleeping = true;
-    settings.mFriction = 0.98;
-    settings.mRestitution = 0.08;
+    settings.mFriction = 0.86;
+    settings.mRestitution = 0.06;
     settings.mLinearDamping = 0.72 * drag;
     settings.mAngularDamping = 0.92 * drag;
     const body = this.bodyInterface.CreateBody(settings);
@@ -1401,8 +1487,18 @@ export class JoltPhysicsWorld {
     Jolt.destroy(comSettings);
 
     rec.bodyIds.push(id);
-    rec.bodies.push({ id, category: 'parkedCar', kind: 'box', hx: 0.92, hy: 0.62, hz: 2.31 });
-    const pRec: DynamicParkedCarRecord = { id, chunkKey: rec.key, propUid, colorHex, moved: false, lastX: cx, lastY: cy, lastZ: cz };
+    rec.bodies.push({ id, category: 'parkedCar', kind: 'box', hx: 1.06, hy: 0.72, hz: 2.30 });
+    const pRec: DynamicParkedCarRecord = {
+      id,
+      chunkKey: rec.key,
+      propUid,
+      colorHex,
+      moved: false,
+      lastX: cx,
+      lastY: cy,
+      lastZ: cz,
+      lastFaceHitMs: [0, 0, 0, 0, 0, 0],
+    };
     this.dynamicParkedCars.push(pRec);
     this.parkedCarByBodyIdx.set(id.GetIndex(), pRec);
   }
@@ -1489,8 +1585,8 @@ export class JoltPhysicsWorld {
       const px = bx + c.x;
       const pz = bz + c.z;
       if (Math.hypot(px - this.spawnPos.x, pz - this.spawnPos.z) > 4.2) {
-        // Sleeping dynamic parked BMW coupe (1,650 kg, high park-brake friction & damping).
-        this.addDynamicParkedCar(rec, px, 0.68, pz, c.rotY, c.colorHex, `${cell.building.seed}:car:${i}`);
+        // Sleeping dynamic parked BMW coupe (1,650 kg, shared coupe hull & visual offset).
+        this.addDynamicParkedCar(rec, px, PARKED_CAR_BODY_CENTER_Y, pz, c.rotY, c.colorHex, `${cell.building.seed}:car:${i}`);
       }
     }
 
@@ -2096,6 +2192,132 @@ export class JoltPhysicsWorld {
     pool.push({ id, propUid: meta.propKey, kind: meta.kind, radius: meta.radius, halfH: meta.halfH });
   }
 
+  /** Spawns a dynamic rigid body for a detached body panel inheriting its owner's velocity. */
+  spawnDetachedPartBody(
+    ownerKind: 'player' | 'parkedCar',
+    ownerPropUid: string,
+    partId: string,
+    halfExtents: [number, number, number],
+    worldPosX: number,
+    worldPosY: number,
+    worldPosZ: number,
+    worldQuatX: number,
+    worldQuatY: number,
+    worldQuatZ: number,
+    worldQuatW: number,
+    kickX: number,
+    kickY: number,
+    kickZ: number,
+  ): DetachedPartBodyRecord | null {
+    const { Jolt } = this;
+    if (this.detachedPartBodies.length >= 48) {
+      const oldest = this.detachedPartBodies.shift()!;
+      this.bodyInterface.RemoveBody(oldest.id);
+      this.bodyInterface.DestroyBody(oldest.id);
+    }
+    // Locate owner body to inherit linear + angular contact velocity.
+    let ownerId: JoltNS.BodyID | null = null;
+    if (ownerKind === 'player') {
+      ownerId = this.carBodyId;
+    } else {
+      for (let i = 0; i < this.dynamicParkedCars.length; i++) {
+        if (this.dynamicParkedCars[i].propUid === ownerPropUid) {
+          ownerId = this.dynamicParkedCars[i].id;
+          break;
+        }
+      }
+    }
+    let linX = kickX * 2.2;
+    let linY = Math.max(0.6, kickY * 1.4 + 0.5);
+    let linZ = kickZ * 2.2;
+    let angX = 0;
+    let angY = 0;
+    let angZ = 0;
+    if (ownerId) {
+      const op = this.bodyInterface.GetPosition(ownerId);
+      const opX = op.GetX(), opY = op.GetY(), opZ = op.GetZ();
+      const ov = this.bodyInterface.GetLinearVelocity(ownerId);
+      const ovX = ov.GetX(), ovY = ov.GetY(), ovZ = ov.GetZ();
+      const ow = this.bodyInterface.GetAngularVelocity(ownerId);
+      const owX = ow.GetX(), owY = ow.GetY(), owZ = ow.GetZ();
+      const rx = worldPosX - opX;
+      const ry = worldPosY - opY;
+      const rz = worldPosZ - opZ;
+      // v_point = v_lin + w x r
+      linX = ovX + (owY * rz - owZ * ry) + kickX * 1.8;
+      linY = ovY + (owZ * rx - owX * rz) + Math.max(0.4, kickY * 1.2 + 0.4);
+      linZ = ovZ + (owX * ry - owY * rx) + kickZ * 1.8;
+      angX = owX + kickZ * 0.6;
+      angY = owY + kickX * 0.4;
+      angZ = owZ - kickX * 0.6;
+    }
+
+    const boxSettings = new Jolt.BoxShapeSettings(
+      new Jolt.Vec3(
+        Math.max(0.05, halfExtents[0]),
+        Math.max(0.05, halfExtents[1]),
+        Math.max(0.05, halfExtents[2]),
+      ),
+    );
+    const shape = boxSettings.Create().Get();
+    const settings = new Jolt.BodyCreationSettings(
+      shape,
+      new Jolt.RVec3(worldPosX, worldPosY, worldPosZ),
+      new Jolt.Quat(worldQuatX, worldQuatY, worldQuatZ, worldQuatW),
+      Jolt.EMotionType_Dynamic,
+      LAYER_MOVING,
+    );
+    settings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
+    settings.mMassPropertiesOverride.mMass = Math.max(6, halfExtents[0] * halfExtents[1] * halfExtents[2] * 120);
+    settings.mAllowSleeping = true;
+    settings.mFriction = 0.62;
+    settings.mRestitution = 0.18;
+    settings.mLinearDamping = 0.18;
+    settings.mAngularDamping = 0.24;
+    const body = this.bodyInterface.CreateBody(settings);
+    const id = body.GetID();
+    this.bodyInterface.AddBody(id, Jolt.EActivation_Activate);
+    Jolt.destroy(settings);
+    Jolt.destroy(boxSettings);
+    this.scratchVec.Set(linX, linY, linZ);
+    this.bodyInterface.SetLinearVelocity(id, this.scratchVec);
+    this.scratchVec.Set(angX, angY, angZ);
+    this.bodyInterface.SetAngularVelocity(id, this.scratchVec);
+
+    const rec: DetachedPartBodyRecord = { id, ownerKind, ownerPropUid, partId, halfExtents };
+    this.detachedPartBodies.push(rec);
+    return rec;
+  }
+
+  removeDetachedPartBody(id: JoltNS.BodyID): void {
+    const idx = this.detachedPartBodies.findIndex((r) => r.id === id);
+    if (idx < 0) return;
+    this.detachedPartBodies.splice(idx, 1);
+    this.bodyInterface.RemoveBody(id);
+    this.bodyInterface.DestroyBody(id);
+  }
+
+  removeDetachedPartsForOwner(ownerKind: 'player' | 'parkedCar', ownerPropUid: string): void {
+    for (let i = this.detachedPartBodies.length - 1; i >= 0; i--) {
+      const rec = this.detachedPartBodies[i];
+      if (rec.ownerKind === ownerKind && (ownerPropUid === '*' || rec.ownerPropUid === ownerPropUid)) {
+        this.detachedPartBodies.splice(i, 1);
+        this.bodyInterface.RemoveBody(rec.id);
+        this.bodyInterface.DestroyBody(rec.id);
+      }
+    }
+  }
+
+  private clearAllDetachedPartBodies(ownerKind?: 'player' | 'parkedCar'): void {
+    for (let i = this.detachedPartBodies.length - 1; i >= 0; i--) {
+      const rec = this.detachedPartBodies[i];
+      if (ownerKind && rec.ownerKind !== ownerKind) continue;
+      this.detachedPartBodies.splice(i, 1);
+      this.bodyInterface.RemoveBody(rec.id);
+      this.bodyInterface.DestroyBody(rec.id);
+    }
+  }
+
   /** Copies pending impact events into caller array and clears internal queue (zero allocations). */
   consumeImpactEvents(out: ImpactEvent[]): number {
     const n = this.impactEvents.length;
@@ -2119,6 +2341,8 @@ export class JoltPhysicsWorld {
     this.brokenPropIds.clear();
     this.breakQueue.length = 0;
     this.impactEvents.length = 0;
+    // Street-prop reset restores parked cars; player-detached bodywork stays with the player car.
+    this.clearAllDetachedPartBodies('parkedCar');
 
     // Force full 3×3 chunk collider rebuild to restore intact props & parked cars.
     for (const rec of this.chunks.values()) {
@@ -2147,6 +2371,43 @@ export class JoltPhysicsWorld {
     this.updateChunkColliders(this.currPos.x, this.currPos.z, true);
   }
 
+  /** DEV/verification helper: stages the player car behind a parked car at a given closing speed. */
+  debugStagePlayerRam(propUid: string, speedKmh: number, distanceM = 7.5): boolean {
+    const pc = this.dynamicParkedCars.find((c) => c.propUid === propUid);
+    if (!pc) return false;
+    const { Jolt } = this;
+    const p = this.bodyInterface.GetPosition(pc.id);
+    const q = this.bodyInterface.GetRotation(pc.id);
+    const px = p.GetX(), pz = p.GetZ();
+    const qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW();
+    // Parked car forward = (0,0,1) rotated by its quaternion.
+    const fx = 2 * (qx * qz + qw * qy);
+    const fz = 1 - 2 * (qx * qx + qy * qy);
+    const flen = Math.hypot(fx, fz) || 1;
+    const nx = fx / flen;
+    const nz = fz / flen;
+    const speedMs = Math.max(0, speedKmh) / 3.6;
+    this.scratchRVec.Set(px - nx * distanceM, 0.84, pz - nz * distanceM);
+    this.scratchQuat.Set(qx, qy, qz, qw);
+    this.scratchVec.Set(nx * speedMs, 0, nz * speedMs);
+    const zeroAng = new Jolt.Vec3(0, 0, 0);
+    this.bodyInterface.SetPositionRotationAndVelocity(
+      this.carBodyId,
+      this.scratchRVec,
+      this.scratchQuat,
+      this.scratchVec,
+      zeroAng,
+    );
+    Jolt.destroy(zeroAng);
+    this.bodyInterface.ActivateBody(this.carBodyId);
+    this.currPos.set(px - nx * distanceM, 0.84, pz - nz * distanceM);
+    this.prevPos.copy(this.currPos);
+    this.currQuat.set(qx, qy, qz, qw);
+    this.prevQuat.copy(this.currQuat);
+    this.accumulator = 0;
+    return true;
+  }
+
   getBodyWorldTransform(id: JoltNS.BodyID, outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
     const p = this.bodyInterface.GetPosition(id);
     const q = this.bodyInterface.GetRotation(id);
@@ -2172,6 +2433,7 @@ export class JoltPhysicsWorld {
       this.bodyInterface.DestroyBody(p.id);
     }
     this.brokenHydrants.length = 0;
+    this.clearAllDetachedPartBodies();
     for (const rec of this.chunks.values()) {
       for (const id of rec.bodyIds) {
         this.bodyInterface.RemoveBody(id);

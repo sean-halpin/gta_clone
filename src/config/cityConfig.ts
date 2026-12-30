@@ -184,6 +184,8 @@ export interface CityRuntimeConfig {
     asphaltWetness: number;
     glassWarping: number;
     carContactShadows: boolean;
+    carContactShadowOpacity: number;
+    carContactShadowScale: number;
   };
   diagnostics: {
     unifiedCorners: boolean;
@@ -261,6 +263,8 @@ export interface CityRuntimeConfig {
     driverLookYawLimitDeg: number;
     driverLookPitchMinDeg: number;
     driverLookPitchMaxDeg: number;
+    /** Cockpit steering-wheel visual rotation per radian of front-wheel steer angle. */
+    steeringWheelRatio: number;
   };
   softBody: {
     enabled: boolean;
@@ -291,6 +295,11 @@ export interface CityRuntimeConfig {
     normalRecomputeInterval: number;
     lightBreakThreshold: number;
     showCageDebug: boolean;
+    partDetachSpeedKmh: number;
+    partBendMinSpeedKmh: number;
+    partHitMargin: number;
+    manualNodeMoveSpeed: number;
+    parkedCarDamageEnabled: boolean;
     tester: {
       azimuthDeg: number;
       elevationDeg: number;
@@ -543,6 +552,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       asphaltWetness: 0.45,
       glassWarping: 0.012,
       carContactShadows: true,
+      carContactShadowOpacity: 0.62,
+      carContactShadowScale: 1.0,
     },
     diagnostics: {
       unifiedCorners: true,
@@ -621,6 +632,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       driverLookYawLimitDeg: 120,
       driverLookPitchMinDeg: -25,
       driverLookPitchMaxDeg: 35,
+      steeringWheelRatio: 10,
     },
     softBody: {
       enabled: true,
@@ -651,6 +663,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       normalRecomputeInterval: 2,
       lightBreakThreshold: 0.16,
       showCageDebug: false,
+      partDetachSpeedKmh: 50,
+      partBendMinSpeedKmh: 10,
+      partHitMargin: 0.18,
+      manualNodeMoveSpeed: 0.65,
+      parkedCarDamageEnabled: true,
       tester: {
         azimuthDeg: 35,
         elevationDeg: 0,
@@ -807,6 +824,8 @@ export const NIGHT_PRESET = {
     asphaltWetness: 0.65,
     glassWarping: 0.012,
     carContactShadows: true,
+    carContactShadowOpacity: 0.62,
+    carContactShadowScale: 1.0,
   },
 } as const;
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RENDER_ORDER } from '../rendering/renderOrder';
+import { PARKED_CAR_BODY_CENTER_Y } from '../vehicle/playerCarSpec';
 
 const MAX_PARKED_SHADOWS = 16;
 
@@ -25,6 +26,7 @@ export class VehicleContactShadowSystem {
   private readonly yAxis = new THREE.Vector3(0, 1, 0);
   private readonly parkedOpacities: Float32Array;
   private readonly parkedOpacityAttr: THREE.InstancedBufferAttribute;
+  private shadowScale = 1.0;
 
   constructor(scene: THREE.Scene) {
     // Flat horizontal quad in XZ plane (normal = +Y, width X=2.45m, length Z=5.15m)
@@ -134,8 +136,25 @@ export class VehicleContactShadowSystem {
 
     outPos.set(carPos.x, groundY + 0.018, carPos.z);
     outQuat.setFromAxisAngle(this.yAxis, yaw);
-    outScale.set(expand * widthRollFactor, 1, expand);
+    const s = this.shadowScale;
+    outScale.set(expand * widthRollFactor * s, 1, expand * s);
     return heightFade;
+  }
+
+  /** Live-tunable contact-shadow footprint scale (shared by player and dynamic parked shadows). */
+  setShadowScale(scale: number): void {
+    this.shadowScale = Math.max(0.5, Math.min(1.6, Number.isFinite(scale) ? scale : 1));
+  }
+
+  getDebugInfo() {
+    return {
+      playerVisible: this.playerShadow.visible,
+      playerOpacity: this.mat.uniforms.uOpacity.value as number,
+      parkedCount: this.parkedShadows.count,
+      parkedOpacity: this.parkedMat.uniforms.uOpacity.value as number,
+      shadowScale: this.shadowScale,
+      playerPosition: this.playerShadow.position.toArray() as [number, number, number],
+    };
   }
 
   updatePlayer(
@@ -154,7 +173,7 @@ export class VehicleContactShadowSystem {
       carPos,
       carQuat,
       groundY,
-      0.795,
+      PARKED_CAR_BODY_CENTER_Y,
       this.playerShadow.position,
       this.playerShadow.quaternion,
       this.playerShadow.scale,
@@ -176,7 +195,7 @@ export class VehicleContactShadowSystem {
       carPos,
       carQuat,
       groundY,
-      0.68,
+      PARKED_CAR_BODY_CENTER_Y,
       this.tmpPos,
       this.tmpQuat,
       this.tmpScale,

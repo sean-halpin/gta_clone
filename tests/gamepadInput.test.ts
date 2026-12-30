@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GamepadDriveInput,
   applyRadialDeadzone,
   isSwitchProController,
   stepDigitalTrigger,
@@ -41,6 +42,44 @@ describe('gamepadInput (Switch Pro 057E:2009 & GTA V controls)', () => {
 
     const zeroed = stepDigitalTrigger(released, false, 0.05, 220);
     expect(zeroed).toBe(0);
+  });
+
+  it('exposes raw D-pad axes for crash-cage node editing while keeping edge triggers', () => {
+    const fake = {
+      id: 'Pro Controller (Vendor: 057e Product: 2009)',
+      connected: true,
+      mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+    };
+    const original = navigator.getGamepads;
+    (navigator as unknown as { getGamepads: () => Array<typeof fake> }).getGamepads = () => [fake];
+    try {
+      const pad = new GamepadDriveInput();
+      const tuning = { digitalTriggerRampMs: 220, stickDeadzone: 0.09, invertCameraY: false };
+      fake.buttons[15] = { pressed: true, value: 1 }; // D-pad right
+      const right = pad.poll(1 / 60, tuning, false);
+      expect(right.dpadX).toBe(1);
+      expect(right.dpadY).toBe(0);
+      expect(right.toggleHeadlightsPressed).toBe(true);
+
+      fake.buttons[15] = { pressed: false, value: 0 };
+      fake.buttons[14] = { pressed: true, value: 1 }; // D-pad left
+      fake.buttons[12] = { pressed: true, value: 1 }; // D-pad up
+      const leftUp = pad.poll(1 / 60, tuning, false);
+      expect(leftUp.dpadX).toBe(-1);
+      expect(leftUp.dpadY).toBe(1);
+      expect(leftUp.cycleStabilityPressed).toBe(true);
+
+      fake.buttons[14] = { pressed: false, value: 0 };
+      fake.buttons[12] = { pressed: false, value: 0 };
+      fake.buttons[13] = { pressed: true, value: 1 }; // D-pad down
+      const down = pad.poll(1 / 60, tuning, false);
+      expect(down.dpadX).toBe(0);
+      expect(down.dpadY).toBe(-1);
+    } finally {
+      (navigator as unknown as { getGamepads: typeof original }).getGamepads = original;
+    }
   });
 
   it('ships valid self-contained AudioWorklet source', () => {

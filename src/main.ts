@@ -229,7 +229,8 @@ const updateHudHints = (driving: boolean): void => {
   lastHudDriveActive = driving;
   hudHintsElement.innerHTML = driving
     ? '<div>Drive Mode: WASD / Arrows or ZR/ZL + L-Stick &nbsp;•&nbsp; Space / R / B: Handbrake &nbsp;•&nbsp; F / L3: Horn &nbsp;•&nbsp; R / +: Reset</div>' +
-      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>'
+      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
+      '<div>Cage Debug: Click Node Select &nbsp;•&nbsp; WASD / D-pad: Move X/Y &nbsp;•&nbsp; Q/E: Z &nbsp;•&nbsp; 2nd Hit &gt;50 km/h: Detach Panel</div>'
     : '<div>No-Clip: WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; Q: Down &nbsp;•&nbsp; Shift: Fast</div>' +
       '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
 };
@@ -768,6 +769,7 @@ const debugMenu = new DebugMenu({
     wheelSkid: driveController.getWheelSkid() ?? undefined,
     dynamicCounts: driveController.getDynamicCounts(),
     softBody: driveController.getSoftBodyTelemetry(),
+    damage: driveController.getVehicleDamageDebugInfo(),
   }),
   onAutoBalance: () =>
     autoBalanceCurrentLighting({
@@ -846,9 +848,25 @@ if (import.meta.env.DEV) {
       telemetry: () => driveController.getTelemetry(),
       wheelSkid: () => driveController.getWheelSkid(),
       softBody: () => driveController.getSoftBodyTelemetry(),
+      damage: () => driveController.getVehicleDamageDebugInfo(),
+      heroScene: () => driveController.getHeroSceneDebugInfo(),
+      selectNode: (index: number) => driveController.selectDebugNode(index),
+      moveNode: (dx: number, dy: number, dz: number) => driveController.moveSelectedDebugNode(dx, dy, dz),
+      nodeScreenNdc: (index: number) => driveController.getDebugNodeScreenNdc(index),
+      applyPartImpact: (target: 'player' | 'parkedCar', partId: string, speedKmh: number, propUid?: string) =>
+        driveController.debugApplyPartImpact(target, partId, speedKmh, propUid),
+      parkedCars: () => driveController.getParkedCarsDebugInfo(),
+      stagePlayerRam: (propUid: string, speedKmh: number, distanceM?: number) =>
+        driveController.debugStagePlayerRam(propUid, speedKmh, distanceM),
+      shadowDebug: () => driveController.getShadowDebugInfo(),
+      pose: () => ({
+        position: driveController.getCarPosition().toArray(),
+        quaternion: driveController.carGroup.quaternion.toArray(),
+      }),
       fireImpact: () => driveController.fireDirectionalImpact(),
       repair: () => driveController.repairCar(),
       reset: () => driveController.resetCar(),
+      resetStreetProps: () => driveController.resetStreetProps(),
     },
     flybyControl: {
       start: () => flyby.start(false),

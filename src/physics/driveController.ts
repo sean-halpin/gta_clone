@@ -19,17 +19,56 @@ import {
   type LoadedHeroCarModel,
 } from '../vehicle/carModelLoader';
 import {
+  PARKED_CAR_BODY_CENTER_Y,
+  PARKED_CAR_MESH_OFFSET_Y,
   PLAYER_REST_WHEEL_CENTER_LOCAL_Y,
   PLAYER_WHEEL_HARDPOINT_Y,
   PLAYER_WHEEL_SPECS,
 } from '../vehicle/playerCarSpec';
+import {
+  VEHICLE_PART_IDS,
+  VehicleDamageSystem,
+  VehiclePartRuntime,
+  createProceduralParkedParts,
+  createVehiclePartTemplate,
+  type VehiclePartId,
+  type VehiclePartTemplate,
+} from '../vehicle/vehicleParts';
 import { GamepadDriveInput } from './gamepadInput';
-import { type DriveInput, type ImpactEvent, JoltPhysicsWorld } from './joltWorld';
+import {
+  type DetachedPartBodyRecord,
+  type DriveInput,
+  type ImpactEvent,
+  JoltPhysicsWorld,
+} from './joltWorld';
 import { VehicleCameraRig, type VehicleCameraInputs } from './vehicleCamera';
 
 export interface PropTransformSink {
   updateDynamicProp(propUid: string, matrix: THREE.Matrix4): boolean;
   resetDisplacedProps(): void;
+}
+
+interface DebrisVisual {
+  key: string;
+  ownerKind: 'player' | 'parkedCar';
+  ownerPropUid: string;
+  partId: string;
+  record: DetachedPartBodyRecord;
+  opaque: THREE.InstancedMesh;
+  glass: THREE.Mesh | null;
+  ownedGeometries: THREE.BufferGeometry[];
+}
+
+interface DamagedParkedCar {
+  propUid: string;
+  colorHex: number;
+  color: THREE.Color;
+  group: THREE.Group;
+  coreMesh: THREE.InstancedMesh;
+  softBody: CarSoftBody;
+  damage: VehicleDamageSystem;
+  parts: VehiclePartRuntime[];
+  ownedGeometries: THREE.BufferGeometry[];
 }
 
 const CAMERA_CYCLE: readonly DriveCameraView[] = ['close-chase', 'far-chase', 'driver', 'hood', 'cinematic'];
@@ -50,6 +89,31 @@ export class DriveModeController {
   private softBody!: CarSoftBody;
   private meshOffsetAbs = 0;
   private disposed = false;
+
+  // Steering wheel rig (driven by the same Jolt front-wheel steer state as the road hubs).
+  private steeringWheelPivot: THREE.Group | null = null;
+  private steeringWheelMesh: THREE.InstancedMesh | null = null;
+  private readonly steeringWheelBaseQuat = new THREE.Quaternion();
+  private steeringWheelRotationZ = 0;
+
+  // Detachable bodywork (player) + shared damage system.
+  private readonly partRuntimes: VehiclePartRuntime[] = [];
+  private readonly partOpaqueMeshes: THREE.InstancedMesh[] = [];
+  private readonly partGlassMeshes: THREE.Mesh[] = [];
+  private damageSystem: VehicleDamageSystem | null = null;
+
+  // Detached debris visuals + damaged parked car visuals.
+  private readonly debris = new Map<string, DebrisVisual>();
+  private readonly damagedParked = new Map<string, DamagedParkedCar>();
+  private parkedCoreTemplate: THREE.BufferGeometry | null = null;
+  private parkedPartTemplates: VehiclePartTemplate[] | null = null;
+  private readonly zeroScaleMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  private readonly tmpDebrisPos = new THREE.Vector3();
+  private readonly tmpDebrisQuat = new THREE.Quaternion();
+  private readonly tmpPartWorld = new THREE.Vector3();
+  private readonly tmpSteerQuat = new THREE.Quaternion();
+  private readonly zAxis = new THREE.Vector3(0, 0, 1);
+  private readonly heroWhiteColor = new THREE.Color(1, 1, 1);
   private readonly contactShadows: VehicleContactShadowSystem;
   private readonly cameraRig = new VehicleCameraRig();
   private readonly carVel = new THREE.Vector3();
@@ -105,7 +169,6 @@ export class DriveModeController {
   // Reusable car scratch objects (zero per-frame allocations)
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
-  private readonly heroWhiteColor = new THREE.Color(1, 1, 1);
   private readonly wheelPose: WheelPoseSample = { x: 0, y: 0, z: 0, toe: 0, camber: 0, wobble: 0 };
   private readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false, steerDevice: 'keyboard' };
   private readonly polledCamera = { camOrbitX: 0, camOrbitY: 0, lookBack: false };
@@ -189,9 +252,23 @@ export class DriveModeController {
       this.keys.delete(e.code);
     };
     this.onPointerDown = (e: PointerEvent) => {
-      if (!this.active || e.button !== 0 || CITY_CONFIG.driving.cameraView !== 'driver') return;
+      if (!this.active || e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (!target || target.tagName !== 'CANVAS') return;
+      // Click-select crash-deformation cage nodes before starting driver mouse-look.
+      if (CITY_CONFIG.softBody.showCageDebug && this.softBody) {
+        const rect = target.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          const picked = this.softBody.pickDebugNode(this.camera, ndcX, ndcY);
+          if (picked >= 0) {
+            this.mouseDragActive = false;
+            return;
+          }
+        }
+      }
+      if (CITY_CONFIG.driving.cameraView !== 'driver') return;
       this.mouseDragActive = true;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
@@ -231,15 +308,30 @@ export class DriveModeController {
     this.wheelHubs.length = 0;
     this.wheelSpins.length = 0;
     this.glassMesh = null;
+
+    for (const mesh of this.partOpaqueMeshes) this.carGroup.remove(mesh);
+    for (const mesh of this.partGlassMeshes) this.carGroup.remove(mesh);
+    this.partOpaqueMeshes.length = 0;
+    this.partGlassMeshes.length = 0;
+    this.partRuntimes.length = 0;
+    this.damageSystem = null;
+
+    if (this.steeringWheelPivot) this.carGroup.remove(this.steeringWheelPivot);
+    this.steeringWheelPivot = null;
+    this.steeringWheelMesh = null;
+    this.steeringWheelRotationZ = 0;
   }
 
   /** 1-instance wrapper shares the exact instanced `sport-coupe-v3` program with parked coupes (+0 programs). */
-  private makeHeroOpaqueMesh(geometry: THREE.BufferGeometry, name: string): THREE.InstancedMesh {
+  private makeHeroOpaqueMesh(
+    geometry: THREE.BufferGeometry,
+    name: string,
+    color: THREE.Color = this.heroWhiteColor,
+  ): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(geometry, this.carMat, 1);
     mesh.name = name;
     mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-    this.heroWhiteColor.setRGB(1, 1, 1);
-    mesh.setColorAt(0, this.heroWhiteColor);
+    mesh.setColorAt(0, color);
     if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.StaticDrawUsage);
     mesh.frustumCulled = false;
     return mesh;
@@ -266,6 +358,62 @@ export class DriveModeController {
       this.glassMesh.renderOrder = 2;
       this.glassMesh.position.y = meshOffsetY;
       this.carGroup.add(this.glassMesh);
+    }
+
+    // Detachable bodywork (10 panels/doors/hood/boot) mounted as cage-skinned part meshes.
+    const skinGeoms: THREE.BufferGeometry[] = [model.chassis];
+    if (model.glass) skinGeoms.push(model.glass);
+    if (model.parts) {
+      for (const id of VEHICLE_PART_IDS) {
+        const tpl = model.parts[id];
+        if (!tpl) continue;
+        const opaque = this.makeHeroOpaqueMesh(tpl.geometry, `player-part-${id}`);
+        opaque.castShadow = false;
+        opaque.receiveShadow = true;
+        opaque.position.y = meshOffsetY;
+        this.carGroup.add(opaque);
+        this.partOpaqueMeshes.push(opaque);
+        let glass: THREE.Mesh | null = null;
+        if (tpl.glassGeometry) {
+          glass = new THREE.Mesh(tpl.glassGeometry, this.heroGlassMat);
+          glass.name = `player-part-glass-${id}`;
+          glass.castShadow = false;
+          glass.receiveShadow = false;
+          glass.frustumCulled = false;
+          glass.renderOrder = 2;
+          glass.position.y = meshOffsetY;
+          this.carGroup.add(glass);
+          this.partGlassMeshes.push(glass);
+          skinGeoms.push(tpl.glassGeometry);
+        }
+        skinGeoms.push(tpl.geometry);
+        this.partRuntimes.push(
+          new VehiclePartRuntime({
+            template: tpl,
+            root: this.carGroup,
+            opaqueMesh: opaque,
+            glassMesh: glass,
+          }),
+        );
+      }
+    }
+
+    // Cockpit steering wheel rig (pivot transform from GLB; spin around pivot-local Z).
+    if (model.steeringWheel) {
+      const sw = model.steeringWheel;
+      const pivot = new THREE.Group();
+      pivot.name = 'player-steering-wheel-pivot';
+      pivot.position.set(sw.pivotLocal[0], sw.pivotLocal[1] + meshOffsetY, sw.pivotLocal[2]);
+      this.steeringWheelBaseQuat.fromArray(sw.pivotQuaternion);
+      pivot.quaternion.copy(this.steeringWheelBaseQuat);
+      const mesh = this.makeHeroOpaqueMesh(sw.geometry, 'player-steering-wheel-mesh');
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      pivot.add(mesh);
+      this.carGroup.add(pivot);
+      this.steeringWheelPivot = pivot;
+      this.steeringWheelMesh = mesh;
     }
 
     // 2-node wheel hierarchy: wheelHub (steer + suspension + stationary red caliper)
@@ -305,12 +453,16 @@ export class DriveModeController {
       this.wheelSpins.push(spin);
     }
 
-    // 45-node elasto-plastic control cage skinning all opaque chassis + glass sub-meshes
+    // 45-node elasto-plastic control cage skinning all opaque chassis + glass + bodywork sub-meshes
     // together (wheels/calipers stay on Jolt-driven hubs outside the cage).
     if (this.softBody) this.softBody.dispose();
-    const skinGeoms: THREE.BufferGeometry[] = [model.chassis];
-    if (model.glass) skinGeoms.push(model.glass);
     this.softBody = new CarSoftBody(skinGeoms, meshOffsetY);
+    if (this.partRuntimes.length > 0) {
+      this.damageSystem = new VehicleDamageSystem(this.softBody, this.partRuntimes, {
+        onDetach: (part, ev) => this.handlePartDetach('player', 'player', this.carGroup, part, ev, this.heroWhiteColor),
+        onReattach: (part) => this.handlePartReattach('player', 'player', part, this.carGroup),
+      });
+    }
   }
 
   private replaceHeroModel(model: LoadedHeroCarModel): void {
@@ -321,11 +473,250 @@ export class DriveModeController {
     const oldModel = this.heroModel;
     this.clearHeroVisuals();
     if (this.softBody) this.softBody.dispose();
+    this.clearDebrisForOwner('player', 'player');
     this.wheelSpinAngle.fill(0);
     this.heroModel = model;
     this.buildHeroVisuals();
     oldModel.dispose();
     if (this.active) this.resetCar();
+  }
+
+  /** Spawns a physics debris body + visual clone when a body part detaches. */
+  private handlePartDetach(
+    ownerKind: 'player' | 'parkedCar',
+    ownerPropUid: string,
+    ownerGroup: THREE.Object3D,
+    part: VehiclePartRuntime,
+    event: ImpactEvent,
+    color: THREE.Color,
+  ): void {
+    part.opaqueMesh.visible = false;
+    if (part.glassMesh) part.glassMesh.visible = false;
+    if (!this.jolt) return;
+    ownerGroup.updateWorldMatrix(true, false);
+    this.tmpPartWorld.set(part.center[0], part.center[1], part.center[2]);
+    if (ownerKind === 'player') this.tmpPartWorld.y += -this.meshOffsetAbs;
+    else this.tmpPartWorld.y += PARKED_CAR_MESH_OFFSET_Y;
+    this.tmpPartWorld.applyMatrix4(ownerGroup.matrixWorld);
+    const worldQuat = ownerGroup.getWorldQuaternion(this.tmpDebrisQuat);
+    const kickScale = Math.max(0.5, Math.min(4.0, event.closingSpeedKmh * 0.05));
+    const record = this.jolt.spawnDetachedPartBody(
+      ownerKind,
+      ownerPropUid,
+      part.id,
+      part.halfExtents,
+      this.tmpPartWorld.x,
+      this.tmpPartWorld.y,
+      this.tmpPartWorld.z,
+      worldQuat.x,
+      worldQuat.y,
+      worldQuat.z,
+      worldQuat.w,
+      event.inwardX * kickScale,
+      event.inwardY * kickScale,
+      event.inwardZ * kickScale,
+    );
+    if (!record) return;
+    const key = `${ownerKind}:${ownerPropUid}:${part.id}`;
+    this.removeDebrisByKey(key);
+
+    const ownedGeometries: THREE.BufferGeometry[] = [];
+    const debrisGeom = part.createDetachedGeometry();
+    ownedGeometries.push(debrisGeom);
+    const opaque = this.makeHeroOpaqueMesh(debrisGeom, `debris-${ownerKind}-${part.id}`, color);
+    opaque.castShadow = false;
+    opaque.receiveShadow = true;
+    opaque.frustumCulled = false;
+    this.scene.add(opaque);
+
+    let glass: THREE.Mesh | null = null;
+    if (part.glassGeometry) {
+      const glassGeom = part.glassGeometry.clone();
+      glassGeom.translate(-part.center[0], -part.center[1], -part.center[2]);
+      glassGeom.computeBoundingSphere();
+      ownedGeometries.push(glassGeom);
+      glass = new THREE.Mesh(glassGeom, this.heroGlassMat);
+      glass.name = `debris-glass-${ownerKind}-${part.id}`;
+      glass.castShadow = false;
+      glass.receiveShadow = false;
+      glass.frustumCulled = false;
+      glass.renderOrder = 2;
+      this.scene.add(glass);
+    }
+    this.debris.set(key, {
+      key,
+      ownerKind,
+      ownerPropUid,
+      partId: part.id,
+      record,
+      opaque,
+      glass,
+      ownedGeometries,
+    });
+  }
+
+  private removeDebrisByKey(key: string): void {
+    const d = this.debris.get(key);
+    if (!d) return;
+    this.debris.delete(key);
+    this.scene.remove(d.opaque);
+    if (d.glass) this.scene.remove(d.glass);
+    for (const g of d.ownedGeometries) g.dispose();
+    if (this.jolt) this.jolt.removeDetachedPartBody(d.record.id);
+  }
+
+  private clearDebrisForOwner(ownerKind: 'player' | 'parkedCar', ownerPropUid: string): void {
+    for (const key of [...this.debris.keys()]) {
+      const d = this.debris.get(key);
+      if (d && d.ownerKind === ownerKind && d.ownerPropUid === ownerPropUid) this.removeDebrisByKey(key);
+    }
+  }
+
+  private handlePartReattach(
+    ownerKind: 'player' | 'parkedCar',
+    ownerPropUid: string,
+    part: VehiclePartRuntime,
+    _ownerGroup: THREE.Object3D,
+  ): void {
+    part.opaqueMesh.visible = true;
+    if (part.glassMesh) part.glassMesh.visible = true;
+    this.removeDebrisByKey(`${ownerKind}:${ownerPropUid}:${part.id}`);
+  }
+
+  /** Lazily creates a cloned cage + part meshes for a parked car on first damage. */
+  private ensureDamagedParkedCar(propUid: string, colorHex: number): DamagedParkedCar | null {
+    const existing = this.damagedParked.get(propUid);
+    if (existing) return existing;
+    if (!this.parkedCoreTemplate || !this.parkedPartTemplates) {
+      const tpl = createProceduralParkedParts();
+      this.parkedCoreTemplate = tpl.core;
+      this.parkedPartTemplates = tpl.parts;
+    }
+    const color = new THREE.Color(colorHex);
+    const group = new THREE.Group();
+    group.name = `damaged-parked-${propUid}`;
+    this.scene.add(group);
+
+    const ownedGeometries: THREE.BufferGeometry[] = [];
+    const coreGeom = this.parkedCoreTemplate.clone();
+    ownedGeometries.push(coreGeom);
+    const coreMesh = this.makeHeroOpaqueMesh(coreGeom, `parked-core-${propUid}`, color);
+    coreMesh.castShadow = false;
+    coreMesh.receiveShadow = true;
+    coreMesh.position.y = PARKED_CAR_MESH_OFFSET_Y;
+    group.add(coreMesh);
+
+    const skinGeoms: THREE.BufferGeometry[] = [coreGeom];
+    const parts: VehiclePartRuntime[] = [];
+    for (const tpl of this.parkedPartTemplates) {
+      const geom = tpl.geometry.clone();
+      const glassGeom = tpl.glassGeometry ? tpl.glassGeometry.clone() : null;
+      ownedGeometries.push(geom);
+      if (glassGeom) ownedGeometries.push(glassGeom);
+      const clonedTpl = createVehiclePartTemplate(tpl.id, geom, glassGeom);
+      const opaque = this.makeHeroOpaqueMesh(geom, `parked-part-${propUid}-${tpl.id}`, color);
+      opaque.castShadow = false;
+      opaque.receiveShadow = true;
+      opaque.position.y = PARKED_CAR_MESH_OFFSET_Y;
+      group.add(opaque);
+      let glass: THREE.Mesh | null = null;
+      if (glassGeom) {
+        glass = new THREE.Mesh(glassGeom, this.heroGlassMat);
+        glass.position.y = PARKED_CAR_MESH_OFFSET_Y;
+        glass.renderOrder = 2;
+        glass.frustumCulled = false;
+        group.add(glass);
+      }
+      skinGeoms.push(geom);
+      if (glassGeom) skinGeoms.push(glassGeom);
+      parts.push(
+        new VehiclePartRuntime({
+          template: clonedTpl,
+          root: group,
+          opaqueMesh: opaque,
+          glassMesh: glass,
+        }),
+      );
+    }
+
+    const softBody = new CarSoftBody(skinGeoms, PARKED_CAR_MESH_OFFSET_Y);
+    const damage = new VehicleDamageSystem(softBody, parts, {
+      onDetach: (part, ev) => this.handlePartDetach('parkedCar', propUid, group, part, ev, color),
+      onReattach: (part) => this.handlePartReattach('parkedCar', propUid, part, group),
+    });
+    const state: DamagedParkedCar = {
+      propUid,
+      colorHex,
+      color,
+      group,
+      coreMesh,
+      softBody,
+      damage,
+      parts,
+      ownedGeometries,
+    };
+    this.damagedParked.set(propUid, state);
+    return state;
+  }
+
+  private cleanupDamagedParkedCar(propUid: string): void {
+    const state = this.damagedParked.get(propUid);
+    if (!state) return;
+    this.damagedParked.delete(propUid);
+    this.clearDebrisForOwner('parkedCar', propUid);
+    state.softBody.dispose();
+    this.scene.remove(state.group);
+    for (const g of state.ownedGeometries) g.dispose();
+  }
+
+  private clearAllDamagedParkedCars(): void {
+    for (const propUid of [...this.damagedParked.keys()]) {
+      this.cleanupDamagedParkedCar(propUid);
+    }
+    if (this.jolt) this.jolt.removeDetachedPartsForOwner('parkedCar', '*');
+  }
+
+  private handleParkedImpact(ev: ImpactEvent): void {
+    if (!CITY_CONFIG.softBody.parkedCarDamageEnabled) return;
+    if (!ev.targetPropUid || !this.jolt) return;
+    const pc = this.jolt.dynamicParkedCars.find((c) => c.propUid === ev.targetPropUid);
+    if (!pc) return;
+    const state = this.ensureDamagedParkedCar(pc.propUid, pc.colorHex);
+    if (!state) return;
+    pc.moved = true;
+    this.jolt.getBodyWorldTransform(pc.id, state.group.position, state.group.quaternion);
+    state.softBody.injectImpact(
+      ev.localX,
+      ev.localY + PARKED_CAR_BODY_CENTER_Y,
+      ev.localZ,
+      ev.inwardX,
+      ev.inwardY,
+      ev.inwardZ,
+      ev.closingSpeedKmh,
+    );
+    state.damage.processImpact(ev, ev.localX, ev.localY + PARKED_CAR_BODY_CENTER_Y, ev.localZ);
+  }
+
+  /** Moves detached-part debris meshes from their Jolt bodies and prunes evicted ones. */
+  private syncDebrisVisuals(): void {
+    if (this.debris.size === 0 || !this.jolt) return;
+    for (const [key, d] of [...this.debris.entries()]) {
+      if (!this.jolt.detachedPartBodies.includes(d.record)) {
+        this.debris.delete(key);
+        this.scene.remove(d.opaque);
+        if (d.glass) this.scene.remove(d.glass);
+        for (const g of d.ownedGeometries) g.dispose();
+        continue;
+      }
+      this.jolt.getBodyWorldTransform(d.record.id, this.tmpDebrisPos, this.tmpDebrisQuat);
+      if (!Number.isFinite(this.tmpDebrisPos.x)) continue;
+      d.opaque.position.copy(this.tmpDebrisPos);
+      d.opaque.quaternion.copy(this.tmpDebrisQuat);
+      if (d.glass) {
+        d.glass.position.copy(this.tmpDebrisPos);
+        d.glass.quaternion.copy(this.tmpDebrisQuat);
+      }
+    }
   }
 
   getHeroModelMetrics(): HeroModelMetrics {
@@ -367,6 +758,7 @@ export class DriveModeController {
         caliperWrapRotY: caliperWrap?.rotation.y ?? 0,
       };
     });
+    const frontSteerAngle = this.jolt?.wheelSkid[0]?.steerAngle ?? 0;
     return {
       source: this.heroModel.source,
       carMeshName: this.carMesh?.name ?? '',
@@ -385,7 +777,186 @@ export class DriveModeController {
           }
         : null,
       hubs,
+      steeringWheel: {
+        present: this.steeringWheelPivot !== null && this.steeringWheelMesh !== null,
+        meshName: this.steeringWheelMesh?.name ?? '',
+        pivotName: this.steeringWheelPivot?.name ?? '',
+        pivotPos: this.steeringWheelPivot
+          ? ([
+              this.steeringWheelPivot.position.x,
+              this.steeringWheelPivot.position.y,
+              this.steeringWheelPivot.position.z,
+            ] as [number, number, number])
+          : null,
+        rotationZ: this.steeringWheelRotationZ,
+        frontWheelSteerAngle: frontSteerAngle,
+        ratio: CITY_CONFIG.driving.steeringWheelRatio,
+      },
+      parts: this.partRuntimes.map((p) => p.id),
+      partStates: this.damageSystem?.getStates() ?? [],
+      debrisCount: this.debris.size,
+      damagedParkedCount: this.damagedParked.size,
     };
+  }
+
+  /** Applies the Jolt front-wheel steer angle (radians) to the cockpit steering wheel. */
+  private syncSteeringWheelFromSteerAngle(frontSteerAngle: number): void {
+    if (!this.steeringWheelPivot) return;
+    this.steeringWheelRotationZ = frontSteerAngle * CITY_CONFIG.driving.steeringWheelRatio;
+    this.steeringWheelPivot.quaternion
+      .copy(this.steeringWheelBaseQuat)
+      .multiply(this.tmpSteerQuat.setFromAxisAngle(this.zAxis, this.steeringWheelRotationZ));
+  }
+
+  /** Read-only damage/part/detached-body telemetry for Debug Menu and live verification. */
+  getVehicleDamageDebugInfo() {
+    return {
+      parts: this.damageSystem?.getStates() ?? [],
+      debris: [...this.debris.values()].map((d) => ({
+        key: d.key,
+        ownerKind: d.ownerKind,
+        ownerPropUid: d.ownerPropUid,
+        partId: d.partId,
+      })),
+      damagedParked: [...this.damagedParked.values()].map((d) => ({
+        propUid: d.propUid,
+        parts: d.damage.getStates(),
+        damagePct: d.softBody.telemetry.damagePct,
+        active: d.softBody.telemetry.active,
+      })),
+      selectedDebugNode: this.softBody?.getSelectedDebugNode() ?? -1,
+      selectedNodeOffset: this.getSelectedNodeOffset(),
+      manualEditActive:
+        (this.softBody?.getSelectedDebugNode() ?? -1) >= 0 && CITY_CONFIG.softBody.showCageDebug,
+      detachedBodies: this.jolt?.detachedPartBodies.length ?? 0,
+    };
+  }
+
+  private getSelectedNodeOffset(): [number, number, number] {
+    const idx = this.softBody?.getSelectedDebugNode() ?? -1;
+    if (!this.softBody || idx < 0) return [0, 0, 0];
+    const i3 = idx * 3;
+    return [
+      this.softBody.plasticOffset[i3],
+      this.softBody.plasticOffset[i3 + 1],
+      this.softBody.plasticOffset[i3 + 2],
+    ];
+  }
+
+  selectDebugNode(index: number): void {
+    this.softBody?.setSelectedDebugNode(index);
+  }
+
+  moveSelectedDebugNode(dx: number, dy: number, dz: number): boolean {
+    return this.softBody?.moveSelectedDebugNode(dx, dy, dz) ?? false;
+  }
+
+  /** Projects a crash-cage node into NDC for live click-selection verification. */
+  getDebugNodeScreenNdc(index: number): [number, number, number] | null {
+    if (!this.softBody || index < 0 || index >= 45) return null;
+    const i3 = index * 3;
+    this.tmpPartWorld.set(
+      this.softBody.restPos[i3] + this.softBody.plasticOffset[i3] + this.softBody.elasticOffset[i3],
+      this.softBody.restPos[i3 + 1] + this.softBody.plasticOffset[i3 + 1] + this.softBody.elasticOffset[i3 + 1] - this.meshOffsetAbs,
+      this.softBody.restPos[i3 + 2] + this.softBody.plasticOffset[i3 + 2] + this.softBody.elasticOffset[i3 + 2],
+    );
+    this.carGroup.updateWorldMatrix(true, false);
+    this.tmpPartWorld.applyMatrix4(this.carGroup.matrixWorld).project(this.camera);
+    return [this.tmpPartWorld.x, this.tmpPartWorld.y, this.tmpPartWorld.z];
+  }
+
+  /** DEV verification helper: routes a synthetic panel impact through the real damage system. */
+  debugApplyPartImpact(
+    target: 'player' | 'parkedCar',
+    partId: string,
+    speedKmh: number,
+    propUid?: string,
+  ): { hit: string[]; bent: string[]; detached: string[] } | null {
+    if (!VEHICLE_PART_IDS.includes(partId as VehiclePartId)) return null;
+    if (target === 'player') {
+      const part = this.damageSystem?.getPart(partId as VehiclePartId);
+      if (!part || !this.softBody) return null;
+      const [cx, cy, cz] = part.center;
+      this.softBody.injectImpact(cx, cy, cz, 0, 0, -1, speedKmh);
+      return this.damageSystem!.processImpact(
+        {
+          kind: 'parkedCar',
+          intensity: Math.min(1, speedKmh / 100),
+          localX: cx,
+          localY: cy - this.meshOffsetAbs,
+          localZ: cz,
+          inwardX: 0,
+          inwardY: 0,
+          inwardZ: -1,
+          closingSpeedKmh: speedKmh,
+          target: 'player',
+        },
+        cx,
+        cy,
+        cz,
+      );
+    }
+    if (!propUid || !this.jolt) return null;
+    const pc = this.jolt.dynamicParkedCars.find((c) => c.propUid === propUid);
+    if (!pc) return null;
+    const state = this.ensureDamagedParkedCar(propUid, pc.colorHex);
+    if (!state) return null;
+    const part = state.damage.getPart(partId as VehiclePartId);
+    if (!part) return null;
+    const [cx, cy, cz] = part.center;
+    this.jolt.getBodyWorldTransform(pc.id, state.group.position, state.group.quaternion);
+    pc.moved = true;
+    state.softBody.injectImpact(cx, cy, cz, 0, 0, -1, speedKmh);
+    return state.damage.processImpact(
+      {
+        kind: 'parkedCar',
+        intensity: Math.min(1, speedKmh / 100),
+        localX: cx,
+        localY: cy - PARKED_CAR_BODY_CENTER_Y,
+        localZ: cz,
+        inwardX: 0,
+        inwardY: 0,
+        inwardZ: -1,
+        closingSpeedKmh: speedKmh,
+        target: 'parkedCar',
+        targetPropUid: propUid,
+      },
+      cx,
+      cy,
+      cz,
+    );
+  }
+
+  getParkedCarsDebugInfo() {
+    if (!this.jolt) return [];
+    const out: Array<{
+      propUid: string;
+      chunkKey: string;
+      moved: boolean;
+      damaged: boolean;
+      position: [number, number, number];
+      quaternion: [number, number, number, number];
+    }> = [];
+    for (const pc of this.jolt.dynamicParkedCars) {
+      this.jolt.getBodyWorldTransform(pc.id, this.tmpDynPos, this.tmpDynQuat);
+      out.push({
+        propUid: pc.propUid,
+        chunkKey: pc.chunkKey,
+        moved: pc.moved,
+        damaged: this.damagedParked.has(pc.propUid),
+        position: [this.tmpDynPos.x, this.tmpDynPos.y, this.tmpDynPos.z],
+        quaternion: [this.tmpDynQuat.x, this.tmpDynQuat.y, this.tmpDynQuat.z, this.tmpDynQuat.w],
+      });
+    }
+    return out;
+  }
+
+  debugStagePlayerRam(propUid: string, speedKmh: number, distanceM = 7.5): boolean {
+    return this.jolt?.debugStagePlayerRam(propUid, speedKmh, distanceM) ?? false;
+  }
+
+  getShadowDebugInfo() {
+    return this.contactShadows.getDebugInfo();
   }
 
   private updateHeroLightUniforms(brakeInput: number): void {
@@ -510,6 +1081,7 @@ export class DriveModeController {
   }
 
   resetStreetProps(): void {
+    this.clearAllDamagedParkedCars();
     this.jolt?.resetDynamicProps();
     this.missingUidLogged.clear();
     this.propSink?.resetDisplacedProps();
@@ -581,12 +1153,13 @@ export class DriveModeController {
   resetCar(): void {
     this.jolt?.resetToNearestLane(this.carPos.x, this.carPos.z);
     this.skidmarks.clear();
-    if (CITY_CONFIG.softBody.repairOnReset) this.softBody.repair();
+    if (CITY_CONFIG.softBody.repairOnReset) this.repairCar();
     this.cameraRig.resetBehind(this.carQuat);
   }
 
   repairCar(): void {
-    this.softBody.repair();
+    if (this.damageSystem) this.damageSystem.repairAll();
+    else this.softBody.repair();
   }
 
   fireDirectionalImpact(): void {
@@ -615,6 +1188,8 @@ export class DriveModeController {
   }
 
   private pollInput(dt: number): { camOrbitX: number; camOrbitY: number; lookBack: boolean } {
+    const editingNode =
+      CITY_CONFIG.softBody.showCageDebug && (this.softBody?.getSelectedDebugNode() ?? -1) >= 0;
     const kbThrottle = (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ? 1 : 0;
     const kbBrake = (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ? 1 : 0;
     // Jolt SetDriverInput expects +1 = steer right, -1 = steer left.
@@ -623,7 +1198,8 @@ export class DriveModeController {
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     const kbHandbrake = this.keys.has('Space') ? 1 : 0;
     const kbHorn = this.keys.has('KeyF');
-    const kbActive = kbThrottle > 0 || kbBrake > 0 || kbSteer !== 0 || kbHandbrake > 0 || kbHorn;
+    const kbEditActive = editingNode && (kbThrottle > 0 || kbBrake > 0 || kbSteer !== 0 || this.keys.has('KeyQ') || this.keys.has('KeyE'));
+    const kbActive = kbThrottle > 0 || kbBrake > 0 || kbSteer !== 0 || kbHandbrake > 0 || kbHorn || kbEditActive;
 
     const cfg = CITY_CONFIG.driving;
     const gp = this.gamepad.poll(
@@ -635,6 +1211,29 @@ export class DriveModeController {
       },
       kbActive,
     );
+
+    // While a crash-cage node is selected, WASD / arrows / D-pad edit the node instead of driving.
+    if (editingNode) {
+      const speed = Math.max(0, CITY_CONFIG.softBody.manualNodeMoveSpeed) * Math.max(0, dt);
+      // A/Left -> +X (car left), D/Right -> -X (car right); D-pad right = +1 -> -X.
+      const xMove = -kbSteer - gp.dpadX;
+      const yMove = kbThrottle - kbBrake + gp.dpadY;
+      const zMove = (this.keys.has('KeyE') ? 1 : 0) - (this.keys.has('KeyQ') ? 1 : 0);
+      if ((xMove !== 0 || yMove !== 0 || zMove !== 0) && speed > 0) {
+        this.softBody.moveSelectedDebugNode(xMove * speed, yMove * speed, zMove * speed);
+      }
+      this.input.throttle = 0;
+      this.input.brake = 0;
+      this.input.reverse = false;
+      this.input.steer = 0;
+      this.input.steerDevice = 'keyboard';
+      this.input.handbrake = 0;
+      if (this.jolt) this.jolt.telemetry.hornActive = false;
+      this.polledCamera.camOrbitX = gp.camOrbitX;
+      this.polledCamera.camOrbitY = gp.camOrbitY;
+      this.polledCamera.lookBack = gp.lookBack;
+      return this.polledCamera;
+    }
 
     if (gp.cycleCameraPressed) this.cycleCamera();
     if (gp.cycleStabilityPressed) this.cycleStability();
@@ -715,6 +1314,9 @@ export class DriveModeController {
         : 0;
     }
 
+    // Cockpit steering wheel shares the exact Jolt front-wheel steer state (same source as hubs).
+    this.syncSteeringWheelFromSteerAngle(this.jolt.wheelSkid[0].steerAngle);
+
     this.jolt.syncDebugColliders(this.debugCollidersGroup, CITY_CONFIG.driving.showColliders);
     this.audio.update(this.jolt.telemetry, true);
 
@@ -723,6 +1325,10 @@ export class DriveModeController {
     if (this.jolt.consumeImpactEvents(this.pendingImpacts) > 0) {
       for (let i = 0; i < this.pendingImpacts.length; i++) {
         const ev = this.pendingImpacts[i];
+        if (ev.target === 'parkedCar' && ev.targetPropUid) {
+          this.handleParkedImpact(ev);
+          continue;
+        }
         if (ev.kind === 'parkedCar' || ev.kind === 'lampPost' || ev.kind === 'hydrant') {
           this.audio.playImpact(ev.kind, ev.intensity);
         } else if (ev.kind === 'static' || ev.kind === 'ground') {
@@ -739,6 +1345,12 @@ export class DriveModeController {
             ev.inwardY,
             ev.inwardZ,
             ev.closingSpeedKmh,
+          );
+          this.damageSystem?.processImpact(
+            ev,
+            ev.localX,
+            ev.localY + this.meshOffsetAbs,
+            ev.localZ,
           );
         }
       }
@@ -785,7 +1397,9 @@ export class DriveModeController {
         foundGround = true;
       }
     }
-    const baseShadowOp = CITY_CONFIG.ultraRealism.carContactShadows ? 0.58 : 0.0;
+    const shadowCfg = CITY_CONFIG.ultraRealism;
+    const baseShadowOp = shadowCfg.carContactShadows ? shadowCfg.carContactShadowOpacity : 0.0;
+    this.contactShadows.setShadowScale(shadowCfg.carContactShadowScale);
     this.contactShadows.updatePlayer(baseShadowOp > 0, this.carPos, this.carQuat, playerGroundY, baseShadowOp);
 
     // Sync moved/displaced parked BMWs in place + decoupled ground-projected shadows.
@@ -805,9 +1419,11 @@ export class DriveModeController {
           if (movedSq > 0.002 || isAwake) pc.moved = true;
         }
         if (!pc.moved) continue;
+        // Damaged parked cars render through their own cage-skinned clone (handled below).
+        if (this.damagedParked.has(pc.propUid)) continue;
         this.contactShadows.pushParked(this.tmpDynPos, this.tmpDynQuat, 0);
         if (this.propSink) {
-          this.tmpLocalOff.set(0, -0.68, 0).applyQuaternion(this.tmpDynQuat);
+          this.tmpLocalOff.set(0, PARKED_CAR_MESH_OFFSET_Y, 0).applyQuaternion(this.tmpDynQuat);
           this.tmpDynPos.add(this.tmpLocalOff);
           this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
           if (!this.propSink.updateDynamicProp(pc.propUid, this.tmpDynMat) && !this.missingUidLogged.has(pc.propUid)) {
@@ -817,7 +1433,26 @@ export class DriveModeController {
         }
       }
     }
+
+    // Damaged parked cars: cage skinning, deformation step, shadow & hide original prop slot.
+    if (this.damagedParked.size > 0) {
+      for (const [propUid, state] of [...this.damagedParked.entries()]) {
+        const pc = this.jolt.dynamicParkedCars.find((c) => c.propUid === propUid);
+        if (!pc) {
+          this.cleanupDamagedParkedCar(propUid);
+          continue;
+        }
+        this.jolt.getBodyWorldTransform(pc.id, state.group.position, state.group.quaternion);
+        if (!Number.isFinite(state.group.position.x) || !Number.isFinite(state.group.position.y) || !Number.isFinite(state.group.position.z)) {
+          continue;
+        }
+        state.softBody.step(dt);
+        this.contactShadows.pushParked(state.group.position, state.group.quaternion, 0);
+        if (this.propSink) this.propSink.updateDynamicProp(propUid, this.zeroScaleMat);
+      }
+    }
     this.contactShadows.endParkedFrame();
+    this.syncDebrisVisuals();
 
     this.skidmarks.update(
       this.jolt.wheelSkid,
@@ -868,6 +1503,16 @@ export class DriveModeController {
     window.removeEventListener('blur', this.onWindowBlur);
     this.audio.dispose();
     this.skidmarks.dispose();
+    this.clearDebrisForOwner('player', 'player');
+    for (const key of [...this.debris.keys()]) this.removeDebrisByKey(key);
+    this.clearAllDamagedParkedCars();
+    this.parkedCoreTemplate?.dispose();
+    this.parkedCoreTemplate = null;
+    for (const tpl of this.parkedPartTemplates ?? []) {
+      tpl.geometry.dispose();
+      tpl.glassGeometry?.dispose();
+    }
+    this.parkedPartTemplates = null;
     this.softBody?.dispose();
     this.contactShadows.dispose();
     this.jolt?.dispose();

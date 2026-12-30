@@ -21,6 +21,9 @@ export interface GamepadDriveState {
   handbrake: number;
   camOrbitX: number;
   camOrbitY: number;
+  /** Raw D-pad axes for debug node editing: right = +1, up = +1. */
+  dpadX: number;
+  dpadY: number;
   lookBack: boolean;
   horn: boolean;
   cycleCameraPressed: boolean;
@@ -93,6 +96,8 @@ export class GamepadDriveInput {
     handbrake: 0,
     camOrbitX: 0,
     camOrbitY: 0,
+    dpadX: 0,
+    dpadY: 0,
     lookBack: false,
     horn: false,
     cycleCameraPressed: false,
@@ -135,6 +140,8 @@ export class GamepadDriveInput {
       s.handbrake = 0;
       s.camOrbitX = 0;
       s.camOrbitY = 0;
+      s.dpadX = 0;
+      s.dpadY = 0;
       s.lookBack = false;
       s.horn = false;
       this.digitalThrottle = 0;
@@ -191,10 +198,14 @@ export class GamepadDriveInput {
     this.prevMinus = minus;
 
     const dpadUp = pressed(12);
+    const dpadDown = pressed(13);
+    const dpadLeft = pressed(14);
+    const dpadRight = pressed(15);
+    s.dpadX = (dpadRight ? 1 : 0) - (dpadLeft ? 1 : 0);
+    s.dpadY = (dpadUp ? 1 : 0) - (dpadDown ? 1 : 0);
     if (dpadUp && !this.prevDpadUp) s.cycleStabilityPressed = true;
     this.prevDpadUp = dpadUp;
 
-    const dpadRight = pressed(15);
     if (dpadRight && !this.prevDpadRight) s.toggleHeadlightsPressed = true;
     this.prevDpadRight = dpadRight;
 
@@ -216,7 +227,7 @@ export class GamepadDriveInput {
 
     const padUsed =
       zrPressed || zlPressed || Math.abs(steer) > 0.01 || Math.abs(camOrbitX) > 0.01 ||
-      Math.abs(camOrbitY) > 0.01 || handbrake > 0 || lookBack || horn ||
+      Math.abs(camOrbitY) > 0.01 || s.dpadX !== 0 || s.dpadY !== 0 || handbrake > 0 || lookBack || horn ||
       s.cycleCameraPressed || s.cycleStabilityPressed || s.toggleHeadlightsPressed || s.resetPressed;
 
     if (padUsed) s.activeInput = 'gamepad';

@@ -117,6 +117,7 @@ export interface DebugMenuCallbacks {
       stepMs: number;
       activeNodes: number;
       lightsIntact: [boolean, boolean, boolean, boolean];
+      selectedNode?: number;
       lastImpact: {
         face: string;
         speedKmh: number;
@@ -124,6 +125,14 @@ export interface DebugMenuCallbacks {
         reason: string;
         peakDentCm: number;
       } | null;
+    };
+    damage?: {
+      parts: Array<{ id: string; bent: boolean; detached: boolean; hitCount: number; detachCount: number }>;
+      debris: Array<{ key: string; ownerKind: string; ownerPropUid: string; partId: string }>;
+      damagedParked: Array<{ propUid: string; parts: Array<{ id: string; bent: boolean; detached: boolean }>; damagePct: number; active: boolean }>;
+      selectedDebugNode: number;
+      manualEditActive: boolean;
+      detachedBodies: number;
     };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
@@ -408,6 +417,8 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'asphaltWetness', label: 'Asphalt Wetness', min: 0, max: 1, step: 0.05 },
       { kind: 'range', key: 'glassWarping', label: 'Glass Warping', min: 0, max: 0.08, step: 0.002 },
       { kind: 'bool', key: 'carContactShadows', label: 'Car Contact Shadows' },
+      { kind: 'range', key: 'carContactShadowOpacity', label: 'Car Shadow Opacity', min: 0, max: 1, step: 0.02 },
+      { kind: 'range', key: 'carContactShadowScale', label: 'Car Shadow Scale', min: 0.7, max: 1.4, step: 0.02 },
     ],
   },
   {
@@ -577,6 +588,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'driverLookYawLimitDeg', label: 'Driver Yaw Limit (°)', min: 70, max: 140, step: 5 },
       { kind: 'range', key: 'driverLookPitchMinDeg', label: 'Driver Pitch Min (°)', min: -45, max: 0, step: 1 },
       { kind: 'range', key: 'driverLookPitchMaxDeg', label: 'Driver Pitch Max (°)', min: 10, max: 55, step: 1 },
+      { kind: 'range', key: 'steeringWheelRatio', label: 'Steering Wheel Ratio', min: 4, max: 16, step: 0.5 },
       { kind: 'bool', key: 'invertCameraY', label: 'Invert Camera Y' },
       { kind: 'bool', key: 'headlightsOn', label: 'Headlights (D-Right)' },
       { kind: 'bool', key: 'showColliders', label: 'Show Live Jolt Colliders' },
@@ -605,7 +617,12 @@ const SECTIONS: SectionDef[] = [
         ],
       },
       { kind: 'bool', key: 'repairOnReset', label: 'Repair on Reset [R]' },
-      { kind: 'bool', key: 'showCageDebug', label: 'Show Cage Nodes' },
+      { kind: 'bool', key: 'showCageDebug', label: 'Show Cage Nodes (Click Node · WASD / D-pad Edit)' },
+      { kind: 'range', key: 'partDetachSpeedKmh', label: '2nd-Hit Detach Speed (km/h)', min: 20, max: 140, step: 1 },
+      { kind: 'range', key: 'partBendMinSpeedKmh', label: 'Part Bend Min Speed (km/h)', min: 5, max: 60, step: 1 },
+      { kind: 'range', key: 'partHitMargin', label: 'Part Hit Margin (m)', min: 0, max: 0.6, step: 0.02 },
+      { kind: 'range', key: 'manualNodeMoveSpeed', label: 'Manual Node Move Speed (m/s)', min: 0.1, max: 3.0, step: 0.05 },
+      { kind: 'bool', key: 'parkedCarDamageEnabled', label: 'Parked Car Damage & Parts' },
     ],
   },
   {
@@ -1266,6 +1283,11 @@ export class DebugMenu {
       key !== 'enabled' &&
       key !== 'repairOnReset' &&
       key !== 'showCageDebug' &&
+      key !== 'partDetachSpeedKmh' &&
+      key !== 'partBendMinSpeedKmh' &&
+      key !== 'partHitMargin' &&
+      key !== 'manualNodeMoveSpeed' &&
+      key !== 'parkedCarDamageEnabled' &&
       CITY_CONFIG.softBody.softnessPreset !== 'custom'
     ) {
       CITY_CONFIG.softBody.softnessPreset = 'custom';
@@ -2190,16 +2212,27 @@ export class DebugMenu {
         lastImpEl.style.marginBottom = '2px';
         lastImpEl.textContent = 'Last Impact: none';
 
+        const partsEl = document.createElement('div');
+        partsEl.className = 'dd-status';
+        partsEl.style.fontSize = '10px';
+        partsEl.style.color = '#93c5fd';
+        partsEl.style.marginBottom = '2px';
+        partsEl.textContent = 'Parts: — · Selected Node: none';
+
         let lastSbTxt = '';
         let lastImpTxt = '';
+        let lastPartsTxt = '';
         const syncSoftBodyUI = () => {
           const dt = this.callbacks.getDriveTelemetry?.();
           const sb = dt?.softBody;
+          const dmg = dt?.damage;
           let next: string;
           let nextImp: string;
+          let nextParts: string;
           if (!sb) {
             next = 'Damage: — (enter Drive Mode) · SLEEPING';
             nextImp = 'Last Impact: none';
+            nextParts = 'Parts: — · Selected Node: none';
           } else {
             const stateTxt = sb.active ? 'ACTIVE' : 'SLEEPING';
             const l = sb.lightsIntact;
@@ -2209,6 +2242,17 @@ export class DebugMenu {
             nextImp = li
               ? `Last: ${li.face} | ${li.speedKmh.toFixed(1)} km/h | ${li.accepted ? 'ACCEPTED' : `REJECT (${li.reason})`} | Peak ${li.peakDentCm.toFixed(1)} cm`
               : 'Last Impact: none';
+            if (dmg) {
+              const bent = dmg.parts.filter((p) => p.bent && !p.detached).length;
+              const detached = dmg.parts.filter((p) => p.detached).length;
+              const selTxt = dmg.selectedDebugNode >= 0
+                ? `#${dmg.selectedDebugNode} (WASD / D-pad move · Q/E Z)`
+                : 'none (click a cage node)';
+              const dp = dmg.damagedParked.length;
+              nextParts = `Parts: ${bent} bent · ${detached} detached / ${dmg.parts.length} · Debris:${dmg.debris.length} · Parked damaged:${dp} · Node: ${selTxt}`;
+            } else {
+              nextParts = 'Parts: — · Selected Node: none';
+            }
           }
           if (next !== lastSbTxt) {
             sbReadoutEl.textContent = next;
@@ -2217,6 +2261,10 @@ export class DebugMenu {
           if (nextImp !== lastImpTxt) {
             lastImpEl.textContent = nextImp;
             lastImpTxt = nextImp;
+          }
+          if (nextParts !== lastPartsTxt) {
+            partsEl.textContent = nextParts;
+            lastPartsTxt = nextParts;
           }
         };
         this.refreshers.push(syncSoftBodyUI);
@@ -2323,7 +2371,7 @@ export class DebugMenu {
         mkRange(zoneSub.body, 'Cabin Roof / Pillars', 0.05, 1.5, 0.05, () => sbCfg.zoneCompliance.cabinPillar, (v) => { sbCfg.zoneCompliance.cabinPillar = v; }, true);
         advSub.body.appendChild(zoneSub.card);
 
-        controls.prepend(actionRow, sbReadoutEl, lastImpEl);
+        controls.prepend(actionRow, sbReadoutEl, lastImpEl, partsEl);
         controls.append(testerSub.card, advSub.card);
         trackedRows.push({ el: actionRow, label: 'fire impact repair car directional tester soft body damage lights' });
       }
