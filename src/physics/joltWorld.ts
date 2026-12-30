@@ -1010,7 +1010,10 @@ export class JoltPhysicsWorld {
       ws.mSuspensionSpring.mFrequency = freq;
       ws.mSuspensionSpring.mDamping = cfg.suspensionDamping;
       ws.mMaxSteerAngle = isRear ? 0 : maxSteerRad;
-      ws.mMaxBrakeTorque = (isRear ? 1800 : 3800) * brakeScale;
+      // GTA V fBrakeBiasFront: split total brake torque across axles (0.66 front = stable threshold braking).
+      const brakeTotal = 5600;
+      const brakeBias = THREE.MathUtils.clamp(cfg.brakeBiasFront, 0.45, 0.85);
+      ws.mMaxBrakeTorque = (isRear ? brakeTotal * (1 - brakeBias) : brakeTotal * brakeBias) * brakeScale;
       ws.mMaxHandBrakeTorque = isRear ? this.activeHandbrakeTorque : 0;
       // Longitudinal curve: progressive launch, power-oversteer stays possible on rear.
       const lf = ws.mLongitudinalFriction;
@@ -1019,13 +1022,17 @@ export class JoltPhysicsWorld {
       lf.AddPoint(0.07, isRear ? grip * 0.98 : grip * 1.04);
       lf.AddPoint(0.28, isRear ? grip * 0.84 : grip * 0.95);
       lf.AddPoint(1.0, isRear ? grip * 0.62 : grip * 0.84);
-      // Lateral curve: smooth high-slip plateau/falloff; planted presets keep rear > front.
+      // Lateral curve (GTA V fTractionCurveLateral): broader progressive peak around ~8-12° slip
+      // instead of a snappy 7° spike, retaining cfg.lateralHighSlipGrip at high slip for controllable slides.
+      const latPeak = THREE.MathUtils.clamp(cfg.lateralPeakSlipDeg, 5, 16);
+      const highSlip = THREE.MathUtils.clamp(cfg.lateralHighSlipGrip, 0.55, 0.98);
       const lat = ws.mLateralFriction;
       lat.Clear();
       lat.AddPoint(0.0, 0.0);
-      lat.AddPoint(7.0, isRear ? grip * 1.00 : grip * 1.04);
-      lat.AddPoint(18.0, isRear ? grip * 0.95 : grip * 0.90);
-      lat.AddPoint(30.0, isRear ? grip * 0.88 : grip * 0.80);
+      lat.AddPoint(latPeak * 0.45, grip * (isRear ? 0.96 : 0.98));
+      lat.AddPoint(latPeak, grip * (isRear ? 1.00 : 1.04));
+      lat.AddPoint(Math.min(30, latPeak * 1.75), grip * ((1.0 + highSlip) * 0.5));
+      lat.AddPoint(30.0, grip * highSlip);
     }
 
     const arbs = this.vehicleConstraint.GetAntiRollBars();

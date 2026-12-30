@@ -9,6 +9,8 @@ import {
   createVehiclePartTemplate,
 } from '../src/vehicle/vehicleParts';
 import { CITY_CONFIG, resetCityConfig } from '../src/config/cityConfig';
+import { VehicleGlassSystem, createProceduralGlassTemplates } from '../src/vehicle/vehicleGlass';
+import { createSportCoupeGeometry } from '../src/world/sportCoupe';
 import type { ImpactEvent } from '../src/physics/joltWorld';
 
 function makeImpact(speedKmh: number, x: number, y: number, z: number): ImpactEvent {
@@ -263,5 +265,159 @@ describe('Manual crash-cage node editing', () => {
     expect(soft.hasGeometry(panel)).toBe(false);
     chassis.dispose();
     panel.dispose();
+  });
+});
+
+
+describe('Panel second-hit preference and smashable glass', () => {
+  beforeEach(() => {
+    resetCityConfig();
+  });
+
+  it('prefers detaching a nearby already-bent panel when the second contact shifts onto an adjacent panel', () => {
+    const chassis = new THREE.BoxGeometry(2, 1.2, 4.2, 2, 2, 4);
+    const bumperGeom = new THREE.BoxGeometry(1.2, 0.45, 0.35);
+    bumperGeom.translate(0, 0.3, 2.18); // z 2.005..2.355
+    const hoodGeom = new THREE.BoxGeometry(1.3, 0.4, 1.5);
+    hoodGeom.translate(0, 0.55, 1.54); // z 0.79..2.29, y 0.35..0.75
+    const bumperTpl = createVehiclePartTemplate('bumper_front', bumperGeom);
+    const hoodTpl = createVehiclePartTemplate('hood', hoodGeom);
+    const root = new THREE.Group();
+    const bumper = new VehiclePartRuntime({ template: bumperTpl, root, opaqueMesh: new THREE.Mesh(bumperGeom) });
+    const hood = new VehiclePartRuntime({ template: hoodTpl, root, opaqueMesh: new THREE.Mesh(hoodGeom) });
+    const softBody = new CarSoftBody([chassis, bumperGeom, hoodGeom]);
+    const onDetach = vi.fn();
+    const damage = new VehicleDamageSystem(softBody, [bumper, hood], { onDetach, onReattach: vi.fn() });
+
+    // First hit at bumper center bends the bumper.
+    damage.processImpact(makeImpact(22, 0, 0.3, 2.18), 0, 0.3, 2.18);
+    expect(bumper.bent).toBe(true);
+    expect(hood.bent).toBe(false);
+
+    // Second hit slightly inboard (inside hood bounds, just outside bumper bounds) still detaches the bent bumper.
+    const shifted = damage.processImpact(makeImpact(62, 0, 0.55, 2.0), 0, 0.55, 2.0);
+    expect(shifted.detached).toEqual(['bumper_front']);
+    expect(hood.bent).toBe(false);
+    expect(onDetach).toHaveBeenCalledTimes(1);
+    chassis.dispose();
+  });
+
+  it('smashes a glass pane on direct impact above threshold and resets intact on repair', () => {
+    CITY_CONFIG.softBody.glassSmashEnabled = true;
+    CITY_CONFIG.softBody.glassSmashMinSpeedKmh = 22;
+    const chassis = new THREE.BoxGeometry(2, 1.2, 4.2, 2, 2, 4);
+    const paneGeom = new THREE.BoxGeometry(0.7, 0.3, 0.03);
+    paneGeom.translate(0, 1.15, 0.55);
+    const paneMesh = new THREE.Mesh(paneGeom);
+    const bounds = new THREE.Box3().setFromBufferAttribute(paneGeom.getAttribute('position') as THREE.BufferAttribute);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const softBody = new CarSoftBody([chassis, paneGeom]);
+    const onSmash = vi.fn();
+    const glass = new VehicleGlassSystem(
+      [
+        {
+          id: 'windshield',
+          bounds,
+          center: [center.x, center.y, center.z],
+          halfExtents: [size.x * 0.5, size.y * 0.5, size.z * 0.5],
+          mesh: paneMesh,
+        },
+      ],
+      softBody,
+    );
+
+    // Below threshold: intact.
+    expect(glass.applyImpact(center.x, center.y, center.z, 10, onSmash)).toEqual([]);
+    expect(paneMesh.visible).toBe(true);
+    expect(glass.getSmashedIds()).toEqual([]);
+
+    // Direct impact above threshold: pane hides + callback fires once.
+    expect(glass.applyImpact(center.x, center.y, center.z, 40, onSmash)).toEqual(['windshield']);
+    expect(paneMesh.visible).toBe(false);
+    expect(onSmash).toHaveBeenCalledTimes(1);
+    expect(glass.applyImpact(center.x, center.y, center.z, 80, onSmash)).toEqual([]);
+    expect(onSmash).toHaveBeenCalledTimes(1);
+
+    glass.reset();
+    expect(paneMesh.visible).toBe(true);
+    expect(glass.getSmashedIds()).toEqual([]);
+    chassis.dispose();
+  });
+
+  it('smashes glass when an impact deforms nearby pillars/supports past the deformation threshold', () => {
+    CITY_CONFIG.softBody.glassSmashEnabled = true;
+    CITY_CONFIG.softBody.glassBreakDeformation = 0.045;
+    const chassis = new THREE.BoxGeometry(2, 1.2, 4.2, 2, 2, 4);
+    const paneGeom = new THREE.BoxGeometry(0.6, 0.35, 0.03);
+    paneGeom.translate(0, 1.15, 0.4);
+    const paneMesh = new THREE.Mesh(paneGeom);
+    const bounds = new THREE.Box3().setFromBufferAttribute(paneGeom.getAttribute('position') as THREE.BufferAttribute);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const softBody = new CarSoftBody([chassis, paneGeom]);
+    const onSmash = vi.fn();
+    const glass = new VehicleGlassSystem(
+      [
+        {
+          id: 'windshield',
+          bounds,
+          center: [center.x, center.y, center.z],
+          halfExtents: [size.x * 0.5, size.y * 0.5, size.z * 0.5],
+          mesh: paneMesh,
+        },
+      ],
+      softBody,
+    );
+
+    // No deformation yet -> intact.
+    expect(glass.checkDeformation(softBody, onSmash)).toEqual([]);
+
+    // Deform a roof/pillar support node near the pane (node on top tier around z=-0.15 / y=1.35).
+    let supportNode = -1;
+    for (let n = 0; n < SOFT_BODY_NODE_COUNT; n++) {
+      const i3 = n * 3;
+      if (softBody.restPos[i3 + 1] > 1.2 && softBody.restPos[i3] === 0 && softBody.restPos[i3 + 2] > -0.5) {
+        supportNode = n;
+        break;
+      }
+    }
+    expect(supportNode).toBeGreaterThanOrEqual(0);
+    softBody.applyManualNodeOffset(supportNode, 0, -0.08, 0);
+    expect(glass.checkDeformation(softBody, onSmash)).toEqual(['windshield']);
+    expect(paneMesh.visible).toBe(false);
+    expect(onSmash).toHaveBeenCalledTimes(1);
+    chassis.dispose();
+  });
+
+  it('builds procedural parked glass panes and collapses smashed pane vertices', () => {
+    CITY_CONFIG.softBody.glassSmashEnabled = true;
+    const geom = createSportCoupeGeometry();
+    const templates = createProceduralGlassTemplates([geom]);
+    const ids = templates.map((t) => t.id);
+    expect(ids).toContain('windshield');
+    expect(ids).toContain('rear');
+    expect(ids.some((id) => id === 'door_L' || id === 'door_R')).toBe(true);
+    const softBody = new CarSoftBody([geom]);
+    const onSmash = vi.fn();
+    const glass = new VehicleGlassSystem(templates, softBody);
+    const windshield = templates.find((t) => t.id === 'windshield')!;
+    expect(windshield.collapseParts && windshield.collapseParts.length > 0).toBe(true);
+    const [cx, cy, cz] = windshield.center;
+    expect(glass.applyImpact(cx, cy, cz, 50, onSmash)).toContain('windshield');
+    glass.applyCollapsed();
+    const pos = geom.getAttribute('position') as THREE.BufferAttribute;
+    let collapsed = 0;
+    for (const part of windshield.collapseParts!) {
+      const p = part.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (const idx of part.vertexIndices) {
+        if (Math.abs(p.getX(idx) - cx) < 1e-5 && Math.abs(p.getY(idx) - cy) < 1e-5 && Math.abs(p.getZ(idx) - cz) < 1e-5) {
+          collapsed += 1;
+        }
+      }
+    }
+    expect(collapsed).toBeGreaterThan(0);
+    expect(pos.count).toBeGreaterThan(0);
+    geom.dispose();
   });
 });

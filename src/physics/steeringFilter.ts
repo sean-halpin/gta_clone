@@ -41,20 +41,20 @@ export function steeringLockScale(speedKmh: number, sensitivity = 1): number {
   if (speed <= 25) return 1;
   if (speed < 60) {
     lowSpeed = 25; highSpeed = 60; t = (speed - lowSpeed) / (highSpeed - lowSpeed);
-    lowSpeed = 1 + (0.58 - 1) * (t * t * (3 - 2 * t));
+    lowSpeed = 1 + (0.68 - 1) * (t * t * (3 - 2 * t));
     return 1 + (lowSpeed - 1) * clamp(sensitivity, 0, 1);
   }
   if (speed < 120) {
     lowSpeed = 60; highSpeed = 120; t = (speed - lowSpeed) / (highSpeed - lowSpeed);
-    lowSpeed = 0.58 + (0.30 - 0.58) * (t * t * (3 - 2 * t));
+    lowSpeed = 0.68 + (0.46 - 0.68) * (t * t * (3 - 2 * t));
     return 1 + (lowSpeed - 1) * clamp(sensitivity, 0, 1);
   }
   if (speed < 200) {
     lowSpeed = 120; highSpeed = 200; t = (speed - lowSpeed) / (highSpeed - lowSpeed);
-    lowSpeed = 0.30 + (0.16 - 0.30) * (t * t * (3 - 2 * t));
+    lowSpeed = 0.46 + (0.30 - 0.46) * (t * t * (3 - 2 * t));
     return 1 + (lowSpeed - 1) * clamp(sensitivity, 0, 1);
   }
-  return 1 + (0.16 - 1) * clamp(sensitivity, 0, 1);
+  return 1 + (0.30 - 1) * clamp(sensitivity, 0, 1);
 }
 
 /** Persistent, allocation-free steering rack state. Call once for each fixed physics step. */

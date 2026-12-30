@@ -131,8 +131,12 @@ export interface DebugMenuCallbacks {
       debris: Array<{ key: string; ownerKind: string; ownerPropUid: string; partId: string }>;
       damagedParked: Array<{ propUid: string; parts: Array<{ id: string; bent: boolean; detached: boolean }>; damagePct: number; active: boolean }>;
       selectedDebugNode: number;
+      selectedNodeOffset?: [number, number, number];
       manualEditActive: boolean;
       detachedBodies: number;
+      glassSmashed?: string[];
+      parkedGlassSmashed?: Array<{ propUid: string; panes: string[] }>;
+      glassShards?: number;
     };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
@@ -556,7 +560,6 @@ const SECTIONS: SectionDef[] = [
           { value: 'far-chase', label: 'Far Chase' },
           { value: 'driver', label: 'Driver Cockpit' },
           { value: 'hood', label: 'Hood' },
-          { value: 'cinematic', label: 'Cinematic' },
         ],
       },
       { kind: 'range', key: 'tireGripScale', label: 'Tire Grip Scale', min: 0.5, max: 1.8, step: 0.05 },
@@ -573,6 +576,9 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'suspensionDamping', label: 'Suspension Damping', min: 0.3, max: 1.2, step: 0.05 },
       { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1 },
       { kind: 'range', key: 'engineTorqueScale', label: 'Engine Torque Scale', min: 0.5, max: 1.8, step: 0.05 },
+      { kind: 'range', key: 'brakeBiasFront', label: 'Brake Bias Front', min: 0.45, max: 0.85, step: 0.01 },
+      { kind: 'range', key: 'lateralPeakSlipDeg', label: 'Lateral Peak Slip (°)', min: 5, max: 16, step: 0.5 },
+      { kind: 'range', key: 'lateralHighSlipGrip', label: 'High-Slip Grip Retention', min: 0.55, max: 0.98, step: 0.02 },
       { kind: 'range', key: 'digitalTriggerRampMs', label: 'Digital Trigger Ramp (ms)', min: 60, max: 450, step: 10 },
       { kind: 'range', key: 'stickDeadzone', label: 'Camera Stick Deadzone', min: 0.02, max: 0.25, step: 0.01 },
       { kind: 'range', key: 'cameraAutoCenterDelay', label: 'Cam Auto-Center (s)', min: 0.4, max: 4.0, step: 0.1 },
@@ -623,6 +629,10 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'partHitMargin', label: 'Part Hit Margin (m)', min: 0, max: 0.6, step: 0.02 },
       { kind: 'range', key: 'manualNodeMoveSpeed', label: 'Manual Node Move Speed (m/s)', min: 0.1, max: 3.0, step: 0.05 },
       { kind: 'bool', key: 'parkedCarDamageEnabled', label: 'Parked Car Damage & Parts' },
+      { kind: 'bool', key: 'glassSmashEnabled', label: 'Glass Smashing (Pillars / Supports)' },
+      { kind: 'range', key: 'glassSmashMinSpeedKmh', label: 'Glass Smash Min Speed (km/h)', min: 5, max: 80, step: 1 },
+      { kind: 'range', key: 'glassBreakDeformation', label: 'Glass Break Deformation (m)', min: 0.01, max: 0.2, step: 0.005 },
+      { kind: 'range', key: 'glassShardCount', label: 'Glass Shards per Pane', min: 2, max: 24, step: 1 },
     ],
   },
   {
@@ -1288,6 +1298,10 @@ export class DebugMenu {
       key !== 'partHitMargin' &&
       key !== 'manualNodeMoveSpeed' &&
       key !== 'parkedCarDamageEnabled' &&
+      key !== 'glassSmashEnabled' &&
+      key !== 'glassSmashMinSpeedKmh' &&
+      key !== 'glassBreakDeformation' &&
+      key !== 'glassShardCount' &&
       CITY_CONFIG.softBody.softnessPreset !== 'custom'
     ) {
       CITY_CONFIG.softBody.softnessPreset = 'custom';
@@ -1295,7 +1309,7 @@ export class DebugMenu {
     }
     if (
       section === 'driving' &&
-      ['tireGripScale', 'rearGripScale', 'suspensionFrequency', 'suspensionDamping', 'antiRollStiffness', 'engineTorqueScale', 'steerGamma', 'speedSensitivity', 'turnInSpeed', 'returnMultiplier', 'casterAssist'].includes(key) &&
+      ['tireGripScale', 'rearGripScale', 'suspensionFrequency', 'suspensionDamping', 'antiRollStiffness', 'engineTorqueScale', 'brakeBiasFront', 'lateralPeakSlipDeg', 'lateralHighSlipGrip', 'steerGamma', 'speedSensitivity', 'turnInSpeed', 'returnMultiplier', 'casterAssist'].includes(key) &&
       CITY_CONFIG.driving.handlingPreset !== 'custom'
     ) {
       CITY_CONFIG.driving.handlingPreset = 'custom';
@@ -2249,7 +2263,8 @@ export class DebugMenu {
                 ? `#${dmg.selectedDebugNode} (WASD / D-pad move · Q/E Z)`
                 : 'none (click a cage node)';
               const dp = dmg.damagedParked.length;
-              nextParts = `Parts: ${bent} bent · ${detached} detached / ${dmg.parts.length} · Debris:${dmg.debris.length} · Parked damaged:${dp} · Node: ${selTxt}`;
+              const glassTxt = dmg.glassSmashed && dmg.glassSmashed.length > 0 ? ` · Glass:${dmg.glassSmashed.length} smashed` : '';
+              nextParts = `Parts: ${bent} bent · ${detached} detached / ${dmg.parts.length} · Debris:${dmg.debris.length} · Parked damaged:${dp}${glassTxt} · Node: ${selTxt}`;
             } else {
               nextParts = 'Parts: — · Selected Node: none';
             }

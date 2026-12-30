@@ -71,6 +71,16 @@ export interface HeroModelMetrics {
   hasSteeringWheel: boolean;
 }
 
+export interface HeroGlassPane {
+  id: string;
+  geometry: THREE.BufferGeometry;
+  bounds: THREE.Box3;
+  center: [number, number, number];
+  halfExtents: [number, number, number];
+  /** Owning detachable part for door glass (mesh shared with the part's glassMesh). */
+  partId?: VehiclePartId;
+}
+
 export interface LoadedHeroSteeringWheel {
   geometry: THREE.BufferGeometry;
   pivotLocal: [number, number, number];
@@ -96,6 +106,8 @@ export interface LoadedHeroCarModel {
   parts?: Partial<Record<VehiclePartId, VehiclePartTemplate>>;
   /** Turnable steering wheel rig (geometry in pivot-local space; pivotLocal in chassisRoot space). */
   steeringWheel?: LoadedHeroSteeringWheel | null;
+  /** Individual smashable glass panes (windshield, rear, quarters, doors). */
+  glassPanes?: HeroGlassPane[];
   metrics: HeroModelMetrics;
   dispose(): void;
 }
@@ -182,6 +194,31 @@ const GLB_PART_NODE_IDS: Record<string, VehiclePartId> = {
   panel_quarter_RL: 'quarter_RL',
   panel_quarter_RR: 'quarter_RR',
 };
+
+// GLB glass mesh node -> smashable pane id. Headlight lenses stay in the non-smashable core glass mesh.
+const GLB_GLASS_PANE_IDS: Record<string, string> = {
+  window_windshield: 'windshield',
+  window_rear: 'rear',
+  window_quarter_L: 'quarter_L',
+  window_quarter_R: 'quarter_R',
+  window_door_L: 'door_L',
+  window_door_R: 'door_R',
+};
+
+function makeGlassPane(id: string, geometry: THREE.BufferGeometry, partId?: VehiclePartId): HeroGlassPane {
+  geometry.computeBoundingBox();
+  const bounds = (geometry.boundingBox ?? new THREE.Box3()).clone();
+  const c = bounds.getCenter(new THREE.Vector3());
+  const size = bounds.getSize(new THREE.Vector3());
+  return {
+    id,
+    geometry,
+    bounds,
+    center: [c.x, c.y, c.z],
+    halfExtents: [Math.max(0.04, size.x * 0.5), Math.max(0.04, size.y * 0.5), Math.max(0.04, size.z * 0.5)],
+    partId,
+  };
+}
 
 function materialNameOf(mesh: THREE.Mesh): string {
   const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
@@ -413,6 +450,7 @@ function computeModelBounds(
   glass: THREE.BufferGeometry | null,
   wheels: Record<HeroWheelSlot, LoadedHeroWheel>,
   parts?: Partial<Record<VehiclePartId, VehiclePartTemplate>>,
+  glassPanes?: HeroGlassPane[],
 ): { bounds: HeroModelMetrics['bounds']; chassisBounds: HeroModelMetrics['chassisBounds'] } {
   chassis.computeBoundingBox();
   const cb = chassis.boundingBox!;
@@ -431,6 +469,9 @@ function computeModelBounds(
       const part = parts[id];
       if (part) full.union(part.bounds);
     }
+  }
+  if (glassPanes) {
+    for (const pane of glassPanes) full.union(pane.bounds);
   }
   for (const spec of PLAYER_WHEEL_SPECS) {
     const wheel = wheels[spec.slot];
@@ -566,6 +607,7 @@ export function createFallbackHeroCarModel(): LoadedHeroCarModel {
     wheels,
     parts,
     steeringWheel,
+    glassPanes: [],
     metrics,
     dispose(): void {
       if (disposed) return;
@@ -603,6 +645,7 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
   const invPivotWorld = pivotNode ? pivotNode.matrixWorld.clone().invert() : null;
   const coreOpaqueParts: RawHeroPart[] = [];
   const coreGlassParts: RawHeroPart[] = [];
+  const coreGlassPaneParts = new Map<string, RawHeroPart[]>();
   const partOpaque = new Map<VehiclePartId, RawHeroPart[]>();
   const partGlass = new Map<VehiclePartId, RawHeroPart[]>();
   for (const id of VEHICLE_PART_IDS) {
@@ -675,7 +718,14 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
       }
     } else if (resolved.isGlass) {
       const rgba = GLB_GLASS_RGBA[slotName as 'glass_tinted' | 'glass_clear_lens'] ?? [0.08, 0.1, 0.12, 0.32];
-      coreGlassParts.push({ geom, partId: SPORT_COUPE_PART.GLASS, glassRgba: rgba });
+      const paneId = GLB_GLASS_PANE_IDS[obj.name];
+      if (paneId) {
+        const list = coreGlassPaneParts.get(paneId) ?? [];
+        list.push({ geom, partId: SPORT_COUPE_PART.GLASS, glassRgba: rgba });
+        coreGlassPaneParts.set(paneId, list);
+      } else {
+        coreGlassParts.push({ geom, partId: SPORT_COUPE_PART.GLASS, glassRgba: rgba });
+      }
     } else {
       pushOpaque(slotName, resolved, geom, coreOpaqueParts);
     }
@@ -726,6 +776,13 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
   }
   const chassisGeom = mergeHeroParts(coreOpaqueParts, 3, true);
   const glassGeom = coreGlassParts.length > 0 ? mergeHeroParts(coreGlassParts, 4, false) : null;
+  const glassPanes: HeroGlassPane[] = [];
+  const corePaneGeoms: THREE.BufferGeometry[] = [];
+  for (const [paneId, paneParts] of coreGlassPaneParts) {
+    const paneGeom = mergeHeroParts(paneParts, 4, false);
+    corePaneGeoms.push(paneGeom);
+    glassPanes.push(makeGlassPane(paneId, paneGeom));
+  }
 
   const parts: Partial<Record<VehiclePartId, VehiclePartTemplate>> = {};
   for (const id of VEHICLE_PART_IDS) {
@@ -739,6 +796,10 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
     } else if (glGeom) {
       parts[id] = createVehiclePartTemplate(id, glGeom, null);
     }
+  }
+  for (const doorId of ['door_L', 'door_R'] as const) {
+    const doorGlass = parts[doorId]?.glassGeometry;
+    if (doorGlass) glassPanes.push(makeGlassPane(doorId, doorGlass, doorId));
   }
 
   let steeringWheel: LoadedHeroSteeringWheel | null = null;
@@ -781,7 +842,7 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
     wheelAnchors[spec.slot] = [anchor.x, anchor.y, anchor.z];
   }
 
-  const { bounds, chassisBounds } = computeModelBounds(chassisGeom, glassGeom, wheels, parts);
+  const { bounds, chassisBounds } = computeModelBounds(chassisGeom, glassGeom, wheels, parts, glassPanes);
   const hierarchy = collectHierarchy(root);
   const firstAnchor = PLAYER_WHEEL_SPECS[0];
   const firstAnchorY = rawAnchors[firstAnchor.glbAnchorName]?.[1] ?? firstAnchor.glbAnchorY;
@@ -843,6 +904,7 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
 
   const owned: THREE.BufferGeometry[] = [chassisGeom, wheelSpinGeom, caliperGeom];
   if (glassGeom) owned.push(glassGeom);
+  for (const paneGeom of corePaneGeoms) owned.push(paneGeom);
   for (const id of VEHICLE_PART_IDS) {
     const p = parts[id];
     if (p) {
@@ -859,6 +921,7 @@ async function loadGlbHeroModel(url: string): Promise<LoadedHeroCarModel> {
     wheels,
     parts,
     steeringWheel,
+    glassPanes,
     metrics,
     dispose(): void {
       if (disposed) return;

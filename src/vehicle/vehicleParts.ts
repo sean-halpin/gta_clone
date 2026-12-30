@@ -240,8 +240,11 @@ export class VehicleDamageSystem {
         best = part;
       }
     }
-    if (!best && margin > 0) {
-      let nearDist = margin + 1e-6;
+    if (!best) {
+      // Every car-shell impact should map to a panel: fall back to the nearest panel within
+      // the configured margin (or a 0.45m safety radius for roof/pillar-adjacent contacts).
+      const searchRadius = Math.max(margin, 0.45);
+      let nearDist = searchRadius + 1e-6;
       for (const part of this.parts) {
         if (part.detached) continue;
         const d = part.bounds.distanceToPoint(this.tmpPoint);
@@ -250,6 +253,21 @@ export class VehicleDamageSystem {
           best = part;
         }
       }
+    }
+    // On a qualifying second hit, prefer detaching an already-bent panel near the contact
+    // instead of bending an adjacent fresh panel if the contact point shifted slightly.
+    if (event.closingSpeedKmh >= cfg.partDetachSpeedKmh) {
+      let bentBest: VehiclePartRuntime | null = null;
+      let bentDist = Math.max(margin, 0.35) + 1e-6;
+      for (const part of this.parts) {
+        if (part.detached || !part.bent) continue;
+        const d = part.bounds.distanceToPoint(this.tmpPoint);
+        if (d < bentDist) {
+          bentDist = d;
+          bentBest = part;
+        }
+      }
+      if (bentBest) best = bentBest;
     }
     if (!best) return result;
     result.hit.push(best.id);
@@ -293,15 +311,14 @@ export class VehicleDamageSystem {
 
 function extractTrianglesGeometry(
   src: THREE.BufferGeometry,
-  triIndices: number[],
+  vertexIndices: number[],
 ): THREE.BufferGeometry {
-  const indexAttr = src.index;
-  const srcIndex = indexAttr ? indexAttr.array : null;
   const remap = new Map<number, number>();
   const oldVerts: number[] = [];
-  const newIndices = new Uint32Array(triIndices.length);
-  for (let i = 0; i < triIndices.length; i++) {
-    const oldIdx = srcIndex ? (srcIndex[triIndices[i]] as number) : triIndices[i];
+  const newIndices = new Uint32Array(vertexIndices.length);
+  for (let i = 0; i < vertexIndices.length; i++) {
+    // `vertexIndices` already contains resolved source vertex indices (i0, i1, i2).
+    const oldIdx = vertexIndices[i];
     let ni = remap.get(oldIdx);
     if (ni === undefined) {
       ni = oldVerts.length;
