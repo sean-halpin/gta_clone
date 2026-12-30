@@ -154,7 +154,7 @@ export class HorizonImpostorManager {
       uHorizonRadius: ANALYTIC_NIGHT_UNIFORMS.uHorizonRadius,
       uHeightFogEnabled: ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled,
       uAtlasEnabled: { value: 0.0 },
-      uAtlasAoStrength: { value: 0.35 },
+      uAtlasAoStrength: { value: 0.72 },
       uAtlasAlbedoAo: { value: null },
       uAtlasNormalOrm: { value: null },
       uAtlasWindowMask: { value: null },
@@ -358,8 +358,8 @@ export class HorizonImpostorManager {
               float faceG = abs(impN.x) > 0.5 ? (impN.x > 0.0 ? 2.0 : 3.0) : (impN.z > 0.0 ? 0.0 : 1.0);
               vec4 rkG = vec4(vLayoutMetrics.w, isPodG ? 0.0 : floor(impGrid.y), floor(impGrid.x) + faceG * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
               float blindG = isPodG ? 0.0 : step(1.0 - facadeBlindHeight(rkG), impBayUv.y);
-              vec3 intDay = impBaseStyle > 1.5 ? vec3(0.065, 0.095, 0.130) : vec3(0.065, 0.072, 0.080);
-              vec3 blindCol = impBaseStyle > 1.5 ? vec3(0.32, 0.36, 0.40) : (impBaseStyle > 0.5 ? vec3(0.42, 0.39, 0.34) : vec3(0.30, 0.27, 0.22));
+              vec3 intDay = impBaseStyle > 1.5 ? vec3(0.032, 0.052, 0.078) : vec3(0.030, 0.034, 0.040);
+              vec3 blindCol = impBaseStyle > 1.5 ? vec3(0.18, 0.23, 0.30) : (impBaseStyle > 0.5 ? vec3(0.24, 0.22, 0.19) : vec3(0.16, 0.145, 0.12));
               vec3 glassDay = mix(intDay, blindCol, blindG);
               vec3 glassNight = vec3(0.018, 0.028, 0.044);
               diffuseColor.rgb = mix(diffuseColor.rgb, mix(glassDay, glassNight, uNightFactor), impIsGlass);
@@ -429,7 +429,7 @@ export class HorizonImpostorManager {
           float impMacroShadow = sampleMacroShadow(vImpWorldPos, impN) * cityCloudLight(vImpWorldPos);
           reflectedLight.directDiffuse *= impMacroShadow;
           reflectedLight.directSpecular *= impMacroShadow;
-          reflectedLight.indirectDiffuse *= mix(1.0, vImpAo * impBakedAo, 0.45);
+          reflectedLight.indirectDiffuse *= mix(1.0, vImpAo * impBakedAo, 0.65);
           // Match analyticNightLighting.ts night upper-facade lift, canyon bounce, & ambient shadow floor.
           float impCanyonMask = 1.0 - smoothstep(2.0, 26.0, vImpWorldPos.y);
           reflectedLight.indirectDiffuse += diffuseColor.rgb * (uCanyonBounceColor * (impCanyonMask * uCanyonBounceIntensity * (impIsRoof ? 0.02 : 0.14)));
@@ -819,11 +819,24 @@ export class HorizonImpostorManager {
   }
 
   needsRecenter(worldX: number, worldZ: number): boolean {
+    if (!this.mesh.visible) return false;
+    // Always keep draining queued entering horizon cells until the ring is 100% populated!
+    if (this.pendingRingAdds.length > 0) return true;
     const halfStride = IMPOSTOR_REBUILD_STRIDE_CELLS * getCellSize(this.config) * 0.5;
-    return this.mesh.visible && (
+    return (
       worldX < this.ringX - halfStride || worldX >= this.ringX + halfStride ||
       worldZ < this.ringZ - halfStride || worldZ >= this.ringZ + halfStride
     );
+  }
+
+  /** Returns the exact count of currently visible horizon impostor instances (aVisibility > 0.5). */
+  getVisibleInstanceCount(): number {
+    if (!this.mesh.visible) return 0;
+    let visible = 0;
+    for (let i = 0; i < this.mesh.count; i++) {
+      if (this.visibilityFlags[i] >= 128) visible += 1;
+    }
+    return visible;
   }
 
   syncActiveChunks(
@@ -834,8 +847,10 @@ export class HorizonImpostorManager {
     let end = -1;
     for (let i = 0; i < this.instanceCellKeys.length; i++) {
       const key = this.instanceCellKeys[i];
-      const committed = isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key);
-      const target = canHideImpostorForChunk(committed) ? 0 : 255;
+      // Released free slots have empty key '' and must remain hidden (0).
+      const target = !key
+        ? 0
+        : (canHideImpostorForChunk(isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key)) ? 0 : 255);
       if (this.visibilityFlags[i] !== target) {
         this.visibilityFlags[i] = target;
         start = Math.min(start, i);

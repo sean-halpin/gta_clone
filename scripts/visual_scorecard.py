@@ -283,6 +283,14 @@ def evaluate_gates(scorecard: dict) -> dict:
         "threshold": f"<= {GATE_SILHOUETTE_PCT}%",
         "pass": worst_sil <= GATE_SILHOUETTE_PCT,
     })
+    # Horizon presence guard (bans empty distant horizon regression)
+    h_pres = scorecard.get("horizonPresencePct", 0.0)
+    checks.append({
+        "name": "horizon_presence_pct",
+        "value": round(h_pres, 1),
+        "threshold": ">= 25.0%",
+        "pass": h_pres >= 25.0,
+    })
     # Handoff smoothness
     min_cov = scorecard["handoffSummary"]["minCoveragePct"]
     partial = scorecard["handoffSummary"]["partialLayerFrames"]
@@ -530,10 +538,23 @@ def main() -> int:
         if spike_norm > temporal_spike:
             temporal_spike = spike_norm
 
+    # Horizon Presence Guard: verify elevated skyline hero has >= 25% non-sky/non-road building pixels
+    # in the upper-horizon band (y: 25%..55%) so an empty horizon can NEVER pass silently.
+    horizon_presence_pct = 0.0
+    hero_sky_p = in_dir / "hero_crisp-morning_skyline.png"
+    if hero_sky_p.exists():
+        h_arr = np.array(Image.open(hero_sky_p).convert("RGB"), dtype=np.float32)
+        hh = h_arr.shape[0]
+        sky_sample = h_arr[: max(4, hh // 12), :, :].mean(axis=(0, 1))
+        band = h_arr[int(hh * 0.25) : int(hh * 0.55), :, :]
+        dist_from_sky = np.linalg.norm(band - sky_sample, axis=-1)
+        horizon_presence_pct = float(np.mean(dist_from_sky > 18.0) * 100.0)
+
     scorecard = {
         "backend": "nvidia-flip" if HAS_FLIP else "cielab-sobel-fallback",
         "perf": perf,
         "lookdev": lookdev_results,
+        "horizonPresencePct": round(horizon_presence_pct, 1),
         "impostorSummary": {
             "worstMeanFlip": round(worst_flip, 4),
             "meanFlipAcrossPairs": round(float(np.mean([p["meanFlip"] for p in pair_flip_scores])), 4) if pair_flip_scores else round(worst_flip, 4),

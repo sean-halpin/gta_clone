@@ -205,10 +205,10 @@ export class CityStreamer {
       removed += 1;
     }
 
-    // Amortize entering chunk generation (1 chunk/frame on steady driving, all on initial load).
+    // Amortize entering chunk generation (2 chunks/frame when moving fast so ahead chunks hit READY before swapDist).
     const halfCell = getCellSize(this.config) * 0.5;
     const { maxDistSq, maxOuterSq, parkedCarSq } = this.batchCutoffs();
-    const maxAdds = isInitialLoad ? 999 : 1;
+    const maxAdds = isInitialLoad ? 999 : (this.lastSpeedMs > 15 ? 2 : 1);
     let added = 0;
     let genTimeMs = 0;
     let poolTimeMs = 0;
@@ -309,26 +309,30 @@ export class CityStreamer {
     } else {
       const queued = this.batchPool.getPendingUploadCount();
       if (queued > 0) {
-        const budget = Math.min(10, Math.max(4, Math.ceil(queued / 6)));
-        // Cap per-frame batcher GPU buffer upload to <= 200 KB/frame (leaves headroom for impostor slices <= 256 KB total).
+        // Keep steady background uploads tight (<= 12 calls, <= 256 KB/frame) so Metal IPC stays ~1-3ms.
+        const budget = Math.min(12, Math.max(6, Math.ceil(queued / 4)));
         this.batchPool.flushDirtyUploads(
           budget,
           (key) => {
             this.lifecycle.markReady(key);
           },
-          200 * 1024,
+          256 * 1024,
         );
       }
     }
 
     // Atomic Stage-Hidden -> Commit / Hysteresis Downgrade check for all active chunks.
+    // Any STAGING chunk within <= 115m gets immediate urgent flush so dead-ahead chunks NEVER commit late.
     let commitChanged = false;
     for (const [key, cell] of this.activeCells) {
+      const distM = Math.hypot(cell.position.x - worldX, cell.position.z - worldZ);
+      if (distM <= 115 && this.lifecycle.getState(key) === 'STAGING') {
+        this.batchPool.flushChunkUploads(key, (k) => this.lifecycle.markReady(k));
+      }
       const stats = this.batchPool.getChunkUploadStats(key);
       if (stats.pending === 0 && this.lifecycle.getState(key) === 'STAGING') {
         this.lifecycle.markReady(key);
       }
-      const distM = Math.hypot(cell.position.x - worldX, cell.position.z - worldZ);
       if (this.lifecycle.tryCommit(key, distM)) {
         this.lastCommitDistM = Math.round(distM);
         commitChanged = true;
@@ -450,7 +454,13 @@ export class CityStreamer {
    * STAGING or READY chunk.
    */
   getActiveCellKeys(): ReadonlySet<string> {
-    return this.lifecycle.fillCommittedKeys(this.committedKeysCache);
+    this.lifecycle.fillCommittedKeys(this.committedKeysCache);
+    if (CITY_CONFIG.streaming.chunkShellDitherEnabled && this.chunkFadeProgress.size > 0) {
+      for (const fadingKey of this.chunkFadeProgress.keys()) {
+        this.committedKeysCache.delete(fadingKey);
+      }
+    }
+    return this.committedKeysCache;
   }
 
   getChunkStats(): { visible: number; total: number } {

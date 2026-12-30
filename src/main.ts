@@ -482,6 +482,7 @@ const finishBench = (aborted = false): void => {
   driveController.setRailMode(null);
   driveController.setAutopilotInput(null);
   const report = benchProfiler.stop();
+  (report as unknown as Record<string, unknown>).visibleHorizonImpostorCount = horizonImpostors.getVisibleInstanceCount();
   (window as unknown as Record<string, unknown>).__lastRenderBreakdown = computeRenderBreakdown(scene, renderer, camera);
   (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
   if (!aborted) {
@@ -1229,15 +1230,17 @@ function animate(now: number): void {
   cityStreamer.updateFrustum(camera);
   if (!seamFrozen) infiniteGround.update(focusPos.x, focusPos.z);
   const tImpostorStart = performance.now();
-  if (chunksChanged || fadeFinished) {
-    horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k));
-  } else if (!seamFrozen && !rebuiltSinceRender && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
-    // Repack the padded impostor ring separately from the detailed chunk upload.
+  if (!seamFrozen && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
+    // Incremental cell-slot ring pool drains <= 20 cells/frame (< 0.35ms CPU, <= 24 KB/frame)
+    // so it runs cleanly alongside chunk streaming without ever starving the distant horizon.
     rebuiltSinceRender = horizonImpostors.update(
       focusPos.x,
       focusPos.z,
       cityStreamer.getActiveCellKeys(),
     );
+  }
+  if (chunksChanged || fadeFinished) {
+    horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k));
   }
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
@@ -1355,8 +1358,8 @@ function animate(now: number): void {
     let missedAhead = 0;
     if (
       crossed &&
-      (!cityStreamer.hasActiveCell(cellX0, cellZ + 1) ||
-        !cityStreamer.hasActiveCell(cellX0 + 1, cellZ + 1) ||
+      (!cityStreamer.isChunkCommitted(`${cellX0},${cellZ + 1}`) ||
+        !cityStreamer.isChunkCommitted(`${cellX0 + 1},${cellZ + 1}`) ||
         !driveController.hasJoltChunk(cellX0, cellZ + 1) ||
         !driveController.hasJoltChunk(cellX0 + 1, cellZ + 1))
     ) missedAhead = 1;

@@ -221,6 +221,47 @@ class DirtyUploadQueue {
     return calls;
   }
 
+  /**
+   * Immediately flushes all pending dirty ranges belonging to one urgent chunk
+   * (e.g., an in-frustum chunk approaching within <= 115m) so dead-ahead buildings
+   * never starve behind peripheral/rear chunks in round-robin order.
+   */
+  flushForChunk(chunkKey: string, onChunkReady?: (chunkKey: string) => void): number {
+    if ((this.chunkPending.get(chunkKey) ?? 0) <= 0) return 0;
+    let calls = 0;
+    for (const [buf, ranges] of Array.from(this.pending.entries())) {
+      let writeIdx = 0;
+      for (let i = 0; i < ranges.length; i++) {
+        const r = ranges[i];
+        if (r.chunkKeys.includes(chunkKey)) {
+          const prereq = this.companions.get(buf);
+          if (prereq) {
+            const pRanges = this.pending.get(prereq);
+            if (pRanges) {
+              for (let j = pRanges.length - 1; j >= 0; j--) {
+                if (pRanges[j].chunkKeys.includes(chunkKey)) {
+                  const pr = pRanges.splice(j, 1)[0];
+                  markDirtyUpdateRange(prereq, pr.start, pr.count);
+                  this.finishRange(pr, onChunkReady);
+                  calls += 1;
+                }
+              }
+              if (pRanges.length === 0) this.pending.delete(prereq);
+            }
+          }
+          markDirtyUpdateRange(buf, r.start, r.count);
+          this.finishRange(r, onChunkReady);
+          calls += 1;
+        } else {
+          ranges[writeIdx++] = r;
+        }
+      }
+      ranges.length = writeIdx;
+      if (ranges.length === 0) this.pending.delete(buf);
+    }
+    return calls;
+  }
+
   clear(): void {
     this.pending.clear();
     this.companions.clear();
@@ -1179,6 +1220,10 @@ export class CityBatchPool {
     maxBytes = Number.POSITIVE_INFINITY,
   ): number {
     return this.uploads.flush(maxCalls, onChunkReady, maxBytes);
+  }
+
+  flushChunkUploads(chunkKey: string, onChunkReady?: (chunkKey: string) => void): number {
+    return this.uploads.flushForChunk(chunkKey, onChunkReady);
   }
 
   hasPendingUploads(): boolean {
