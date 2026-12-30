@@ -6,8 +6,13 @@ import type { ChunkFadeBufferRange, PropSlotRef } from './cityBatcher';
 
 const OUTER_DETAIL_PREFIXES = [
   'window-',
+  'belt-',
+  'pier-',
+  'entrance-',
+  'corner-trim',
   'roof-water-tower-',
   'roof-hvac-',
+  'roof-railing',
   'facade-',
 ];
 
@@ -387,10 +392,20 @@ export class DirtyUploadQueue {
 }
 
 export const TIER_PROPS = 1;
-export const TIER_OUTER_DETAIL = 2;
+// Every facade/roof/street detail category now shares the same commit/fade
+// lifecycle, so use one pool bit to avoid duplicate draw pools by category.
+export const TIER_OUTER_DETAIL = TIER_PROPS;
 export const TIER_PARKED_CARS = 4;
 
-type SliceCategory = 0 | 1 | 2 | 4; // 0 = permanent shell/windows, 1 = props, 2 = outer detail, 4 = parked cars
+type SliceCategory = 0 | 1 | 4; // 0 = persistent shell/windows, 1 = all distance-faded detail, 4 = parked cars
+
+/** Shared category map keeps every streamed detail pool on the same invisible-commit distance fade. */
+export function classifyCityPoolCategory(name: string): SliceCategory {
+  if (name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow') return TIER_PARKED_CARS;
+  if (OUTER_DETAIL_PREFIXES.some((prefix) => name.startsWith(prefix))) return TIER_OUTER_DETAIL;
+  if (name.startsWith('prop-') || name.startsWith('storefront-')) return TIER_PROPS;
+  return 0;
+}
 
 interface InstancedSlice {
   kind: 'instanced';
@@ -1130,22 +1145,7 @@ export class CityBatchPool {
       const geom = obj.geometry;
       let mat: THREE.Material = obj.material;
       const name = obj.name || 'batched-mesh';
-      const isCulledProp =
-        name !== 'prop-lamp-pool' &&
-        name !== 'prop-faa-beacon' &&
-        name !== 'prop-parked-car-coupe' &&
-        name !== 'prop-car-contact-shadow' &&
-        (name.startsWith('prop-') || name.startsWith('storefront-'));
-      const isOuterDetail = OUTER_DETAIL_PREFIXES.some((p) => name.startsWith(p));
-      const isParkedCar = name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow';
-
-      const category: SliceCategory = isParkedCar
-        ? TIER_PARKED_CARS
-        : isOuterDetail
-          ? TIER_OUTER_DETAIL
-          : isCulledProp
-            ? TIER_PROPS
-            : 0;
+      const category = classifyCityPoolCategory(name);
 
       // On fresh mount, emit category 0 + all active tier categories.
       // On tier change, emit ONLY categories in `addedMask` (zero blinking of existing geometry!).
@@ -1155,7 +1155,7 @@ export class CityBatchPool {
         return;
       }
 
-      if (isOuterDetail || isCulledProp) {
+      if (category !== 0) {
         mat = ensureDistanceFadeMaterial(mat);
       }
 

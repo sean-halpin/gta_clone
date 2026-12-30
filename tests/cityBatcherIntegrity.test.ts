@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { CityBatchPool, DirtyUploadQueue } from '../src/world/cityBatchPool';
+import {
+  CityBatchPool,
+  DirtyUploadQueue,
+  TIER_OUTER_DETAIL,
+  TIER_PROPS,
+  classifyCityPoolCategory,
+} from '../src/world/cityBatchPool';
 import { ChunkSlotPool, markDirtyUpdateRange } from '../src/world/chunkSlotPool';
 
 function fakeBuffer(bytesPerElement = 4) {
@@ -33,6 +39,18 @@ function makeCell(material: THREE.Material): THREE.Group {
 }
 
 describe('city batcher buffer integrity', () => {
+  it('routes all named facade/roof/street details through distance-faded tiers', () => {
+    for (const name of [
+      'belt-trim-trim', 'entrance-trim-metal', 'pier-wall-wall', 'corner-trim-accent',
+      'window-trim-trim', 'roof-water-tower-wood', 'roof-railing-metal', 'roof-hvac-metal',
+    ]) expect(classifyCityPoolCategory(name)).toBe(TIER_OUTER_DETAIL);
+    for (const name of [
+      'storefront-baseWall', 'storefront-mullion', 'storefront-awnings', 'storefront-trim',
+      'prop-fire-escape-metal', 'prop-ac-trim', 'prop-lamp-post', 'prop-tree-canopy',
+    ]) expect(classifyCityPoolCategory(name)).toBe(TIER_PROPS);
+    expect(classifyCityPoolCategory('batched-mesh')).toBe(0);
+  });
+
   it('keeps more than sixteen disjoint aligned ranges separate', () => {
     const attr = fakeBuffer();
     for (let i = 0; i < 50; i++) markDirtyUpdateRange(attr, i * 36, 12, 12);

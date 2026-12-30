@@ -28,7 +28,8 @@ const URGENT_CITY_UPLOAD_BUDGET_BYTES = 300 * 1024;
 const BACKGROUND_CITY_UPLOAD_BUDGET_BYTES = 48 * 1024;
 // Leave staging headroom inside the user-visible <=24 ceiling. The old wide
 // admission filled every slot on initial load before adjacent forward cells could enter.
-const MAX_PENDING_VISUAL_CHUNKS = 8;
+const MAX_PENDING_VISUAL_CHUNKS = 12;
+const DETAIL_TIER_HYSTERESIS_M = 20;
 
 /**
  * Streams a bounded window of procedurally generated city cells around a world position.
@@ -41,6 +42,7 @@ export class CityStreamer {
   private readonly builder: CityCellBuilder;
   private readonly batchPool = new CityBatchPool();
   private readonly activeCells = new Map<string, THREE.Group>();
+  private readonly parkCellCache = new Map<string, boolean>();
   private readonly pendingLifecycleReleases = new Set<string>();
   private readonly enqueueFrameByKey = new Map<string, number>();
   private updateFrameSerial = 0;
@@ -127,10 +129,12 @@ export class CityStreamer {
     const fwdX = leadLen > 0.5 ? leadX / leadLen : 0;
     const fwdZ = leadLen > 0.5 ? leadZ / leadLen : 0;
     const hasForwardDir = leadLen > 0.5;
-    const swapDistM = Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius);
+    // The persistent LOD0 shell radius is its own streaming contract. Fog may
+    // begin elsewhere, but must not silently pull hero commits inside this seam.
+    const swapDistM = CITY_CONFIG.streaming.chunkLoadRadius;
     // Keep a narrow, depth-prioritized forward corridor with enough lead time
     // to finish one 83-layer cell under the bounded per-frame upload budget.
-    const stagingLeadM = Math.max(38, this.lastSpeedMs * 4.2);
+    const stagingLeadM = Math.max(38, this.lastSpeedMs * 5.2);
 
     const cellSize = getCellSize(this.config);
     const cellSupportM = cellSize * Math.SQRT1_2;
@@ -160,6 +164,7 @@ export class CityStreamer {
       );
 
       const desiredCoords: Array<{ cx: number; cz: number }> = [];
+      const activeKeys = new Set(this.activeCells.keys());
       for (let dx = -desiredRadius.loadRadiusCells; dx <= desiredRadius.loadRadiusCells; dx++) {
         for (let dz = -desiredRadius.loadRadiusCells; dz <= desiredRadius.loadRadiusCells; dz++) {
           const cx = center.cx + dx;
@@ -168,24 +173,42 @@ export class CityStreamer {
           const wz = cz * cellSize - worldZ;
           const dist = Math.hypot(wx, wz);
           if (dist <= coreLoadRadiusM) {
+            const key = cellKey(cx, cz);
+            // Once moving, do not admit new work behind the car. Existing cells
+            // remain desired only while they are inside the forward half-plane.
+            if (hasForwardDir && (wx * fwdX + wz * fwdZ) / Math.max(dist, 1e-3) < -0.2 && !activeKeys.has(key)) {
+              continue;
+            }
             desiredCoords.push({ cx, cz });
             continue;
           }
           if (hasForwardDir && dist <= lookAheadRadiusM) {
             const forwardDot = (wx * fwdX + wz * fwdZ) / Math.max(dist, 1e-3);
             const lateralM = Math.abs(wx * fwdZ - wz * fwdX);
-            // Outside the hero ring, stage a two-block-wide velocity corridor.
-            // The one-block half-width excluded cells whose centers sit on an
-            // adjacent avenue lane, leaving them to start uploads too close to 130m.
-            if (forwardDot >= 0.72 && lateralM <= cellSize) desiredCoords.push({ cx, cz });
+            // Stage a four-block-wide corridor around the velocity vector so
+            // both avenue sides are already READY at the shell seam.
+            if (forwardDot >= 0.72 && lateralM <= cellSize * 2) desiredCoords.push({ cx, cz });
           }
         }
       }
 
-      const activeKeys = new Set(this.activeCells.keys());
-      const { toAdd } = diffCells(activeKeys, desiredCoords);
-      // Frustum-prioritized staging queue: in-frustum chunks along the camera look ray closest
-      // to the swap boundary ALWAYS stage first; out-of-frustum / behind-camera chunks defer.
+      // Preserve unfinished admissions across cell-boundary replans. Replacing
+      // this queue every 38m let a distant edge cell repeatedly lose its place.
+      const desiredKeySet = new Set<string>();
+      for (const c of desiredCoords) desiredKeySet.add(cellKey(c.cx, c.cz));
+      const retainedAdds: typeof this.pendingAddQueue = [];
+      const plannedKeys = new Set(activeKeys);
+      for (const queued of this.pendingAddQueue) {
+        if (!activeKeys.has(queued.key) && desiredKeySet.has(queued.key)) {
+          retainedAdds.push(queued);
+          plannedKeys.add(queued.key);
+        }
+      }
+      this.pendingAddQueue.length = 0;
+      for (const queued of retainedAdds) this.pendingAddQueue.push(queued);
+      const { toAdd } = diffCells(plannedKeys, desiredCoords);
+      // Frustum-prioritized staging queue: preserve the already admitted prefix,
+      // then append newly visible forward-corridor chunks in time-to-intercept order.
       this.pendingAddQueue.length = 0;
       const scoreChunk = (cx: number, cz: number): number => {
         const dx = cx * cellSize - worldX;
@@ -193,24 +216,25 @@ export class CityStreamer {
         const dist = Math.hypot(dx, dz);
         if (!hasForwardDir || dist < 1e-3) return dist;
         const dot = (dx * fwdX + dz * fwdZ) / dist;
-        // Dead-ahead hero chunks get pre-staged first, ordered by time-to-intercept
-        // at the 130m seam. A lateral penalty defers peripheral cells.
-        if (dot >= 0.72) {
-          const longitudinalM = dx * fwdX + dz * fwdZ;
-          const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
-          const timeToSeamSec = (longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs);
-          // Finish cells nearest the seam first on either side of it. Raw signed
-          // time put already-overdue interior cells ahead of a still-ahead target,
-          // filling the bounded queue before the target could be admitted.
-          return -20000 + Math.abs(timeToSeamSec) * 300 + lateralM * 2 - dot * 20;
+        // Prioritize the full forward avenue (center and up to two cells to
+        // either side) by time-to-intercept before off-axis work. Cells already
+        // inside the shell radius are still urgent: they supply the visible
+        // near avenue and must not sit behind the outer perimeter queue.
+        const longitudinalM = dx * fwdX + dz * fwdZ;
+        const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
+        if (longitudinalM >= 0 && lateralM <= cellSize * 3) {
+          const timeToSeamSec = Math.abs((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs));
+          return -20000 + timeToSeamSec * 100 + lateralM * 5 - dot * 20;
         }
         return dist + (1 - dot) * 80;
       };
       toAdd.sort((a, b) => scoreChunk(a.cx, a.cz) - scoreChunk(b.cx, b.cz));
       this.pendingRemoveQueue.length = 0;
+      const pendingBase = this.getPendingVisualCount();
+      const pendingPerAddedChunk = CITY_CONFIG.streaming.ditherFadeEnabled ? 2 : 1;
       const addCapacity = Math.max(
         0,
-        MAX_PENDING_VISUAL_CHUNKS - this.getPendingUniqueUploadCount(),
+        Math.floor((MAX_PENDING_VISUAL_CHUNKS - pendingBase) / pendingPerAddedChunk),
       );
       this.deferredCellAdds = toAdd.length > addCapacity;
       for (let i = 0; i < Math.min(toAdd.length, addCapacity); i++) {
@@ -226,22 +250,23 @@ export class CityStreamer {
         const dz = cz * cellSize - worldZ;
         const dist = Math.hypot(dx, dz);
         const forwardDot = hasForwardDir ? (dx * fwdX + dz * fwdZ) / Math.max(dist, 1e-3) : -1;
-        // Keep the 1.5-cell hysteresis on the core ring and look-ahead corridor,
-        // while allowing the 420m LOD1 proxies to replace unnecessary full hero chunks.
+        // Release rear-facing hero cells promptly while moving; the horizon tiers
+        // continue to cover them and the freed slots serve the upcoming avenue.
         const unloadRadiusM = (forwardDot >= 0.35 ? lookAheadRadiusM : coreLoadRadiusM) + cellSize * 1.5;
-        if (dist > unloadRadiusM) {
+        if ((hasForwardDir && forwardDot < -0.2 && dist > cellSize * 1.5) || dist > unloadRadiusM) {
           this.pendingRemoveQueue.push(key);
         }
       }
 
       // Queue existing chunks whose distance tier changed (closest first).
-      const { maxDistSq, maxOuterSq, parkedCarSq } = this.batchCutoffs();
+      const { maxDistSq, maxOuterSq, maxPropExitSq, maxOuterExitSq, parkedCarSq } = this.batchCutoffs();
       const tierCandidates: Array<{ key: string; distSq: number }> = [];
       for (const [key, cell] of this.activeCells) {
         const dx = cell.position.x - worldX;
         const dz = cell.position.z - worldZ;
         const dSq = dx * dx + dz * dz;
-        const tier = this.computeTierMask(dSq, maxDistSq, maxOuterSq, parkedCarSq);
+        const oldTier = this.batchPool.getChunkTier(key) ?? 0;
+        const tier = this.computeTierMask(dSq, maxDistSq, maxOuterSq, parkedCarSq, oldTier, maxPropExitSq, maxOuterExitSq);
         if (this.batchPool.getChunkTier(key) !== tier) {
           tierCandidates.push({ key, distSq: dSq });
         }
@@ -295,15 +320,12 @@ export class CityStreamer {
 
     // Amortize entering chunk generation (2 chunks/frame when moving fast so ahead chunks hit READY before swapDist).
     const halfCell = getCellSize(this.config) * 0.5;
-    const { maxDistSq, maxOuterSq, parkedCarSq } = this.batchCutoffs();
+    const { maxDistSq, maxOuterSq, maxPropExitSq, maxOuterExitSq, parkedCarSq } = this.batchCutoffs();
     const maxAdds = isInitialLoad ? 999 : (this.lastSpeedMs > 15 ? 2 : 1);
     let added = 0;
     let genTimeMs = 0;
     let poolTimeMs = 0;
-    while (
-      this.pendingAddQueue.length > 0 && added < maxAdds &&
-      this.getPendingVisualCount() <= MAX_PENDING_VISUAL_CHUNKS
-    ) {
+    while (this.pendingAddQueue.length > 0 && added < maxAdds) {
       const coord = this.pendingAddQueue.shift()!;
       if (this.activeCells.has(coord.key)) continue;
       const g0 = performance.now();
@@ -331,12 +353,11 @@ export class CityStreamer {
       const dx = cellGroup.position.x - worldX;
       const dz = cellGroup.position.z - worldZ;
       const distM = Math.hypot(dx, dz);
-      const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq);
+      const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq, 0, maxPropExitSq, maxOuterExitSq);
       // Deterministic radial jitter (+/-12m) breaks up straight rectangular chunk commit lines.
       const cellHash = Math.abs((coord.cx * 73856093) ^ (coord.cz * 19349663)) % 25;
-      // LOD0 may commit only at/inside the 130m hero ring. Keep a small inward
-      // jitter so cell seams are not perfectly straight, but never let a full hero
-      // chunk own visibility beyond the proxy seam.
+      // LOD0 may commit only at/inside the configured persistent-shell ring.
+      // Keep a small inward jitter so cell seams are not perfectly straight.
       const radialUpgradeDistM = Math.max(40, swapDistM - (cellHash % 7));
       const lcEntry = this.lifecycle.beginStaging(cellData.key, radialUpgradeDistM, 1, {
         startCommitted: isInitialLoad && distM <= radialUpgradeDistM,
@@ -369,24 +390,30 @@ export class CityStreamer {
       const p0 = performance.now();
       while (
         this.pendingTierQueue.length > 0 && updated < maxTierUpdates &&
-        this.getPendingVisualCount() < MAX_PENDING_VISUAL_CHUNKS
+        this.getPendingVisualCount() < MAX_PENDING_VISUAL_CHUNKS - 1
       ) {
         const key = this.pendingTierQueue.shift()!;
         const cellGroup = this.activeCells.get(key);
         if (!cellGroup) continue;
         const dx = cellGroup.position.x - worldX;
         const dz = cellGroup.position.z - worldZ;
-        const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq);
+        const oldTier = this.batchPool.getChunkTier(key) ?? 0;
+        const tier = this.computeTierMask(
+          dx * dx + dz * dz,
+          maxDistSq,
+          maxOuterSq,
+          parkedCarSq,
+          oldTier,
+          maxPropExitSq,
+          maxOuterExitSq,
+        );
         if (this.batchPool.getChunkTier(key) !== tier) {
           const fadeVal = this.chunkFadeProgress.has(key) ? (this.cellFades.get(key) ?? 1) : 1;
           const slotId = this.lifecycle.getSlotId(key);
           const lifecycleEntry = this.lifecycle.getEntry(key);
-          if (lifecycleEntry?.state === 'COMMITTED') {
-            // A tier change adds new GPU slices. Hide the old LOD0 slot before
-            // writing those slices, then recommit only after the refreshed
-            // chunk's full upload queue reaches READY.
-            this.lifecycle.demoteToReady(key);
-          }
+          // A category change only appends/removes DETAIL slices. Keep an already
+          // committed CORE_SHELL visible while those invisible-distance-faded
+          // detail ranges upload or clear; never demote the whole building.
           this.batchPool.setChunk(
             key,
             cellGroup,
@@ -448,7 +475,7 @@ export class CityStreamer {
         if (distM > swapDistM + stagingLeadM) continue;
         const forwardDot = (dx * fwdX + dz * fwdZ) / Math.max(distM, 1e-3);
         const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
-        if (forwardDot < 0.72 || lateralM > cellSize) continue;
+        if (forwardDot < 0.35 || lateralM > cellSize * 2) continue;
         const longitudinalM = dx * fwdX + dz * fwdZ;
         const timeToSeam = Math.abs((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs));
         if (timeToSeam < bestTimeToSeam) {
@@ -580,6 +607,20 @@ export class CityStreamer {
 
   getActiveCellCount(): number {
     return this.activeCells.size;
+  }
+
+  getAllocatedChunkSlotCount(): number {
+    return this.lifecycle.getAllocatedSlotCount();
+  }
+
+  /** Cached deterministic park lookup for allocation-free forward-corridor telemetry. */
+  isParkCell(cx: number, cz: number): boolean {
+    const key = cellKey(cx, cz);
+    const cached = this.parkCellCache.get(key);
+    if (cached !== undefined) return cached;
+    const isPark = generateCell(cx, cz, this.config).isPark;
+    this.parkCellCache.set(key, isPark);
+    return isPark;
   }
 
   getPendingVisualCount(): number {
@@ -935,22 +976,21 @@ export class CityStreamer {
     this.builder.dispose();
   }
 
-  private batchCutoffs(): { maxDistSq: number; maxOuterSq: number; parkedCarSq: number } {
-    // Pad both street prop and outer detail CPU cutoffs by outerDetailPadding (>= 60m,
-    // covering ~27m chunk bounding radius + ~27m diagonal cell travel slack between rebuilds)
-    // so every detail mesh mounts while still 100% dithered out.
-    const pad = Math.max(0, CITY_CONFIG.streaming.outerDetailPadding);
-    const ditherCeiling = CITY_CONFIG.streaming.detailFadeFar + pad;
-    const effectivePropRadius = CITY_CONFIG.streaming.smoothDetailDither
-      ? Math.max(CITY_CONFIG.streaming.streetDetailRadius, ditherCeiling)
-      : CITY_CONFIG.streaming.streetDetailRadius;
-    const effectiveOuterRadius = CITY_CONFIG.streaming.smoothDetailDither
-      ? Math.max(CITY_CONFIG.streaming.outerDetailRadius, ditherCeiling)
-      : CITY_CONFIG.streaming.outerDetailRadius;
+  private batchCutoffs(): {
+    maxDistSq: number;
+    maxOuterSq: number;
+    maxPropExitSq: number;
+    maxOuterExitSq: number;
+    parkedCarSq: number;
+  } {
+    const propRadius = Math.max(0, CITY_CONFIG.streaming.streetDetailRadius);
+    const outerRadius = Math.max(0, CITY_CONFIG.streaming.outerDetailRadius);
     const parkedCarRadius = Math.max(0, CITY_CONFIG.streaming.parkedCarRenderRadius);
     return {
-      maxDistSq: effectivePropRadius ** 2,
-      maxOuterSq: effectiveOuterRadius ** 2,
+      maxDistSq: propRadius ** 2,
+      maxOuterSq: outerRadius ** 2,
+      maxPropExitSq: (propRadius + DETAIL_TIER_HYSTERESIS_M) ** 2,
+      maxOuterExitSq: (outerRadius + DETAIL_TIER_HYSTERESIS_M) ** 2,
       parkedCarSq: parkedCarRadius ** 2,
     };
   }
@@ -960,10 +1000,13 @@ export class CityStreamer {
     maxDistSq: number,
     maxOuterSq: number,
     parkedCarSq: number,
+    previousTier = 0,
+    maxPropExitSq = maxDistSq,
+    maxOuterExitSq = maxOuterSq,
   ): number {
     let mask = 0;
-    if (distSq <= maxDistSq) mask |= TIER_PROPS;
-    if (distSq <= maxOuterSq) mask |= TIER_OUTER_DETAIL;
+    if (distSq <= maxDistSq || ((previousTier & TIER_PROPS) !== 0 && distSq <= maxPropExitSq)) mask |= TIER_PROPS;
+    if (distSq <= maxOuterSq || ((previousTier & TIER_OUTER_DETAIL) !== 0 && distSq <= maxOuterExitSq)) mask |= TIER_OUTER_DETAIL;
     if (distSq <= parkedCarSq) mask |= TIER_PARKED_CARS;
     return mask;
   }
@@ -1002,13 +1045,14 @@ export class CityStreamer {
       }
     }
     this.displacedProps.clear();
-    const { maxDistSq, maxOuterSq, parkedCarSq } = this.batchCutoffs();
+      const { maxDistSq, maxOuterSq, maxPropExitSq, maxOuterExitSq, parkedCarSq } = this.batchCutoffs();
     for (const key of this.activeCells.keys()) {
       if (affected.size > 0 && !affected.has(key)) continue;
       const cell = this.activeCells.get(key)!;
       const dx = cell.position.x - this.lastCamX;
       const dz = cell.position.z - this.lastCamZ;
-      const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq);
+        const oldTier = this.batchPool.getChunkTier(key) ?? 0;
+        const tier = this.computeTierMask(dx * dx + dz * dz, maxDistSq, maxOuterSq, parkedCarSq, oldTier, maxPropExitSq, maxOuterExitSq);
       this.batchPool.removeChunk(key, this.propSlotMap, this.chunkFadeBuffers);
       this.batchPool.setChunk(
         key,

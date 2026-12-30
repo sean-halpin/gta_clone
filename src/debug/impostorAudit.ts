@@ -1167,8 +1167,8 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     const targetKey = cellKey(targetCx, targetCz);
     const targetWorldZ = targetCz * cellSize;
     // Match the passing filmstrip's effective capture radius, then approach the
-    // actual committed cell at the live 180m boundary with the same 1.8s lead.
-    const effectiveApproachM = Math.min(swapBoundaryM, (config.viewRadius + 1) * cellSize);
+    // actual committed cell at the live 290m shell boundary with the same 1.8s lead.
+    const effectiveApproachM = swapBoundaryM;
     const startZ = targetWorldZ - effectiveApproachM - approachSpeedMps * approachLeadSeconds;
 
     // Seed streamer cleanly at startZ so target is strictly outside real chunk radius.
@@ -1647,7 +1647,7 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
       const fTargetKey = cellKey(fTargetCx, fTargetCz);
       const fTargetX = fTargetCx * cellSize;
       const fTargetZ = fTargetCz * cellSize;
-      const fEffectiveLoadM = Math.min(swapBoundaryM, (config.viewRadius + 1) * cellSize);
+      const fEffectiveLoadM = swapBoundaryM;
       // Start cleanly outside the effective streaming radius so BOTH 100 and 200 km/h cross the commit boundary.
       // Start outside the hero radius but inside the documented 1.8s forward
       // staging corridor so the filmstrip measures a real pre-staged LOD0 handoff.
@@ -2166,11 +2166,10 @@ export function runElevatedRooftopAudit(
       // while comparing the near PCF shadow zone instead of the real LOD seam.
       const effectiveLoadM = swapBoundaryM;
       // Reuse the proven filmstrip lane/cell so this capture observes the same
-      // 130m LOD1 -> LOD0 path rather than a neighboring offset cell.
+      // 290m LOD1 -> LOD0 path rather than a neighboring offset cell.
       const targetCx = 1;
       const targetCz = 8;
-      // Wide multi-building skyline swap band (5x2 = 10 chunks spanning all 5 archetypes)
-      // at y=112m, pitch -25 deg so unoccluded mask covers >= 8% of the 1280x720 viewport.
+      // Keep the stream fixture broad, but score only the target cell's exact geometry.
       const rowCxs = [-2, -1, 0, 1, 2];
       const rowCzs = [6, 7, 8];
       const rowKeys: string[] = [];
@@ -2194,16 +2193,19 @@ export function runElevatedRooftopAudit(
           }
         }
       }
-      const camY = Math.max(112, maxFgRoofY + 24);
-      const elevPitchRad = THREE.MathUtils.degToRad(25);
-      const lookY = Math.max(14, camY - Math.tan(elevPitchRad) * (effectiveLoadM * 0.90));
+      const camY = Math.max(220, maxFgRoofY + 80);
+      // Aim through the building mass rather than above the roof: the 220m
+      // elevated oblique view already clears foreground silhouettes.
+      const lookY = 35;
 
       const targetBox = new THREE.Box3(
-        new THREE.Vector3(targetX - cellSize * 2.5, 0, (rowCzs[0] - 0.5) * cellSize),
-        new THREE.Vector3(targetX + cellSize * 2.5, 110, (rowCzs[1] + 0.5) * cellSize),
+        new THREE.Vector3((targetCx - 0.5) * cellSize, 0, (targetCz - 0.5) * cellSize),
+        new THREE.Vector3((targetCx + 0.5) * cellSize, 110, (targetCz + 0.5) * cellSize),
       );
 
-      camera.fov = 70;
+      // Frame the target cell tightly enough that one-cell real/proxy detail
+      // differences survive the 290m telephoto capture without changing range.
+      camera.fov = 14;
       camera.updateProjectionMatrix();
       cityStreamer.rebuildAll(targetX, startZ);
       horizonImpostors.update(targetX, startZ, cityStreamer.getActiveCellKeys(), true);
@@ -2225,7 +2227,9 @@ export function runElevatedRooftopAudit(
       let z = startZ;
       for (let f = 0; f < 360; f++) {
         z += speedMs * dt;
-        camera.position.set(targetX, camY, z);
+        // View the target from an oblique avenue angle so nearer blocks cannot
+        // occlude the whole target silhouette at the distant 290m seam.
+        camera.position.set(targetX - cellSize * 3, camY, z);
         camera.lookAt(targetX, lookY, targetZ);
         camera.updateMatrixWorld(true);
 
@@ -2364,16 +2368,16 @@ export function runElevatedRooftopAudit(
           const depthOnlyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
           const whiteMaskMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: true, depthWrite: true });
           const maskGroup = new THREE.Group();
-          for (const rcz of rowCzs) {
-            for (const cx of rowCxs) {
-              const cData = generateCell(cx, rcz, config);
-              if (cData.building && !cData.isPark) {
-                const wx = cx * cellSize;
-                const wz = rcz * cellSize;
-                const m = buildIsolatedImpostorMesh(cData.building, wx, wz, CITY_CONFIG.streetscape.sidewalkHeight, whiteMaskMat);
-                maskGroup.add(m);
-              }
-            }
+          const targetData = generateCell(targetCx, targetCz, config);
+          if (targetData.building && !targetData.isPark) {
+            const m = buildIsolatedImpostorMesh(
+              targetData.building,
+              targetX,
+              targetZ,
+              CITY_CONFIG.streetscape.sidewalkHeight,
+              whiteMaskMat,
+            );
+            maskGroup.add(m);
           }
 
           const occluderKeys = new Set(cityStreamer.getActiveCellKeys());

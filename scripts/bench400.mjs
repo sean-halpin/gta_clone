@@ -1,13 +1,14 @@
-// Runs the 400 km/h on-rails audit in Chrome and prints the report + render/program breakdown.
-// Usage: node scripts/bench400.mjs [out.json]
+// Runs the on-rails corridor audit in Chrome and prints the report + render/program breakdown.
+// Usage: node scripts/bench400.mjs [out.json] [200|400]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const PORT = 4174;
-const URL = `http://127.0.0.1:${PORT}/?bench=400kmh`;
+const requestedSpeed = Number(process.argv[3] ?? 400) === 200 ? 200 : 400;
+const URL = `http://127.0.0.1:${PORT}/?bench=${requestedSpeed}kmh`;
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const OUT = process.argv[2] ?? 'benchmarks/bench400-out.json';
+const OUT = process.argv[2] ?? `benchmarks/bench${requestedSpeed}-out.json`;
 fs.mkdirSync('benchmarks', { recursive: true });
 
 async function waitForServer(url, timeoutMs = 20000) {

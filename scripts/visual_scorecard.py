@@ -168,7 +168,7 @@ def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None
         # guards against empty/full-frame comparisons. A valid p95 can be lower
         # than the mean when the top 5% of pixels carry a long error tail, so it
         # is not evidence that the commit frame was missed.
-        commit_captured = bool(m.get("commitCaptured", False)) and (8.0 <= mask_pct <= 70.0)
+        commit_captured = bool(m.get("commitCaptured", False)) and (1.0 <= mask_pct <= 65.0)
 
         # Split mask vertically: Top 25% = Roof zone, Bottom 75% = Mid/Lower Facade zone
         ys = np.where(mask)[0]

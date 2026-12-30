@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultCityConfig, resetCityConfig } from '../src/config/cityConfig';
 import { restoreCityConfig, STORAGE_KEY_CONFIG } from '../src/config/persistence';
 
-describe('persisted Step A defaults', () => {
+describe('persisted Step A and B defaults', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     resetCityConfig();
   });
 
-  it('migrates saved shadow and parked-car fade values without changing tier radii', () => {
+  it('migrates saved shadow, detail fade, and decoupled shell radii', () => {
     const values = new Map<string, string>();
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
@@ -31,10 +31,14 @@ describe('persisted Step A defaults', () => {
 
     expect(restoreCityConfig()).toBe(true);
     const persisted = JSON.parse(values.get(STORAGE_KEY_CONFIG) ?? '{}');
-    expect(persisted.lighting.shadowFadeStart).toBe(50);
-    expect(persisted.lighting.shadowFadeEnd).toBe(78);
+    expect(persisted.lighting.shadowFadeStart).toBe(60);
+    expect(persisted.lighting.shadowFadeEnd).toBe(90);
     expect(persisted.streetscape.carFadeDistance).toBe(160);
-    expect(persisted.streaming.chunkLoadRadius).toBe(180);
+    expect(persisted.streaming.chunkLoadRadius).toBe(290);
+    expect(persisted.streaming.detailFadeNear).toBe(110);
+    expect(persisted.streaming.detailFadeFar).toBe(155);
+    expect(persisted.streaming.streetDetailRadius).toBe(165);
+    expect(persisted.streaming.outerDetailRadius).toBe(165);
     expect(persisted.horizon.lod1ProxyRadiusM).toBe(420);
     expect(persisted.horizon.horizonRadius).toBe(2500);
   });

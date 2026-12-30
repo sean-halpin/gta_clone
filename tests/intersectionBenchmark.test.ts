@@ -55,6 +55,8 @@ describe('intersection stress benchmark', () => {
         maxPendingVisualChunks: crossed ? 8 : 2,
         maxPendingJoltItems: crossed ? 5 : 1,
         missedAheadChunks: i === 4 ? 1 : 0,
+        forwardCorridorCoveragePct: i === 4 ? 83.3 : 100,
+        activeChunkSlots: 183 + i,
         shadowRebaked: i === 6,
         groundRecentered: i === 10,
         chunkBoundaryCrossed: crossed,
@@ -72,6 +74,9 @@ describe('intersection stress benchmark', () => {
     expect(report.missedAheadChunks).toBe(1);
     expect(report.maxPendingVisualChunks).toBe(8);
     expect(report.maxPendingJoltItems).toBe(5);
+    expect(report.minForwardCorridorCoveragePct).toBeCloseTo(83.3);
+    expect(report.meanForwardCorridorCoveragePct).toBeLessThan(100);
+    expect(report.maxActiveChunkSlots).toBe(193);
     expect(report.worstFrames).toHaveLength(5);
     expect(report.worstFrames[0].gpuOrCompositorStallMs).toBeGreaterThan(0);
     expect(report.offsetBreakdown.map((bucket) => bucket.offsetLabel)).toEqual(['T-1', 'T+0', 'T+1', 'T+2', 'T+3', 'T+4']);

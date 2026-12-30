@@ -31,6 +31,8 @@ export interface BenchFrameSample {
   missedAheadChunks: number;
   missedHeroAheadChunks?: number;
   missedJoltAheadChunks?: number;
+  forwardCorridorCoveragePct?: number;
+  activeChunkSlots?: number;
   shadowRebaked: boolean;
   groundRecentered: boolean;
   chunkBoundaryCrossed: boolean;
@@ -129,6 +131,9 @@ export interface IntersectionBenchReport {
   missedAheadChunks: number;
   missedHeroAheadChunks: number;
   missedJoltAheadChunks: number;
+  minForwardCorridorCoveragePct: number;
+  meanForwardCorridorCoveragePct: number;
+  maxActiveChunkSlots: number;
   missedAheadEvents: Array<{ frameIndex: number; crossingIndex: number; offsetFromCrossing: number; heroMissing: boolean; joltMissing: boolean }>;
   shadowRebakeCount: number;
   groundRecenterCount: number;
@@ -208,6 +213,8 @@ export class IntersectionBenchmarkProfiler {
   private readonly triangles = new Uint32Array(BENCH_RING_CAPACITY);
   private readonly programs = new Uint8Array(BENCH_RING_CAPACITY);
   private readonly speeds = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly forwardCoverage = new Float32Array(BENCH_RING_CAPACITY);
+  private readonly activeChunkSlots = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly pendingVisual = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly pendingJolt = new Uint16Array(BENCH_RING_CAPACITY);
   private readonly missedAhead = new Uint8Array(BENCH_RING_CAPACITY);
@@ -283,6 +290,10 @@ export class IntersectionBenchmarkProfiler {
       sample.horizonUploadedBufferBytes ?? 0,
       sample.missedHeroAheadChunks ?? sample.missedAheadChunks,
       sample.missedJoltAheadChunks ?? 0,
+      sample.maxPendingCellQueueChunks ?? sample.maxPendingVisualChunks,
+      sample.maxPendingCityUploadChunks ?? 0,
+      sample.forwardCorridorCoveragePct ?? 100,
+      sample.activeChunkSlots ?? 0,
     );
   }
 
@@ -295,6 +306,7 @@ export class IntersectionBenchmarkProfiler {
     cityUploadedBufferBytes = uploadedBufferBytes, horizonUploadedBufferBytes = 0,
     missedHeroAheadChunks = missedAheadChunks, missedJoltAheadChunks = 0,
     pendingCellQueueChunks = pendingVisualChunks, pendingCityUploadChunks = 0,
+    forwardCorridorCoveragePct = 100, activeChunkSlots = 0,
   ): boolean {
     if (!this.active) return false;
     const i = this.count;
@@ -323,6 +335,8 @@ export class IntersectionBenchmarkProfiler {
     this.triangles[i] = Math.max(0, triangles);
     this.programs[i] = Math.max(0, programs);
     this.speeds[i] = speedKmh;
+    this.forwardCoverage[i] = Math.max(0, Math.min(100, forwardCorridorCoveragePct));
+    this.activeChunkSlots[i] = Math.max(0, activeChunkSlots);
     this.pendingVisual[i] = Math.max(0, pendingVisualChunks);
     this.maxPendingCellQueueChunks = Math.max(this.maxPendingCellQueueChunks, pendingCellQueueChunks);
     this.maxPendingCityUploadChunks = Math.max(this.maxPendingCityUploadChunks, pendingCityUploadChunks);
@@ -352,6 +366,7 @@ export class IntersectionBenchmarkProfiler {
         maxPendingCellQueueChunks: 0, maxPendingCityUploadChunks: 0,
         idleVisualFrameCount: 0, maxCityUploadedWhenVisualIdle: 0, maxPendingJoltItems: 0,
         missedAheadChunks: 0, missedHeroAheadChunks: 0, missedJoltAheadChunks: 0,
+        minForwardCorridorCoveragePct: 100, meanForwardCorridorCoveragePct: 100, maxActiveChunkSlots: 0,
         missedAheadEvents: [],
         shadowRebakeCount: 0, groundRecenterCount: 0, maxPrograms: 0,
         maxDrawCalls: 0, maxUploadedBufferBytes: 0, maxCityUploadedBufferBytes: 0,
@@ -365,6 +380,7 @@ export class IntersectionBenchmarkProfiler {
     let framesOver95Ms = 0, maxJoltStreamMs = 0, maxBatcherMs = 0;
     let maxPendingVisualChunks = 0, maxPendingJoltItems = 0, missedAheadChunks = 0;
     let missedHeroAheadChunks = 0, missedJoltAheadChunks = 0;
+    let minForwardCorridorCoveragePct = 100, sumForwardCorridorCoveragePct = 0, maxActiveChunkSlots = 0;
     let shadowRebakeCount = 0, groundRecenterCount = 0, maxPrograms = 0, maxDrawCalls = 0, maxUploadedBufferBytes = 0;
     let maxCityUploadedBufferBytes = 0, maxHorizonUploadedBufferBytes = 0;
     let horizonBytesWhenCityIdle = 0, cityIdleFrames = 0;
@@ -385,6 +401,9 @@ export class IntersectionBenchmarkProfiler {
       shadowRebakeCount += this.shadowRebaked[i];
       groundRecenterCount += this.groundRecentered[i];
       if (this.programs[i] > maxPrograms) maxPrograms = this.programs[i];
+      if (this.forwardCoverage[i] < minForwardCorridorCoveragePct) minForwardCorridorCoveragePct = this.forwardCoverage[i];
+      sumForwardCorridorCoveragePct += this.forwardCoverage[i];
+      if (this.activeChunkSlots[i] > maxActiveChunkSlots) maxActiveChunkSlots = this.activeChunkSlots[i];
       if (this.drawCalls[i] > maxDrawCalls) maxDrawCalls = this.drawCalls[i];
       if (this.uploadedBytes[i] > maxUploadedBufferBytes) maxUploadedBufferBytes = this.uploadedBytes[i];
       if (this.cityUploadedBytes[i] > maxCityUploadedBufferBytes) maxCityUploadedBufferBytes = this.cityUploadedBytes[i];
@@ -502,6 +521,8 @@ export class IntersectionBenchmarkProfiler {
       idleVisualFrameCount: this.idleVisualFrameCount,
       maxCityUploadedWhenVisualIdle: this.maxCityUploadedWhenVisualIdle,
       missedHeroAheadChunks, missedJoltAheadChunks,
+      minForwardCorridorCoveragePct, meanForwardCorridorCoveragePct: sumForwardCorridorCoveragePct / n,
+      maxActiveChunkSlots,
       missedAheadEvents,
       shadowRebakeCount, groundRecenterCount, maxPrograms, maxDrawCalls, maxUploadedBufferBytes,
       maxCityUploadedBufferBytes, maxHorizonUploadedBufferBytes,

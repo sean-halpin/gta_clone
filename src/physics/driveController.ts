@@ -1017,6 +1017,11 @@ export class DriveModeController {
     return this.carPos;
   }
 
+  /** Reuses the cached Jolt velocity vector for streaming and shadow prediction. */
+  getCarVelocity(): THREE.Vector3 {
+    return this.carVel;
+  }
+
   getCarYaw(): number {
     this.tmpEuler.setFromQuaternion(this.carQuat, 'YXZ');
     return this.tmpEuler.y;

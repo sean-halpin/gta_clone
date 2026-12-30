@@ -4,11 +4,12 @@ import {
   saveHandlingPresetId,
 } from '../physics/handlingPresets';
 
-export const SHADOW_HALF_EXTENT = 95;
+export const SHADOW_HALF_EXTENT = 100;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
-export const HLOD_LOD0_HERO_RADIUS_M = 180;
-export const HLOD_LOD1_LOD0_DITHER_BAND_M = 25;
+export const HLOD_LOD0_HERO_RADIUS_M = 290;
+export const HLOD_LOD1_LOD0_DITHER_BAND_M = 45;
 export const HLOD_LOD1_PROXY_RADIUS_M = 420;
+export const HLOD_LOD2_LOD1_DITHER_BAND_M = 40;
 export const HLOD_LOD2_HORIZON_RADIUS_M = 2500;
 
 export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
@@ -444,8 +445,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       shadowsEnabled: true,
       shadowDarkness: 1.0,
       shadowAutoUpdate: false,
-      shadowFadeStart: 50,
-      shadowFadeEnd: 78,
+      shadowFadeStart: 60,
+      shadowFadeEnd: 90,
       pixelRatioCap: 1.5,
       cameraNear: 0.5,
       adaptiveDpr: true,
@@ -691,9 +692,9 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     streaming: {
       lockLoadRadiusToFog: false,
       chunkLoadRadius: HLOD_LOD0_HERO_RADIUS_M,
-      streetDetailRadius: 150,
+      streetDetailRadius: 165,
       outerDetailRadius: 165,
-      outerDetailPadding: 45,
+      outerDetailPadding: 20,
       parkedCarRenderRadius: 165,
       frustumCullChunks: true,
       quadrantCullingEnabled: true,
@@ -706,8 +707,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       shaderWindowTrim: true,
       analyticalMasonryRelief: true,
       vertexGeoMorphEnabled: true,
-      detailFadeNear: 120,
-      detailFadeFar: 160,
+      detailFadeNear: 110,
+      detailFadeFar: 155,
       smoothDetailDither: true,
     },
     horizon: {

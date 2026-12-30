@@ -219,6 +219,11 @@ export class ChunkLifecycleManager {
     return out;
   }
 
+  /** Number of currently allocated pooled slots, excluding the permanent reserved slot 0. */
+  getAllocatedSlotCount(): number {
+    return this.entries.size;
+  }
+
   fillCommittedKeys(out: Set<string>): Set<string> {
     out.clear();
     for (const [key, entry] of this.entries) {

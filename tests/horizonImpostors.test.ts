@@ -48,10 +48,11 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     const vis = manager.mesh.geometry.getAttribute('aVisibility') as THREE.InstancedBufferAttribute;
     const before = (vis.array as Uint8Array).slice();
     const matrixVersion = manager.mesh.instanceMatrix.version;
-    expect(manager.update(38, 0, new Set(['2,0', '1,0', '-1,0', '0,1', '0,-1']))).toBe(false);
+    // The finer one-cell ring stride advances the distant seam in smaller increments.
+    expect(manager.update(38, 0, new Set(['2,0', '1,0', '-1,0', '0,1', '0,-1']))).toBe(true);
     expect(manager.mesh.instanceMatrix.version).toBe(matrixVersion);
-    expect(before.some((v, i) => v === 0 && vis.array[i] === 128)).toBe(true);
-    expect(before.some((v, i) => v === 128 && vis.array[i] === 0)).toBe(true);
+    expect(before.some((v, i) => v < 64 && vis.array[i] >= 64)).toBe(true);
+    expect(before.some((v, i) => v >= 64 && vis.array[i] < 64)).toBe(true);
     expect(manager.uniforms.uShaderLodDistance.value).toBe(800);
 
     manager.dispose();

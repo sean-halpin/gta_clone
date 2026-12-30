@@ -12,6 +12,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## In Progress
 
+- [x] Step B + forward avenue streaming: keep the real shell active to 290m; stream details at 165m with 155→110m fade; blend LOD2/LOD1 over 440→400m and LOD1/LOD0 over 290→245m. Forward-shifted shadow and streaming priorities verified across four block columns (two on each side of the half-cell avenue center) out to 160m at 200/400km/h: 100% min/mean coverage, 0 hero/Jolt misses, max 155/255 slots, 47 programs, 106 draws, and <=315 KiB upload. Chrome visual audit, 154 tests, typecheck, and build pass.
+
 - [x] Step A: correct reversed shader smoothsteps, track the continuous shadow-fade center with a ~12m texel-aligned shadow-camera snap, fade parked cars/contact shadows over 120–160m before their existing 165m removal, and make rooftop Pre/Post captures explicitly LOD1-only versus LOD0-only with a nonzero changed-pixel scorecard gate. Verified with tests, typecheck, build, visual audit, and a 400km/h Chrome run. Do not change HLOD radii or chunk-slot allocation.
 
 - [x] Share street-canyon AO and night avenue uplight GLSL across real batch, interior pane, and horizon impostor paths.

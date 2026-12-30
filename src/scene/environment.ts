@@ -16,7 +16,8 @@ export interface EnvironmentController {
    * Keeps the tight shadow frustum centered on the player, snapped to prevent shimmering.
    * Returns true if the light target actually moved (so the caller can trigger shadowMap.needsUpdate).
    */
-  updateShadowTarget: (worldX: number, worldZ: number) => boolean;
+  updateShadowTarget: (worldX: number, worldZ: number, forwardX?: number, forwardZ?: number,
+    forwardOffsetM?: number) => boolean;
   /** Applies live CITY_CONFIG.fogSync and CITY_CONFIG.lighting changes with zero rebuild. */
   applyLiveConfig: (renderer?: THREE.WebGLRenderer) => void;
   dispose: () => void;
@@ -31,7 +32,7 @@ const SHADOW_MAP_SIZE = 2048;
 const SHADOW_TEXEL_SIZE = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
 // Snap to exact integer multiples of shadow-map texels so moving across chunks never shimmers shadows.
 // 129 shadow texels = 11.97m at the current 2048² / 190m shadow map.
-const SHADOW_SNAP_METERS = 129 * SHADOW_TEXEL_SIZE;
+const SHADOW_SNAP_METERS = 123 * SHADOW_TEXEL_SIZE;
 
 export function setupEnvironment(
   scene: THREE.Scene,
@@ -172,12 +173,23 @@ export function setupEnvironment(
     }
   };
 
-  const updateShadowTarget = (worldX: number, worldZ: number): boolean => {
+  const updateShadowTarget = (
+    worldX: number,
+    worldZ: number,
+    forwardX = 0,
+    forwardZ = 1,
+    forwardOffsetM = 0,
+  ): boolean => {
+    const forwardLength = Math.hypot(forwardX, forwardZ);
+    const dirX = forwardLength > 1e-4 ? forwardX / forwardLength : 0;
+    const dirZ = forwardLength > 1e-4 ? forwardZ / forwardLength : 1;
+    const anchorX = worldX + dirX * Math.max(0, forwardOffsetM);
+    const anchorZ = worldZ + dirZ * Math.max(0, forwardOffsetM);
     // The feather must follow the player continuously; only the shadow camera
     // target is quantized to texels to keep the cached map stable.
-    SHADOW_FADE_UNIFORMS.uShadowCenter.value.set(worldX, 0, worldZ);
-    const snapX = Math.round(worldX / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
-    const snapZ = Math.round(worldZ / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
+    SHADOW_FADE_UNIFORMS.uShadowCenter.value.set(anchorX, 0, anchorZ);
+    const snapX = Math.round(anchorX / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
+    const snapZ = Math.round(anchorZ / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
     if (snapX === lastSnapX && snapZ === lastSnapZ) {
       return false;
     }

@@ -23,7 +23,6 @@ import {
   BENCH_400_TARGET_CROSSINGS,
   BENCH_400_TARGET_SPEED_KMH,
   IntersectionBenchmarkProfiler,
-  computeVelocityLookAheadDistance,
   type IntersectionBenchReport,
 } from './debug/intersectionBenchmark';
 import {
@@ -54,6 +53,8 @@ const fpsElement = document.getElementById('fps');
 
 const config = DEFAULT_CITY_CONFIG;
 restoreCityConfig();
+const streamForwardScratch = new THREE.Vector3(0, 0, 1);
+const cameraForwardScratch = new THREE.Vector3();
 
 const scene = new THREE.Scene();
 
@@ -190,7 +191,6 @@ infiniteGround.update(camera.position.x, camera.position.z);
 
 const horizonImpostors = new HorizonImpostorManager(config);
 let rebuiltSinceRender = false;
-let deferredShadowRefreshFrames = 0;
 scene.add(horizonImpostors.mesh);
 horizonImpostors.applyLiveConfig();
 horizonImpostors.update(
@@ -448,6 +448,7 @@ const benchProfiler = new IntersectionBenchmarkProfiler();
 let idleCityUploadDiagnosticLogged = false;
 let benchPrestageSpeedKmh = 0;
 let benchResolve: ((r: IntersectionBenchReport | null) => void) | null = null;
+let firstHeroMissLogged = false;
 
 async function runIntersectionBenchmark(speedKmh: number, crossings: number): Promise<IntersectionBenchReport | null> {
   if (benchProfiler.active) return null;
@@ -457,6 +458,7 @@ async function runIntersectionBenchmark(speedKmh: number, crossings: number): Pr
   }
   const roadCenterX = driveController.snapToAvenueCenterline(0);
   benchPrestageSpeedKmh = speedKmh;
+  firstHeroMissLogged = false;
   // Hold position while the velocity-aware streaming corridor is prepared. The
   // prior warmup drove at target speed and continuously replaced the queue.
   driveController.setRailMode(roadCenterX, 0);
@@ -481,7 +483,7 @@ async function runIntersectionBenchmark(speedKmh: number, crossings: number): Pr
   });
 }
 
-const run200KmhBenchmark = (): Promise<IntersectionBenchReport | null> => runIntersectionBenchmark(205, 12);
+const run200KmhBenchmark = (): Promise<IntersectionBenchReport | null> => runIntersectionBenchmark(200, 12);
 const run400KmhBenchmark = (): Promise<IntersectionBenchReport | null> =>
   runIntersectionBenchmark(BENCH_400_TARGET_SPEED_KMH, BENCH_400_TARGET_CROSSINGS);
 
@@ -1262,21 +1264,38 @@ function animate(now: number): void {
   const fadeFinished = !seamFrozen && cityStreamer.updateFade(dt);
   lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
   const prestageSpeedKmh = benchProfiler.active ? benchProfiler.speedTargetKmh : benchPrestageSpeedKmh;
-  const benchLead = prestageSpeedKmh > 0
-    ? computeVelocityLookAheadDistance(prestageSpeedKmh, getCellSize(config))
-    : 0;
-  // Keep the immediate next cell at the front of the generation queue while maintaining a
-  // speed-derived lead target for the Jolt collider corridor.
-  const visualPriorityLead = prestageSpeedKmh > 0 ? benchLead : Math.min(benchLead, getCellSize(config));
+  const driveTelemetryForStream = drivingActive ? driveController.getTelemetry() : null;
+  const streamSpeedKmh = prestageSpeedKmh > 0 ? prestageSpeedKmh : (driveTelemetryForStream?.speedKmh ?? 0);
+  const streamSpeedMps = Math.max(0, streamSpeedKmh / 3.6);
+  if (drivingActive) {
+    const velocity = driveController.getCarVelocity();
+    const planarSpeed = Math.hypot(velocity.x, velocity.z);
+    if (planarSpeed > 2.0) {
+      streamForwardScratch.set(velocity.x / planarSpeed, 0, velocity.z / planarSpeed);
+    } else {
+      const yaw = driveController.getCarYaw();
+      streamForwardScratch.set(Math.sin(yaw), 0, Math.cos(yaw));
+    }
+  } else {
+    camera.getWorldDirection(cameraForwardScratch);
+    cameraForwardScratch.y = 0;
+    if (cameraForwardScratch.lengthSq() > 1e-6) streamForwardScratch.copy(cameraForwardScratch).normalize();
+  }
+  // Keep a 1.4s forward streaming focus, capped at 120m, so LOD0 shells and
+  // shadow casters across the visible avenue are staged ahead of the car.
+  const visualPriorityLead = Math.min(streamSpeedMps * 1.4, 120);
+  const priorityLeadSeconds = streamSpeedMps > 0.1
+    ? visualPriorityLead / streamSpeedMps
+    : 0.5;
   cityStreamer.setUploadDiagnosticsEnabled(
     benchProfiler.active && !idleCityUploadDiagnosticLogged,
   );
   const chunksChanged = !seamFrozen && cityStreamer.update(
     focusPos.x,
     focusPos.z,
-    focusPos.x,
-    focusPos.z + visualPriorityLead,
-    prestageSpeedKmh > 0 ? 2.5 : 0.5,
+    focusPos.x + streamForwardScratch.x * visualPriorityLead,
+    focusPos.z + streamForwardScratch.z * visualPriorityLead,
+    priorityLeadSeconds,
     287 * 1024,
   );
   lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;
@@ -1301,21 +1320,18 @@ function animate(now: number): void {
   }
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
-  const sunMoved = !seamFrozen && environment.updateShadowTarget(focusPos.x, focusPos.z);
-  // Only re-bake the 2048×2048 shadow map when the snapped directional light frustum actually moves,
-  // and stagger by 1 frame if a chunk batch upload just ran this frame.
+  const shadowForwardOffsetM = drivingActive ? Math.min(65, streamSpeedMps * (65 / (200 / 3.6))) : 0;
+  const sunMoved = !seamFrozen && environment.updateShadowTarget(
+    focusPos.x,
+    focusPos.z,
+    streamForwardScratch.x,
+    streamForwardScratch.z,
+    shadowForwardOffsetM,
+  );
+  // Re-bake on the same frame as each texel-snapped target move. The forward-shifted
+  // frustum must not trail the car by a frame at highway speeds.
   if (sunMoved) {
-    if (chunksChanged) {
-      deferredShadowRefreshFrames = 1;
-    } else {
-      renderer.shadowMap.needsUpdate = true;
-      deferredShadowRefreshFrames = 0;
-    }
-  } else if (deferredShadowRefreshFrames > 0) {
-    deferredShadowRefreshFrames -= 1;
-    if (deferredShadowRefreshFrames === 0) {
-      renderer.shadowMap.needsUpdate = true;
-    }
+    renderer.shadowMap.needsUpdate = true;
   }
   const shadowHeights = horizonImpostors.shadowHeightMap;
   const shadowWasUpdating = shadowHeights.updating;
@@ -1428,23 +1444,52 @@ function animate(now: number): void {
   if (benchProfiler.active && drivingActive) {
     const cp = driveController.getCarPosition();
     const cellSize = getCellSize(config);
-    // The rail runs on the half-cell avenue centerline, so the car straddles columns floor/floor+1.
     const cellX0 = Math.floor(cp.x / cellSize);
     const cellZ = Math.round(cp.z / cellSize);
     const crossed = benchProfiler.updateCell(cellX0, cellZ);
-    const missedHeroAhead = crossed && (
-      !cityStreamer.isChunkCommitted(`${cellX0},${cellZ + 1}`) ||
-      !cityStreamer.isChunkCommitted(`${cellX0 + 1},${cellZ + 1}`)
-    ) ? 1 : 0;
+    let corridorRequired = 0;
+    let corridorCommitted = 0;
+    // The half-cell centerline spans the four adjacent block rows at ±2 cells.
+    const sideMin = cellX0 - 1;
+    const sideMax = cellX0 + 2;
+    const maxForwardCells = Math.ceil(160 / cellSize) + 1;
+    for (let zOffset = 1; zOffset <= maxForwardCells; zOffset++) {
+      const targetZ = cellZ + zOffset;
+      if (targetZ * cellSize - cp.z > 160) continue;
+        for (let targetX = sideMin; targetX <= sideMax; targetX++) {
+          if (cityStreamer.isParkCell(targetX, targetZ)) continue;
+        corridorRequired++;
+        if (cityStreamer.isChunkCommitted(`${targetX},${targetZ}`)) corridorCommitted++;
+      }
+    }
+    const forwardCorridorCoveragePct = corridorRequired > 0
+      ? (corridorCommitted / corridorRequired) * 100
+      : 100;
+    const missedHeroAhead = crossed && corridorCommitted < corridorRequired ? 1 : 0;
     const missedJoltAhead = crossed && (
       !driveController.hasJoltChunk(cellX0, cellZ + 1) ||
       !driveController.hasJoltChunk(cellX0 + 1, cellZ + 1)
     ) ? 1 : 0;
-    if (crossed && missedHeroAhead > 0 && benchProfiler.crossings === 1) {
-      const missedKeys = [`${cellX0},${cellZ + 1}`, `${cellX0 + 1},${cellZ + 1}`];
+    if (crossed && missedHeroAhead > 0 && !firstHeroMissLogged) {
+      firstHeroMissLogged = true;
+      const missedCells: Array<Record<string, unknown>> = [];
+      for (let zOffset = 1; zOffset <= maxForwardCells; zOffset++) {
+        const targetZ = cellZ + zOffset;
+        if (targetZ * cellSize - cp.z > 160) continue;
+        for (let targetX = sideMin; targetX <= sideMax; targetX++) {
+          const key = `${targetX},${targetZ}`;
+          if (cityStreamer.isParkCell(targetX, targetZ)) continue;
+          if (!cityStreamer.isChunkCommitted(key)) {
+            missedCells.push({ key, ...cityStreamer.getChunkUploadProgress(key) });
+          }
+        }
+      }
       console.error('[heroCrossingMiss]', JSON.stringify({
-        crossing: 1,
-        cells: missedKeys.map((key) => ({ key, ...cityStreamer.getChunkUploadProgress(key) })),
+        crossing: benchProfiler.crossings + 1,
+        carPosition: cp.toArray(),
+        forward: streamForwardScratch.toArray(),
+        corridorCoveragePct: forwardCorridorCoveragePct,
+        cells: missedCells,
       }));
     }
     const missedAhead = missedHeroAhead || missedJoltAhead ? 1 : 0;
@@ -1464,6 +1509,7 @@ function animate(now: number): void {
       cityUploadedBufferBytes, horizonUploadedBufferBytes,
       missedHeroAhead, missedJoltAhead,
       cityStreamer.getPendingCellQueueCount(), cityStreamer.getPendingUploadChunkCount(),
+      forwardCorridorCoveragePct, cityStreamer.getAllocatedChunkSlotCount(),
     );
     if (done) finishBench(false);
   }

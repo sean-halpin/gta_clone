@@ -14,7 +14,10 @@ import {
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { WINDOW_PANE_LIGHTING_GLSL } from '../lighting/windowPaneLighting';
 import { HorizonShadowMap } from './horizonShadowMap';
-import { HLOD_LOD1_LOD0_DITHER_BAND_M, selectHlodTier } from './hlodTiers';
+import {
+  HLOD_LOD1_LOD0_DITHER_BAND_M,
+  HLOD_LOD2_LOD1_DITHER_BAND_M,
+} from './hlodTiers';
 import {
   computeRooftopSilhouetteBoxes,
   computeTierLayout,
@@ -25,7 +28,19 @@ import { RENDER_ORDER } from '../rendering/renderOrder';
 import { canHideImpostorForChunk } from './chunkLifecycle';
 
 const MAX_IMPOSTOR_INSTANCES = 28000;
-const IMPOSTOR_REBUILD_STRIDE_CELLS = 5;
+// Re-evaluate the 40m LOD2/LOD1 overlap at half-cell intervals so its dither
+// band cannot be skipped by a 190m ring recenter.
+const IMPOSTOR_REBUILD_STRIDE_CELLS = 1;
+
+const IMP_TIER_LOD2 = 0;
+const IMP_TIER_LOD1 = 1;
+const IMP_TIER_LOD2_BLEND = 2;
+const IMP_TIER_LOD1_BLEND = 3;
+const IMP_VIS_LOD2 = 102;
+const IMP_VIS_LOD1 = 153;
+const IMP_VIS_LOD2_BLEND = 82;
+const IMP_VIS_LOD1_BLEND = 173;
+const IMP_VIS_COMMITTED_LOD1 = 230;
 
 export interface HlodTierCounts {
   lod0HeroCells: number;
@@ -84,6 +99,7 @@ export class HorizonImpostorManager {
   private readonly tierBounds = new Float32Array(MAX_IMPOSTOR_INSTANCES * 3);
   private readonly localOrigins = new Float32Array(MAX_IMPOSTOR_INSTANCES * 2);
   private readonly visibilityFlags = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
+  private readonly tierFlags = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
 
   private readonly masonryAttr: THREE.InstancedBufferAttribute;
   private readonly spandrelAttr: THREE.InstancedBufferAttribute;
@@ -140,7 +156,7 @@ export class HorizonImpostorManager {
     let start = this.mesh.count;
     let end = -1;
     for (let slot = 0; slot < this.mesh.count; slot++) {
-      const target = key && this.instanceCellKeys[slot] === key ? 128 : 0;
+      const target = key && this.instanceCellKeys[slot] === key ? IMP_VIS_LOD1 : 0;
       if (this.visibilityFlags[slot] === target) continue;
       this.visibilityFlags[slot] = target;
       start = Math.min(start, slot);
@@ -153,13 +169,13 @@ export class HorizonImpostorManager {
     }
   }
 
-  /** Audit-only single-cell override: 128 is solid LOD1, 0 hides its proxy. */
+  /** Audit-only single-cell override: the LOD1 tier is solid; 0 hides its proxy. */
   setCellVisibleForAudit(key: string, visible: boolean): void {
     const entry = this.cellToSlots.get(key);
     if (!entry) return;
     let start = this.mesh.count;
     let end = -1;
-    const target = visible ? 128 : 0;
+    const target = visible ? IMP_VIS_LOD1 : 0;
     for (const slot of entry.slots) {
       if (this.visibilityFlags[slot] === target) continue;
       this.visibilityFlags[slot] = target;
@@ -215,6 +231,8 @@ export class HorizonImpostorManager {
       uImpostorFogEnabled: { value: CITY_CONFIG.horizon.impostorFogEnabled ? 1.0 : 0.0 },
       uVertexAoIntensity: { value: CITY_CONFIG.horizon.impostorVertexAoIntensity },
       uLod0HeroRadiusM: { value: CITY_CONFIG.streaming.chunkLoadRadius },
+      uLod1ProxyRadiusM: { value: CITY_CONFIG.horizon.lod1ProxyRadiusM },
+      uLod2Lod1BandM: { value: HLOD_LOD2_LOD1_DITHER_BAND_M },
       uSunPerMeter: { value: new THREE.Vector2(0.49 / 0.53, 0.69 / 0.53) },
       uSkyZenithColor: { value: new THREE.Color(CITY_CONFIG.skyDome.zenithColor) },
       uFogColor: ANALYTIC_NIGHT_UNIFORMS.uFogColor,
@@ -261,7 +279,11 @@ export class HorizonImpostorManager {
           attribute vec2 aLocalOrigin;
           attribute float aVisibility;
           varying float vImpSwapFadeActive;
+          varying float vImpLod1Tier;
+          varying float vImpLodTransitionActive;
           uniform float uLod0HeroRadiusM;
+          uniform float uLod1ProxyRadiusM;
+          uniform float uLod2Lod1BandM;
           uniform float uVertexAoIntensity;
 
           varying vec3 vImpWorldPos;
@@ -287,7 +309,11 @@ export class HorizonImpostorManager {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
-          vImpSwapFadeActive = step(0.70, aVisibility);
+          vImpLod1Tier = step(0.50, aVisibility);
+          vImpLodTransitionActive =
+            step(0.28, aVisibility) * (1.0 - step(0.38, aVisibility)) +
+            step(0.62, aVisibility) * (1.0 - step(0.75, aVisibility));
+          vImpSwapFadeActive = step(0.85, aVisibility);
           vMasonryColor = aMasonryColor;
           vSpandrelColor = aSpandrelColor;
           vTrimColor = aTrimColor;
@@ -344,6 +370,8 @@ export class HorizonImpostorManager {
           uniform float uImpostorFogEnabled;
           uniform float uAtlasEnabled;
           uniform float uLod0HeroRadiusM;
+          uniform float uLod1ProxyRadiusM;
+          uniform float uLod2Lod1BandM;
           uniform float uAtlasAoStrength;
           uniform sampler2D uAtlasAlbedoAo;
           uniform sampler2D uAtlasNormalOrm;
@@ -364,6 +392,8 @@ export class HorizonImpostorManager {
           varying vec4 vRoofMetrics;
           varying float vImpFogDepth;
           varying float vImpSwapFadeActive;
+          varying float vImpLod1Tier;
+          varying float vImpLodTransitionActive;
 
           ${SHARED_HEIGHT_FOG_GLSL}
           ${HORIZON_SHADOW_GLSL}
@@ -660,13 +690,33 @@ export class HorizonImpostorManager {
           if (uAmbientShadowFloor > 0.001) {
             outgoingLight = max(outgoingLight, diffuseColor.rgb * (uAmbientShadowFloor * impCanyonMask));
           }
+          float impDistanceToCamera = length(vImpWorldPos.xz - cameraPosition.xz);
+          float impIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          float impCoverage = 1.0;
+          float impKeepBelowThreshold = 1.0;
+          if (vImpLodTransitionActive > 0.5) {
+            float lod1HalfBand = uLod2Lod1BandM * 0.5;
+            float lod1Coverage = 1.0 - smoothstep(
+              uLod1ProxyRadiusM - lod1HalfBand,
+              uLod1ProxyRadiusM + lod1HalfBand,
+              impDistanceToCamera
+            );
+            impCoverage = lod1Coverage;
+            impKeepBelowThreshold = vImpLod1Tier;
+          }
           if (vImpSwapFadeActive > 0.5) {
             float swapRadius = uLod0HeroRadiusM;
-            float distToCamera = length(vImpWorldPos.xz - cameraPosition.xz);
-            float proxyCoverage = clamp((distToCamera - (swapRadius - ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)})) / ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)}, 0.0, 1.0);
-            float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-            if (ign > proxyCoverage) discard;
+            float proxyCoverage = clamp(
+              (impDistanceToCamera - (swapRadius - ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)})) /
+                ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)},
+              0.0,
+              1.0
+            );
+            impCoverage = proxyCoverage;
+            impKeepBelowThreshold = 1.0;
           }
+          if ((impKeepBelowThreshold > 0.5 && impIgn > impCoverage) ||
+              (impKeepBelowThreshold <= 0.5 && impIgn <= impCoverage)) discard;
           #include <opaque_fragment>
           `,
         )
@@ -769,6 +819,7 @@ export class HorizonImpostorManager {
     // atlas PBR material, shared shadows/AO/fog). Beyond 420m, LOD2 uses one simple
     // block per building. Both tiers share this ring and never overlap per cell.
     const lod1Radius = THREE.MathUtils.clamp(CITY_CONFIG.horizon.lod1ProxyRadiusM, 130, horizonRadius);
+    const lod1DetailEdge = lod1Radius + HLOD_LOD2_LOD1_DITHER_BAND_M * 0.5;
     const crownDetailSq = Math.pow(Math.min(horizonRadius, 1200), 2);
     const bayW = METRIC.bayWidth;
     const floorH = METRIC.shaftFloorHeight;
@@ -856,6 +907,10 @@ export class HorizonImpostorManager {
       this.localOrigins[slot * 2] = originX;
       this.localOrigins[slot * 2 + 1] = originZ;
       this.visibilityFlags[slot] = visibleByte;
+      this.tierFlags[slot] = visibleByte === IMP_VIS_LOD2_BLEND ? IMP_TIER_LOD2_BLEND
+        : visibleByte === IMP_VIS_LOD1_BLEND ? IMP_TIER_LOD1_BLEND
+          : visibleByte === IMP_VIS_LOD1 || visibleByte === IMP_VIS_COMMITTED_LOD1 ? IMP_TIER_LOD1
+            : IMP_TIER_LOD2;
       this.instanceCellKeys[slot] = cellKeyStr;
       writtenSlots.push(slot);
     };
@@ -883,9 +938,17 @@ export class HorizonImpostorManager {
       const committed = canHideImpostorForChunk(
         isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key),
       );
-      const visibleByte = committed
-        ? (isChunkCommitted && detailed ? 255 : 0)
-        : 128;
+      const cellDistM = Math.sqrt(distSq);
+      const seamHalfBandM = HLOD_LOD2_LOD1_DITHER_BAND_M * 0.5;
+      const inLod2Lod1Blend = Math.abs(cellDistM - lod1Radius) < seamHalfBandM;
+      const lod2VisibleByte = cellDistM >= lod1Radius - seamHalfBandM
+        ? (inLod2Lod1Blend ? IMP_VIS_LOD2_BLEND : IMP_VIS_LOD2)
+        : 0;
+      const lod1VisibleByte = detailed
+        ? (committed
+          ? IMP_VIS_COMMITTED_LOD1
+          : (inLod2Lod1Blend ? IMP_VIS_LOD1_BLEND : IMP_VIS_LOD1))
+        : 0;
       const layout = computeTierLayout(cell.building);
       const palette = STYLE_PALETTES[cell.building.style];
       const sId = styleToId(cell.building.style);
@@ -897,8 +960,9 @@ export class HorizonImpostorManager {
       const push = (
         x: number, bottomY: number, height: number, z: number, w: number, d: number,
         styleId: number, originX: number, originZ: number, masonryHex: number,
-        applyEpsilon = true, illuminated = false,
+        visibleByte: number, applyEpsilon = true, illuminated = false,
       ) => {
+        if (visibleByte === 0) return;
         const slot = allocSlot();
         if (slot < 0) return;
         writeBoxAt(
@@ -909,14 +973,20 @@ export class HorizonImpostorManager {
         slots.push(slot);
       };
 
-      if (!detailed) {
-        push(wx, sidewalkY, layout.totalHeight, wz, baseW, baseD, sId, wx - baseW * 0.5, wz - baseD * 0.5, palette.wall);
-      } else {
+      if (lod2VisibleByte !== 0) {
+        push(
+          wx, sidewalkY, layout.totalHeight, wz, baseW, baseD, sId,
+          wx - baseW * 0.5, wz - baseD * 0.5, palette.wall,
+          lod2VisibleByte,
+        );
+      }
+      if (lod1VisibleByte !== 0) {
         const firstTier = layout.shaftTiers[0];
         const lowerH = layout.baseHeight + firstTier.height;
         push(
           wx + firstTier.offsetX, sidewalkY, lowerH, wz + firstTier.offsetZ, baseW, baseD, sId,
           wx + firstTier.offsetX - baseW * 0.5, wz + firstTier.offsetZ - baseD * 0.5, palette.wall,
+          lod1VisibleByte,
         );
         for (let t = 1; t < layout.shaftTiers.length; t++) {
           const tier = layout.shaftTiers[t];
@@ -925,6 +995,7 @@ export class HorizonImpostorManager {
           push(
             wx + tier.offsetX, sidewalkY + tier.startY, tier.height, wz + tier.offsetZ, tw, td, sId,
             wx + tier.offsetX - tw * 0.5, wz + tier.offsetZ - td * 0.5, palette.wall,
+            lod1VisibleByte,
           );
         }
         if (distSq <= crownDetailSq) {
@@ -935,7 +1006,7 @@ export class HorizonImpostorManager {
               wx + cb.offsetX, sidewalkY + cb.bottomY, cb.height, wz + cb.offsetZ,
               cb.width, cb.depth, 3 + sId,
               wx + cb.offsetX - cb.width * 0.5, wz + cb.offsetZ - cb.depth * 0.5,
-              cHex, !cb.isSpireOrTrim, cb.illuminated ?? false,
+              cHex, lod1VisibleByte, !cb.isSpireOrTrim, cb.illuminated ?? false,
             );
           }
         }
@@ -969,7 +1040,7 @@ export class HorizonImpostorManager {
             cx,
             cz,
             `${cx},${cz}`,
-            selectHlodTier(Math.sqrt(distSq), false, lod1Radius, horizonRadius) === 'lod1-proxy',
+            Math.sqrt(distSq) <= lod1DetailEdge,
             distSq,
           );
         }
@@ -1009,7 +1080,7 @@ export class HorizonImpostorManager {
           const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
           if (distSq > maxDistSq) continue;
           const key = `${cx},${cz}`;
-          const detailed = selectHlodTier(Math.sqrt(distSq), false, lod1Radius, horizonRadius) === 'lod1-proxy';
+          const detailed = Math.sqrt(distSq) <= lod1DetailEdge;
           const existing = this.cellToSlots.get(key);
           if (!existing || existing.detailed !== detailed) {
             this.pendingRingAdds.push({ cx, cz, key, detailed, distSq });
@@ -1025,10 +1096,10 @@ export class HorizonImpostorManager {
       const oldCount = this.cellToSlots.get(item.key)?.slots.length ?? 0;
       const cell = generateCell(item.cx, item.cz, this.config);
       if (cell.isPark) return oldCount;
-      let slots = 1;
+      let slots = Math.sqrt(item.distSq) >= lod1Radius - HLOD_LOD2_LOD1_DITHER_BAND_M * 0.5 ? 1 : 0;
       if (item.detailed) {
         const layout = computeTierLayout(cell.building);
-        slots = layout.shaftTiers.length;
+        slots += layout.shaftTiers.length;
         if (item.distSq <= crownDetailSq) {
           slots += computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns).length;
         }
@@ -1096,12 +1167,12 @@ export class HorizonImpostorManager {
     );
   }
 
-  /** Returns the exact count of currently visible horizon impostor instances (aVisibility > 0.5). */
+  /** Returns the exact count of currently visible horizon instances across both proxy tiers. */
   getVisibleInstanceCount(): number {
     if (!this.mesh.visible) return 0;
     let visible = 0;
     for (let i = 0; i < this.mesh.count; i++) {
-      if (this.visibilityFlags[i] >= 128) visible += 1;
+      if (this.visibilityFlags[i] >= 64) visible += 1;
     }
     return visible;
   }
@@ -1112,7 +1183,7 @@ export class HorizonImpostorManager {
     for (const [key, entry] of this.cellToSlots) {
       if (isChunkCommitted(key)) {
         counts.lod0HeroCells++;
-      } else if (entry.slots.length && this.visibilityFlags[entry.slots[0]] >= 128) {
+      } else if (entry.slots.length && this.visibilityFlags[entry.slots[0]] >= 64) {
         if (entry.detailed) counts.lod1ProxyCells++;
         else counts.lod2HorizonCells++;
       }
@@ -1129,13 +1200,18 @@ export class HorizonImpostorManager {
     for (let i = 0; i < this.instanceCellKeys.length; i++) {
       const key = this.instanceCellKeys[i];
       // Released free slots have empty key '' and must remain hidden (0).
-      const entry = key ? this.cellToSlots.get(key) : undefined;
       const committed = key
         ? canHideImpostorForChunk(isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key))
         : false;
+      const tier = this.tierFlags[i];
       const target = !key ? 0 : (committed
-        ? (isChunkCommitted && entry?.detailed ? 255 : 0)
-        : 128);
+        ? ((tier === IMP_TIER_LOD1 || tier === IMP_TIER_LOD1_BLEND) && isChunkCommitted
+          ? IMP_VIS_COMMITTED_LOD1
+          : 0)
+        : (tier === IMP_TIER_LOD2_BLEND ? IMP_VIS_LOD2_BLEND
+          : tier === IMP_TIER_LOD1_BLEND ? IMP_VIS_LOD1_BLEND
+            : tier === IMP_TIER_LOD1 ? IMP_VIS_LOD1
+              : IMP_VIS_LOD2));
       if (this.visibilityFlags[i] !== target) {
         this.visibilityFlags[i] = target;
         start = Math.min(start, i);
@@ -1172,6 +1248,8 @@ export class HorizonImpostorManager {
     u.uImpostorFogEnabled.value = CITY_CONFIG.horizon.impostorFogEnabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
     u.uVertexAoIntensity.value = CITY_CONFIG.horizon.impostorVertexAoIntensity;
     u.uLod0HeroRadiusM.value = CITY_CONFIG.streaming.chunkLoadRadius;
+    u.uLod1ProxyRadiusM.value = CITY_CONFIG.horizon.lod1ProxyRadiusM;
+    u.uLod2Lod1BandM.value = HLOD_LOD2_LOD1_DITHER_BAND_M;
 
     const angles = getSunAngles();
     const az = THREE.MathUtils.degToRad(angles.sunAzimuth);
