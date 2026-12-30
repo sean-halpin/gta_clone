@@ -3,6 +3,8 @@ import { CITY_CONFIG } from '../../config/cityConfig';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS } from '../../lighting/atmosphere';
 import { ANALYTIC_NIGHT_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../../lighting/analyticNightLighting';
 import { FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL, ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT } from '../../lighting/facadeLighting';
+import { WINDOW_PANE_LIGHTING_GLSL } from '../../lighting/windowPaneLighting';
+import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../../lighting/horizonShadow';
 import { CHUNK_FADE_GLSL, spatialHash } from '../../utils/spatialHash';
 import { registerAnisotropyTexture } from '../textureQuality';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
@@ -58,6 +60,10 @@ const INTERIOR_VISUALS: Record<ArchitecturalStyle, InteriorStyleVisuals> = {
     skyColor: 0x87ceeb,
   },
 };
+
+export function getInteriorStyleVisuals(style: ArchitecturalStyle): Readonly<InteriorStyleVisuals> {
+  return INTERIOR_VISUALS[style];
+}
 
 const VERTEX_SHADER = /* glsl */ `
   attribute float aBlindHeight;
@@ -167,54 +173,8 @@ const FRAGMENT_SHADER = /* glsl */ `
   ${ATMOSPHERE_FOG_GLSL}
   ${SHARED_HEIGHT_FOG_GLSL}
   ${ROOM_EMISSION_GLSL}
-
-  // Evaluates anti-aliased mullion/frame mask & signed bevel normal offsets in tangent space.
-  vec3 evalMullionLayer(vec2 uv, vec2 fw, float styleId) {
-    float mask = 0.0;
-    float bx = 0.0;
-    float by = 0.0;
-
-    // Outer frame borders
-    float edgeL = 1.0 - smoothstep(0.028 - fw.x, 0.028 + fw.x, uv.x);
-    float edgeR = 1.0 - smoothstep(0.028 - fw.x, 0.028 + fw.x, 1.0 - uv.x);
-    float edgeB = 1.0 - smoothstep(0.036 - fw.y, 0.036 + fw.y, uv.y);
-    float edgeT = 1.0 - smoothstep(0.030 - fw.y, 0.030 + fw.y, 1.0 - uv.y);
-    mask = max(max(edgeL, edgeR), max(edgeB, edgeT));
-    bx += edgeL * 0.85 - edgeR * 0.85;
-    by += edgeB * 0.9 - edgeT * 0.85;
-
-    if (styleId > 1.5) {
-      // International Style: thin vertical aluminum curtain-wall mullions + lower transom
-      float d1 = uv.x - 0.3333;
-      float m1 = 1.0 - smoothstep(0.013 - fw.x, 0.013 + fw.x, abs(d1));
-      float d2 = uv.x - 0.6667;
-      float m2 = 1.0 - smoothstep(0.013 - fw.x, 0.013 + fw.x, abs(d2));
-      float dt = uv.y - 0.20;
-      float tr = 1.0 - smoothstep(0.015 - fw.y, 0.015 + fw.y, abs(dt));
-      mask = max(mask, max(max(m1, m2), tr));
-      bx += m1 * clamp(d1 / 0.013, -1.0, 1.0) + m2 * clamp(d2 / 0.013, -1.0, 1.0);
-      by += tr * clamp(dt / 0.015, -1.0, 1.0);
-    } else if (styleId > 0.5) {
-      // Beaux-Arts: double-hung horizontal sash bar + central vertical muntin
-      float dh = uv.y - 0.50;
-      float sh = 1.0 - smoothstep(0.021 - fw.y, 0.021 + fw.y, abs(dh));
-      float dv = uv.x - 0.50;
-      float sv = 1.0 - smoothstep(0.015 - fw.x, 0.015 + fw.x, abs(dv));
-      mask = max(mask, max(sh, sv));
-      bx += sv * clamp(dv / 0.015, -1.0, 1.0);
-      by += sh * clamp(dh / 0.021, -1.0, 1.0);
-    } else {
-      // Art Deco: central vertical casement mullion + upper transom bar
-      float dv = uv.x - 0.50;
-      float mv = 1.0 - smoothstep(0.016 - fw.x, 0.016 + fw.x, abs(dv));
-      float dh = uv.y - 0.68;
-      float mh = 1.0 - smoothstep(0.016 - fw.y, 0.016 + fw.y, abs(dh));
-      mask = max(mask, max(mv, mh));
-      bx += mv * clamp(dv / 0.016, -1.0, 1.0);
-      by += mh * clamp(dh / 0.016, -1.0, 1.0);
-    }
-    return vec3(clamp(mask, 0.0, 1.0), clamp(bx, -1.0, 1.0), clamp(by, -1.0, 1.0));
-  }
+  ${WINDOW_PANE_LIGHTING_GLSL}
+  ${HORIZON_SHADOW_GLSL}
 
   void main() {
     if (uDitherFadeEnabled > 0.5 && discardChunkFragment(vChunkFade)) {
@@ -281,107 +241,38 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec2 paneTilt = (vec2(fract(vWindowSeed * 17.31), fract(vWindowSeed * 31.73)) * 2.0 - 1.0) * uPaneWarpStrength;
     vec3 N = normalize(wNorm + wRight * (pillowGrad.x * bowAmp + paneTilt.x) + wUp * (pillowGrad.y * bowAmp + paneTilt.y));
 
-    vec3 R = reflect(-V, N);
-    float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.6);
+    vec3 envReflection;
+    float fresnel;
+    float glassSpecGlint;
+    sharedWindowPaneReflection(N, V, vWorldPos, uSkyColor, uNightFactor, uFresnelStrength, vPaneSeed,
+      sunDir, envReflection, fresnel, glassSpecGlint);
     float reflectMix = mix(0.09, 0.14, uNightFactor) + fresnel * uFresnelStrength;
 
-    // Urban canyon reflection gradient: sky blue above horizon, luminous Blue-Hour teal sky (#3b7394)
-    // and warm lower-floor city-horizon bounce (#8c5828) at dusk/night.
-    vec3 nightSky = vec3(0.055, 0.165, 0.255);
-    vec3 daySky = mix(uSkyColor, vec3(0.28, 0.50, 0.78), clamp(R.y, 0.0, 1.0));
-    vec3 reflSky = mix(daySky, nightSky, uNightFactor);
-    float canyonBand = smoothstep(0.0, -0.35, R.y);
-    float buildingWin = step(0.65, fract(R.x * 14.0 + R.z * 9.0 + vPaneSeed)) * mix(0.14, 0.025, uNightFactor);
-    vec3 dayCanyon = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.14), canyonBand) + vec3(0.95, 0.82, 0.55) * buildingWin;
-    float lowMidHeight = 1.0 - smoothstep(4.0, 42.0, vWorldPos.y);
-    vec3 nightCanyon = mix(vec3(0.018, 0.042, 0.072), vec3(0.135, 0.068, 0.022), lowMidHeight * 0.52) + vec3(0.95, 0.82, 0.55) * buildingWin * 0.5;
-    vec3 reflCanyon = mix(dayCanyon, nightCanyon, uNightFactor);
-    float streetGlintMask = (1.0 - smoothstep(0.0, 18.0, vWorldPos.y)) * uNightFactor;
-    vec3 streetGlint = vec3(0.032, 0.024, 0.014) * streetGlintMask * (0.3 + fresnel * 0.7);
-    vec3 envReflection = mix(reflSky, reflCanyon, smoothstep(0.04, -0.22, R.y)) + streetGlint;
-    float glassSpecGlint = pow(max(dot(N, normalize(sunDir + V)), 0.0), 48.0) * mix(0.55, 0.18, uNightFactor);
-
-    // =========================================================================
-    // LAYER 2 & 3: Parallax-Recessed Blinds Behind Glass + Interior Room Box
-    // =========================================================================
     vec2 blindUv = vUv + uvSlope * (recessMeters + uBlindParallaxOffset * use3Layer);
-    float fromTop = 1.0 - blindUv.y;
-    vec3 behindGlassColor;
-
-    if (fromTop < vBlindHeight && blindUv.x >= 0.0 && blindUv.x <= 1.0 && blindUv.y >= 0.0 && blindUv.y <= 1.0) {
-      // 3D angled horizontal blind slats + subtle vertical ladder strings.
-      float slatPhase = fract(blindUv.y * 28.0);
-      float slatAngle = sin(slatPhase * 6.2831853);
-      vec3 slatN = normalize(wNorm + wUp * (slatAngle * 0.45));
-      float slatShade = 0.74 + 0.26 * max(dot(slatN, sunDir), 0.0);
-      float stringL = 1.0 - smoothstep(0.005, 0.012, abs(blindUv.x - 0.22));
-      float stringR = 1.0 - smoothstep(0.005, 0.012, abs(blindUv.x - 0.78));
-      float ladderMask = max(stringL, stringR) * 0.22;
-
-      vec3 blindBase = uBlindColor * slatShade * (1.0 - ladderMask);
-      float unlitBlindBase = mix(0.28, 0.012, uNightFactor);
-      vec3 blindUnlit = blindBase * unlitBlindBase;
-      vec3 blindLitRoom = facadeRoomEmission(vWindowSeed, uStyleId, blindBase * 0.82);
-      behindGlassColor = mix(blindUnlit, blindLitRoom, vLightState);
-    } else {
-      // Parallax interior room box raycast in tangent space: X/Y in [-1, 1], Z in [-uRoomDepth, 0].
-      vec3 ro = vec3(clampedGlassUv.x * 2.0 - 1.0, clampedGlassUv.y * 2.0 - 1.0, 0.0);
-
-      float invX = abs(rd.x) < 1e-4 ? 1e4 : 1.0 / rd.x;
-      float invY = abs(rd.y) < 1e-4 ? 1e4 : 1.0 / rd.y;
-      float invZ = rd.z > -1e-4 ? -1e4 : 1.0 / rd.z;
-
-      float tx = ((rd.x > 0.0 ? 1.0 : -1.0) - ro.x) * invX;
-      float ty = ((rd.y > 0.0 ? 1.0 : -1.0) - ro.y) * invY;
-      float tz = (-uRoomDepth - ro.z) * invZ;
-
-      float t = min(min(tx, ty), tz);
-      vec3 hit = ro + rd * t;
-      float depthFrac = clamp(-hit.z / uRoomDepth, 0.0, 1.0);
-
-      // Seamless 2D perspective room atlas mapping across all 5 interior faces.
-      vec2 atlasUv;
-      if (tz <= tx && tz <= ty) {
-        atlasUv = vec2(0.25, 0.25) + (hit.xy * 0.5 + 0.5) * 0.5;
-      } else if (tx <= ty) {
-        float span = 0.5 - depthFrac * 0.25;
-        float v = 0.5 + hit.y * span;
-        atlasUv = hit.x < 0.0 ? vec2(depthFrac * 0.25, v) : vec2(1.0 - depthFrac * 0.25, v);
-      } else {
-        float span = 0.5 - depthFrac * 0.25;
-        float u = 0.5 + hit.x * span;
-        atlasUv = hit.y < 0.0 ? vec2(u, depthFrac * 0.25) : vec2(u, 1.0 - depthFrac * 0.25);
-      }
-
-      vec3 texColor = texture2D(uAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
-
-      float ao = mix(1.0, 0.52, depthFrac);
-      vec3 dayDimRoom = texColor * uAmbientColor * max(uUnlitBrightness * 5.0, 0.0) * ao;
-      vec3 nightDarkGlass = vec3(0.005, 0.012, 0.022) + envReflection * 0.35;
-      vec3 dimRoom = mix(dayDimRoom, nightDarkGlass, uNightFactor);
-
-      vec3 litRoom = facadeRoomEmission(vWindowSeed, uStyleId, texColor * ao);
-      behindGlassColor = mix(dimRoom, litRoom, vLightState);
-    }
+    vec3 behindGlassColor = sharedWindowPaneRoom(clampedGlassUv, blindUv, rd, wNorm, wUp, sunDir,
+      uRoomDepth, uAmbientColor, uBlindColor, vBlindHeight, vLightState, vWindowSeed, uStyleId,
+      uNightFactor, uUnlitBrightness, envReflection, uAtlas);
 
     // Directional drop-shadow cast by outer reveal & mullions onto the recessed blinds/room.
     if (use3Layer > 0.5) {
       float topCast = 1.0 - smoothstep(0.0, 0.13, 1.0 - clampedGlassUv.y);
       float sideCast = 1.0 - smoothstep(0.0, 0.075, clampedGlassUv.x);
       vec2 shadowUv = clamp(clampedGlassUv + vec2(-0.028, 0.036), 0.0, 1.0);
-      float mullionCast = evalMullionLayer(shadowUv, fw * 1.8, uStyleId).x * 0.8;
+      float mullionCast = sharedWindowMullionLayer(shadowUv, fw * 1.8, uStyleId).x * 0.8;
       float totalShadow = clamp(max(max(topCast, sideCast * 0.75), mullionCast), 0.0, 1.0);
       behindGlassColor *= (1.0 - totalShadow * uMullionShadowStrength);
     }
 
     // Composite exterior glass Fresnel reflection + specular glint ON TOP of BOTH blinds & rooms.
     vec3 surfaceColor = mix(behindGlassColor, envReflection, reflectMix) + vec3(glassSpecGlint);
+    surfaceColor *= (1.0 - analyticalStreetCanyonAO(vWorldPos));
+    surfaceColor += analyticalNightAvenueUplight(vWorldPos, surfaceColor, uNightFactor);
 
     // =========================================================================
     // LAYER 1: 3D Beveled PBR-Shaded Mullions at Glass Plane (z = -recessDepth)
     // =========================================================================
     if (use3Layer > 0.5) {
-      vec3 mul = evalMullionLayer(clampedGlassUv, fw, uStyleId);
+      vec3 mul = sharedWindowMullionLayer(clampedGlassUv, fw, uStyleId);
       if (mul.x > 0.005) {
         vec3 bevelN = normalize(
           wNorm + wRight * (mul.y * uMullionBevelStrength * 0.85) + wUp * (mul.z * uMullionBevelStrength * 0.85)
@@ -614,6 +505,9 @@ export function createInteriorWindowMaterial(
   Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
+  uniforms.uSkySunDirection = ATMOSPHERE_UNIFORMS.uSkySunDirection;
+  uniforms.uMieFogStrength = ATMOSPHERE_UNIFORMS.uMieFogStrength;
+  Object.assign(uniforms, HORIZON_SHADOW_UNIFORMS);
   uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
   uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;
@@ -996,6 +890,9 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
   Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
+  uniforms.uSkySunDirection = ATMOSPHERE_UNIFORMS.uSkySunDirection;
+  uniforms.uMieFogStrength = ATMOSPHERE_UNIFORMS.uMieFogStrength;
+  Object.assign(uniforms, HORIZON_SHADOW_UNIFORMS);
   uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
   uniforms.uAnHeightFogFalloff = ANALYTIC_NIGHT_UNIFORMS.uHeightFogFalloff;

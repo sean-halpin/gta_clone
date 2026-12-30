@@ -114,6 +114,8 @@ export interface IntersectionBenchReport {
   shadowRebakeCount: number;
   groundRecenterCount: number;
   maxPrograms: number;
+  maxDrawCalls: number;
+  maxUploadedBufferBytes: number;
   worstFrames: WorstBenchFrame[];
   offsetBreakdown: OffsetBucketStats[];
 }
@@ -291,7 +293,8 @@ export class IntersectionBenchmarkProfiler {
         averageDistanceM: 0, avgFps: 0, onePctLowFps: 0, zeroPointOnePctLowFps: 0, p99FrameMs: 0,
         worstFrameMs: 0, framesOver95Ms: 0, avgCpuWorkMs: 0, avgSpeedKmh: 0, minSpeedKmh: 0,
         maxJoltStreamMs: 0, maxBatcherMs: 0, maxPendingVisualChunks: 0, maxPendingJoltItems: 0,
-        missedAheadChunks: 0, shadowRebakeCount: 0, groundRecenterCount: 0, maxPrograms: 0, worstFrames: [], offsetBreakdown: [],
+        missedAheadChunks: 0, shadowRebakeCount: 0, groundRecenterCount: 0, maxPrograms: 0,
+        maxDrawCalls: 0, maxUploadedBufferBytes: 0, worstFrames: [], offsetBreakdown: [],
       };
     }
 
@@ -299,7 +302,7 @@ export class IntersectionBenchmarkProfiler {
     let sumRaf = 0, sumCpu = 0, sumSpeed = 0, minSpeed = Infinity;
     let framesOver95Ms = 0, maxJoltStreamMs = 0, maxBatcherMs = 0;
     let maxPendingVisualChunks = 0, maxPendingJoltItems = 0, missedAheadChunks = 0;
-    let shadowRebakeCount = 0, groundRecenterCount = 0, maxPrograms = 0;
+    let shadowRebakeCount = 0, groundRecenterCount = 0, maxPrograms = 0, maxDrawCalls = 0, maxUploadedBufferBytes = 0;
     for (let i = 0; i < n; i++) {
       const raf = this.rafDelta[i];
       sumRaf += raf;
@@ -315,6 +318,8 @@ export class IntersectionBenchmarkProfiler {
       shadowRebakeCount += this.shadowRebaked[i];
       groundRecenterCount += this.groundRecentered[i];
       if (this.programs[i] > maxPrograms) maxPrograms = this.programs[i];
+      if (this.drawCalls[i] > maxDrawCalls) maxDrawCalls = this.drawCalls[i];
+      if (this.uploadedBytes[i] > maxUploadedBufferBytes) maxUploadedBufferBytes = this.uploadedBytes[i];
     }
 
     const avgMs = sumRaf / n;
@@ -395,7 +400,7 @@ export class IntersectionBenchmarkProfiler {
       p99FrameMs, worstFrameMs, framesOver95Ms, avgCpuWorkMs: sumCpu / n,
       avgSpeedKmh: sumSpeed / n, minSpeedKmh: Number.isFinite(minSpeed) ? minSpeed : 0,
       maxJoltStreamMs, maxBatcherMs, maxPendingVisualChunks, maxPendingJoltItems, missedAheadChunks,
-      shadowRebakeCount, groundRecenterCount, maxPrograms, worstFrames, offsetBreakdown,
+      shadowRebakeCount, groundRecenterCount, maxPrograms, maxDrawCalls, maxUploadedBufferBytes, worstFrames, offsetBreakdown,
     };
   }
 }

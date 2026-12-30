@@ -6,7 +6,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 
 const PORT = 4176;
-const URL = `http://127.0.0.1:${PORT}/?audit=impostor`;
+const URL = `http://127.0.0.1:${PORT}/`;
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const OUT_DIR = path.resolve('output/impostor-audit');
 
@@ -32,13 +32,17 @@ try {
   browser = await chromium.launch({
     executablePath: CHROME_PATH,
     headless: true,
-    args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'],
+    args: ['--use-gl=angle', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'],
   });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   await page.goto(URL);
-  await page.waitForFunction(() => window.__lastImpostorAudit, null, { timeout: 180000, polling: 500 });
-  const res = await page.evaluate(() => window.__lastImpostorAudit);
+  await page.waitForFunction(() => typeof window.__runVisualAudit === 'function' && typeof window.__getVisualAuditState === 'function', null, { timeout: 60000 });
+  await page.evaluate(() => window.__setColorGradingPreset('crisp-morning'));
+  await page.waitForFunction(() => window.__getVisualAuditState().atlasReady === true, null, { timeout: 30000 });
+  const auditEnvironment = await page.evaluate(() => window.__getVisualAuditState());
+  const res = await page.evaluate(async () => await window.__runVisualAudit());
+  res.report.auditEnvironment = auditEnvironment;
   writeDataUrl(path.join(OUT_DIR, 'impostor-archetype-montage.png'), res.archetypeMontageDataUrl);
   writeDataUrl(path.join(OUT_DIR, 'impostor-approach-strip.png'), res.approachStripDataUrl);
   if (res.timeOfDayMontageDataUrl) {
@@ -46,6 +50,19 @@ try {
   }
   if (res.handoffFilmstripDataUrl) {
     writeDataUrl(path.join(OUT_DIR, 'impostor-handoff-filmstrip.png'), res.handoffFilmstripDataUrl);
+  }
+  if (Array.isArray(res.phasePairs) && res.phasePairs.length > 0) {
+    const phaseDir = path.join(OUT_DIR, 'phase-pairs');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    const manifest = [];
+    for (const pair of res.phasePairs) {
+      const prefix = `phase_${pair.presetId}_${pair.archetypeId}`;
+      writeDataUrl(path.join(phaseDir, `${prefix}_real.png`), pair.realDataUrl);
+      writeDataUrl(path.join(phaseDir, `${prefix}_impostor.png`), pair.impostorDataUrl);
+      writeDataUrl(path.join(phaseDir, `${prefix}_mask.png`), pair.maskDataUrl);
+      manifest.push({ presetId: pair.presetId, archetypeId: pair.archetypeId, prefix });
+    }
+    fs.writeFileSync(path.join(phaseDir, 'pairs_manifest.json'), JSON.stringify(manifest, null, 2));
   }
   fs.writeFileSync(path.join(OUT_DIR, 'impostor-audit-report.json'), JSON.stringify(res.report, null, 2));
   console.log('Saved audit artifacts to', OUT_DIR);

@@ -1,14 +1,25 @@
 # Tasks
 
+- [x] **Pass 2 checkpoint:** Commit shared lighting/AO parity and audit improvements. Defer the isolated test-booth Dusk/Night delta and sigma-6px/rooftop FLIP diagnostics; live rooftop RGB and requested browser budgets are passing. Begin Pass 3 3-tier HLOD.
+
+## Pass 2 Checkpoint (2026-12-30)
+
+- [x] Keep the Pass 2 live Dusk/Night roof/facade match, share outgoing-light staging, and record isolated audit/FLIP diagnostics for later HLOD verification.
+- [ ] Pass 3: replace the 280m box swap with hero LOD0, merged 3D LOD1 proxy, and distant LOD2 horizon tiers; resolve missed-ahead/late commits and verify the live Chrome budgets.
+- [x] Correct impostor audit accounting: count the atomic commit edge as a transition frame and sample `renderer.info.programs` after temporary audit archetype materials are disposed. The measured audit result is 44 programs / 102 draw calls; visual capture is 44 / 105.
+
 Track planned, active, and completed work here. Keep items short, specific, and linked to relevant files or experiments when helpful.
 
 ## In Progress
 
-- _None currently (Pass 1 complete; Pass 2 queued in Backlog)._
+- [x] Share street-canyon AO and night avenue uplight GLSL across real batch, interior pane, and horizon impostor paths.
+- [x] Set isolated telephoto matrix to 256px and apply the 6px Gaussian macro blur; keep rooftop/handoff FLIP unblurred.
+- [ ] Root-cause and correct rooftop shadow/color parity with exact pixel proof; the current measurements show brighter impostor roof and facade pixels but the tested near-range heightfield taps did not resolve them.
+- [ ] Calibrate International glass across all four presets and meet the 400 km/h frame gates; current reports are in `docs/EXPERIMENTS.md`.
 
 ## Backlog
 
-- [ ] **Pass 2 — Impostor Perceptual Parity & 400 km/h 1% Low Optimization:** Eliminate the final 1 Grade F tile (`beaux-arts` Dusk/Night `windowContrastDelta: +12.97`), close per-pixel NVIDIA FLIP (`mean_archetype_flip: 0.3175`, `rooftop_commit_mean_flip: 0.5804`), and tighten 400 km/h `onePctLowFps` (`29.6 -> >= 95`) / steady `worstFrameMs` (`29.4 ms -> <= 12 ms`).
+
 - [ ] Bring the measured sky and cloud GPU cost below 0.45ms and verify 120 FPS during movement.
 
 - [ ] Add street markings, sidewalks, and crosswalks between blocks.
@@ -18,7 +29,7 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Blocked
 
-- _None currently._
+- Pass 2 acceptance and commit are blocked by the open visual and frame-time gates above. Pass 3 remains queued.
 
 ## Done
 

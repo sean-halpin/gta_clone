@@ -844,16 +844,16 @@ export class ManhattanBuildingGenerator {
     addInstancedModule(group, 'spandrel-column', assets.spandrelColumn, matSet, spandrelColumnMatrices, false, true);
     addInstancedModule(group, 'pier', assets.solidPier, matSet, pierMatrices, false, true);
     if (useUnifiedCorners) {
-      addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, true, true);
+      addInstancedModule(group, 'corner', assets.cornerOuter, matSet, cornerMatrices, false, true);
     }
     addInstancedModule(group, 'setback-cap', assets.setbackCap, matSet, setbackCapMatrices, false, true);
     if (useUnifiedCorners) {
       addInstancedModule(group, 'setback-corner', assets.setbackCornerCap, matSet, setbackCornerMatrices, false, true);
     }
     if (useCrowns) {
-      addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, true, true);
+      addInstancedModule(group, 'crown', assets.crownModule, matSet, crownMatrices, false, true);
       if (useUnifiedCorners) {
-        addInstancedModule(group, 'crown-corner', assets.crownCornerCap, matSet, crownCornerMatrices, true, true);
+        addInstancedModule(group, 'crown-corner', assets.crownCornerCap, matSet, crownCornerMatrices, false, true);
       }
     }
 
@@ -957,7 +957,7 @@ export class ManhattanBuildingGenerator {
         // Crowns disabled: plain flat roof with recessed mechanical bulkhead.
         addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
           makeMatrix(topX, roofY, topZ, 0),
-        ], true, true);
+        ], false, true);
       } else {
         // Art Deco roof hierarchy: never spawn water towers; strictly height-gate spires.
         const crown = chooseArtDecoCrown(config.floorCount, crownRand, topW, CITY_CONFIG.crowns);
@@ -981,7 +981,7 @@ export class ManhattanBuildingGenerator {
         // ~75%: Decorative stepped parapet wall (already emitted by crownModule) + recessed bulkhead.
         addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
           makeMatrix(topX, roofY, topZ, 0),
-        ], true, true);
+        ], false, true);
         if (topW >= 16 && topD >= 16) {
           addInstancedModule(group, 'roof-hvac', assets.roofProps.hvac, matSet, [
             makeMatrix(topX - topW * 0.32, roofY, topZ + topD * 0.32, 0),
@@ -999,12 +999,12 @@ export class ManhattanBuildingGenerator {
           cursorY += tierH;
           span *= 0.68;
         }
-        addInstancedModule(group, 'roof-ziggurat', assets.roofProps.zigguratTier, matSet, tierMatrices, true, true, true);
+        addInstancedModule(group, 'roof-ziggurat', assets.roofProps.zigguratTier, matSet, tierMatrices, false, true, true);
 
         const capH = 1.6 + crownRand() * 1.4;
         addInstancedModule(group, 'roof-ziggurat-cap', assets.roofProps.zigguratCap, matSet, [
           makeScaledMatrix(topX, cursorY, topZ, span * 1.02, capH, span * 1.02),
-        ], true, true, true);
+        ], false, true, true);
       } else {
         // Rare height-gated landmark spire (floorCount >= 28 && rng() < 0.15).
         const lanternMatrices: THREE.Matrix4[] = [];
@@ -1018,18 +1018,18 @@ export class ManhattanBuildingGenerator {
           radius *= 0.62;
         }
         // Skip illuminatedCrown clone on rare spire lanterns so glassLit never compiles lazily mid-drive.
-        addInstancedModule(group, 'roof-lantern', assets.roofProps.lanternTier, matSet, lanternMatrices, true, true, false);
+        addInstancedModule(group, 'roof-lantern', assets.roofProps.lanternTier, matSet, lanternMatrices, false, true, false);
 
         addInstancedModule(group, 'roof-spire', assets.roofProps.spireNeedle, matSet, [
           makeScaledMatrix(topX, cursorY, topZ, crown.spireRadius, crown.spireHeight, crown.spireRadius),
-        ], true, true, true);
+        ], false, true, true);
       }
       }
     } else {
       // Flat utility roofs (Beaux-Arts & International): centered bulkhead, offset water tower & HVAC.
       addInstancedModule(group, 'roof-bulkhead', assets.roofProps.bulkhead, matSet, [
         makeMatrix(topX, roofY, topZ, 0),
-      ]);
+      ], false, true);
 
       const cornerSignX = rand() > 0.5 ? 1 : -1;
       const cornerSignZ = rand() > 0.5 ? 1 : -1;
@@ -1064,7 +1064,7 @@ export class ManhattanBuildingGenerator {
       if (style === 'international' && crownRand() < 0.3) {
         addInstancedModule(group, 'roof-spire', assets.roofProps.spire, matSet, [
           makeMatrix(topX, roofY + 3.63, topZ, 0),
-        ]);
+        ], false, true);
       }
     }
 

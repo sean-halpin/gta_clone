@@ -7,6 +7,8 @@ export const WEATHER_TILE_METERS = 14000;
 export const ATMOSPHERE_UNIFORMS = {
   uSkyView: { value: null as THREE.Texture | null },
   uDirectionalFog: { value: 0 },
+  uSkySunDirection: { value: new THREE.Vector3(0, 1, 0) },
+  uMieFogStrength: { value: 0.35 },
   uWeatherMap: { value: null as THREE.Texture | null },
   uCloudCoverage: { value: 0 },
   uCityCloudShadowStrength: { value: 0 },
@@ -32,12 +34,17 @@ vec3 skyRay(vec2 pixel, vec2 dimensions) {
 export const ATMOSPHERE_FOG_GLSL = /* glsl */ `
 uniform sampler2D uSkyView;
 uniform float uDirectionalFog;
+uniform vec3 uSkySunDirection;
+uniform float uMieFogStrength;
 ${SKY_MAPPING_GLSL}
 
 vec3 atmosphericFogColor(vec3 worldPos, vec3 fallback) {
   if (uDirectionalFog < 0.5) return fallback;
   vec3 ray = worldPos - cameraPosition;
-  return texture2D(uSkyView, skyUv(vec3(ray.x, 0.0, ray.z), ${SKY_VIEW_HEIGHT}.0)).rgb;
+  vec3 lutColor = texture2D(uSkyView, skyUv(vec3(ray.x, 0.0, ray.z), ${SKY_VIEW_HEIGHT}.0)).rgb;
+  float miePhase = pow(max(dot(normalize(ray), normalize(uSkySunDirection)), 0.0), 8.0);
+  float mieScatter = miePhase * clamp(length(ray) * 0.00012, 0.0, 0.12) * uMieFogStrength;
+  return mix(lutColor, vec3(1.0, 0.76, 0.54), mieScatter);
 }
 `;
 

@@ -633,6 +633,13 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
       outgoingLight += uStorefrontColor * diffuseColor.rgb * ( anSpMask * anSpGate * uStorefrontSidewalkSpill * 0.28 );
     }
   }
+  #ifdef USE_SHADOWMAP
+  if (uAnalyticIsBuilding > 0.5) {
+    float pass2Ao = analyticalStreetCanyonAO(vAnalyticWorldPos);
+    outgoingLight *= (1.0 - pass2Ao);
+    outgoingLight += analyticalNightAvenueUplight(vAnalyticWorldPos, diffuseColor.rgb, uNightFactor);
+  }
+  #endif
   #include <opaque_fragment>
 `;
 

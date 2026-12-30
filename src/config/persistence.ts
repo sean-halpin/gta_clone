@@ -4,6 +4,7 @@ import { CITY_CONFIG, loadCityConfigFromJson, serializeCityConfig } from './city
 export const STORAGE_KEY_CONFIG = 'gta_clone.cityConfig.v1';
 export const STORAGE_KEY_CAMERA = 'gta_clone.camera.v1';
 const STORAGE_KEY_STREAMING_MIG = 'gta_clone.streamingDefaultsMig.v4';
+const STORAGE_KEY_SWAP_BOUNDARY_MIG = 'gta_clone.swapBoundaryMig.v5';
 const SAVE_INTERVAL_MS = 3000;
 
 interface SavedCameraPose {
@@ -45,6 +46,13 @@ export function restoreCityConfig(): boolean {
       s.chunkFadeDuration = 0.25;
       CITY_CONFIG.streetscape.carFadeDistance = 135;
       store.setItem(STORAGE_KEY_STREAMING_MIG, '1');
+      store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
+    }
+    // The audited atomic swap boundary is 280m. Older persisted configs can retain 320m
+    // even after the code default changed, making the live browser disagree with audits.
+    if (!store.getItem(STORAGE_KEY_SWAP_BOUNDARY_MIG)) {
+      CITY_CONFIG.streaming.chunkLoadRadius = 280;
+      store.setItem(STORAGE_KEY_SWAP_BOUNDARY_MIG, '1');
       store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
     }
     return true;

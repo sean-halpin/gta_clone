@@ -22,6 +22,9 @@ import { CityCellBuilder } from './cityBuilder';
 import { type CityConfig, getCellSize } from './config';
 import { cellKey, diffCells, generateCell, parseCellKey, worldToCell } from './cityLayout';
 
+const URGENT_CITY_UPLOAD_BUDGET_BYTES = 256 * 1024;
+const BACKGROUND_CITY_UPLOAD_BUDGET_BYTES = 64 * 1024;
+
 /**
  * Streams a bounded window of procedurally generated city cells around a world position.
  * Source cell groups are stored off-scene and uploaded incrementally per-chunk into persistent
@@ -190,7 +193,7 @@ export class CityStreamer {
       const cellGroup = this.activeCells.get(key);
       if (cellGroup) {
         this.lifecycle.release(key);
-        this.pendingUploadBytes += this.batchPool.removeChunk(
+        this.batchPool.removeChunk(
           key,
           this.propSlotMap,
           this.chunkFadeBuffers,
@@ -244,7 +247,7 @@ export class CityStreamer {
         startCommitted: isInitialLoad && distM <= radialUpgradeDistM,
         hysteresisM: DEFAULT_HYSTERESIS_M,
       });
-      this.pendingUploadBytes += this.batchPool.setChunk(
+      this.batchPool.setChunk(
         cellData.key,
         cellGroup,
         tier,
@@ -279,7 +282,7 @@ export class CityStreamer {
         if (this.batchPool.getChunkTier(key) !== tier) {
           const fadeVal = this.chunkFadeProgress.has(key) ? (this.cellFades.get(key) ?? 1) : 1;
           const slotId = this.lifecycle.getSlotId(key);
-          this.pendingUploadBytes += this.batchPool.setChunk(
+          this.batchPool.setChunk(
             key,
             cellGroup,
             tier,
@@ -302,23 +305,11 @@ export class CityStreamer {
       this.batchPool.updateBoundingSpheres(worldX, worldZ);
       this.applyLiveConfig();
     }
+    let flushedUploadBytes = 0;
     if (isInitialLoad) {
-      this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY, (key) => {
+      flushedUploadBytes += this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY, (key) => {
         this.lifecycle.markReady(key);
       });
-    } else {
-      const queued = this.batchPool.getPendingUploadCount();
-      if (queued > 0) {
-        // Keep steady background uploads tight (<= 12 calls, <= 256 KB/frame) so Metal IPC stays ~1-3ms.
-        const budget = Math.min(12, Math.max(6, Math.ceil(queued / 4)));
-        this.batchPool.flushDirtyUploads(
-          budget,
-          (key) => {
-            this.lifecycle.markReady(key);
-          },
-          256 * 1024,
-        );
-      }
     }
 
     // Atomic Stage-Hidden -> Commit / Hysteresis Downgrade check for all active chunks.
@@ -327,7 +318,12 @@ export class CityStreamer {
     for (const [key, cell] of this.activeCells) {
       const distM = Math.hypot(cell.position.x - worldX, cell.position.z - worldZ);
       if (distM <= 115 && this.lifecycle.getState(key) === 'STAGING') {
-        this.batchPool.flushChunkUploads(key, (k) => this.lifecycle.markReady(k));
+        const remainingUploadBudget = Math.max(0, URGENT_CITY_UPLOAD_BUDGET_BYTES - flushedUploadBytes);
+        flushedUploadBytes += this.batchPool.flushChunkUploads(
+          key,
+          (k) => this.lifecycle.markReady(k),
+          remainingUploadBudget,
+        );
       }
       const stats = this.batchPool.getChunkUploadStats(key);
       if (stats.pending === 0 && this.lifecycle.getState(key) === 'STAGING') {
@@ -341,6 +337,23 @@ export class CityStreamer {
         commitChanged = true;
       }
     }
+    if (!isInitialLoad) {
+      const queued = this.batchPool.getPendingUploadCount();
+      const remainingUploadBudget = Math.min(
+        BACKGROUND_CITY_UPLOAD_BUDGET_BYTES,
+        Math.max(0, URGENT_CITY_UPLOAD_BUDGET_BYTES - flushedUploadBytes),
+      );
+      if (queued > 0 && remainingUploadBudget > 0) {
+        // Flush dead-ahead atomic chunks first, then spend the remaining shared-frame budget on background cells.
+        const budget = Math.min(12, Math.max(6, Math.ceil(queued / 4)));
+        flushedUploadBytes += this.batchPool.flushDirtyUploads(
+          budget,
+          (key) => this.lifecycle.markReady(key),
+          remainingUploadBudget,
+        );
+      }
+    }
+    this.pendingUploadBytes += flushedUploadBytes;
     return changed || commitChanged;
   }
 
@@ -413,6 +426,62 @@ export class CityStreamer {
   setChunkSlotVisibilityForAudit(key: string, visible: boolean): void {
     const slotId = this.lifecycle.getSlotId(key);
     if (slotId > 0) setChunkSlotVisible(slotId, visible);
+  }
+
+  /** Read-only source and pooled render state for an explicit visual audit capture. */
+  getAuditCellRenderState(key: string): Record<string, unknown> {
+    const group = this.activeCells.get(key);
+    const sourceMeshes: Array<Record<string, unknown>> = [];
+    group?.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const materials = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((material) => ({
+        name: material.name,
+        type: material.type,
+        uuid: material.uuid,
+        color: 'color' in material ? (material as THREE.Material & { color: THREE.Color }).color.toArray() : null,
+        emissive: 'emissive' in material ? (material as THREE.Material & { emissive: THREE.Color }).emissive.toArray() : null,
+        emissiveIntensity: 'emissiveIntensity' in material ? (material as THREE.Material & { emissiveIntensity: number }).emissiveIntensity : null,
+        roughness: 'roughness' in material ? (material as THREE.Material & { roughness: number }).roughness : null,
+        metalness: 'metalness' in material ? (material as THREE.Material & { metalness: number }).metalness : null,
+        envMap: 'envMap' in material ? (material as THREE.Material & { envMap: THREE.Texture | null }).envMap?.name ?? null : null,
+        envMapIntensity: 'envMapIntensity' in material ? (material as THREE.Material & { envMapIntensity: number }).envMapIntensity : null,
+        toneMapped: material.toneMapped,
+        fog: (material as THREE.Material & { fog?: boolean }).fog ?? null,
+      }));
+      const color = mesh.geometry.getAttribute('color');
+      let colorRange: { min: number[]; max: number[]; count: number } | null = null;
+      if (color) {
+        const min = [Infinity, Infinity, Infinity];
+        const max = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < color.count; i++) {
+          for (let c = 0; c < Math.min(3, color.itemSize); c++) {
+            const value = color.getComponent(i, c);
+            min[c] = Math.min(min[c], value);
+            max[c] = Math.max(max[c], value);
+          }
+        }
+        colorRange = { min, max, count: color.count };
+      }
+      sourceMeshes.push({ name: mesh.name, materials, attributes: Object.keys(mesh.geometry.attributes), colorRange,
+        instanceCount: (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : null });
+    });
+    return {
+      key,
+      sourceGroupPosition: group?.position.toArray() ?? null,
+      sourceMeshes,
+      pooledSlices: this.batchPool.getChunkAuditSlices(key).map(({ material, ...slice }) => ({
+        ...slice,
+        material: {
+          name: material.name,
+          type: material.type,
+          uuid: material.uuid,
+          toneMapped: material.toneMapped,
+          fog: (material as THREE.Material & { fog?: boolean }).fog ?? null,
+          userData: material.userData,
+        },
+      })),
+    };
   }
 
   /**

@@ -220,6 +220,8 @@ export class AtmosphericSky {
     u.uStars.value = config.starIntensity;
     u.uCirrusCoverage.value = config.cirrusCoverage;
     ATMOSPHERE_UNIFORMS.uCloudCoverage.value = this.dome.visible ? config.cloudCoverage : 0;
+    ATMOSPHERE_UNIFORMS.uSkySunDirection.value.copy(this.sun).normalize();
+    ATMOSPHERE_UNIFORMS.uMieFogStrength.value = config.mieScale;
     ATMOSPHERE_UNIFORMS.uCityCloudShadowStrength.value = config.cloudShadowStrength;
     const projection = (config.cloudBase + config.cloudThickness * 0.35) / Math.max(0.15, this.sun.y);
     ATMOSPHERE_UNIFORMS.uCloudSunOffset.value.set(this.sun.x * projection, this.sun.z * projection);

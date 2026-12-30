@@ -342,8 +342,10 @@ export function bakeImpostorAtlases(renderer: THREE.WebGLRenderer): ImpostorAtla
     const winGeom = new THREE.PlaneGeometry(winSpec.width, winSpec.height);
     const winMat = new THREE.MeshStandardMaterial({
       color: 0x1a2c3e,
-      roughness: cfg.style === 'international' ? 0.04 : 0.08,
-      metalness: cfg.style === 'international' ? 0.55 : 0.1,
+      // The real curtain-wall pane is a controlled dielectric shader reflection, so the
+      // baked atlas must not encode a high-metal PMREM response for International glass.
+      roughness: cfg.style === 'international' ? 0.20 : 0.08,
+      metalness: cfg.style === 'international' ? 0.20 : 0.1,
     });
     let winInst: THREE.InstancedMesh | null = null;
     if (outWindows.length > 0) {
@@ -443,7 +445,7 @@ export function bakeImpostorAtlases(renderer: THREE.WebGLRenderer): ImpostorAtla
               occ += Math.min(1, diff * 12);
             }
           }
-          const ao = Math.max(0.42, Math.min(1.0, 1.0 - (occ / offsets.length) * 0.65));
+          const ao = Math.max(0.22, Math.min(1.0, 1.0 - (occ / offsets.length) * 0.92));
 
           // Encode albedo RGB as sRGB bytes so GPU SRGBColorSpace texture decodes linearly.
           albedoAoBuf[dstI] = linearToSrgbByte(readAlbedo[srcI] / 255);

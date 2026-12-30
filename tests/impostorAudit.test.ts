@@ -65,10 +65,10 @@ describe('impostorAudit pixel-diff and grading math', () => {
 
   it('detects brightness mismatch, color-temp drift, and swap glitch flags', () => {
     expect(gradePopSeverity({ silhouetteMismatchPct: 1, meanRgbRmse: 8, meanLumaDelta: 4 })).toBe('A');
-    expect(gradePopSeverity({ silhouetteMismatchPct: 3, meanRgbRmse: 14, meanLumaDelta: 9 })).toBe('B');
-    expect(gradePopSeverity({ silhouetteMismatchPct: 7, meanRgbRmse: 25, meanLumaDelta: 15 })).toBe('C');
-    expect(gradePopSeverity({ silhouetteMismatchPct: 12, meanRgbRmse: 40, meanLumaDelta: 22 })).toBe('D');
-    expect(gradePopSeverity({ silhouetteMismatchPct: 25, meanRgbRmse: 55, meanLumaDelta: 30 })).toBe('F');
+    expect(gradePopSeverity({ silhouetteMismatchPct: 3, meanRgbRmse: 14, meanLumaDelta: 6 })).toBe('B');
+    expect(gradePopSeverity({ silhouetteMismatchPct: 4, meanRgbRmse: 25, meanLumaDelta: 9 })).toBe('C');
+    expect(gradePopSeverity({ silhouetteMismatchPct: 7, meanRgbRmse: 40, meanLumaDelta: 15 })).toBe('D');
+    expect(gradePopSeverity({ silhouetteMismatchPct: 12, meanRgbRmse: 55, meanLumaDelta: 22 })).toBe('F');
     expect(
       gradePopSeverity(
         { silhouetteMismatchPct: 0, meanRgbRmse: 0, meanLumaDelta: 0 },

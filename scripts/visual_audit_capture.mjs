@@ -38,6 +38,7 @@ try {
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+  page.on('console', (m) => { if (m.type() === 'error') console.log('[browser console]', m.text()); });
   await page.goto(BASE_URL);
   await page.waitForFunction(() => typeof window.__captureLookDevFrame === 'function' && typeof window.__runVisualAudit === 'function', null, { timeout: 60000 });
   await page.waitForTimeout(800);
@@ -69,7 +70,14 @@ try {
   fs.writeFileSync(path.join(OUT_DIR, 'perf_snapshot.json'), JSON.stringify(perfSnapshot, null, 2));
 
   // 3. Re-use impostorAudit.ts for 4x5 time-of-day matrix, archetypes, approach strip, & 16-frame handoff filmstrips
+  // Both audit entry points start from the same canonical preset and wait for all three baked atlases.
+  // Without this, the standalone audit inherited the default 280m fog boundary while this script
+  // inherited the last hero preset, producing different camera distances and misleading luma deltas.
+  await page.evaluate(() => window.__setColorGradingPreset('crisp-morning'));
+  await page.waitForFunction(() => window.__getVisualAuditState?.().atlasReady === true, null, { timeout: 30000 });
+  const auditEnvironment = await page.evaluate(() => window.__getVisualAuditState());
   const audit = await page.evaluate(async () => await window.__runVisualAudit());
+  audit.report.auditEnvironment = auditEnvironment;
   writeDataUrl(path.join(OUT_DIR, 'impostor-archetype-montage.png'), audit.archetypeMontageDataUrl);
   writeDataUrl(path.join(OUT_DIR, 'impostor-approach-strip.png'), audit.approachStripDataUrl);
   writeDataUrl(path.join(OUT_DIR, 'impostor-time-of-day-montage.png'), audit.timeOfDayMontageDataUrl);
@@ -87,6 +95,19 @@ try {
       manifest.push({ presetId: pair.presetId, archetypeId: pair.archetypeId, prefix });
     }
     fs.writeFileSync(path.join(pairsDir, 'pairs_manifest.json'), JSON.stringify(manifest, null, 2));
+  }
+  if (Array.isArray(audit.phasePairs) && audit.phasePairs.length > 0) {
+    const phaseDir = path.join(OUT_DIR, 'phase-pairs');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    const manifest = [];
+    for (const pair of audit.phasePairs) {
+      const prefix = `phase_${pair.presetId}_${pair.archetypeId}`;
+      writeDataUrl(path.join(phaseDir, `${prefix}_real.png`), pair.realDataUrl);
+      writeDataUrl(path.join(phaseDir, `${prefix}_impostor.png`), pair.impostorDataUrl);
+      writeDataUrl(path.join(phaseDir, `${prefix}_mask.png`), pair.maskDataUrl);
+      manifest.push({ presetId: pair.presetId, archetypeId: pair.archetypeId, prefix });
+    }
+    fs.writeFileSync(path.join(phaseDir, 'pairs_manifest.json'), JSON.stringify(manifest, null, 2));
   }
 
   // 4. Elevated Rooftop Flyby Audit (y=85m, pitch -18deg, 120 km/h)
@@ -107,6 +128,15 @@ try {
       swapDistanceM: r.swapDistanceM,
       targetRect: r.targetRect,
       frameCount: r.flybyDataUrls.length,
+      preState: r.preState,
+      postState: r.postState,
+      targetBlueprint: r.targetBlueprint,
+      shaderParity: r.shaderParity,
+      termAblations: Object.fromEntries(Object.entries(r.termAblations ?? {}).map(([name, dataUrl]) => {
+        const pathName = `rooftop_dusk_term_${name}.png`;
+        writeDataUrl(path.join(OUT_DIR, pathName), dataUrl);
+        return [name, pathName];
+      })),
     });
   }
   fs.writeFileSync(path.join(OUT_DIR, 'rooftop_audit_meta.json'), JSON.stringify(rooftopMeta, null, 2));

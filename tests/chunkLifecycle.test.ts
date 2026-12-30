@@ -87,6 +87,23 @@ describe('gradeFilmstripFrames', () => {
     expect(rep.transitionFrames).toBe(1);
   });
 
+  it('counts the atomic commit frame even when its RMSE stays under the spike threshold', () => {
+    const frames = Array.from({ length: 16 }, (_, i) => ({
+      distM: 290 - i * 2,
+      impostorOn: i < 8,
+      realPresent: i >= 4,
+      layersUploaded: i < 4 ? 0 : 4,
+      layersTotal: 4,
+      committed: i >= 8,
+      coveragePct: 99,
+      deltaRmse: i === 8 ? 4 : 2.5,
+    }));
+    const rep = gradeFilmstripFrames(400, '1,8', frames);
+    expect(rep.transitionFrames).toBe(1);
+    expect(rep.frames[8].isCommitFrame).toBe(true);
+    expect(rep.frames[8].isTransitionSpike).toBe(false);
+  });
+
   it('fails when a disappearance blink or partial visible layer frame occurs', () => {
     const frames = Array.from({ length: 16 }, (_, i) => ({
       distM: 290 - i * 2,

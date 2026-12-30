@@ -977,6 +977,14 @@ if (import.meta.env.DEV) {
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
   };
+  devWin.__getVisualAuditState = () => ({
+    fogFar: CITY_CONFIG.fogSync.fogFar,
+    chunkLoadRadius: CITY_CONFIG.streaming.chunkLoadRadius,
+    dpr: renderer.getPixelRatio(),
+    width: renderer.domElement.width,
+    height: renderer.domElement.height,
+    atlasReady: horizonImpostors.uniforms.uAtlasEnabled.value > 0.5,
+  });
   devWin.__captureLookDevFrame = (presetId: MoodPresetId, graded: boolean) => {
     (devWin.__setColorGradingPreset as (id: MoodPresetId) => void)(presetId);
     colorGradingPass.enabled = graded && CITY_CONFIG.lighting.lutEnabled;

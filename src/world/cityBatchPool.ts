@@ -41,6 +41,7 @@ interface UpdateableBuffer {
   updateRanges: Array<{ start: number; count: number }>;
   addUpdateRange: (start: number, count: number) => void;
   needsUpdate: boolean;
+  array: { BYTES_PER_ELEMENT: number };
 }
 
 interface QueuedRange {
@@ -166,8 +167,8 @@ class DirtyUploadQueue {
   }
 
   /**
-   * Flushes up to `maxCalls` dirty sub-ranges (and at most `maxBytes` total bytes,
-   * always flushing at least 1 range so a single large slice never deadlocks) to
+   * Flushes up to `maxCalls` dirty sub-ranges and never exceeds `maxBytes` (large
+   * ranges are split across frames) to
    * Three.js using true FIFO round-robin so no buffer can ever starve.
    */
   flush(
@@ -181,7 +182,7 @@ class DirtyUploadQueue {
     let visited = 0;
     const totalBuffers = this.pending.size;
     while (calls < maxCalls && visited < totalBuffers && this.pending.size > 0) {
-      if (calls > 0 && uploadedBytes >= maxBytes) break;
+      if (uploadedBytes >= maxBytes) break;
       const iter = this.pending.entries().next();
       if (iter.done) break;
       const [buf, ranges] = iter.value;
@@ -193,13 +194,27 @@ class DirtyUploadQueue {
         const pRanges = this.pending.get(prereq);
         if (pRanges && pRanges.length > 0) {
           this.pending.delete(prereq);
-          const pr = pRanges.shift()!;
-          markDirtyUpdateRange(prereq, pr.start, pr.count);
-          this.finishRange(pr, onChunkReady);
-          uploadedBytes += pr.count * 4;
+          const pr = pRanges[0];
+          const byteSize = prereq.array.BYTES_PER_ELEMENT;
+          const takeCount = Math.min(pr.count, Math.floor((maxBytes - uploadedBytes) / byteSize));
+          if (takeCount <= 0) {
+            this.pending.set(buf, ranges);
+            this.pending.set(prereq, pRanges);
+            break;
+          }
+          markDirtyUpdateRange(prereq, pr.start, takeCount);
+          uploadedBytes += takeCount * byteSize;
           calls += 1;
+          if (takeCount < pr.count) {
+            pr.start += takeCount;
+            pr.count -= takeCount;
+            this.pending.set(prereq, pRanges);
+            this.pending.set(buf, ranges);
+            break;
+          }
+          pRanges.shift();
+          this.finishRange(pr, onChunkReady);
           if (pRanges.length > 0) this.pending.set(prereq, pRanges);
-          // Re-queue target behind prereq if budget ran out.
           if (calls >= maxCalls || uploadedBytes >= maxBytes) {
             this.pending.set(buf, ranges);
             break;
@@ -208,17 +223,30 @@ class DirtyUploadQueue {
       }
 
       if (ranges.length > 0) {
-        const r = ranges.shift()!;
-        markDirtyUpdateRange(buf, r.start, r.count);
-        this.finishRange(r, onChunkReady);
-        uploadedBytes += r.count * 4;
+        const r = ranges[0];
+        const byteSize = buf.array.BYTES_PER_ELEMENT;
+        const takeCount = Math.min(r.count, Math.floor((maxBytes - uploadedBytes) / byteSize));
+        if (takeCount <= 0) {
+          this.pending.set(buf, ranges);
+          break;
+        }
+        markDirtyUpdateRange(buf, r.start, takeCount);
+        uploadedBytes += takeCount * byteSize;
         calls += 1;
+        if (takeCount < r.count) {
+          r.start += takeCount;
+          r.count -= takeCount;
+          this.pending.set(buf, ranges);
+          break;
+        }
+        ranges.shift();
+        this.finishRange(r, onChunkReady);
       }
       if (ranges.length > 0) {
         this.pending.set(buf, ranges);
       }
     }
-    return calls;
+    return uploadedBytes;
   }
 
   /**
@@ -226,40 +254,41 @@ class DirtyUploadQueue {
    * (e.g., an in-frustum chunk approaching within <= 115m) so dead-ahead buildings
    * never starve behind peripheral/rear chunks in round-robin order.
    */
-  flushForChunk(chunkKey: string, onChunkReady?: (chunkKey: string) => void): number {
+  flushForChunk(chunkKey: string, onChunkReady?: (chunkKey: string) => void, maxBytes = Number.POSITIVE_INFINITY): number {
     if ((this.chunkPending.get(chunkKey) ?? 0) <= 0) return 0;
-    let calls = 0;
+    let uploadedBytes = 0;
     for (const [buf, ranges] of Array.from(this.pending.entries())) {
-      let writeIdx = 0;
-      for (let i = 0; i < ranges.length; i++) {
+      for (let i = 0; i < ranges.length && uploadedBytes < maxBytes;) {
         const r = ranges[i];
-        if (r.chunkKeys.includes(chunkKey)) {
-          const prereq = this.companions.get(buf);
-          if (prereq) {
-            const pRanges = this.pending.get(prereq);
-            if (pRanges) {
-              for (let j = pRanges.length - 1; j >= 0; j--) {
-                if (pRanges[j].chunkKeys.includes(chunkKey)) {
-                  const pr = pRanges.splice(j, 1)[0];
-                  markDirtyUpdateRange(prereq, pr.start, pr.count);
-                  this.finishRange(pr, onChunkReady);
-                  calls += 1;
-                }
-              }
-              if (pRanges.length === 0) this.pending.delete(prereq);
-            }
+        if (!r.chunkKeys.includes(chunkKey)) { i += 1; continue; }
+        const prereq = this.companions.get(buf);
+        if (prereq) {
+          const pRanges = this.pending.get(prereq);
+          const pr = pRanges?.find((candidate) => candidate.chunkKeys.includes(chunkKey));
+          if (pr && pRanges) {
+            const pCount = Math.min(pr.count, Math.floor((maxBytes - uploadedBytes) / prereq.array.BYTES_PER_ELEMENT));
+            if (pCount <= 0) break;
+            markDirtyUpdateRange(prereq, pr.start, pCount);
+            uploadedBytes += pCount * prereq.array.BYTES_PER_ELEMENT;
+            if (pCount < pr.count) { pr.start += pCount; pr.count -= pCount; break; }
+            pRanges.splice(pRanges.indexOf(pr), 1);
+            this.finishRange(pr, onChunkReady);
+            if (pRanges.length === 0) this.pending.delete(prereq);
+            if (uploadedBytes >= maxBytes) break;
           }
-          markDirtyUpdateRange(buf, r.start, r.count);
-          this.finishRange(r, onChunkReady);
-          calls += 1;
-        } else {
-          ranges[writeIdx++] = r;
         }
+        const count = Math.min(r.count, Math.floor((maxBytes - uploadedBytes) / buf.array.BYTES_PER_ELEMENT));
+        if (count <= 0) break;
+        markDirtyUpdateRange(buf, r.start, count);
+        uploadedBytes += count * buf.array.BYTES_PER_ELEMENT;
+        if (count < r.count) { r.start += count; r.count -= count; break; }
+        ranges.splice(i, 1);
+        this.finishRange(r, onChunkReady);
       }
-      ranges.length = writeIdx;
       if (ranges.length === 0) this.pending.delete(buf);
+      if (uploadedBytes >= maxBytes) break;
     }
-    return calls;
+    return uploadedBytes;
   }
 
   clear(): void {
@@ -1222,8 +1251,8 @@ export class CityBatchPool {
     return this.uploads.flush(maxCalls, onChunkReady, maxBytes);
   }
 
-  flushChunkUploads(chunkKey: string, onChunkReady?: (chunkKey: string) => void): number {
-    return this.uploads.flushForChunk(chunkKey, onChunkReady);
+  flushChunkUploads(chunkKey: string, onChunkReady?: (chunkKey: string) => void, maxBytes = Number.POSITIVE_INFINITY): number {
+    return this.uploads.flushForChunk(chunkKey, onChunkReady, maxBytes);
   }
 
   hasPendingUploads(): boolean {
@@ -1237,6 +1266,20 @@ export class CityBatchPool {
   getChunkPoolCount(chunkKey: string): number {
     const slices = this.chunkSlices.get(chunkKey);
     return slices ? slices.length : 0;
+  }
+
+  /** Read-only material/slice metadata for visual audit reports. */
+  getChunkAuditSlices(chunkKey: string): Array<Record<string, unknown> & { material: THREE.Material }> {
+    const slices = this.chunkSlices.get(chunkKey) ?? [];
+    return slices.map((slice) => ({
+      kind: slice.kind,
+      category: slice.category,
+      poolName: slice.pool.name,
+      material: slice.pool.material,
+      ...(slice.kind === 'instanced'
+        ? { start: slice.start, count: slice.count }
+        : { vertexStart: slice.vStart, vertexCount: slice.vCount }),
+    }));
   }
 
   getChunkUploadStats(chunkKey: string): { flushed: number; total: number; pending: number } {

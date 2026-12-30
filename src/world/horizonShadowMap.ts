@@ -7,8 +7,8 @@ import type { HorizonShadowJob, HorizonShadowResult, ShadowHeightResolution } fr
 const SNAP_METERS = 250;
 
 function makeHeightTexture(resolution: ShadowHeightResolution): THREE.DataTexture {
-  const texture = new THREE.DataTexture(new Uint8Array(resolution * resolution), resolution,
-    resolution, THREE.RedFormat, THREE.UnsignedByteType);
+  const texture = new THREE.DataTexture(new Uint16Array(resolution * resolution), resolution,
+    resolution, THREE.RedFormat, THREE.HalfFloatType);
   texture.name = 'horizon-shadow-height-' + resolution;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
@@ -16,11 +16,26 @@ function makeHeightTexture(resolution: ShadowHeightResolution): THREE.DataTextur
   return texture;
 }
 
+function halfToFloat(value: number): number {
+  const sign = (value & 0x8000) ? -1 : 1;
+  const exponent = (value >> 10) & 0x1f;
+  const fraction = value & 0x3ff;
+  if (exponent === 0) return sign * Math.pow(2, -14) * (fraction / 1024);
+  if (exponent === 31) return fraction ? NaN : sign * Infinity;
+  return sign * Math.pow(2, exponent - 15) * (1 + fraction / 1024);
+}
+
 /** Owns reusable texture storage and publishes completed worker sweeps on quiet frames. */
 export class HorizonShadowMap {
   lastSweepMs: number | undefined;
-  private readonly textures = { 256: makeHeightTexture(256), 512: makeHeightTexture(512) };
-  private readonly output = { 256: new Uint8Array(256 * 256), 512: new Uint8Array(512 * 512) };
+  // Double-buffer each resolution: publish into the inactive texture so Metal never
+  // waits for a texture that was sampled by the immediately preceding render.
+  private readonly textures = {
+    256: [makeHeightTexture(256), makeHeightTexture(256)],
+    512: [makeHeightTexture(512), makeHeightTexture(512)],
+  };
+  private readonly activeTextureIndex: Record<ShadowHeightResolution, number> = { 256: 0, 512: 0 };
+  private readonly output = { 256: new Uint16Array(256 * 256), 512: new Uint16Array(512 * 512) };
   private worker: Worker | undefined;
   private pending: HorizonShadowResult | undefined;
   private lastRequest: HorizonShadowJob | undefined;
@@ -43,7 +58,7 @@ export class HorizonShadowMap {
     const v = (position.z + distance * direction.z - domain.y) * domain.z;
     if (u < 0 || u >= 1 || v < 0 || v >= 1) return false;
     const { data, width } = texture.image;
-    const elev = data[Math.floor(v * width) * width + Math.floor(u * width)] * uMaxHeight.value / 255;
+    const elev = halfToFloat(data[Math.floor(v * width) * width + Math.floor(u * width)]) * uMaxHeight.value;
     return elev > height + 2;
   };
 
@@ -65,11 +80,13 @@ export class HorizonShadowMap {
 
     if (this.pending) {
       const { job, pixels, sweepMs } = this.pending;
-      const texture = this.textures[job.resolution];
+      const nextIndex = 1 - this.activeTextureIndex[job.resolution];
+      const texture = this.textures[job.resolution][nextIndex];
       // Publish pixels and the matching world transform together.
-      (texture.image.data as Uint8Array).set(pixels);
+      (texture.image.data as unknown as Uint16Array).set(pixels);
       texture.needsUpdate = true;
       uniforms.uShadowHeightMap.value = texture;
+      this.activeTextureIndex[job.resolution] = nextIndex;
       uniforms.uShadowHeightDomain.value.set(job.minX, job.minZ,
         1 / (job.texelSize * job.resolution), job.texelSize);
       uniforms.uMacroShadowStrength.value = effectiveMacroStrength;
@@ -80,13 +97,20 @@ export class HorizonShadowMap {
 
     if (this.busy) return;
     const resolution = String(horizon.shadowHeightResolution) === '512' ? 512 : 256;
-    const halfSpan = Math.max(2048, Math.min(2600, horizon.horizonRadius) + SNAP_METERS);
+    // At 512² this is an exact 2km square at 4m/texel, centered on the snapped player ring.
+    // 256² remains a 2km square at 8m/texel for the lower-cost debug option.
+    const halfSpan = 1024;
     const texelSize = 2 * halfSpan / resolution;
     // Snap by whole texels so a recenter preserves the sampling lattice in the overlap.
     const stride = Math.max(1, Math.round(SNAP_METERS / texelSize)) * texelSize;
     const minX = Math.round(worldX / stride) * stride - halfSpan;
     const minZ = Math.round(worldZ / stride) * stride - halfSpan;
     const { sunAzimuth: azimuth, sunElevation: elevation } = getSunAngles();
+    const azimuthRad = azimuth * Math.PI / 180;
+    const elevationRad = elevation * Math.PI / 180;
+    HORIZON_SHADOW_UNIFORMS.uShadowSunDirection.value.set(
+      Math.cos(elevationRad) * Math.sin(azimuthRad), Math.sin(elevationRad),
+      Math.cos(elevationRad) * Math.cos(azimuthRad));
     const previous = this.lastRequest;
     const lastCrown = previous?.crownSettings;
     const lastZoning = previous?.zoningSettings;
@@ -128,12 +152,11 @@ export class HorizonShadowMap {
   dispose(): void {
     this.worker?.terminate();
     const uniforms = HORIZON_SHADOW_UNIFORMS;
-    if (uniforms.uShadowHeightMap.value === this.textures[256] ||
-        uniforms.uShadowHeightMap.value === this.textures[512]) {
+    if (this.textures[256].includes(uniforms.uShadowHeightMap.value as THREE.DataTexture) ||
+        this.textures[512].includes(uniforms.uShadowHeightMap.value as THREE.DataTexture)) {
       uniforms.uShadowHeightMap.value = null;
       uniforms.uMacroShadowStrength.value = 0;
     }
-    this.textures[256].dispose();
-    this.textures[512].dispose();
+    for (const texture of [...this.textures[256], ...this.textures[512]]) texture.dispose();
   }
 }

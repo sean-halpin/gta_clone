@@ -12,6 +12,7 @@ import {
   ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT,
 } from '../lighting/facadeLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
+import { WINDOW_PANE_LIGHTING_GLSL } from '../lighting/windowPaneLighting';
 import { HorizonShadowMap } from './horizonShadowMap';
 import {
   computeRooftopSilhouetteBoxes,
@@ -100,6 +101,32 @@ export class HorizonImpostorManager {
   private lastInwardEpsilon = -1;
   private atlasTextures: THREE.Texture[] = [];
   private disposed = false;
+
+  /** Read-only per-instance payload for an explicit visual seam audit. */
+  getAuditCellInstanceState(key: string): Record<string, unknown> {
+    const entry = this.cellToSlots.get(key);
+    const instances = (entry?.slots ?? []).map((slot) => {
+      const m = slot * 16;
+      const c = slot * 3;
+      const q = slot * 4;
+      const b = slot * 3;
+      const o = slot * 2;
+      return {
+        slot,
+        visible: this.visibilityFlags[slot] / 255,
+        matrix: Array.from(this.mesh.instanceMatrix.array.slice(m, m + 16)),
+        masonryColor: Array.from(this.masonryColors.slice(c, c + 3)),
+        spandrelColor: Array.from(this.spandrelColors.slice(c, c + 3)),
+        trimColor: Array.from(this.trimColors.slice(c, c + 3)),
+        layoutMetrics: Array.from(this.layoutMetrics.slice(q, q + 4)),
+        styleId: this.styleIds[slot],
+        tierBounds: Array.from(this.tierBounds.slice(b, b + 3)),
+        windowMetrics: Array.from(this.windowMetrics.slice(q, q + 4)),
+        localOrigin: Array.from(this.localOrigins.slice(o, o + 2)),
+      };
+    });
+    return { key, detailed: entry?.detailed ?? null, count: instances.length, instances };
+  }
 
   constructor(config: CityConfig) {
     this.config = config;
@@ -293,6 +320,7 @@ export class HorizonImpostorManager {
           ${CITY_CLOUD_SHADOW_GLSL}
           ${ROOM_OCCUPANCY_GLSL}
           ${ROOM_EMISSION_GLSL}
+          ${WINDOW_PANE_LIGHTING_GLSL}
           ${CROWN_UPLIGHT_GLSL}
 
           vec2 impAtlasTileUv(float col, float row, vec2 tileUv) {
@@ -322,6 +350,10 @@ export class HorizonImpostorManager {
           float impDistFromTop = max(0.0, vTierBounds.y - vImpWorldPos.y);
           vec2 impGrid = vec2(impLocalHoriz / impBayW, impRelY / impFloorH);
           vec2 impBayUv = fract(impGrid);
+          float impAtlasU = fract(impLocalHoriz / (impBayW * 2.0));
+          // The -Z and +X real facade planes reverse their local U tangent after rotation.
+          // Mirror those two faces to the +Z-oriented baked atlas camera.
+          if (impN.z < -0.5 || impN.x > 0.5) impAtlasU = 1.0 - impAtlasU;
 
           float impRoughness = 0.85;
           float impMetalness = 0.05;
@@ -335,35 +367,68 @@ export class HorizonImpostorManager {
             if (impIsRoof) {
               impUv = impAtlasTileUv(3.0, impAtlasRow, vRoofMetrics.xy);
             } else if (impFacadeY < impPodiumH) {
-              impUv = impAtlasTileUv(1.0, impAtlasRow, vec2(fract(impLocalHoriz / (impBayW * 2.0)), clamp(impFacadeY / max(0.1, impPodiumH), 0.0, 1.0)));
+              impUv = impAtlasTileUv(1.0, impAtlasRow, vec2(impAtlasU, clamp(impFacadeY / max(0.1, impPodiumH), 0.0, 1.0)));
             } else if (impDistFromTop < 5.0) {
-              impUv = impAtlasTileUv(2.0, impAtlasRow, vec2(fract(impLocalHoriz / (impBayW * 2.0)), clamp(1.0 - impDistFromTop / 5.0, 0.0, 1.0)));
+              impUv = impAtlasTileUv(2.0, impAtlasRow, vec2(impAtlasU, clamp(1.0 - impDistFromTop / 5.0, 0.0, 1.0)));
             } else {
-              impUv = impAtlasTileUv(0.0, impAtlasRow, vec2(fract(impLocalHoriz / (impBayW * 2.0)), fract(impRelY / (impFloorH * 2.0))));
+              impUv = impAtlasTileUv(0.0, impAtlasRow, vec2(impAtlasU, fract(impRelY / (impFloorH * 2.0))));
             }
             vec4 gAlbedoAo = texture2D(uAtlasAlbedoAo, impUv);
             vec4 gNormOrm = texture2D(uAtlasNormalOrm, impUv);
             vec4 gMask = texture2D(uAtlasWindowMask, impUv);
 
             diffuseColor.rgb = gAlbedoAo.rgb;
-            impBakedAo = mix(1.0, gAlbedoAo.a, uAtlasAoStrength);
+            // Art Deco has deep recessed bays and should retain more of the baked jamb and
+            // sill occlusion. Beaux-Arts limestone uses broader, shallower relief.
+            float styleAoScale = impBaseStyle < 0.5 ? 1.35 : (impBaseStyle < 1.5 ? 0.62 : 0.9);
+            impBakedAo = mix(1.0, gAlbedoAo.a, clamp(uAtlasAoStrength * styleAoScale, 0.0, 1.0));
+            // Match real geometry vertex-color AO, which shades the base response
+            // before lighting instead of applying an AO map only to indirect light.
+            diffuseColor.rgb *= mix(1.0, impBakedAo * vImpAo, 0.25);
             impRoughness = clamp(gNormOrm.b, 0.06, 1.0);
             impMetalness = clamp(gNormOrm.a, 0.0, 1.0);
             impIsGlass = gMask.r;
             impTangentN = (gNormOrm.rg * 2.0 - 1.0) * 0.65;
+            if (!impIsRoof && impIsGlass < 0.35 && impBaseStyle > 0.5 && impBaseStyle < 1.5) {
+              // The atlas is a broad limestone slice; restore the real Beaux-Arts wall fill
+              // at distance where the impostor's shared fog attenuates contrast the most.
+              float beauxDistance = length(vImpWorldPos - cameraPosition);
+              float beauxDistanceFill = mix(1.0, 1.30, smoothstep(300.0, 560.0, beauxDistance));
+              diffuseColor.rgb *= beauxDistanceFill * mix(1.35, 1.0, uNightFactor);
+            }
             if (!impIsRoof && impIsGlass > 0.35) {
-              // Match real interiorWindows.ts daytime Venetian blinds & sunlit interior tint
-              // (darkens cleanly at night via uNightFactor while keeping unlit night glass dark).
               bool isPodG = impFacadeY < impPodiumH;
               float faceG = abs(impN.x) > 0.5 ? (impN.x > 0.0 ? 2.0 : 3.0) : (impN.z > 0.0 ? 0.0 : 1.0);
-              vec4 rkG = vec4(vLayoutMetrics.w, isPodG ? 0.0 : floor(impGrid.y), floor(impGrid.x) + faceG * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
+              float rawBayG = floor(impGrid.x);
+              float faceBayCountG = ceil((abs(impN.x) > 0.5 ? vRoofMetrics.w : vRoofMetrics.z) / impBayW);
+              float orientedBayG = (faceG == 1.0 || faceG == 2.0) ? faceBayCountG - 1.0 - rawBayG : rawBayG;
+              vec4 rkG = vec4(vLayoutMetrics.w, isPodG ? 0.0 : floor(impGrid.y), orientedBayG + faceG * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
               float blindG = isPodG ? 0.0 : step(1.0 - facadeBlindHeight(rkG), impBayUv.y);
-              vec3 intDay = impBaseStyle > 1.5 ? vec3(0.032, 0.052, 0.078) : vec3(0.030, 0.034, 0.040);
-              vec3 blindCol = impBaseStyle > 1.5 ? vec3(0.18, 0.23, 0.30) : (impBaseStyle > 0.5 ? vec3(0.24, 0.22, 0.19) : vec3(0.16, 0.145, 0.12));
+              // International's real parallax glass carries a cool sky/PMREM fill during
+              // daylight. Keep the macro pane brighter and bluer than the limestone atlas
+              // so the 280m telephoto crop does not turn warm and muddy.
+              vec3 intDay = vec3(0.030, 0.034, 0.040);
+              if (impBaseStyle > 1.5) {
+                // Use active directional-light warmth to calibrate glass from live
+                // preset data instead of a fixed blue boost that over-lit Crisp Morning.
+                vec3 daySunColor = vec3(1.0);
+                #if NUM_DIR_LIGHTS > 0
+                  daySunColor = directionalLights[0].color;
+                #endif
+                float sunWarmth = clamp(1.0 - daySunColor.b / max(daySunColor.r, 1e-4), 0.0, 1.0);
+                float goldenBlend = smoothstep(0.35, 0.90, sunWarmth);
+                vec3 crispGlass = vec3(0.045, 0.070, 0.125);
+                vec3 goldenGlass = vec3(0.040, 0.130, 0.350);
+                intDay = mix(crispGlass, goldenGlass, goldenBlend);
+              }
+              vec3 blindCol = impBaseStyle > 1.5 ? vec3(0.12, 0.21, 0.34) : (impBaseStyle > 0.5 ? vec3(0.24, 0.22, 0.19) : vec3(0.16, 0.145, 0.12));
               vec3 glassDay = mix(intDay, blindCol, blindG);
-              vec3 glassNight = vec3(0.018, 0.028, 0.044);
+              vec3 glassNight = impBaseStyle > 1.5 ? vec3(0.007, 0.010, 0.016) : vec3(0.018, 0.028, 0.044);
               diffuseColor.rgb = mix(diffuseColor.rgb, mix(glassDay, glassNight, uNightFactor), impIsGlass);
-              impRoughness = mix(impRoughness, mix(0.14, 0.72, blindG * (1.0 - uNightFactor)), impIsGlass);
+              impRoughness = mix(impRoughness, impBaseStyle > 1.5
+                ? mix(0.16, mix(0.40, 0.58, blindG), uNightFactor)
+                : mix(0.14, 0.72, blindG * (1.0 - uNightFactor)), impIsGlass);
+              if (impBaseStyle > 1.5) impMetalness = mix(impMetalness, mix(0.18, 0.05, uNightFactor), impIsGlass);
             }
             if (impIsRoof) {
               impRoughness = max(impRoughness, 0.94);
@@ -378,6 +443,21 @@ export class HorizonImpostorManager {
             diffuseColor.rgb = impIsRoof ? vec3(0.044, 0.047, 0.051) : mix(vMasonryColor, vSpandrelColor, 0.35);
             impRoughness = impIsRoof ? 0.96 : 0.82;
             impMetalness = impIsRoof ? 0.02 : 0.06;
+          }
+          `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          /* glsl */ `
+          #include <normal_fragment_maps>
+          if (uAtlasEnabled > 0.5 && !impIsRoof && !impIsCrown) {
+            // Apply the already-sampled atlas normal without a TBN matrix or extra fetch.
+            // Atlas U follows the +Z bake camera; mirrored facades use the matching signed tangent.
+            vec3 impWorldTangent = abs(impN.z) > 0.5
+              ? vec3(impN.z > 0.0 ? 1.0 : -1.0, 0.0, 0.0)
+              : vec3(0.0, 0.0, impN.x > 0.0 ? -1.0 : 1.0);
+            vec3 impWorldMappedNormal = normalize(impN + impWorldTangent * impTangentN.x + vec3(0.0, impTangentN.y, 0.0));
+            normal = normalize(mat3(viewMatrix) * impWorldMappedNormal);
           }
           `,
         )
@@ -399,23 +479,27 @@ export class HorizonImpostorManager {
           '#include <emissivemap_fragment>',
           /* glsl */ `
           #include <emissivemap_fragment>
+          vec3 impWindowEmissive = vec3(0.0);
           float impCamDist = length(vImpWorldPos - cameraPosition);
           float impHdrDist = mix(1.0, uFarBloomAttenuation, smoothstep(320.0, uHorizonRadius, impCamDist));
           if (!impIsRoof && !impIsCrown && impIsGlass > 0.35) {
             bool isPodium = impFacadeY < impPodiumH;
             float face = abs(impN.x) > 0.5 ? (impN.x > 0.0 ? 2.0 : 3.0) : (impN.z > 0.0 ? 0.0 : 1.0);
             float bay = floor(impGrid.x);
+            float faceBayCount = ceil((abs(impN.x) > 0.5 ? vRoofMetrics.w : vRoofMetrics.z) / impBayW);
+            float orientedBay = (face == 1.0 || face == 2.0) ? faceBayCount - 1.0 - bay : bay;
             float style = isPodium ? 3.0 : vStyleId;
             float floorIdx = isPodium ? 0.0 : floor(impGrid.y);
-            vec4 roomKey = vec4(vLayoutMetrics.w, floorIdx, bay + face * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
+            vec4 roomKey = vec4(vLayoutMetrics.w, floorIdx, orientedBay + face * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
             float litMask = facadeRoomLit(roomKey, style);
             float roomSeed = facadeRoomHash(roomKey, 127u);
             float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), impBayUv.y);
             float roomAlbedo = mix(0.41, 0.69, smoothstep(0.12, 0.74, impBayUv.y));
-            float styleEmitGain = impBaseStyle > 1.5 ? 2.35 : (impBaseStyle > 0.5 ? 1.45 : 1.0);
+            float styleEmitGain = impBaseStyle > 1.5 ? 1.25 : (impBaseStyle > 0.5 ? 1.45 : 1.0);
             vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) * (impHdrDist * uOpenGlassArea * styleEmitGain);
             room *= mix(1.0, 0.37, blind);
-            totalEmissiveRadiance += room * (litMask * impIsGlass);
+            impWindowEmissive = room * (litMask * impIsGlass);
+            totalEmissiveRadiance += impWindowEmissive;
           }
           if (vTierBounds.z > 0.5) {
             totalEmissiveRadiance += illuminatedCrown(vImpWorldPos.y - vTierBounds.x, impN.y);
@@ -429,29 +513,61 @@ export class HorizonImpostorManager {
           float impMacroShadow = sampleMacroShadow(vImpWorldPos, impN) * cityCloudLight(vImpWorldPos);
           reflectedLight.directDiffuse *= impMacroShadow;
           reflectedLight.directSpecular *= impMacroShadow;
-          reflectedLight.indirectDiffuse *= mix(1.0, vImpAo * impBakedAo, 0.65);
+          // Crevice, street, and tier AO are already applied softly to diffuseColor
+          // above, matching the real path's vertex-color shading. Applying them a
+          // second time here compounded AO on indirect-only presets.
+          if (!impIsRoof && !impIsCrown && impIsGlass > 0.35 && impBaseStyle > 1.5) {
+            vec3 impViewDir = normalize(cameraPosition - vImpWorldPos);
+            vec3 impSkyReflection;
+            float impFresnel;
+            float impGlassGlint;
+            float impPaneSeed = fract(sin(dot(floor(vImpWorldPos.xz), vec2(12.9898, 78.233))) * 43758.5453);
+            sharedWindowPaneReflection(impN, impViewDir, vImpWorldPos, uSkyZenithColor,
+              uNightFactor, 0.56, impPaneSeed, normalize(uShadowSunDirection),
+              impSkyReflection, impFresnel, impGlassGlint);
+            float impReflectAmount = mix(0.09, 0.14, uNightFactor) + impFresnel * 0.56;
+            impReflectAmount *= mix(1.0, 0.30, uNightFactor);
+            reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, impSkyReflection,
+              clamp(impReflectAmount, 0.0, 0.58));
+            reflectedLight.indirectSpecular += vec3(impGlassGlint * 0.35);
+          }
           // Match analyticNightLighting.ts night upper-facade lift, canyon bounce, & ambient shadow floor.
-          float impCanyonMask = 1.0 - smoothstep(2.0, 26.0, vImpWorldPos.y);
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * (uCanyonBounceColor * (impCanyonMask * uCanyonBounceIntensity * (impIsRoof ? 0.02 : 0.14)));
-          if (uNightFactor > 0.01) {
-            float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 1.15 * uNightFactor;
-            // Balanced neutral-warm ambient lift on Beaux-Arts/Art Deco; cool metallic sky-reflection lift on International.
-            vec3 liftTint = impBaseStyle > 1.5 ? vec3(0.85, 1.02, 1.25) : (impBaseStyle > 0.5 ? vec3(0.82, 0.78, 0.74) : vec3(0.48, 0.46, 0.44));
-            reflectedLight.indirectDiffuse += diffuseColor.rgb * (liftTint * (upperLift * smoothstep(6.0, 22.0, vImpWorldPos.y)));
-            // Real interiorWindows.ts adds direct sky Fresnel + cool ambient to International glass at night
-            // (independent of dark 0.028 glass albedo) so unlit curtain-wall panes match real twilight sheen.
-            if (!impIsRoof && !impIsCrown && impBaseStyle > 1.5) {
-              reflectedLight.indirectSpecular += vec3(0.055, 0.082, 0.118) * (uNightFactor * mix(0.45, 1.0, impIsGlass));
-            }
-            reflectedLight.indirectDiffuse += diffuseColor.rgb * (vec3(1.0, 0.84, 0.58) * (exp(-max(0.0, vImpWorldPos.y) * 0.08) * uNightFactor * uSharedPodiumBounce));
-          }
-          if (uAmbientShadowFloor > 0.001) {
-            reflectedLight.indirectDiffuse = max(reflectedLight.indirectDiffuse, diffuseColor.rgb * (uAmbientShadowFloor * impCanyonMask));
-          }
           `,
         )
         .replace(
-          '#include <fog_fragment>',
+          '#include <opaque_fragment>',
+          /* glsl */ `
+          // Keep the shared analytic lighting in outgoing-light space. The real city
+          // shader adds these terms after PBR composition; adding them to
+          // reflectedLight.indirectDiffuse attenuates them by Lambert's 1/pi and made
+          // distant impostors much darker at Golden Hour and Dusk/Night. Keep linear
+          // window emission out of canyon AO, as it is on real window panes.
+          float pass2Ao = analyticalStreetCanyonAO(vImpWorldPos);
+          vec3 impLitOutgoing = outgoingLight - impWindowEmissive;
+          outgoingLight = impWindowEmissive + impLitOutgoing * (1.0 - pass2Ao);
+          outgoingLight += analyticalNightAvenueUplight(vImpWorldPos, outgoingLight, uNightFactor);
+          float impCanyonMask = 1.0 - smoothstep(2.0, 26.0, vImpWorldPos.y);
+          outgoingLight += diffuseColor.rgb * uCanyonBounceColor * (uCanyonBounceIntensity * impCanyonMask * 0.42);
+          if (uNightFactor > 0.01) {
+            if (!impIsRoof && !impIsCrown && impBaseStyle > 1.5 && impIsGlass > 0.35) {
+              outgoingLight += vec3(0.040, 0.055, 0.060) * uNightFactor;
+            }
+            float upperMask = smoothstep(8.0, 22.0, vImpWorldPos.y);
+            float skyFacing = 0.55 + 0.45 * max(impN.y, 0.0);
+            vec3 twilightFill = vec3(0.075, 0.135, 0.195) * diffuseColor.rgb * skyFacing;
+            float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 0.95;
+            outgoingLight += twilightFill * (upperMask * upperLift * uNightFactor);
+            outgoingLight += diffuseColor.rgb * vec3(1.0, 0.84, 0.58) *
+              (exp(-max(0.0, vImpWorldPos.y) * 0.08) * uNightFactor * uSharedPodiumBounce);
+          }
+          if (uAmbientShadowFloor > 0.001) {
+            outgoingLight = max(outgoingLight, diffuseColor.rgb * (uAmbientShadowFloor * impCanyonMask));
+          }
+          #include <opaque_fragment>
+          `,
+        )
+        .replace(
+          '#include <tonemapping_fragment>',
           /* glsl */ `
           if (uImpostorFogEnabled > 0.5) {
             if (uHeightFogEnabled > 0.5) {
@@ -479,8 +595,12 @@ export class HorizonImpostorManager {
               gl_FragColor.rgb = mix(skyAtRay, gl_FragColor.rgb, outerFade);
             }
           }
+          #include <tonemapping_fragment>
           `,
-        );
+        )
+        // The custom height/Mie haze above runs in linear light before tone mapping,
+        // matching real analyticNightLighting.ts. Never apply Three.js's second fog pass.
+        .replace('#include <fog_fragment>', '');
     };
 
     this.loadBakedAtlases();
@@ -879,7 +999,10 @@ export class HorizonImpostorManager {
   applyLiveConfig(): void {
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
     this.mesh.renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? RENDER_ORDER.HORIZON_IMPOSTORS : RENDER_ORDER.CITY_OPAQUE;
-    this.material.envMapIntensity = 0.72 * CITY_CONFIG.lighting.envMapIntensity * CITY_CONFIG.lighting.ambientFillScale;
+    // Keep scene-environment specular energy on the exact real-building scale. The
+    // previous 0.72 multiplier made dusk/night roof and curtain-wall highlights dimmer
+    // across the live swap than the real material envMapIntensity in ManhattanBuildingGenerator.
+    this.material.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
 
     const u = this.uniforms;
     u.uShaderLodDistance.value = CITY_CONFIG.horizon.shaderLodDistance;

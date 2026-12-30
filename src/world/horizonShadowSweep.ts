@@ -26,8 +26,26 @@ export interface HorizonShadowJob {
 
 export interface HorizonShadowResult {
   job: HorizonShadowJob;
-  pixels: Uint8Array<ArrayBuffer>;
+  pixels: Uint16Array<ArrayBuffer>;
   sweepMs: number;
+}
+
+/** IEEE-754 float32 to binary16, used to publish the R16F DataTexture payload. */
+const HALF_CONVERSION_FLOAT = new Float32Array(1);
+const HALF_CONVERSION_UINT = new Uint32Array(HALF_CONVERSION_FLOAT.buffer);
+export function floatToHalf(value: number): number {
+  HALF_CONVERSION_FLOAT[0] = value;
+  const bits = HALF_CONVERSION_UINT[0];
+  const sign = (bits >>> 16) & 0x8000;
+  let exponent = ((bits >>> 23) & 0xff) - 127 + 15;
+  let mantissa = bits & 0x7fffff;
+  if (exponent <= 0) {
+    if (exponent < -10) return sign;
+    mantissa = (mantissa | 0x800000) >>> (1 - exponent);
+    return sign | ((mantissa + 0x1000) >>> 13);
+  }
+  if (exponent >= 31) return sign | 0x7c00;
+  return sign | (exponent << 10) | ((mantissa + 0x1000) >>> 13);
 }
 
 /** Rasterize the actual deterministic tier and crown boxes into a conservative height field. */

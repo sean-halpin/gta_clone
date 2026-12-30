@@ -667,7 +667,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     streaming: {
       lockLoadRadiusToFog: true,
-      chunkLoadRadius: 320,
+      chunkLoadRadius: 280,
       streetDetailRadius: 150,
       outerDetailRadius: 165,
       outerDetailPadding: 45,
@@ -704,7 +704,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       envAmbientLiftColor: '#8aa4c2',
       envAmbientLiftIntensity: 0.1,
       shadowHeightMapEnabled: true,
-      shadowHeightResolution: '256',
+      shadowHeightResolution: '512',
       shadowHeightSoftness: 5,
       shadowHeightStrength: 0.85,
       shadowHeightHandoff: true,
