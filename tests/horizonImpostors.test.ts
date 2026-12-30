@@ -50,8 +50,8 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     const matrixVersion = manager.mesh.instanceMatrix.version;
     expect(manager.update(38, 0, new Set(['2,0', '1,0', '-1,0', '0,1', '0,-1']))).toBe(false);
     expect(manager.mesh.instanceMatrix.version).toBe(matrixVersion);
-    expect(before.some((v, i) => v === 0 && vis.array[i] === 255)).toBe(true);
-    expect(before.some((v, i) => v === 255 && vis.array[i] === 0)).toBe(true);
+    expect(before.some((v, i) => v === 0 && vis.array[i] === 128)).toBe(true);
+    expect(before.some((v, i) => v === 128 && vis.array[i] === 0)).toBe(true);
     expect(manager.uniforms.uShaderLodDistance.value).toBe(800);
 
     manager.dispose();

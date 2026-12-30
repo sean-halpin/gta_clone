@@ -14,6 +14,7 @@ import {
 import {
   ChunkLifecycleManager,
   DEFAULT_HYSTERESIS_M,
+  MAX_CHUNK_SLOTS,
 } from './chunkLifecycle';
 import { setChunkSlotVisible } from '../lighting/analyticNightLighting';
 import { markDirtyUpdateRange } from './chunkSlotPool';
@@ -635,6 +636,15 @@ export class CityStreamer {
     if (slotId > 0) setChunkSlotVisible(slotId, visible);
   }
 
+  /** Audit-only isolation also clears slots left by cells evicted before the capture. */
+  setOnlyChunkSlotVisibleForAudit(key: string): void {
+    for (let slotId = 1; slotId < MAX_CHUNK_SLOTS; slotId++) {
+      setChunkSlotVisible(slotId, false);
+    }
+    const targetSlotId = this.lifecycle.getSlotId(key);
+    if (targetSlotId > 0) setChunkSlotVisible(targetSlotId, true);
+  }
+
   /** Read-only source and pooled render state for an explicit visual audit capture. */
   getAuditCellRenderState(key: string): Record<string, unknown> {
     const group = this.activeCells.get(key);
@@ -689,6 +699,11 @@ export class CityStreamer {
         },
       })),
     };
+  }
+
+  /** Source cell group retained for exact, single-cell visual A/B captures. */
+  getSourceCellGroupForAudit(key: string): THREE.Group | null {
+    return this.activeCells.get(key) ?? null;
   }
 
   /**

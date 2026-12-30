@@ -5,7 +5,7 @@ export const STORAGE_KEY_CONFIG = 'gta_clone.cityConfig.v1';
 export const STORAGE_KEY_CAMERA = 'gta_clone.camera.v1';
 const STORAGE_KEY_STREAMING_MIG = 'gta_clone.streamingDefaultsMig.v4';
 const STORAGE_KEY_SWAP_BOUNDARY_MIG = 'gta_clone.swapBoundaryMig.v5';
-const STORAGE_KEY_HLOD_MIG = 'gta_clone.threeTierHlodMig.v6';
+const STORAGE_KEY_HLOD_MIG = 'gta_clone.threeTierHlodMig.v7';
 const SAVE_INTERVAL_MS = 3000;
 
 interface SavedCameraPose {
@@ -56,11 +56,11 @@ export function restoreCityConfig(): boolean {
       store.setItem(STORAGE_KEY_SWAP_BOUNDARY_MIG, '1');
       store.setItem(STORAGE_KEY_CONFIG, serializeCityConfig());
     }
-    // Pass 3 moves full-detail chunks to the 130m hero ring and extends the shared
+    // Pass 3 moves full-detail chunks to the 180m hero ring and extends the shared
     // instanced proxy/horizon ring. Override older persisted 280/320m settings once.
     if (!store.getItem(STORAGE_KEY_HLOD_MIG)) {
       CITY_CONFIG.streaming.lockLoadRadiusToFog = false;
-      CITY_CONFIG.streaming.chunkLoadRadius = 130;
+      CITY_CONFIG.streaming.chunkLoadRadius = 180;
       CITY_CONFIG.horizon.lod1ProxyRadiusM = 420;
       CITY_CONFIG.horizon.horizonRadius = 2500;
       CITY_CONFIG.horizon.outerHorizonFadeStart = 1900;

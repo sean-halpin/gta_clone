@@ -10,7 +10,7 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 ## Architecture
 
 ### Three-Tier HLOD Telemetry
-- Use the LOD0 / LOD1 / LOD2 radii from `CITY_CONFIG` (`130m / 420m / 2500m`) as the source for the live streamer, proxy ring, debug menu, and audits.
+- Use the LOD0 / LOD1 / LOD2 radii from `CITY_CONFIG` (`180m / 420m / 2500m`) as the source for the live streamer, proxy ring, debug menu, and audits. At the LOD1→LOD0 seam, only committed detailed LOD1 proxy instances may use the 25m IGN screen-door fade; LOD0 hero meshes and LOD2 skyline instances remain opaque and discard-free.
 - Proxy visibility is owned by lifecycle commitment, not by whether a full city chunk has been allocated or is staging. Audit reports should include visible tier cell counts and both seam radii.
 - The benchmark's uploaded-byte sample is the sum of actual city and horizon attribute flushes in that rendered frame. Keep the aggregate, not each subsystem separately, under the configured upload budget.
 

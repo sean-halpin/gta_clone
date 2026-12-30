@@ -1,15 +1,24 @@
 import {
+  HLOD_LOD0_HERO_RADIUS_M,
+  HLOD_LOD1_LOD0_DITHER_BAND_M,
   HLOD_LOD1_PROXY_RADIUS_M,
   HLOD_LOD2_HORIZON_RADIUS_M,
 } from '../config/cityConfig';
 
 export {
   HLOD_LOD0_HERO_RADIUS_M,
+  HLOD_LOD1_LOD0_DITHER_BAND_M,
   HLOD_LOD1_PROXY_RADIUS_M,
   HLOD_LOD2_HORIZON_RADIUS_M,
 } from '../config/cityConfig';
 
 export type HlodTier = 'lod0-hero' | 'lod1-proxy' | 'lod2-horizon' | 'outside';
+
+/** CPU mirror of the proxy coverage ramp used by the LOD1 IGN shader branch. */
+export function lod1ProxyCoverage(distanceM: number, swapRadiusM = HLOD_LOD0_HERO_RADIUS_M): number {
+  return Math.max(0, Math.min(1, (distanceM - (swapRadiusM - HLOD_LOD1_LOD0_DITHER_BAND_M)) /
+    HLOD_LOD1_LOD0_DITHER_BAND_M));
+}
 
 /** Chooses one opaque representation for a cell; committed LOD0 always owns visibility. */
 export function selectHlodTier(

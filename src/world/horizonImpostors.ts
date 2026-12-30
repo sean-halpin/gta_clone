@@ -14,7 +14,7 @@ import {
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { WINDOW_PANE_LIGHTING_GLSL } from '../lighting/windowPaneLighting';
 import { HorizonShadowMap } from './horizonShadowMap';
-import { selectHlodTier } from './hlodTiers';
+import { HLOD_LOD1_LOD0_DITHER_BAND_M, selectHlodTier } from './hlodTiers';
 import {
   computeRooftopSilhouetteBoxes,
   computeTierLayout,
@@ -63,7 +63,7 @@ function packColorBytes(target: Uint8Array, offset: number, hex: number): void {
  * Built directly on THREE.MeshStandardMaterial + onBeforeCompile so distant impostors
  * execute the EXACT same GGX BRDF, PMREM IBL reflections, HemisphereLight, DirectionalLight,
  * shared height fog, exposure, tone mapping, and 32^3 3D LUT as real buildings.
- * - Zero `discard` statements; retired chunk instances collapse in the vertex shader (`aVisibility`).
+ * - Retired instances collapse in the vertex shader; only committed LOD1 proxy fragments use IGN discard in the 25m swap band.
  * - Samples 3 baked orthographic G-buffer atlases (albedo+AO, normal+ORM, window mask).
  */
 export class HorizonImpostorManager {
@@ -135,6 +135,24 @@ export class HorizonImpostorManager {
     return { key, detailed: entry?.detailed ?? null, count: instances.length, instances };
   }
 
+  /** Audit-only visibility isolation for a locked single-cell LOD seam capture. */
+  setOnlyCellVisibleForAudit(key: string | null): void {
+    let start = this.mesh.count;
+    let end = -1;
+    for (let slot = 0; slot < this.mesh.count; slot++) {
+      const target = key && this.instanceCellKeys[slot] === key ? 128 : 0;
+      if (this.visibilityFlags[slot] === target) continue;
+      this.visibilityFlags[slot] = target;
+      start = Math.min(start, slot);
+      end = slot;
+    }
+    if (end >= start) {
+      this.visibilityAttr.addUpdateRange(start, end - start + 1);
+      this.visibilityAttr.needsUpdate = true;
+      this.pendingUploadBytes += end - start + 1;
+    }
+  }
+
   constructor(config: CityConfig) {
     this.config = config;
     this.shadowHeightMap = new HorizonShadowMap(config);
@@ -176,6 +194,7 @@ export class HorizonImpostorManager {
       uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,
       uImpostorFogEnabled: { value: CITY_CONFIG.horizon.impostorFogEnabled ? 1.0 : 0.0 },
       uVertexAoIntensity: { value: CITY_CONFIG.horizon.impostorVertexAoIntensity },
+      uLod0HeroRadiusM: { value: CITY_CONFIG.streaming.chunkLoadRadius },
       uSunPerMeter: { value: new THREE.Vector2(0.49 / 0.53, 0.69 / 0.53) },
       uSkyZenithColor: { value: new THREE.Color(CITY_CONFIG.skyDome.zenithColor) },
       uFogColor: ANALYTIC_NIGHT_UNIFORMS.uFogColor,
@@ -203,7 +222,7 @@ export class HorizonImpostorManager {
       toneMapped: true,
       transparent: false,
     });
-    this.material.customProgramCacheKey = () => 'horizon-impostor-pbr-v1';
+    this.material.customProgramCacheKey = () => 'horizon-impostor-pbr-lod1-ign-v2';
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms);
 
@@ -221,6 +240,8 @@ export class HorizonImpostorManager {
           attribute vec4 aWindowMetrics;
           attribute vec2 aLocalOrigin;
           attribute float aVisibility;
+          varying float vImpSwapFadeActive;
+          uniform float uLod0HeroRadiusM;
           uniform float uVertexAoIntensity;
 
           varying vec3 vImpWorldPos;
@@ -242,10 +263,11 @@ export class HorizonImpostorManager {
         .replace(
           '#include <project_vertex>',
           /* glsl */ `
-          if (aVisibility < 0.5) {
+          if (aVisibility < 0.25) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
+          vImpSwapFadeActive = step(0.70, aVisibility);
           vMasonryColor = aMasonryColor;
           vSpandrelColor = aSpandrelColor;
           vTrimColor = aTrimColor;
@@ -301,6 +323,7 @@ export class HorizonImpostorManager {
           uniform float uHeightFogEnabled;
           uniform float uImpostorFogEnabled;
           uniform float uAtlasEnabled;
+          uniform float uLod0HeroRadiusM;
           uniform float uAtlasAoStrength;
           uniform sampler2D uAtlasAlbedoAo;
           uniform sampler2D uAtlasNormalOrm;
@@ -320,6 +343,7 @@ export class HorizonImpostorManager {
           varying float vImpAo;
           varying vec4 vRoofMetrics;
           varying float vImpFogDepth;
+          varying float vImpSwapFadeActive;
 
           ${SHARED_HEIGHT_FOG_GLSL}
           ${HORIZON_SHADOW_GLSL}
@@ -401,7 +425,10 @@ export class HorizonImpostorManager {
               // at distance where the impostor's shared fog attenuates contrast the most.
               float beauxDistance = length(vImpWorldPos - cameraPosition);
               float beauxDistanceFill = mix(1.0, 1.30, smoothstep(300.0, 560.0, beauxDistance));
-              diffuseColor.rgb *= beauxDistanceFill * mix(1.35, 1.0, uNightFactor);
+              // The Beaux-Arts limestone atlas loses real PBR hemisphere/environment
+              // fill at night. Keep its style-specific indirect compensation active;
+              // real Beaux masonry retains that cool fill under the night preset.
+              diffuseColor.rgb *= beauxDistanceFill * mix(1.35, 1.45, uNightFactor);
             }
             if (!impIsRoof && impIsGlass > 0.35) {
               bool isPodG = impFacadeY < impPodiumH;
@@ -427,9 +454,44 @@ export class HorizonImpostorManager {
                 vec3 crispGlass = vec3(0.045, 0.070, 0.125);
                 vec3 goldenGlass = vec3(0.040, 0.130, 0.350);
                 intDay = mix(crispGlass, goldenGlass, goldenBlend);
+                // The exact locked 180m A/B uses the closest LOD1 band, where
+                // procedural panes lose some of the real shader's room/sky fill.
+                // Restore that daylight fill only at the LOD0 seam; the 280m+
+                // Time-of-Day tiles and night glass remain unchanged.
+                float seamCamDist = length(vImpWorldPos - cameraPosition);
+                float seamEnd = uLod0HeroRadiusM + 60.0;
+                float seamT = smoothstep(uLod0HeroRadiusM, seamEnd, seamCamDist);
+                float impTierHeight = max(0.0, vTierBounds.y - vTierBounds.x);
+                float lowRiseFill = 1.0 + 1.6 * (1.0 - smoothstep(36.0, 58.0, impTierHeight));
+                intDay *= mix(lowRiseFill, 1.0, seamT);
               }
               vec3 blindCol = impBaseStyle > 1.5 ? vec3(0.12, 0.21, 0.34) : (impBaseStyle > 0.5 ? vec3(0.24, 0.22, 0.19) : vec3(0.16, 0.145, 0.12));
-              vec3 glassDay = mix(intDay, blindCol, blindG);
+              // Approximate a shallow parallax room without a texture fetch: the
+              // view-ray shifts the deterministic room wall and ceiling bands in
+              // facade-local pane coordinates before the LOD0 swap.
+              vec3 roomView = normalize(cameraPosition - vImpWorldPos);
+              vec3 facadeTangent = abs(impN.z) > 0.5
+                ? vec3(impN.z > 0.0 ? 1.0 : -1.0, 0.0, 0.0)
+                : vec3(0.0, 0.0, impN.x > 0.0 ? -1.0 : 1.0);
+              float roomSeed = facadeRoomHash(rkG, 41u);
+              float roomDepth = mix(0.45, 1.1, roomSeed);
+              vec3 roomOrigin = vec3(clamp(impBayUv, 0.001, 0.999) * 2.0 - 1.0, 0.0);
+              vec3 roomRay = normalize(vec3(-dot(roomView, facadeTangent), -roomView.y, -max(abs(dot(roomView, impN)), 0.08)));
+              float roomInvX = abs(roomRay.x) < 1e-4 ? 1e4 : 1.0 / roomRay.x;
+              float roomInvY = abs(roomRay.y) < 1e-4 ? 1e4 : 1.0 / roomRay.y;
+              float roomInvZ = roomRay.z > -1e-4 ? -1e4 : 1.0 / roomRay.z;
+              float roomTx = ((roomRay.x > 0.0 ? 1.0 : -1.0) - roomOrigin.x) * roomInvX;
+              float roomTy = ((roomRay.y > 0.0 ? 1.0 : -1.0) - roomOrigin.y) * roomInvY;
+              float roomTz = (-roomDepth - roomOrigin.z) * roomInvZ;
+              float roomHitT = min(min(roomTx, roomTy), roomTz);
+              vec3 roomHit = roomOrigin + roomRay * roomHitT;
+              float roomDepthShade = mix(0.60, 1.0, clamp(-roomHit.z / roomDepth, 0.0, 1.0));
+              float roomFaceShade = roomTz <= roomTx && roomTz <= roomTy ? 0.90 : (roomTy < roomTx ? 0.64 : 0.72);
+              float roomCeiling = 1.0 - smoothstep(0.80, 1.0, roomHit.y);
+              float roomWallShade = 0.74 + 0.26 * smoothstep(-0.9, 0.9, roomHit.x);
+              vec3 roomTint = mix(vec3(0.025, 0.034, 0.052), vec3(0.085, 0.105, 0.135), roomSeed);
+              vec3 roomInterior = roomTint * roomWallShade * roomDepthShade * roomFaceShade * mix(1.0, 0.72, roomCeiling);
+              vec3 glassDay = mix(intDay + roomInterior * 0.32, blindCol, blindG);
               vec3 glassNight = impBaseStyle > 1.5 ? vec3(0.007, 0.010, 0.016) : vec3(0.018, 0.028, 0.044);
               diffuseColor.rgb = mix(diffuseColor.rgb, mix(glassDay, glassNight, uNightFactor), impIsGlass);
               impRoughness = mix(impRoughness, impBaseStyle > 1.5
@@ -472,7 +534,8 @@ export class HorizonImpostorManager {
           '#include <roughnessmap_fragment>',
           /* glsl */ `
           #include <roughnessmap_fragment>
-          roughnessFactor = impRoughness;
+          float impSpecularAa = min(0.16, length(fwidth(impTangentN)) * 1.75);
+          roughnessFactor = clamp(impRoughness + impSpecularAa * impIsGlass, 0.04, 1.0);
           `,
         )
         .replace(
@@ -503,7 +566,13 @@ export class HorizonImpostorManager {
             float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), impBayUv.y);
             float roomAlbedo = mix(0.41, 0.69, smoothstep(0.12, 0.74, impBayUv.y));
             float styleEmitGain = impBaseStyle > 1.5 ? 1.25 : (impBaseStyle > 0.5 ? 1.45 : 1.0);
-            vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) * (impHdrDist * uOpenGlassArea * styleEmitGain);
+            // LOD1 panes cover less than the real parallax glass and lose the
+            // nearby room's reflected fill. Restore only near-seam night emission;
+            // the gain fades toward the distant horizon and leaves daytime intact.
+            float nearNightWindowGain = mix(1.0, 2.8, uNightFactor) *
+              mix(1.0, 0.35, smoothstep(uLod0HeroRadiusM, 420.0, impCamDist));
+            vec3 room = facadeRoomEmission(roomSeed, style, vec3(roomAlbedo)) *
+              (impHdrDist * uOpenGlassArea * styleEmitGain * nearNightWindowGain);
             room *= mix(1.0, 0.37, blind);
             impWindowEmissive = room * (litMask * impIsGlass);
             totalEmissiveRadiance += impWindowEmissive;
@@ -523,16 +592,17 @@ export class HorizonImpostorManager {
           // Crevice, street, and tier AO are already applied softly to diffuseColor
           // above, matching the real path's vertex-color shading. Applying them a
           // second time here compounded AO on indirect-only presets.
-          if (!impIsRoof && !impIsCrown && impIsGlass > 0.35 && impBaseStyle > 1.5) {
+          if (!impIsRoof && !impIsCrown && impIsGlass > 0.35) {
             vec3 impViewDir = normalize(cameraPosition - vImpWorldPos);
             vec3 impSkyReflection;
             float impFresnel;
             float impGlassGlint;
             float impPaneSeed = fract(sin(dot(floor(vImpWorldPos.xz), vec2(12.9898, 78.233))) * 43758.5453);
+            float styleFresnel = impBaseStyle > 1.5 ? 0.28 : (impBaseStyle > 0.5 ? 0.20 : 0.18);
             sharedWindowPaneReflection(impN, impViewDir, vImpWorldPos, uSkyZenithColor,
-              uNightFactor, 0.56, impPaneSeed, normalize(uShadowSunDirection),
+              uNightFactor, styleFresnel, impPaneSeed, normalize(uShadowSunDirection),
               impSkyReflection, impFresnel, impGlassGlint);
-            float impReflectAmount = mix(0.09, 0.14, uNightFactor) + impFresnel * 0.56;
+            float impReflectAmount = mix(0.035, 0.10, uNightFactor) + impFresnel * styleFresnel;
             impReflectAmount *= mix(1.0, 0.30, uNightFactor);
             reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, impSkyReflection,
               clamp(impReflectAmount, 0.0, 0.58));
@@ -569,6 +639,13 @@ export class HorizonImpostorManager {
           }
           if (uAmbientShadowFloor > 0.001) {
             outgoingLight = max(outgoingLight, diffuseColor.rgb * (uAmbientShadowFloor * impCanyonMask));
+          }
+          if (vImpSwapFadeActive > 0.5) {
+            float swapRadius = uLod0HeroRadiusM;
+            float distToCamera = length(vImpWorldPos.xz - cameraPosition.xz);
+            float proxyCoverage = clamp((distToCamera - (swapRadius - ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)})) / ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)}, 0.0, 1.0);
+            float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+            if (ign > proxyCoverage) discard;
           }
           #include <opaque_fragment>
           `,
@@ -783,9 +860,12 @@ export class HorizonImpostorManager {
       if (cell.isPark) return;
       const wx = cx * cellSize;
       const wz = cz * cellSize;
-      const visibleByte = canHideImpostorForChunk(
+      const committed = canHideImpostorForChunk(
         isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key),
-      ) ? 0 : 255;
+      );
+      const visibleByte = committed
+        ? (isChunkCommitted && detailed ? 255 : 0)
+        : 128;
       const layout = computeTierLayout(cell.building);
       const palette = STYLE_PALETTES[cell.building.style];
       const sId = styleToId(cell.building.style);
@@ -1029,9 +1109,13 @@ export class HorizonImpostorManager {
     for (let i = 0; i < this.instanceCellKeys.length; i++) {
       const key = this.instanceCellKeys[i];
       // Released free slots have empty key '' and must remain hidden (0).
-      const target = !key
-        ? 0
-        : (canHideImpostorForChunk(isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key)) ? 0 : 255);
+      const entry = key ? this.cellToSlots.get(key) : undefined;
+      const committed = key
+        ? canHideImpostorForChunk(isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key))
+        : false;
+      const target = !key ? 0 : (committed
+        ? (isChunkCommitted && entry?.detailed ? 255 : 0)
+        : 128);
       if (this.visibilityFlags[i] !== target) {
         this.visibilityFlags[i] = target;
         start = Math.min(start, i);
@@ -1067,6 +1151,7 @@ export class HorizonImpostorManager {
     u.uSidewalkY.value = CITY_CONFIG.streetscape.sidewalkHeight;
     u.uImpostorFogEnabled.value = CITY_CONFIG.horizon.impostorFogEnabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
     u.uVertexAoIntensity.value = CITY_CONFIG.horizon.impostorVertexAoIntensity;
+    u.uLod0HeroRadiusM.value = CITY_CONFIG.streaming.chunkLoadRadius;
 
     const angles = getSunAngles();
     const az = THREE.MathUtils.degToRad(angles.sunAzimuth);

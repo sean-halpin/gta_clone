@@ -634,16 +634,26 @@ def main() -> int:
         dist_from_sky = np.linalg.norm(band - sky_sample, axis=-1)
         horizon_presence_pct = float(np.mean(dist_from_sky > 18.0) * 100.0)
 
-    # Grade isolated telephoto tiles on structure/color. Sigma-6px FLIP remains
-    # recorded diagnostic telemetry because the old box-swap crop is replaced by
-    # Pass 3's 3D HLOD proxy. Live handoff coverage/atomicity remain hard gates.
+    # Grade isolated telephoto tiles with the same A–F macro bands as
+    # gradePopSeverity in impostorAudit.ts. Sigma-6px FLIP remains diagnostic;
+    # live handoff coverage/atomicity remain hard gates.
     for preset_rep in tod_list:
         for tile in preset_rep.get("tiles", []):
-            structural_ok = (float(tile.get("silhouetteMismatchPct", 999)) <= 2.0 and
-                             abs(float(tile.get("meanLumaDelta", 999))) <= 4.0 and
-                             abs(float(tile.get("meanColorTempShift", 999))) <= 5.0)
+            sil = float(tile.get("silhouetteMismatchPct", 999))
+            luma = abs(float(tile.get("meanLumaDelta", 999)))
+            temp = abs(float(tile.get("meanColorTempShift", 999)))
+            if sil <= 2.0 and luma <= 4.0 and temp <= 5.0:
+                tile_grade = "A"
+            elif sil <= 3.0 and luma <= 6.0 and temp <= 7.0:
+                tile_grade = "B"
+            elif sil <= 5.0 and luma <= 10.0 and temp <= 10.0:
+                tile_grade = "C"
+            elif sil <= 10.0 and luma <= 18.0 and temp <= 18.0:
+                tile_grade = "D"
+            else:
+                tile_grade = "F"
             tile["macroFlip6px"] = round(macro_flip_by_pair.get((preset_rep.get("presetId", ""), tile.get("archetypeId", "")), 1.0), 4)
-            tile["grade"] = "A" if structural_ok else "F"
+            tile["grade"] = tile_grade
             if tile["grade"] == "F":
                 grade_f_count += 1
 

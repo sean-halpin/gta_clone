@@ -226,11 +226,11 @@ Real 3D buildings and horizon impostors must stay in sync. Update both render pa
 
 ## Three-Tier HLOD Pass 3
 
-- The active horizon path uses mutually exclusive opaque tiers: LOD0 hero chunks through 130m, detailed stepped LOD1 proxy cells from 130m through 420m, and simplified LOD2 skyline cells from 420m through 2500m.
-- LOD1 and LOD2 reuse `HorizonImpostorManager`'s shared instanced pool and material. Keep zero alpha crossfading and zero `discard`; a city cell may hide its proxy only after its LOD0 lifecycle state is `COMMITTED`.
+- The active horizon path uses LOD0 hero chunks through the configured 180m radius, detailed stepped LOD1 proxy cells through 420m, and simplified LOD2 skyline cells through 2500m.
+- LOD1 and LOD2 reuse `HorizonImpostorManager`'s shared instanced pool and material. Only committed LOD1 instances may use the 25m IGN screen-door discard as their proxy dissolves over opaque LOD0; LOD0 and LOD2 stay opaque with no discard path. A city cell may enter the dissolve only after its LOD0 lifecycle state is `COMMITTED`.
 - Report both seam radii and visible tier ownership in the visual audit and 400 km/h benchmark. Treat the upload cap as the combined bytes flushed by `cityBatcher` and `HorizonImpostorManager`; run the Chrome/Metal benchmark before claiming Pass 3 performance success.
 - City batch dirty ranges must remain disjoint, aligned to complete attribute elements (and complete triangles for indices), and index uploads wait for every matching vertex slice. Retired slots stay quarantined until their clear writes have uploaded and rendered. Keep pending visual/upload chunks at or below 24 and allow a two-block-wide forward velocity corridor so adjacent-lane crossings can be staged early.
-- Rooftop commit captures track a newly committed cell in the target row at the actual 130m LOD1→LOD0 seam; do not require a multi-cell skyline band to commit in the same frame. Keep the audit-only target priority scoped to the capture and clear it afterward.
+- Rooftop commit captures track a newly committed cell in the target row at the active configured LOD1→LOD0 seam; do not require a multi-cell skyline band to commit in the same frame. Keep the audit-only target priority scoped to the capture and clear it afterward.
 
 - **Blue-Hour Atmospheric Baseline:** Night/dusk skyline renders must use luminous Blue-Hour twilight sky/fog (`zenith: #1f4e6e`, `horizon: #3b7394`, `fogColor: #2c5d7c`, `hemiSky: #4d88ad`, `hemiGround: #7a4b22`, `hemiIntensity: 1.05`, `envMapIntensity: 0.95`) rather than `#000000` black voids so distant building silhouettes and curtain-wall glass reflections stay legible.
 - **Crown Uplighting & FAA Beacons:** Ornamental crowns and spires use shared warm architectural uplighting (`CITY_CONFIG.crowns.crownUplighting`, default `1.1`). Tall skyscrapers (`floorCount >= 22`) support instanced pulsing red FAA rooftop/spire beacons (`prop-faa-beacon`, 1 draw call).
