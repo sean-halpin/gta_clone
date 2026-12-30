@@ -66,6 +66,8 @@ Desktop.ini
 
 # Large / local-only asset scratch files
 assets/raw/
+output/visual-audit/
+output/impostor-audit/
 *.blend1
 *.blend2
 *.psd
