@@ -1,5 +1,5 @@
 import { computeRenderBreakdown } from './debug/renderBreakdown';
-import { type ImpostorAuditResult, runImpostorPopAudit } from './debug/impostorAudit';
+import { type ImpostorAuditResult, runElevatedRooftopAudit, runImpostorPopAudit } from './debug/impostorAudit';
 import { LookDevCalibrationRig, sanitizeVisualConfigOverride } from './debug/lookDevRig';
 import { ColorGradingPass } from './rendering/colorGrading';
 import * as THREE from 'three';
@@ -1079,6 +1079,30 @@ if (import.meta.env.DEV) {
     });
     return audit;
   };
+  devWin.__runRooftopAudit = async () =>
+    runElevatedRooftopAudit({
+      scene,
+      camera,
+      renderer,
+      config,
+      cityStreamer,
+      horizonImpostors,
+      infiniteGroundMesh: infiniteGround.mesh,
+      renderNow: () => {
+        renderer.info.reset();
+        composer.render();
+      },
+      syncPresetLive: () => {
+        environment.applyLiveConfig(renderer);
+        environment.sky?.bakeInitialEnvironment();
+        updateAnalyticNightUniforms();
+        cityStreamer.applyLiveConfig();
+        horizonImpostors.applyLiveConfig();
+        infiniteGround.applyLiveConfig();
+        syncBloomConfig();
+        renderer.shadowMap.needsUpdate = true;
+      },
+    });
   if (urlParams.get('audit') === 'lookdev') {
     setTimeout(() => {
       const lookdev = (['crisp-morning', 'golden-hour', 'dusk-night', 'overcast-rainy'] as MoodPresetId[]).map((id) => ({

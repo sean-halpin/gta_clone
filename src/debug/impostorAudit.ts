@@ -1669,3 +1669,178 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
     horizonImpostors.update(savedPos.x, savedPos.z, cityStreamer.getActiveCellKeys(), true);
   }
 }
+
+export interface RooftopPresetCapture {
+  presetId: MoodPresetId;
+  targetCellKey: string;
+  commitFrameIdx: number;
+  swapDistanceM: number;
+  targetRect: ScreenRect;
+  preDataUrl: string;
+  postDataUrl: string;
+  maskDataUrl: string;
+  flybyDataUrls: string[];
+}
+
+/**
+ * Elevated Rooftop Flyby Audit (`y = 85m`, pitch `-18 deg`, `120 km/h`).
+ * Captures both a 16-frame live-streaming strip centered on `T_commit` (`-4..+11`)
+ * and a locked-pose exact-commit Pre/Post/Mask pair for `crisp-morning` & `dusk-night`.
+ */
+export function runElevatedRooftopAudit(
+  ctx: ImpostorAuditContext,
+  presets: MoodPresetId[] = ['crisp-morning', 'dusk-night'],
+): RooftopPresetCapture[] {
+  const { camera, renderer, config, cityStreamer, horizonImpostors, renderNow } = ctx;
+  const savedConfigJson = serializeCityConfig();
+  const savedPos = camera.position.clone();
+  const savedQuat = camera.quaternion.clone();
+  const savedFov = camera.fov;
+  const gl = renderer.domElement;
+  const cellSize = getCellSize(config);
+  const swapBoundaryM = Math.min(CITY_CONFIG.fogSync.fogFar, CITY_CONFIG.streaming.chunkLoadRadius);
+  const avenueX = cellSize * 0.5;
+  const speedMs = 120 / 3.6;
+  const dt = 1 / 60;
+  const pitchRad = THREE.MathUtils.degToRad(18);
+  const lookDist = 240;
+  const camY = 85;
+  const lookY = camY - Math.tan(pitchRad) * lookDist;
+  const out: RooftopPresetCapture[] = [];
+
+  const captureFull = (): string => gl.toDataURL('image/png');
+  const captureThumb = (src: HTMLCanvasElement, w = 320, h = 180): string => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d')!.drawImage(src, 0, 0, w, h);
+    return c.toDataURL('image/png');
+  };
+
+  try {
+    for (const presetId of presets) {
+      applyMoodPreset(presetId);
+      ctx.syncPresetLive?.();
+
+      const targetCx = 1;
+      const targetCz = 8;
+      const targetKey = cellKey(targetCx, targetCz);
+      const targetX = targetCx * cellSize;
+      const targetZ = targetCz * cellSize;
+      const startZ = targetZ - swapBoundaryM - 48;
+      const targetBox = new THREE.Box3(
+        new THREE.Vector3(targetX - cellSize * 0.42, 0, targetZ - cellSize * 0.42),
+        new THREE.Vector3(targetX + cellSize * 0.42, 95, targetZ + cellSize * 0.42),
+      );
+
+      camera.fov = 70;
+      camera.updateProjectionMatrix();
+      cityStreamer.rebuildAll(avenueX, startZ);
+      horizonImpostors.update(avenueX, startZ, cityStreamer.getActiveCellKeys(), true);
+
+      const frames: Array<{ z: number; dataUrl: string; committed: boolean }> = [];
+      let commitIdx = -1;
+      let preDataUrl = '';
+      let postDataUrl = '';
+      let maskDataUrl = '';
+      let targetRect: ScreenRect = { x: 0, y: 0, w: gl.width, h: gl.height };
+      let swapDistanceM = Math.round(swapBoundaryM);
+
+      let z = startZ;
+      for (let f = 0; f < 320; f++) {
+        z += speedMs * dt;
+        const lookLead = speedMs * 0.5;
+        camera.position.set(avenueX, camY, z);
+        camera.lookAt(avenueX + cellSize * 0.35, lookY, z + lookDist);
+        camera.updateMatrixWorld(true);
+
+        const wasCommitted = cityStreamer.isChunkCommitted(targetKey);
+        cityStreamer.update(avenueX, z, avenueX, z + lookLead);
+        cityStreamer.updateFade(dt);
+        const nowCommitted = cityStreamer.isChunkCommitted(targetKey);
+        horizonImpostors.syncActiveChunks(
+          cityStreamer.getActiveCellKeys(),
+          (k) => cityStreamer.isChunkCommitted(k),
+        );
+
+        // Locked-pose exact Pre/Post/Mask pair on the exact frame targetKey commits.
+        if (commitIdx === -1 && !wasCommitted && nowCommitted) {
+          commitIdx = f;
+          swapDistanceM = Math.max(0, Math.round(Math.hypot(targetX - avenueX, targetZ - z)));
+
+          // Post-commit (target chunk real, others unchanged)
+          renderNow();
+          postDataUrl = captureFull();
+
+          // Pre-commit (same camera pose: hide real chunk slot via uChunkSlotVisible + show impostor)
+          cityStreamer.setChunkSlotVisibilityForAudit(targetKey, false);
+          const preKeys = new Set(cityStreamer.getActiveCellKeys());
+          preKeys.delete(targetKey);
+          horizonImpostors.syncActiveChunks(preKeys, (k) => preKeys.has(k));
+          renderNow();
+          preDataUrl = captureFull();
+
+          // Restore real committed state
+          cityStreamer.setChunkSlotVisibilityForAudit(targetKey, true);
+          horizonImpostors.syncActiveChunks(
+            cityStreamer.getActiveCellKeys(),
+            (k) => cityStreamer.isChunkCommitted(k),
+          );
+
+          targetRect = projectBoxToScreenRect(targetBox, camera, gl.width, gl.height, 0.06);
+          const mc = document.createElement('canvas');
+          mc.width = gl.width;
+          mc.height = gl.height;
+          const mctx = mc.getContext('2d')!;
+          mctx.fillStyle = '#000000';
+          mctx.fillRect(0, 0, mc.width, mc.height);
+          mctx.fillStyle = '#ffffff';
+          mctx.fillRect(targetRect.x, targetRect.y, targetRect.w, targetRect.h);
+          maskDataUrl = mc.toDataURL('image/png');
+        } else {
+          renderNow();
+        }
+
+        frames.push({ z, dataUrl: captureThumb(gl), committed: nowCommitted });
+        if (commitIdx >= 0 && f >= commitIdx + 11) break;
+      }
+
+      if (commitIdx < 0) commitIdx = Math.max(4, frames.length - 12);
+      const startSlice = Math.max(0, Math.min(frames.length - 16, commitIdx - 4));
+      const flybyDataUrls = frames.slice(startSlice, startSlice + 16).map((x) => x.dataUrl);
+      if (!preDataUrl) preDataUrl = captureFull();
+      if (!postDataUrl) postDataUrl = captureFull();
+      if (!maskDataUrl) {
+        const mc = document.createElement('canvas');
+        mc.width = gl.width;
+        mc.height = gl.height;
+        const mctx = mc.getContext('2d')!;
+        mctx.fillStyle = '#ffffff';
+        mctx.fillRect(0, 0, mc.width, mc.height);
+        maskDataUrl = mc.toDataURL('image/png');
+      }
+
+      out.push({
+        presetId,
+        targetCellKey: targetKey,
+        commitFrameIdx: commitIdx - startSlice,
+        swapDistanceM,
+        targetRect,
+        preDataUrl,
+        postDataUrl,
+        maskDataUrl,
+        flybyDataUrls,
+      });
+    }
+  } finally {
+    loadCityConfigFromJson(savedConfigJson);
+    ctx.syncPresetLive?.();
+    camera.position.copy(savedPos);
+    camera.quaternion.copy(savedQuat);
+    camera.fov = savedFov;
+    camera.updateProjectionMatrix();
+    cityStreamer.rebuildAll(savedPos.x, savedPos.z);
+    horizonImpostors.update(savedPos.x, savedPos.z, cityStreamer.getActiveCellKeys(), true);
+  }
+  return out;
+}

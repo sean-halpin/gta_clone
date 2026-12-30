@@ -375,6 +375,15 @@ export class CityStreamer {
   }
 
   /**
+   * Audit-only hook: temporarily toggles a chunk's GPU slot visibility (`uChunkSlotVisible`)
+   * without recycling its buffers so locked-pose Pre/Post captures isolate the exact chunk.
+   */
+  setChunkSlotVisibilityForAudit(key: string, visible: boolean): void {
+    const slotId = this.lifecycle.getSlotId(key);
+    if (slotId > 0) setChunkSlotVisible(slotId, visible);
+  }
+
+  /**
    * Read-only layer upload progress for the handoff filmstrip audit.
    */
   getChunkUploadProgress(key: string): { uploaded: number; total: number; committed: boolean } {

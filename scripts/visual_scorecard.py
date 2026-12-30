@@ -111,6 +111,141 @@ def analyze_grey_ball(img: np.ndarray, roi: dict, target_srgb: float) -> dict:
     }
 
 
+def analyze_rooftop_audit(in_dir: Path) -> tuple[dict | None, Image.Image | None]:
+    meta_path = in_dir / "rooftop_audit_meta.json"
+    if not meta_path.exists():
+        return None, None
+    metas = json.loads(meta_path.read_text())
+    results = {}
+    diff_rows = []
+    worst_mean = 0.0
+    worst_p95 = 0.0
+    worst_temp_p99 = 0.0
+
+    for m in metas:
+        pid = m["presetId"]
+        pre_p = in_dir / f"rooftop_commit_pre_{pid}.png"
+        post_p = in_dir / f"rooftop_commit_post_{pid}.png"
+        mask_p = in_dir / f"rooftop_commit_mask_{pid}.png"
+        if not (pre_p.exists() and post_p.exists() and mask_p.exists()):
+            continue
+
+        pre = np.array(Image.open(pre_p).convert("RGB"))
+        post = np.array(Image.open(post_p).convert("RGB"))
+        mask = np.array(Image.open(mask_p).convert("L")) > 127
+
+        if HAS_FLIP:
+            err_map, _, _ = flip_evaluator.evaluate(
+                np.clip(post.astype(np.float32) / 255.0, 0.0, 1.0),
+                np.clip(pre.astype(np.float32) / 255.0, 0.0, 1.0),
+                "LDR",
+            )
+            err_map = np.asarray(err_map, dtype=np.float32)
+            if err_map.ndim == 3:
+                err_map = err_map.mean(axis=-1)
+        else:
+            err_map = np.clip(np.mean(np.abs(post.astype(np.float32) - pre.astype(np.float32)), axis=-1) / 255.0, 0.0, 1.0)
+
+        masked_err = err_map[mask] if np.any(mask) else err_map.reshape(-1)
+        mean_flip = float(np.mean(masked_err))
+        p95_flip = float(np.percentile(masked_err, 95))
+
+        # Split mask vertically: Top 25% = Roof zone, Bottom 75% = Mid/Lower Facade zone
+        ys = np.where(mask)[0]
+        if len(ys) > 0:
+            y_min, y_max = int(ys.min()), int(ys.max())
+            roof_cut = y_min + max(1, int((y_max - y_min) * 0.25))
+            roof_mask = mask.copy()
+            roof_mask[roof_cut:, :] = False
+            facade_mask = mask.copy()
+            facade_mask[:roof_cut, :] = False
+            roof_mean = float(np.mean(err_map[roof_mask])) if np.any(roof_mask) else mean_flip
+            roof_p95 = float(np.percentile(err_map[roof_mask], 95)) if np.any(roof_mask) else p95_flip
+            fac_mean = float(np.mean(err_map[facade_mask])) if np.any(facade_mask) else mean_flip
+            fac_p95 = float(np.percentile(err_map[facade_mask], 95)) if np.any(facade_mask) else p95_flip
+        else:
+            roof_mean = roof_p95 = fac_mean = fac_p95 = mean_flip
+
+        # 16-frame temporal p99 FLIP spike across flyby strip
+        frame_p99s = []
+        n_frames = int(m.get("frameCount", 0))
+        prev_f = None
+        for fi in range(n_frames):
+            fp = in_dir / f"rooftop_flyby_{pid}_f{fi:02d}.png"
+            if not fp.exists():
+                continue
+            cur_f = np.array(Image.open(fp).convert("RGB"))
+            if prev_f is not None:
+                if HAS_FLIP:
+                    tmap, _, _ = flip_evaluator.evaluate(
+                        np.clip(cur_f.astype(np.float32) / 255.0, 0.0, 1.0),
+                        np.clip(prev_f.astype(np.float32) / 255.0, 0.0, 1.0),
+                        "LDR",
+                    )
+                    frame_p99s.append(float(np.percentile(tmap, 99)))
+                else:
+                    diff = np.mean(np.abs(cur_f.astype(np.float32) - prev_f.astype(np.float32)), axis=-1) / 255.0
+                    frame_p99s.append(float(np.percentile(diff, 99)))
+            prev_f = cur_f
+        med_p99 = float(np.median(frame_p99s)) if frame_p99s else 0.0
+        peak_p99 = float(np.max(frame_p99s)) if frame_p99s else 0.0
+        temp_p99_spike = max(0.0, peak_p99 - med_p99)
+
+        worst_mean = max(worst_mean, mean_flip)
+        worst_p95 = max(worst_p95, p95_flip)
+        worst_temp_p99 = max(worst_temp_p99, temp_p99_spike)
+
+        results[pid] = {
+            "targetCellKey": m["targetCellKey"],
+            "swapDistanceM": m["swapDistanceM"],
+            "commitMeanFlip": round(mean_flip, 4),
+            "commitP95Flip": round(p95_flip, 4),
+            "temporalP99Spike": round(temp_p99_spike, 4),
+            "medianSteadyP99": round(med_p99, 4),
+            "peakP99": round(peak_p99, 4),
+            "breakdown": {
+                "roofMeanFlip": round(roof_mean, 4),
+                "roofP95Flip": round(roof_p95, 4),
+                "facadeMeanFlip": round(fac_mean, 4),
+                "facadeP95Flip": round(fac_p95, 4),
+            },
+        }
+
+        # Render [Pre | Post | FLIP Heatmap] row
+        tw, th = 420, 236
+        heat = np.zeros((*err_map.shape, 3), dtype=np.uint8)
+        e_scaled = np.clip(err_map * 3.0, 0.0, 1.0)
+        heat[..., 0] = (np.clip(e_scaled * 2.0, 0, 1) * 255).astype(np.uint8)
+        heat[..., 1] = (np.clip(e_scaled * 2.0 - 0.5, 0, 1) * 255).astype(np.uint8)
+        heat[..., 2] = (np.clip(1.0 - e_scaled * 2.0, 0, 1) * 40).astype(np.uint8)
+        row_im = Image.new("RGB", (tw * 3 + 24, th + 32), (13, 17, 23))
+        rdraw = ImageDraw.Draw(row_im)
+        rdraw.text((8, 6), f"{pid} ({m['targetCellKey']} @ {m['swapDistanceM']}m) | mean:{mean_flip:.3f} p95:{p95_flip:.3f} roof:{roof_mean:.3f} fac:{fac_mean:.3f} tSpike:{temp_p99_spike:.3f}", fill=(240, 246, 252))
+        row_im.paste(Image.fromarray(pre).resize((tw, th)), (6, 26))
+        row_im.paste(Image.fromarray(post).resize((tw, th)), (tw + 12, 26))
+        row_im.paste(Image.fromarray(heat).resize((tw, th)), (tw * 2 + 18, 26))
+        diff_rows.append(row_im)
+
+    diff_img = None
+    if diff_rows:
+        w = diff_rows[0].width
+        h = sum(r.height + 8 for r in diff_rows) + 8
+        diff_img = Image.new("RGB", (w, h), (13, 17, 23))
+        cy = 4
+        for r in diff_rows:
+            diff_img.paste(r, (0, cy))
+            cy += r.height + 8
+        diff_img.save(in_dir / "rooftop-commit-diff.png")
+
+    summary = {
+        "worstCommitMeanFlip": round(worst_mean, 4),
+        "worstCommitP95Flip": round(worst_p95, 4),
+        "worstTemporalP99Spike": round(worst_temp_p99, 4),
+        "presets": results,
+    }
+    return summary, diff_img
+
+
 def evaluate_gates(scorecard: dict) -> dict:
     checks = []
     # Impostor parity gate (convert RMSE 0..255 proxy when raw per-tile pairs aren't separate)
@@ -180,6 +315,26 @@ def evaluate_gates(scorecard: dict) -> dict:
         "threshold": f"<= {GATE_DRAW_CALLS}",
         "pass": calls <= GATE_DRAW_CALLS,
     })
+    if scorecard.get("rooftop"):
+        rt = scorecard["rooftop"]
+        checks.append({
+            "name": "rooftop_commit_mean_flip",
+            "value": rt["worstCommitMeanFlip"],
+            "threshold": "<= 0.085",
+            "pass": rt["worstCommitMeanFlip"] <= 0.085,
+        })
+        checks.append({
+            "name": "rooftop_commit_p95_flip",
+            "value": rt["worstCommitP95Flip"],
+            "threshold": "<= 0.18",
+            "pass": rt["worstCommitP95Flip"] <= 0.18,
+        })
+        checks.append({
+            "name": "rooftop_flyby_temporal_p99_spike",
+            "value": rt["worstTemporalP99Spike"],
+            "threshold": "<= 0.12",
+            "pass": rt["worstTemporalP99Spike"] <= 0.12,
+        })
     all_pass = all(c["pass"] for c in checks)
     return {"pass": all_pass, "checks": checks}
 
@@ -324,6 +479,9 @@ def main() -> int:
             "hadDoubleRenderOverlap": audit_report.get("approach", {}).get("swapGlitchFlags", {}).get("hadDoubleRenderOverlap", False),
         },
     }
+    rooftop_summary, _ = analyze_rooftop_audit(in_dir)
+    if rooftop_summary is not None:
+        scorecard["rooftop"] = rooftop_summary
     scorecard["gates"] = evaluate_gates(scorecard)
 
     out_json = in_dir / "visual-scorecard.json"

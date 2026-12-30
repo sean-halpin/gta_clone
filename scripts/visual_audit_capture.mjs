@@ -76,6 +76,27 @@ try {
   writeDataUrl(path.join(OUT_DIR, 'impostor-handoff-filmstrip.png'), audit.handoffFilmstripDataUrl);
   fs.writeFileSync(path.join(OUT_DIR, 'impostor-audit-report.json'), JSON.stringify(audit.report, null, 2));
 
+  // 4. Elevated Rooftop Flyby Audit (y=85m, pitch -18deg, 120 km/h)
+  const rooftop = await page.evaluate(async () => await window.__runRooftopAudit());
+  const rooftopMeta = [];
+  for (const r of rooftop) {
+    writeDataUrl(path.join(OUT_DIR, `rooftop_commit_pre_${r.presetId}.png`), r.preDataUrl);
+    writeDataUrl(path.join(OUT_DIR, `rooftop_commit_post_${r.presetId}.png`), r.postDataUrl);
+    writeDataUrl(path.join(OUT_DIR, `rooftop_commit_mask_${r.presetId}.png`), r.maskDataUrl);
+    r.flybyDataUrls.forEach((d, i) => {
+      writeDataUrl(path.join(OUT_DIR, `rooftop_flyby_${r.presetId}_f${String(i).padStart(2, '0')}.png`), d);
+    });
+    rooftopMeta.push({
+      presetId: r.presetId,
+      targetCellKey: r.targetCellKey,
+      commitFrameIdx: r.commitFrameIdx,
+      swapDistanceM: r.swapDistanceM,
+      targetRect: r.targetRect,
+      frameCount: r.flybyDataUrls.length,
+    });
+  }
+  fs.writeFileSync(path.join(OUT_DIR, 'rooftop_audit_meta.json'), JSON.stringify(rooftopMeta, null, 2));
+
   console.log('[visual_audit_capture] Saved bundle to', OUT_DIR);
   console.log('[visual_audit_capture] Perf:', JSON.stringify(perfSnapshot));
 } finally {
