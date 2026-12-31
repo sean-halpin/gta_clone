@@ -350,6 +350,7 @@ export interface CityRuntimeConfig {
     vertexGeoMorphEnabled: boolean;
     detailFadeNear: number;
     detailFadeFar: number;
+    detailFadeBrightnessFloor: number;
     smoothDetailDither: boolean;
   };
   horizon: {
@@ -730,6 +731,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       vertexGeoMorphEnabled: true,
       detailFadeNear: 115,
       detailFadeFar: 165,
+      detailFadeBrightnessFloor: 0.62,
       smoothDetailDither: true,
     },
     horizon: {

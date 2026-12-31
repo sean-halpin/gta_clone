@@ -29,12 +29,31 @@ const MAX_PENDING_VISUAL_CHUNKS = 12;
 const NEAR_URGENT_RADIUS_M = 200;
 const CORE_SHELL_HYSTERESIS_M = 50;
 const DETAIL_TIER_HYSTERESIS_M = 40;
-// Pool detail slightly before its 155m opaque fade edge. These uploads remain
+// Pool detail slightly before its 165m opaque fade edge. These uploads remain
 // completely invisible until the existing shader fade starts, giving fast
 // approaches enough time to finish the 83-layer atomic chunk payload.
 const DETAIL_UPLOAD_PRESTAGE_M = 30;
+const DETAIL_FORWARD_CORRIDOR_START_M = 120;
 const CLOSE_RANGE_PRIORITY_M = 80;
 const BACKGROUND_WORK_DISTANCE_M = 100;
+
+/**
+ * Beyond the close zone, only stage detail along the forward avenue. The
+ * scheduler measures chunk centers, so use the padded pre-stage radius rather
+ * than the shader's per-vertex fade edge; otherwise edge-near lamps and roof
+ * details remain absent until their whole chunk center reaches the close zone.
+ */
+export function shouldStageDetailTier(
+  distanceM: number,
+  prestageRadiusM: number,
+  hasForwardDir: boolean,
+  longitudinalM: number,
+  lateralM: number,
+  cellSizeM: number,
+): boolean {
+  if (distanceM <= DETAIL_FORWARD_CORRIDOR_START_M) return true;
+  return hasForwardDir && distanceM <= prestageRadiusM && longitudinalM > 0 && lateralM <= cellSizeM * 1.5;
+}
 
 export interface StreamCellCandidate {
   cx: number;
@@ -390,16 +409,16 @@ export class CityStreamer {
         const tier = this.computeTierMask(dSq, maxDistSq, maxOuterSq, parkedCarSq, oldTier, maxPropExitSq, maxOuterExitSq);
         if (oldTier === 0 && tier !== 0) {
           const dist = Math.sqrt(dSq);
-          // Beyond the 120m safety zone, stage detail only for the forward
-          // avenue before its 155m shader-fade edge. Do not start a whole disk
-          // of distant prop/detail uploads that can overwhelm the per-frame cap.
-          if (dist > 120) {
+          // Beyond the close zone, stage detail through the padded pre-stage
+          // radius. The shader fade is per vertex but this scheduler measures
+          // chunk centers, so stopping at the fade edge leaves near cell-edge
+          // props unmounted until the entire chunk enters the close zone.
+          if (dist > DETAIL_FORWARD_CORRIDOR_START_M) {
             const dxForward = cell.position.x - evictionCameraX;
             const dzForward = cell.position.z - evictionCameraZ;
             const longitudinal = dxForward * fwdX + dzForward * fwdZ;
             const lateral = Math.abs(dxForward * fwdZ - dzForward * fwdX);
-            const inForwardAvenue = hasForwardDir && dist <= 165 && longitudinal > 0 && lateral <= cellSize * 1.5;
-            if (!inForwardAvenue) continue;
+            if (!shouldStageDetailTier(dist, Math.sqrt(maxDistSq), hasForwardDir, longitudinal, lateral, cellSize)) continue;
           }
         }
         if (this.batchPool.getChunkTier(key) !== tier) {
@@ -598,7 +617,7 @@ export class CityStreamer {
           break;
         }
         const oldTier = this.batchPool.getChunkTier(key) ?? 0;
-        const tier = this.computeTierMask(
+        const desiredTier = this.computeTierMask(
           tierDistanceSq,
           maxDistSq,
           maxOuterSq,
@@ -607,6 +626,12 @@ export class CityStreamer {
           maxPropExitSq,
           maxOuterExitSq,
         );
+        // Publish street furniture before the much larger facade/roof detail
+        // payload. Both remain independently distance-faded, but a chunk's
+        // lamps/trees must not wait behind hundreds of KiB of trim uploads.
+        const needsStreetProps = tierDistanceSq > DETAIL_FORWARD_CORRIDOR_START_M * DETAIL_FORWARD_CORRIDOR_START_M &&
+          (desiredTier & TIER_PROPS) !== 0 && (oldTier & TIER_PROPS) === 0;
+        const tier = needsStreetProps ? oldTier | TIER_PROPS : desiredTier;
         if (this.batchPool.getChunkTier(key) !== tier) {
           // Detail is appended only after every CORE_SHELL range is uploaded.
           // Leaving the key queued lets the shell commit first and avoids
@@ -637,6 +662,11 @@ export class CityStreamer {
           }
           updated += 1;
           changed = true;
+        }
+        // A prop-first partial tier still owes its facade/roof detail tier.
+        // Requeue after this chunk's current upload tail drains.
+        if (tier !== desiredTier && !this.pendingTierQueue.includes(key)) {
+          this.pendingTierQueue.push(key);
         }
       }
       poolTimeMs += performance.now() - p0;
@@ -898,6 +928,10 @@ export class CityStreamer {
     return this.batchPool.getChunkAuditSlices(chunkKey);
   }
 
+  getLivePoolAuditSummary(): ReturnType<CityBatchPool['getLivePoolAuditSummary']> {
+    return this.batchPool.getLivePoolAuditSummary();
+  }
+
   getAllocatedChunkSlotCount(): number {
     return this.lifecycle.getAllocatedSlotCount();
   }
@@ -949,7 +983,8 @@ export class CityStreamer {
   getCommittedDetailCellCount(): number {
     let count = 0;
     for (const key of this.activeCells.keys()) {
-      if (this.lifecycle.isCommitted(key) && ((this.batchPool.getChunkTier(key) ?? 0) & TIER_PROPS) !== 0 &&
+      const tier = this.batchPool.getChunkTier(key) ?? 0;
+      if (this.lifecycle.isCommitted(key) && (tier & (TIER_PROPS | TIER_OUTER_DETAIL)) === (TIER_PROPS | TIER_OUTER_DETAIL) &&
           this.batchPool.getChunkUploadStats(key).pending === 0) count++;
     }
     return count;
@@ -960,7 +995,8 @@ export class CityStreamer {
     let total = 0;
     let count = 0;
     for (const [key] of this.activeCells) {
-      if (((this.batchPool.getChunkTier(key) ?? 0) & TIER_PROPS) === 0) continue;
+      const tier = this.batchPool.getChunkTier(key) ?? 0;
+      if ((tier & (TIER_PROPS | TIER_OUTER_DETAIL)) !== (TIER_PROPS | TIER_OUTER_DETAIL)) continue;
       if (this.batchPool.getChunkUploadStats(key).pending > 0) continue;
       total += this.batchPool.getChunkPayloadBytes(key);
       count++;
@@ -991,7 +1027,7 @@ export class CityStreamer {
         const pending = this.batchPool.getChunkUploadStats(key).pending;
         const reason = !this.activeCells.has(key) ? 'inactive'
           : !this.lifecycle.isCommitted(key) ? 'uncommitted'
-            : (tierMask & TIER_PROPS) === 0 ? `detail-tier-${tierMask}`
+            : (tierMask & (TIER_PROPS | TIER_OUTER_DETAIL)) !== (TIER_PROPS | TIER_OUTER_DETAIL) ? `detail-tier-${tierMask}`
               : pending > 0 ? `upload-pending-${pending}-dist-${Math.round(Math.hypot((this.activeCells.get(key)?.position.x ?? 0) - this.lastCamX, (this.activeCells.get(key)?.position.z ?? 0) - this.lastCamZ))}` : '';
         if (reason) missing.push(`${key}:${reason}`);
       }
@@ -999,7 +1035,7 @@ export class CityStreamer {
     return missing;
   }
 
-  /** Read-only tier mask for audit telemetry; bit 1 contains facade and street props. */
+  /** Read-only tier mask for audit telemetry; bits 1 and 2 are street props and facade/roof detail. */
   getChunkTierMask(key: string): number {
     return this.batchPool.getChunkTier(key) ?? 0;
   }

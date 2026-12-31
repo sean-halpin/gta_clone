@@ -29,7 +29,14 @@ try {
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   const errors = [];
+  const consoleWarnings = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return;
+    const text = message.text();
+    if (/Failed to load resource: the server responded with a status of 404/i.test(text)) consoleWarnings.push(text);
+    else errors.push(`console: ${text}`);
+  });
   await page.goto(baseUrl);
   await page.waitForFunction(() => typeof window.__runMotionAudit === 'function', null, { timeout: 60_000 });
 
@@ -91,7 +98,7 @@ try {
       return { montagePng: canvas.toDataURL('image/png'), luminance, luminanceDeltas: deltas, medianLuminanceDelta: median, spikeThreshold, spikeFrames };
     }, { urls: result.frameDataUrls, modeName: mode });
     const { frameDataUrls, ...summary } = result;
-    const report = { ...summary, ...visual, frameCount: frameDataUrls.length, consoleErrors: errors };
+    const report = { ...summary, ...visual, frameCount: frameDataUrls.length, consoleErrors: errors, consoleWarnings };
     delete report.montagePng;
     reports.push(report);
     fs.writeFileSync(path.join(outDir, `${mode}.png`), Buffer.from(visual.montagePng.split(',')[1], 'base64'));

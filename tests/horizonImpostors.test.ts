@@ -9,10 +9,20 @@ import { CITY_CONFIG } from '../src/config/cityConfig';
 import { CityStreamer } from '../src/world/cityStreamer';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { getCellSize } from '../src/world/config';
-import { HorizonImpostorManager } from '../src/world/horizonImpostors';
+import { getHorizonSectorIndex, HorizonImpostorManager } from '../src/world/horizonImpostors';
 import { InfiniteGroundPlane } from '../src/world/infiniteGround';
 
 describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
+  it('partitions all quadrants into eight equal 45-degree radial sectors', () => {
+    expect(getHorizonSectorIndex(1, 0)).toBe(0);
+    expect(getHorizonSectorIndex(1, 1)).toBe(1);
+    expect(getHorizonSectorIndex(0, 1)).toBe(2);
+    expect(getHorizonSectorIndex(-1, 1)).toBe(3);
+    expect(getHorizonSectorIndex(-1, 0)).toBe(4);
+    expect(getHorizonSectorIndex(-1, -1)).toBe(5);
+    expect(getHorizonSectorIndex(0, -1)).toBe(6);
+    expect(getHorizonSectorIndex(1, -1)).toBe(7);
+  });
   it('renders a 100% opaque 1-draw-call far-horizon skyline with crowns, local UVs, and PBR lighting', () => {
     const manager = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
     const activeKeys = new Set<string>(['0,0', '1,0', '-1,0', '0,1', '0,-1']);
@@ -158,9 +168,9 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(coverage.east).toBeGreaterThan(0);
     expect(coverage.west).toBeGreaterThan(0);
 
-    const camera = new THREE.PerspectiveCamera(25, 1, 0.1, 3000);
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 3000);
     camera.position.set(4000, 12, -4000);
-    camera.lookAt(4000, 35, -3900);
+    camera.lookAt(4071, 12, -3929);
     camera.updateProjectionMatrix();
     const stats = manager.getSectorCullStatsForAudit(camera);
     expect(stats.totalTriangles).toBeGreaterThan(100_000);
@@ -280,7 +290,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     fadeMat.dispose();
   });
 
-  it('keeps smooth facade and large-prop fades opaque with fog-color blending', () => {
+  it('keeps smooth facade and large-prop fades opaque with local palette anchoring', () => {
     const material = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
       distanceFade: true,
       distanceShrink: true,
@@ -298,7 +308,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     };
     material.onBeforeCompile(shader as never, {} as THREE.WebGLRenderer);
     expect(shader.fragmentShader).not.toMatch(/\bdiscard\b/);
-    expect(shader.fragmentShader).toContain('outgoingLight = mix( uAnFogColor, outgoingLight, anLodAlpha )');
+    expect(shader.fragmentShader).toContain('outgoingLight = mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha )');
     expect(shader.vertexShader).toContain('treeLodScale');
     expect(shader.vertexShader).toContain('transformed *= treeLodScale');
     expect(shader.vertexShader).toContain('anShrink');

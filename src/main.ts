@@ -15,7 +15,7 @@ import { createSessionSaver, restoreCameraPose, restoreCityConfig } from './conf
 import { FlyCameraController } from './controls/flyCamera';
 import { autoBalanceCurrentLighting } from './debug/autoBalancer';
 import { runLodSilhouetteAudit } from './debug/lodSilhouetteAudit';
-import { DebugMenu } from './debug/debugMenu';
+import { DebugMenu, type PropTransitionAuditReport } from './debug/debugMenu';
 import { updateAnalyticNightUniforms } from './lighting/analyticNightLighting';
 import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
 import { FAA_BEACON_UNIFORMS, ManhattanBuildingGenerator } from './world/manhattan/ManhattanBuildingGenerator';
@@ -788,6 +788,70 @@ const debugMenu = new DebugMenu({
   onRun400KmhBench: () => run400KmhBenchmark(),
   onGetLastBenchReport: () => benchProfiler.lastReport,
   onRunImpostorAudit: () => runImpostorAuditNow(),
+  onRunPropTransitionAudit: (): PropTransitionAuditReport => {
+    const pools: PropTransitionAuditReport['pools'] = [];
+    const missingFadePools: string[] = [];
+    scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const name = object.name || '';
+      if (!/^(prop[-_]|window-|belt-|pier-|entrance-|corner-trim|roof-water-tower-|roof-hvac-|roof-railing|facade-|storefront-)|street[-_]?lamp|water[-_]?tower|parked[-_]?car|traffic[-_]?signal|hydrant/i.test(name)) return;
+      const materials = (Array.isArray(object.material) ? object.material : [object.material]) as THREE.Material[];
+      const fadeRequired = /^(window-|roof-water-tower-|roof-hvac-|facade-|storefront-|entrance-|corner-trim|prop-)/i.test(name) &&
+        !/^(prop-lamp-pool|prop-faa-beacon|prop-car-contact-shadow)$/i.test(name);
+      const fadeEnabled = materials.some((material) => {
+        const options = material.userData?.analyticNightOptions as { distanceFade?: boolean; distanceShrink?: boolean } | undefined;
+        return Boolean(options?.distanceFade || options?.distanceShrink || material.userData?.handlesDistanceFade === true);
+      });
+      const fadeColorHex = materials
+        .map((material) => (material.userData?.analyticNightOptions as { distanceFadeColor?: THREE.Color } | undefined)?.distanceFadeColor?.getHex() ?? null)
+        .find((color) => color !== null) ?? null;
+      const emissiveIntensities = materials.flatMap((material) => {
+        const emissiveMaterial = material as THREE.Material & { emissiveIntensity?: number };
+        return typeof emissiveMaterial.emissiveIntensity === 'number' ? [emissiveMaterial.emissiveIntensity] : [];
+      });
+      const baseColorsHex = materials.flatMap((material) => {
+        const colorMaterial = material as THREE.Material & { color?: THREE.Color };
+        return colorMaterial.color?.isColor ? [colorMaterial.color.getHex()] : [];
+      });
+      const emissiveColorsHex = materials.flatMap((material) => {
+        const emissiveMaterial = material as THREE.Material & { emissive?: THREE.Color };
+        return emissiveMaterial.emissive?.isColor ? [emissiveMaterial.emissive.getHex()] : [];
+      });
+      const position = object.geometry.getAttribute('position');
+      const hasGeometry = Boolean(position && position.count > 0 && object.geometry.drawRange.count !== 0);
+      const instances = object instanceof THREE.InstancedMesh ? object.count : hasGeometry ? 1 : 0;
+      let parent = object.parent;
+      let visible = object.visible;
+      while (visible && parent) {
+        visible = parent.visible;
+        parent = parent.parent;
+      }
+      if (instances > 0 && fadeRequired && !fadeEnabled) missingFadePools.push(name);
+      pools.push({
+        name,
+        visible,
+        instances,
+        fadeEnabled,
+        fadeRequired,
+        fadeColorHex,
+        materialNames: materials.map((material) => material.name || material.type),
+        baseColorsHex,
+        emissiveColorsHex,
+        emissiveIntensities,
+      });
+    });
+    return {
+      generatedAt: new Date().toISOString(),
+      fadeNearM: CITY_CONFIG.streaming.detailFadeNear,
+      fadeFarM: CITY_CONFIG.streaming.detailFadeFar,
+      fadeBrightnessFloor: CITY_CONFIG.streaming.detailFadeBrightnessFloor,
+      totalPools: pools.length,
+      visiblePools: pools.filter((pool) => pool.visible).length,
+      hiddenPopulatedPools: pools.filter((pool) => !pool.visible && pool.instances > 0).length,
+      missingFadePools,
+      pools,
+    };
+  },
   onStartFlyby: () => {
     if (!flyby.isActive()) flyby.start(false);
     else if (flyby.isPaused()) flyby.resume();
@@ -1102,6 +1166,13 @@ if (import.meta.env.DEV) {
   devWin.__getVisualAuditState = () => ({
     fogFar: CITY_CONFIG.fogSync.fogFar,
     chunkLoadRadius: CITY_CONFIG.streaming.chunkLoadRadius,
+    streetPropsEnabled: CITY_CONFIG.streetscape.enabled,
+    treesEnabled: CITY_CONFIG.streetscape.treesEnabled,
+    streetDetailRadius: CITY_CONFIG.streaming.streetDetailRadius,
+    outerDetailRadius: CITY_CONFIG.streaming.outerDetailRadius,
+    detailFadeNear: CITY_CONFIG.streaming.detailFadeNear,
+    detailFadeFar: CITY_CONFIG.streaming.detailFadeFar,
+    cityPools: cityStreamer.getLivePoolAuditSummary(),
     dpr: renderer.getPixelRatio(),
     width: renderer.domElement.width,
     height: renderer.domElement.height,
@@ -1195,6 +1266,7 @@ if (import.meta.env.DEV) {
       mid150m: { position: [0, 55, 175], target: [0, 42, 0], fov: 54 },
     } as const;
     const captures: Record<string, string> = {};
+    const renderMetrics: Record<string, { renderSubmitMs: number; programs: number; drawCalls: number; triangles: number }> = {};
     const generator = new ManhattanBuildingGenerator(undefined, config);
     try {
       cityStreamer.group.visible = false;
@@ -1221,12 +1293,20 @@ if (import.meta.env.DEV) {
           cityStreamer.updateFrustum(camera);
           horizonImpostors.updateFrustumVisibility(camera);
           renderer.info.reset();
+          const renderStart = performance.now();
           composer.render();
-          captures[`${enabled ? 'after' : 'before'}_${viewName}`] = renderer.domElement.toDataURL('image/png');
+          const captureKey = `${enabled ? 'after' : 'before'}_${viewName}`;
+          renderMetrics[captureKey] = {
+            renderSubmitMs: performance.now() - renderStart,
+            programs: renderer.info.programs?.length ?? 0,
+            drawCalls: sceneRenderStats.calls,
+            triangles: sceneRenderStats.triangles,
+          };
+          captures[captureKey] = renderer.domElement.toDataURL('image/png');
         }
         scene.remove(building);
       }
-      return captures;
+      return { captures, renderMetrics };
     } finally {
       generator.dispose();
       CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previousEnabled;
@@ -1389,8 +1469,11 @@ if (import.meta.env.DEV) {
         let maxSubframeUploadedBytes = 0;
         let maxSubframeCityUploadedBytes = 0;
         let maxSubframeHorizonUploadedBytes = 0;
+        let cityBytesAtUploadPeak = 0;
+        let horizonBytesAtUploadPeak = 0;
         let maxIdleCityUploadedBytes = 0;
         let idleCitySubframes = 0;
+        let renderSubmitTotalMs = 0;
         const substeps = 5;
         const subDt = dt / substeps;
         for (let substep = 0; substep < substeps; substep++) {
@@ -1432,7 +1515,9 @@ if (import.meta.env.DEV) {
           infiniteGround.update(pathX, pathZ);
           horizonImpostors.updateFrustumVisibility(camera);
           renderer.info.reset();
+          const renderStart = performance.now();
           composer.render();
+          renderSubmitTotalMs += performance.now() - renderStart;
           // Match the live loop: drain both per-rendered-frame counters after draw.
           const cityBytes = cityStreamer.takeUploadedBufferBytes();
           const horizonBytes = horizonImpostors.takeUploadedBufferBytes();
@@ -1440,12 +1525,18 @@ if (import.meta.env.DEV) {
           horizonUploadedBytes += horizonBytes;
           maxSubframeCityUploadedBytes = Math.max(maxSubframeCityUploadedBytes, cityBytes);
           maxSubframeHorizonUploadedBytes = Math.max(maxSubframeHorizonUploadedBytes, horizonBytes);
-          maxSubframeUploadedBytes = Math.max(maxSubframeUploadedBytes, cityBytes + horizonBytes);
+          const subframeUploadedBytes = cityBytes + horizonBytes;
+          if (subframeUploadedBytes > maxSubframeUploadedBytes) {
+            maxSubframeUploadedBytes = subframeUploadedBytes;
+            cityBytesAtUploadPeak = cityBytes;
+            horizonBytesAtUploadPeak = horizonBytes;
+          }
           if (!hadPendingCityWork && !chunksChanged && cityStreamer.getPendingVisualCount() === 0) {
             idleCitySubframes++;
             maxIdleCityUploadedBytes = Math.max(maxIdleCityUploadedBytes, cityBytes);
           }
         }
+        const renderSubmitMs = renderSubmitTotalMs / substeps;
         const uploadedBytes = cityUploadedBytes + horizonUploadedBytes;
         auditFrameContext.drawImage(renderer.domElement, 0, 0, 320, 180);
         frameDataUrls.push(auditFrameCanvas.toDataURL('image/png'));
@@ -1472,13 +1563,19 @@ if (import.meta.env.DEV) {
         }
         const representedCells = hlodCounts.lod0HeroCells + hlodCounts.lod1ProxyCells + hlodCounts.lod2HorizonCells;
         const missingNearPropCellKeys = cityStreamer.getMissingNearDetailCellKeys(pathX, pathZ, forwardX, forwardZ, 95);
-        frameMetrics.push({ frameIndex, speedKmh, committedShellCells, committedDetailCells: cityStreamer.getCommittedDetailCellCount(), missingNearPropCells: missingNearPropCellKeys.length, missingNearPropCellKeys: missingNearPropCellKeys.join('|'), urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey() ?? '', uploadedBytes, cityUploadedBytes, horizonUploadedBytes, maxSubframeUploadedBytes, maxSubframeCityUploadedBytes, maxSubframeHorizonUploadedBytes, maxIdleCityUploadedBytes, idleCitySubframes, pendingVisualChunks: cityStreamer.getPendingVisualCount(), oscillations, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
+        frameMetrics.push({ frameIndex, speedKmh, renderSubmitMs, committedShellCells, committedDetailCells: cityStreamer.getCommittedDetailCellCount(), missingNearPropCells: missingNearPropCellKeys.length, missingNearPropCellKeys: missingNearPropCellKeys.join('|'), urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey() ?? '', uploadedBytes, cityUploadedBytes, horizonUploadedBytes, maxSubframeUploadedBytes, cityBytesAtUploadPeak, horizonBytesAtUploadPeak, maxSubframeCityUploadedBytes, maxSubframeHorizonUploadedBytes, maxIdleCityUploadedBytes, idleCitySubframes, pendingVisualChunks: cityStreamer.getPendingVisualCount(), oscillations, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
       }
+      const horizonSectorCull = horizonImpostors.getSectorCullStatsForAudit(camera);
+      const renderSubmitSamples = frameMetrics.map((frame) => Number(frame.renderSubmitMs)).sort((a, b) => a - b);
       return {
         mode,
         warmupFrames,
         frameDataUrls,
         frameMetrics,
+        livePoolAudit: cityStreamer.getLivePoolAuditSummary(),
+        horizonSectorCull,
+        meanRenderSubmitMs: renderSubmitSamples.reduce((sum, value) => sum + value, 0) / renderSubmitSamples.length,
+        p95RenderSubmitMs: renderSubmitSamples[Math.floor(renderSubmitSamples.length * 0.95)] ?? 0,
         maxPrograms: Math.max(...frameMetrics.map((frame) => Number(frame.programs))),
         maxDrawCalls: Math.max(...frameMetrics.map((frame) => Number(frame.drawCalls))),
         maxCommittedShellCells: Math.max(...frameMetrics.map((frame) => Number(frame.committedShellCells))),

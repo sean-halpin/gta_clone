@@ -292,7 +292,10 @@ export function* buildGlobalInstancedBatchesIncremental(
       // `roof-water-tower-*`, `prop-*`, `storefront-*`) has the smooth alpha distance-fade shader
       // without adding `discard` to permanent base building shell materials.
       if (isOuterDetail || isCulledProp) {
-        mat = ensureDistanceFadeMaterial(mat);
+        const detailFadeColor = obj.userData.distanceFadeColor instanceof THREE.Color
+          ? obj.userData.distanceFadeColor
+          : undefined;
+        mat = ensureDistanceFadeMaterial(mat, detailFadeColor);
       }
 
       // Window geometries are per-chunk shells sharing base position/normal/uv BufferAttributes;

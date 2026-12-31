@@ -33,6 +33,9 @@ import {
 const MAX_IMPOSTOR_INSTANCES = 96000;
 export const HORIZON_SECTOR_COUNT = 8;
 const HORIZON_SECTOR_CAPACITY = MAX_IMPOSTOR_INSTANCES / HORIZON_SECTOR_COUNT;
+const HORIZON_SECTOR_FINE_DIVISIONS = 4;
+const HORIZON_SECTOR_RADIAL_DIVISIONS = 8;
+const HORIZON_SECTOR_ANGLE_OFFSET = Math.PI / HORIZON_SECTOR_COUNT;
 const MAX_HORIZON_CELLS_PER_FRAME = 32;
 const IMPOSTOR_REBUILD_STRIDE_CELLS = 1;
 
@@ -55,10 +58,10 @@ function styleToId(style: ArchitecturalStyle): number {
 
 const compareSlotIndices = (a: number, b: number): number => a - b;
 
-/** Slot 0 is the inner disk; slots 1..7 are equal outer radial wedges. */
+/** Eight equal 45-degree radial wedges around the active ring anchor. */
 export function getHorizonSectorIndex(dx: number, dz: number): number {
-  const angle = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2);
-  return 1 + Math.min(6, Math.floor((angle / (Math.PI * 2)) * (HORIZON_SECTOR_COUNT - 1)));
+  const angle = (Math.atan2(dz, dx) + Math.PI * 2 + HORIZON_SECTOR_ANGLE_OFFSET) % (Math.PI * 2);
+  return Math.min(HORIZON_SECTOR_COUNT - 1, Math.floor((angle / (Math.PI * 2)) * HORIZON_SECTOR_COUNT + 1e-9));
 }
 
 const LINEAR_PALETTE_BYTES = new Map<number, number>();
@@ -106,6 +109,10 @@ export class HorizonImpostorManager {
   readonly shadowHeightMap: HorizonShadowMap;
   private readonly sectorGeometries: THREE.BufferGeometry[] = [];
   private readonly sectorBounds = Array.from({ length: HORIZON_SECTOR_COUNT }, () => new THREE.Box3());
+  private readonly sectorFineBounds = Array.from(
+    { length: HORIZON_SECTOR_COUNT * HORIZON_SECTOR_FINE_DIVISIONS * HORIZON_SECTOR_RADIAL_DIVISIONS },
+    () => new THREE.Box3(),
+  );
   private readonly sectorBoundsMin = new THREE.Vector3();
   private readonly sectorBoundsMax = new THREE.Vector3();
   private readonly sectorFrustum = new THREE.Frustum();
@@ -114,6 +121,7 @@ export class HorizonImpostorManager {
   private readonly instanceMatrices = new Float32Array(MAX_IMPOSTOR_INSTANCES * 16);
   private readonly sectorHighWater = new Uint16Array(HORIZON_SECTOR_COUNT);
   private readonly sectorFreeSlots: number[][] = Array.from({ length: HORIZON_SECTOR_COUNT }, () => []);
+  private readonly dirtyReleasedSlots: number[] = [];
   private readonly masonryAttrs: THREE.InstancedBufferAttribute[] = [];
   private readonly spandrelAttrs: THREE.InstancedBufferAttribute[] = [];
   private readonly trimAttrs: THREE.InstancedBufferAttribute[] = [];
@@ -176,6 +184,7 @@ export class HorizonImpostorManager {
       const o = slot * 2;
       return {
         slot,
+        sectorIndex: Math.floor(slot / HORIZON_SECTOR_CAPACITY),
         visible: this.visibilityFlags[slot] / 255,
         matrix: Array.from(this.instanceMatrices.slice(m, m + 16)),
         masonryColor: Array.from(this.masonryColors.slice(c, c + 3)),
@@ -281,6 +290,7 @@ export class HorizonImpostorManager {
     const farA = new THREE.Vector3();
     const farB = new THREE.Vector3();
     const center = new THREE.Vector3();
+    for (const bounds of this.sectorFineBounds) bounds.makeEmpty();
     for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
       const count = this.sectorHighWater[sector];
       const main = this.sectorMeshes[sector];
@@ -311,6 +321,20 @@ export class HorizonImpostorManager {
           this.instanceMatrices[o + 14] + hz,
         );
         bounds.expandByPoint(this.sectorBoundsMin).expandByPoint(this.sectorBoundsMax);
+        const dx = this.instanceMatrices[o + 12] - this.ringX;
+        const dz = this.instanceMatrices[o + 14] - this.ringZ;
+        const angle = (Math.atan2(dz, dx) + Math.PI * 2 + HORIZON_SECTOR_ANGLE_OFFSET) % (Math.PI * 2);
+        const fineIndex = Math.min(
+          HORIZON_SECTOR_COUNT * HORIZON_SECTOR_FINE_DIVISIONS - 1,
+          Math.floor((angle / (Math.PI * 2)) * HORIZON_SECTOR_COUNT * HORIZON_SECTOR_FINE_DIVISIONS + 1e-9),
+        );
+        const radialDistance = Math.hypot(dx, dz);
+        const radialIndex = Math.min(
+          HORIZON_SECTOR_RADIAL_DIVISIONS - 1,
+          Math.floor((radialDistance / Math.max(CITY_CONFIG.horizon.horizonRadius, 1)) * HORIZON_SECTOR_RADIAL_DIVISIONS),
+        );
+        const boundsIndex = fineIndex * HORIZON_SECTOR_RADIAL_DIVISIONS + radialIndex;
+        this.sectorFineBounds[boundsIndex].expandByPoint(this.sectorBoundsMin).expandByPoint(this.sectorBoundsMax);
       }
       if (firstSlot < 0) {
         sphere.center.set(0, 0, 0);
@@ -371,11 +395,23 @@ export class HorizonImpostorManager {
     this.sectorFrustum.setFromProjectionMatrix(this.sectorProjectionView);
     for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
       const main = this.sectorMeshes[sector];
-      const inView = this.mesh.visible && main.count > 0 && this.sectorFrustum.intersectsBox(this.sectorBounds[sector]);
+      const inView = this.mesh.visible && main.count > 0 && this.sectorIntersectsFrustum(sector, this.sectorFrustum);
       main.visible = inView;
       this.sectorDepthMeshes[sector].visible = inView && this.transitionActive;
       this.sectorBlendMeshes[sector].visible = inView && this.transitionActive;
     }
+  }
+
+  private sectorIntersectsFrustum(sector: number, frustum: THREE.Frustum): boolean {
+    const start = sector * HORIZON_SECTOR_FINE_DIVISIONS * HORIZON_SECTOR_RADIAL_DIVISIONS;
+    for (let fine = 0; fine < HORIZON_SECTOR_FINE_DIVISIONS; fine++) {
+      const angularStart = start + fine * HORIZON_SECTOR_RADIAL_DIVISIONS;
+      for (let radial = 0; radial < HORIZON_SECTOR_RADIAL_DIVISIONS; radial++) {
+        const bounds = this.sectorFineBounds[angularStart + radial];
+        if (!bounds.isEmpty() && frustum.intersectsBox(bounds)) return true;
+      }
+    }
+    return false;
   }
 
   constructor(config: CityConfig) {
@@ -1026,6 +1062,7 @@ export class HorizonImpostorManager {
     uploadBudgetBytes = 315 * 1024,
   ): boolean {
     this.lastUpdateSyncedVisibility = false;
+    this.dirtyReleasedSlots.length = 0;
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
     if (!this.mesh.visible) return false;
 
@@ -1073,8 +1110,6 @@ export class HorizonImpostorManager {
     ];
 
     const writtenSlots: number[] = [];
-    let minVisSlot = MAX_IMPOSTOR_INSTANCES;
-    let maxVisSlot = -1;
 
     const allocSlot = (sector: number): number => {
       const free = this.sectorFreeSlots[sector];
@@ -1160,10 +1195,9 @@ export class HorizonImpostorManager {
         this.visibilityFlags[s] = 0;
         this.coreSlotFlags[s] = 0;
         this.instanceCellKeys[s] = '';
+        this.dirtyReleasedSlots.push(s);
         const sector = Math.floor(s / HORIZON_SECTOR_CAPACITY);
         this.sectorFreeSlots[sector].push(s - sector * HORIZON_SECTOR_CAPACITY);
-        if (s < minVisSlot) minVisSlot = s;
-        if (s > maxVisSlot) maxVisSlot = s;
       }
       this.cellToSlots.delete(key);
     };
@@ -1177,14 +1211,10 @@ export class HorizonImpostorManager {
       if (cell.isPark) return;
       const wx = cx * cellSize;
       const wz = cz * cellSize;
-      // Reserve sector 0 for the compact inner disk. Mixing this disk into an
-      // outer wedge gave that wedge a sphere spanning from the camera to the
-      // horizon, so it was always visible and defeated radial culling. Eight
-      // cells keeps the reserve within its fixed slot capacity.
       const dxToAnchor = wx - ringX;
       const dzToAnchor = wz - ringZ;
       const isCoreCell = dxToAnchor * dxToAnchor + dzToAnchor * dzToAnchor <= Math.pow(cellSize * 8, 2);
-      const sector = isCoreCell ? 0 : getHorizonSectorIndex(dxToAnchor, dzToAnchor);
+      const sector = getHorizonSectorIndex(dxToAnchor, dzToAnchor);
       const committed = canHideImpostorForChunk(
         isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key),
       );
@@ -1425,10 +1455,19 @@ export class HorizonImpostorManager {
         }
       }
       flushRun(runStart, runEnd);
-    } else if (maxVisSlot >= minVisSlot) {
-      const span = maxVisSlot - minVisSlot + 1;
-      this.pendingUploadBytes += this.markSlotRange(this.visibilityAttrs, minVisSlot, span);
     }
+
+    // Recycling a sparse set of distant cells must not upload the entire
+    // min-to-max span across sector buffers. Slots reused by this update are
+    // already included in `writtenSlots` with their final visibility value.
+    let releasedCount = 0;
+    for (let i = 0; i < this.dirtyReleasedSlots.length; i++) {
+      const slot = this.dirtyReleasedSlots[i];
+      if (this.instanceCellKeys[slot] !== '') continue;
+      this.dirtyReleasedSlots[releasedCount++] = slot;
+    }
+    this.dirtyReleasedSlots.length = releasedCount;
+    this.pendingUploadBytes += this.markDirtySlots(this.visibilityAttrs, this.dirtyReleasedSlots, 0);
 
     return drained > 0 || ringMoved;
   }
@@ -1454,13 +1493,15 @@ export class HorizonImpostorManager {
     return visible;
   }
 
-  getSectorCullStatsForAudit(camera: THREE.Camera): { totalTriangles: number; visibleTriangles: number; culledTriangles: number; visibleSectors: number } {
+  getSectorCullStatsForAudit(camera: THREE.Camera): { totalTriangles: number; visibleTriangles: number; culledTriangles: number; visibleSectors: number; sectorTriangles: number[]; visibleSectorIndices: number[] } {
     camera.updateMatrixWorld(true);
     const frustum = new THREE.Frustum();
     frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     let totalTriangles = 0;
     let visibleTriangles = 0;
     let visibleSectors = 0;
+    const sectorTriangles = new Array<number>(HORIZON_SECTOR_COUNT).fill(0);
+    const visibleSectorIndices: number[] = [];
     for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
       const base = sector * HORIZON_SECTOR_CAPACITY;
       let activeInstances = 0;
@@ -1468,13 +1509,15 @@ export class HorizonImpostorManager {
         if (this.visibilityFlags[base + local] >= 64) activeInstances++;
       }
       const tris = activeInstances * 10;
+      sectorTriangles[sector] = tris;
       totalTriangles += tris;
-      if (activeInstances > 0 && frustum.intersectsBox(this.sectorBounds[sector])) {
+      if (activeInstances > 0 && this.sectorIntersectsFrustum(sector, frustum)) {
         visibleSectors++;
         visibleTriangles += tris;
+        visibleSectorIndices.push(sector);
       }
     }
-    return { totalTriangles, visibleTriangles, culledTriangles: totalTriangles - visibleTriangles, visibleSectors };
+    return { totalTriangles, visibleTriangles, culledTriangles: totalTriangles - visibleTriangles, visibleSectors, sectorTriangles, visibleSectorIndices };
   }
 
   /** Audit-time geometry comparison against the former flat LOD2 box representation. */

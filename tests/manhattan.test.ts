@@ -119,15 +119,54 @@ describe('ManhattanBuildingGenerator', () => {
       });
       return total;
     };
+    const lowerGeometrySnapshot = (root: THREE.Group): string => {
+      root.updateMatrixWorld(true);
+      const entries: unknown[] = [];
+      const lowerLimit = METRIC.baseFloorHeight + 0.001;
+      root.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const geometry = object.geometry;
+        geometry.computeBoundingBox();
+        if (!geometry.boundingBox) return;
+        const add = (matrix: THREE.Matrix4, instanceIndex: number | null) => {
+          const box = geometry.boundingBox!.clone().applyMatrix4(matrix);
+          if (box.min.y < -0.001 || box.max.y > lowerLimit) return;
+          entries.push({
+            name: object.name,
+            instanceIndex,
+            matrix: matrix.toArray(),
+            position: Array.from(geometry.getAttribute('position').array),
+            normal: geometry.getAttribute('normal') ? Array.from(geometry.getAttribute('normal').array) : [],
+            uv: geometry.getAttribute('uv') ? Array.from(geometry.getAttribute('uv').array) : [],
+            index: geometry.index ? Array.from(geometry.index.array) : [],
+            instanceColor: object instanceof THREE.InstancedMesh && object.instanceColor
+              ? Array.from(object.instanceColor.array)
+              : [],
+          });
+        };
+        if (object instanceof THREE.InstancedMesh) {
+          const instance = new THREE.Matrix4();
+          for (let i = 0; i < object.count; i++) {
+            object.getMatrixAt(i, instance);
+            add(object.matrixWorld.clone().multiply(instance), i);
+          }
+        } else {
+          add(object.matrixWorld, null);
+        }
+      });
+      return JSON.stringify(entries);
+    };
     try {
       CITY_CONFIG.streaming.analyticArtDecoUpperWalls = false;
       const detailed = generator.generate(config);
+      const detailedLowerGeometry = lowerGeometrySnapshot(detailed);
       const detailedUpperTris = countTriangles(detailed, /^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco)/);
       const detailedSkirtTris = countTriangles(detailed, /^(?:entrance-|storefront-|rusticated-wall|storefront-awnings)/);
       const detailedBox = new THREE.Box3().setFromObject(detailed);
 
       CITY_CONFIG.streaming.analyticArtDecoUpperWalls = true;
       const analytic = generator.generate(config);
+      const analyticLowerGeometry = lowerGeometrySnapshot(analytic);
       const analyticUpperTris = countTriangles(analytic, /^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco|analytic-upper-wall)/);
       const analyticSkirtTris = countTriangles(analytic, /^(?:entrance-|storefront-|rusticated-wall|storefront-awnings)/);
       const analyticBox = new THREE.Box3().setFromObject(analytic);
@@ -141,6 +180,7 @@ describe('ManhattanBuildingGenerator', () => {
       expect(analyticQuads).toHaveLength(8);
       expect(analyticUpperTris).toBeLessThanOrEqual(detailedUpperTris * 0.3);
       expect(analyticSkirtTris).toBe(detailedSkirtTris);
+      expect(analyticLowerGeometry).toBe(detailedLowerGeometry);
       expect(analyticBox.min.y).toBeCloseTo(detailedBox.min.y, 5);
       expect(analyticBox.max.y).toBeCloseTo(detailedBox.max.y, 5);
       expect(analyticBox.min.x).toBeCloseTo(detailedBox.min.x, 3);

@@ -414,6 +414,10 @@ function addInstancedModule(
     if (!geometry) continue;
     const mesh = new THREE.InstancedMesh(geometry, illuminated ? getIlluminatedCrownMaterial(materials[slot]) : materials[slot], matrices.length);
     mesh.name = `${name}-${slot}`;
+    if (name.startsWith('roof-')) mesh.userData.distanceFadeColor = materials.roof.color;
+    else if (name.startsWith('window-') || name.startsWith('facade-')) {
+      mesh.userData.distanceFadeColor = materials.wall.color;
+    }
     mesh.castShadow = castShadow;
     mesh.receiveShadow = receiveShadow;
     for (let i = 0; i < matrices.length; i++) {

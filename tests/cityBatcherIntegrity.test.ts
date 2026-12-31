@@ -49,13 +49,14 @@ describe('city batcher buffer integrity', () => {
     for (const name of [
       'belt-trim-trim', 'entrance-trim-metal', 'pier-cap-wall', 'corner-trim-accent',
       'window-trim-trim', 'roof-water-tower-wood', 'roof-railing-metal', 'roof-hvac-metal',
+      'prop-fire-escape-metal', 'prop-ac-trim', 'storefront-mullion', 'storefront-awnings',
     ]) expect(classifyCityPoolCategory(name)).toBe(TIER_OUTER_DETAIL);
     expect(classifyCityPoolCategory('pier-wall')).toBe(0);
     expect(classifyCityPoolCategory('storefront-baseWall')).toBe(0);
     for (const name of [
-      'storefront-mullion', 'storefront-awnings', 'storefront-trim',
-      'prop-fire-escape-metal', 'prop-ac-trim', 'prop-lamp-post', 'prop-tree-canopy',
+      'prop-lamp-post', 'prop-lamp-lens', 'prop-tree-canopy', 'prop-hydrant-red',
     ]) expect(classifyCityPoolCategory(name)).toBe(TIER_PROPS);
+    expect(TIER_OUTER_DETAIL).not.toBe(TIER_PROPS);
     expect(classifyCityPoolCategory('batched-mesh')).toBe(0);
   });
 
@@ -76,6 +77,41 @@ describe('city batcher buffer integrity', () => {
     expect(pool.group.children[0].visible).toBe(true);
     pool.removeChunk('second', propSlots, fades);
     pool.dispose(propSlots, fades);
+    material.dispose();
+  });
+
+  it('commits street props before rooftop detail in separate live tiers', () => {
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const geometry = new THREE.BoxGeometry(1, 2, 1);
+    const cell = new THREE.Group();
+    for (const name of ['prop-lamp-post', 'roof-hvac-metal']) {
+      const source = new THREE.InstancedMesh(geometry, material, 1);
+      source.name = name;
+      source.setMatrixAt(0, new THREE.Matrix4().makeTranslation(name === 'prop-lamp-post' ? -3 : 3, 0, 0));
+      source.count = 1;
+      cell.add(source);
+    }
+    cell.updateMatrixWorld(true);
+
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    pool.setChunk('detail-cell', cell, TIER_PROPS, 1, new Map(), propSlots, fades, 1);
+    const propSlices = pool.getChunkAuditSlices('detail-cell');
+    expect(propSlices.map((slice) => slice.poolName)).toContain('prop-lamp-post');
+    expect(propSlices.map((slice) => slice.poolName)).not.toContain('roof-hvac-metal');
+    expect(pool.group.children.filter((mesh) => mesh.visible).map((mesh) => mesh.name)).toEqual(
+      expect.arrayContaining(['prop-lamp-post']),
+    );
+    expect(pool.getLivePoolAuditSummary()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ poolName: 'prop-lamp-post', visible: true, instances: 1, chunks: 1 }),
+    ]));
+
+    pool.setChunk('detail-cell', cell, TIER_PROPS | TIER_OUTER_DETAIL, 1, new Map(), propSlots, fades, 1);
+    expect(pool.getChunkAuditSlices('detail-cell').map((slice) => slice.poolName)).toContain('roof-hvac-metal');
+
+    pool.dispose(propSlots, fades);
+    geometry.dispose();
     material.dispose();
   });
 

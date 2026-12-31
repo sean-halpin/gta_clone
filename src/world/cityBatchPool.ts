@@ -14,6 +14,11 @@ const OUTER_DETAIL_PREFIXES = [
   'roof-hvac-',
   'roof-railing',
   'facade-',
+  // Architectural projections stay with the facade/roof detail tier. Street
+  // furniture below gets its own earlier, lightweight upload priority.
+  'prop-fire-escape-',
+  'prop-ac-',
+  'storefront-',
 ];
 
 const LIVE_TOGGLE_NAMES = new Set([
@@ -437,12 +442,10 @@ export class DirtyUploadQueue {
 }
 
 export const TIER_PROPS = 1;
-// Every facade/roof/street detail category now shares the same commit/fade
-// lifecycle, so use one pool bit to avoid duplicate draw pools by category.
-export const TIER_OUTER_DETAIL = TIER_PROPS;
+export const TIER_OUTER_DETAIL = 2;
 export const TIER_PARKED_CARS = 4;
 
-type SliceCategory = 0 | 1 | 4; // 0 = persistent shell/windows, 1 = all distance-faded detail, 4 = parked cars
+type SliceCategory = 0 | 1 | 2 | 4; // shell, street props, facade/roof detail, parked cars
 
 /** Shared category map keeps every streamed detail pool on the same invisible-commit distance fade. */
 export function classifyCityPoolCategory(name: string): SliceCategory {
@@ -451,7 +454,7 @@ export function classifyCityPoolCategory(name: string): SliceCategory {
   if (name === 'pier-wall' || name === 'storefront-baseWall') return 0;
   if (name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow') return TIER_PARKED_CARS;
   if (OUTER_DETAIL_PREFIXES.some((prefix) => name.startsWith(prefix))) return TIER_OUTER_DETAIL;
-  if (name.startsWith('prop-') || name.startsWith('storefront-')) return TIER_PROPS;
+  if (name.startsWith('prop-')) return TIER_PROPS;
   return 0;
 }
 
@@ -1318,7 +1321,10 @@ export class CityBatchPool {
       }
 
       if (category !== 0) {
-        mat = ensureDistanceFadeMaterial(mat);
+        const detailFadeColor = obj.userData.distanceFadeColor instanceof THREE.Color
+          ? obj.userData.distanceFadeColor
+          : undefined;
+        mat = ensureDistanceFadeMaterial(mat, detailFadeColor);
       }
 
       const isWindow = name.startsWith('interior-windows-');
@@ -1637,6 +1643,44 @@ export class CityBatchPool {
         ? { start: slice.start, count: slice.count }
         : { vertexStart: slice.vStart, vertexCount: slice.vCount }),
     }));
+  }
+
+  /** Read-only audit totals for currently allocated city pools (not source-only meshes). */
+  getLivePoolAuditSummary(): Array<{
+    poolName: string;
+    visible: boolean;
+    category: number;
+    chunks: number;
+    instances: number;
+    triangles: number;
+  }> {
+    const totals = new Map<string, { category: number; chunks: Set<string>; instances: number; triangles: number }>();
+    for (const [chunkKey, slices] of this.chunkSlices) {
+      for (const slice of slices) {
+        const total = totals.get(slice.pool.name) ?? {
+          category: slice.category,
+          chunks: new Set<string>(),
+          instances: 0,
+          triangles: 0,
+        };
+        total.chunks.add(chunkKey);
+        if (slice.kind === 'instanced') total.instances += slice.count;
+        else total.triangles += slice.iCount / 3;
+        totals.set(slice.pool.name, total);
+      }
+    }
+    const visibility = new Map<string, boolean>();
+    for (const child of this.group.children) visibility.set(child.name, child.visible);
+    return [...totals.entries()]
+      .map(([poolName, total]) => ({
+        poolName,
+        visible: visibility.get(poolName) ?? false,
+        category: total.category,
+        chunks: total.chunks.size,
+        instances: total.instances,
+        triangles: total.triangles,
+      }))
+      .sort((a, b) => a.poolName.localeCompare(b.poolName));
   }
 
   getChunkUploadStats(chunkKey: string): { flushed: number; total: number; pending: number } {

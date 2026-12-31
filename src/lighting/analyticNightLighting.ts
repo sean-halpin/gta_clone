@@ -63,6 +63,7 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uUpperFacadeBrightness: { value: CITY_CONFIG.lighting.upperFacadeBrightness },
   uDetailFadeNear: { value: CITY_CONFIG.streaming.detailFadeNear },
   uDetailFadeFar: { value: CITY_CONFIG.streaming.detailFadeFar },
+  uDetailFadeBrightnessFloor: { value: CITY_CONFIG.streaming.detailFadeBrightnessFloor },
   uSmoothDetailDither: { value: CITY_CONFIG.streaming.smoothDetailDither ? 1.0 : 0.0 },
   uAnalyticalMasonryRelief: { value: CITY_CONFIG.streaming.analyticalMasonryRelief ? 1.0 : 0.0 },
   uVertexGeoMorphEnabled: { value: CITY_CONFIG.streaming.vertexGeoMorphEnabled ? 1.0 : 0.0 },
@@ -123,8 +124,10 @@ export interface AnalyticNightInjectOptions {
   isBuildingFacade?: boolean;
   /** Enables shared uplighting on the ornamental crown pieces. */
   illuminatedCrown?: boolean;
-  /** Enables smooth 4x4 Bayer distance dither dissolve (detailFadeNear -> detailFadeFar). */
+  /** Enables the opaque distance fade (detailFadeNear -> detailFadeFar). */
   distanceFade?: boolean;
+  /** Scene-linear surface color hidden detail should converge toward while fading. */
+  distanceFadeColor?: THREE.Color;
   /** Tiny props collapse cleanly in the vertex shader instead of paying fragment discard. */
   distanceShrink?: boolean;
   /** Enables continuous vertex-shader extrusion morph (detailFadeFar -> detailFadeNear) for 3D trim. */
@@ -173,6 +176,11 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar.value = Math.max(
     CITY_CONFIG.streaming.detailFadeNear + 5,
     CITY_CONFIG.streaming.detailFadeFar,
+  );
+  ANALYTIC_NIGHT_UNIFORMS.uDetailFadeBrightnessFloor.value = THREE.MathUtils.clamp(
+    CITY_CONFIG.streaming.detailFadeBrightnessFloor,
+    0.0,
+    1.0,
   );
   ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither.value = CITY_CONFIG.streaming.smoothDetailDither
     ? 1.0
@@ -318,6 +326,9 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uUpperFacadeBrightness;
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
+  uniform float uDetailFadeBrightnessFloor;
+  uniform vec3 uAnDetailFadeColor;
+  uniform float uAnDetailFadeUseAlbedo;
   uniform float uSmoothDetailDither;
   uniform float uAnalyticalMasonryRelief;
   uniform vec3 uAnFogColor;
@@ -405,7 +416,9 @@ const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
   if ( uAnalyticDistanceFade > 0.5 ) {
     float anCamDist = length( vAnalyticWorldPos - cameraPosition );
     float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
-    outgoingLight = mix( uAnFogColor, outgoingLight, anLodAlpha );
+    float anFadeRadiance = mix( uDetailFadeBrightnessFloor, 1.0, smoothstep( 0.65, 1.0, anLodAlpha ) );
+    vec3 anFadeAnchor = mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo );
+    outgoingLight = mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha );
   }
 `;
 
@@ -669,8 +682,9 @@ const PATCHED_LIGHTS_FRAGMENT_BEGIN = THREE.ShaderChunk.lights_fragment_begin.re
  * golden avenue glow, architectural crown uplighting, and feathered shadow-frustum borders
  * into any MeshStandardMaterial.
  *
- * Early-Z preservation: close facade/prop fades remain opaque and blend into fog
- * color; only explicit chunk-fade materials may use the existing dither discard.
+ * Early-Z preservation: close facade/prop fades remain opaque and blend toward local
+ * per-pixel albedo (or a deliberate supplied anchor); only explicit chunk-fade materials
+ * may use the existing dither discard.
  */
 export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial>(
   material: T,
@@ -689,6 +703,9 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const chunkFade = hasChunkFade ? 1.0 : 0.0;
   const treeFoliage = Boolean(options.treeFoliage);
   const treeFoliageFlag = treeFoliage ? 1 : 0;
+  const resolvedOptions = options.distanceFadeColor
+    ? { ...options, distanceFadeColor: options.distanceFadeColor.clone() }
+    : options;
 
   // The world scene uses zero-sample composer targets, so alpha-to-coverage is
   // Keep distance-faded details in the opaque pass. Their fade blends toward fog
@@ -698,7 +715,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
     material.depthWrite = true;
   }
 
-  material.userData.analyticNightOptions = { ...options };
+  material.userData.analyticNightOptions = { ...resolvedOptions };
 
   const crownVarying = crownLit ? 'varying float vCrownHeight;' : '';
   const crownVertex = crownLit ? /* glsl */ `
@@ -744,6 +761,11 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
     shader.uniforms.uUpperFacadeBrightness = ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness;
     shader.uniforms.uDetailFadeNear = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeNear;
     shader.uniforms.uDetailFadeFar = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeFar;
+    shader.uniforms.uDetailFadeBrightnessFloor = ANALYTIC_NIGHT_UNIFORMS.uDetailFadeBrightnessFloor;
+    shader.uniforms.uAnDetailFadeColor = resolvedOptions.distanceFadeColor
+      ? { value: resolvedOptions.distanceFadeColor.clone() }
+      : ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+    shader.uniforms.uAnDetailFadeUseAlbedo = { value: resolvedOptions.distanceFadeColor ? 0.0 : 1.0 };
     shader.uniforms.uSmoothDetailDither = ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither;
     shader.uniforms.uAnalyticalMasonryRelief = ANALYTIC_NIGHT_UNIFORMS.uAnalyticalMasonryRelief;
     shader.uniforms.uVertexGeoMorphEnabled = ANALYTIC_NIGHT_UNIFORMS.uVertexGeoMorphEnabled;
@@ -795,7 +817,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v17-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${chunkFade}-${treeFoliageFlag}`;
+    `analytic-night-v18-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${chunkFade}-${treeFoliageFlag}`;
   return material;
 }
 
@@ -820,14 +842,14 @@ export function getIlluminatedCrownMaterial(material: THREE.MeshStandardMaterial
   return variant;
 }
 
-const distanceFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
+const distanceFadeVariantCache = new WeakMap<THREE.Material, Map<number, THREE.Material>>();
 const chunkFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
 
 /**
  * Ensures any distance-culled detail material (`window-*`, `facade-*`, `roof-hvac-*`, `prop-*`, `storefront-*`)
  * has `distanceFade: true` injected without adding `discard` to the permanent base building shell material.
  */
-export function ensureDistanceFadeMaterial(material: THREE.Material): THREE.Material {
+export function ensureDistanceFadeMaterial(material: THREE.Material, fadeColor?: THREE.Color): THREE.Material {
   // Materials with an equivalent built-in fade must not be wrapped in a second
   // shader variant. Sport coupes use a shared vertex-scale fade and wake-on-
   // impact meshes must retain the exact same material path as their pooled form.
@@ -835,7 +857,13 @@ export function ensureDistanceFadeMaterial(material: THREE.Material): THREE.Mate
   const opts = material.userData.analyticNightOptions as AnalyticNightInjectOptions | undefined;
   if (opts?.distanceFade || opts?.distanceShrink) return material;
 
-  const cached = distanceFadeVariantCache.get(material);
+  // Fade attachments toward their per-pixel diffuse albedo by default. This includes sampled
+  // tree foliage; the previous global sky/fog fallback made dark props bloom cyan as they appeared.
+  const resolvedFadeColor = fadeColor;
+
+  const fadeColorKey = resolvedFadeColor ? resolvedFadeColor.getHex() : -1;
+  let variants = distanceFadeVariantCache.get(material);
+  const cached = variants?.get(fadeColorKey);
   if (cached) return cached;
 
   if (material instanceof THREE.MeshStandardMaterial) {
@@ -843,8 +871,13 @@ export function ensureDistanceFadeMaterial(material: THREE.Material): THREE.Mate
     injectAnalyticNightLighting(clone, {
       ...(opts ?? { streetScale: 0.85, storefrontScale: 0.9 }),
       distanceFade: true,
+      distanceFadeColor: resolvedFadeColor,
     });
-    distanceFadeVariantCache.set(material, clone);
+    if (!variants) {
+      variants = new Map<number, THREE.Material>();
+      distanceFadeVariantCache.set(material, variants);
+    }
+    variants.set(fadeColorKey, clone);
     return clone;
   }
 

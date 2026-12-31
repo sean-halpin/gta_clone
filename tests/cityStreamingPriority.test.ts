@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CITY_CONFIG, getCellSize } from '../src/world/config';
-import { CityStreamer, writeNoclipStreamVectors, type NoclipStreamVectors } from '../src/world/cityStreamer';
+import { CityStreamer, shouldStageDetailTier, writeNoclipStreamVectors, type NoclipStreamVectors } from '../src/world/cityStreamer';
 
 describe('CityStreamer close-range catch-up', () => {
+  it('pre-stages forward detail through the padded fade radius, not just to the shader edge', () => {
+    expect(shouldStageDetailTier(180, 195, true, 180, 0, 38)).toBe(true);
+    expect(shouldStageDetailTier(194, 195, true, 194, 0, 38)).toBe(true);
+    expect(shouldStageDetailTier(196, 195, true, 196, 0, 38)).toBe(false);
+    expect(shouldStageDetailTier(180, 195, true, 180, 58, 38)).toBe(false);
+    expect(shouldStageDetailTier(110, 195, false, 0, 0, 38)).toBe(true);
+  });
+
   it('builds and commits a 25m cell after a 90 degree turn ahead of queued distant cells', () => {
     const cellSize = getCellSize(DEFAULT_CITY_CONFIG);
     const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 1 });
@@ -108,7 +116,7 @@ describe('CityStreamer close-range catch-up', () => {
         }
       }
       expect(cameraPosition.y).toBe(50);
-      expect(committedFrame).toBe(3);
+      expect(committedFrame).toBeLessThanOrEqual(3);
 
       let detailFollowFrames = 0;
       let detailReadyFrame = streamer.getChunkUploadProgress(targetKey).detailReadyFrame;

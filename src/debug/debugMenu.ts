@@ -54,6 +54,7 @@ export interface DebugMenuCallbacks {
   onRun400KmhBench?: () => Promise<IntersectionBenchReport | null>;
   onGetLastBenchReport?: () => IntersectionBenchReport | null;
   onRunImpostorAudit?: () => Promise<ImpostorAuditResult | null>;
+  onRunPropTransitionAudit?: () => PropTransitionAuditReport;
   onStartFlyby: () => void;
   onRestartFlyby?: () => void;
   onSeekFlyby?: (progress: number) => void;
@@ -144,6 +145,29 @@ export interface DebugMenuCallbacks {
     };
   };
   onAutoBalance: () => Promise<AutoBalanceResult>;
+}
+
+export interface PropTransitionAuditReport {
+  generatedAt: string;
+  fadeNearM: number;
+  fadeFarM: number;
+  fadeBrightnessFloor: number;
+  totalPools: number;
+  visiblePools: number;
+  hiddenPopulatedPools: number;
+  missingFadePools: string[];
+  pools: Array<{
+    name: string;
+    visible: boolean;
+    instances: number;
+    fadeEnabled: boolean;
+    fadeRequired: boolean;
+    fadeColorHex: number | null;
+    materialNames: string[];
+    baseColorsHex: number[];
+    emissiveColorsHex: number[];
+    emissiveIntensities: number[];
+  }>;
 }
 
 interface RangeControlDef {
@@ -480,6 +504,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'bool', key: 'smoothDetailDither', label: 'Smooth Detail Dither' },
       { kind: 'range', key: 'detailFadeNear', label: 'Detail Fade Near (m)', min: 60, max: 220, step: 5 },
       { kind: 'range', key: 'detailFadeFar', label: 'Detail Fade Far (m)', min: 100, max: 300, step: 5 },
+      { kind: 'range', key: 'detailFadeBrightnessFloor', label: 'Detail Fade Brightness Floor', min: 0.4, max: 1.0, step: 0.02 },
       { kind: 'bool', key: 'deterministicWindowHash', label: 'Deterministic Window Hash', requiresRebuild: true },
     ],
   },
@@ -2654,6 +2679,42 @@ export class DebugMenu {
         impAuditOut.className = 'dd-status';
         impAuditOut.style.fontSize = '10px';
         impAuditOut.textContent = 'Impostor audit: idle.';
+        const propAuditBtn = document.createElement('button');
+        propAuditBtn.type = 'button';
+        propAuditBtn.className = 'dd-btn';
+        propAuditBtn.style.width = '100%';
+        propAuditBtn.style.marginTop = '6px';
+        propAuditBtn.textContent = 'Audit Prop Visibility & Fade';
+        const propAuditOut = document.createElement('div');
+        propAuditOut.className = 'dd-status';
+        propAuditOut.style.fontSize = '10px';
+        propAuditOut.textContent = 'Prop transition audit: idle.';
+        propAuditBtn.addEventListener('click', () => {
+          propAuditBtn.disabled = true;
+          try {
+            const report = this.callbacks.onRunPropTransitionAudit?.();
+            if (!report) {
+              propAuditOut.textContent = 'Prop transition audit is unavailable.';
+              return;
+            }
+            const payload = JSON.stringify(report, null, 2);
+            propAuditOut.textContent = [
+              `Pools: ${report.visiblePools}/${report.totalPools} visible · hidden populated: ${report.hiddenPopulatedPools}`,
+              `Fade: ${report.fadeNearM}–${report.fadeFarM}m · brightness floor ${report.fadeBrightnessFloor.toFixed(2)}`,
+              `Missing distance fade: ${report.missingFadePools.length ? report.missingFadePools.join(', ') : 'none'}`,
+            ].join('\n');
+            propAuditOut.style.whiteSpace = 'pre-wrap';
+            const blob = new Blob([payload], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = `prop-transition-audit-${report.generatedAt.replace(/[:.]/g, '-')}.json`;
+            anchor.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } finally {
+            propAuditBtn.disabled = false;
+          }
+        });
         const impDownloads = document.createElement('div');
         impDownloads.style.display = 'none';
         impDownloads.style.gap = '4px';
@@ -2740,7 +2801,7 @@ export class DebugMenu {
         });
 
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, auditOutput, renderInventoryBtn, renderInventoryStatus, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, impDownloads);
+        controls.append(meshAuditBtn, resultEl, auditOutput, renderInventoryBtn, renderInventoryStatus, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, propAuditBtn, propAuditOut, impDownloads);
         trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 400 kmh impostor pop' });
       }
 

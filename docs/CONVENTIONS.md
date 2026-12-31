@@ -241,6 +241,7 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 - Shared merged/instanced pool meshes must be hidden when they have no live allocations and re-shown on insertion, so empty pools do not enter color or shadow submission. Keep that state tied to live allocations, not allocator high-water marks.
 - Bound drawing-buffer resolution by both the DPR cap and a physical-pixel budget at startup and resize; benchmark with a wide CSS viewport and DPR > 1, and report actual drawing-buffer dimensions.
 - Chunk LOD dissolve thresholds are world-anchored and deterministic. Avoid screen-space noise for camera-moving transitions; it swims over stationary facades and props.
+- Opaque distance-faded details must bind every fragment uniform used by the fade hook, fade toward sampled local diffuse albedo by default (not bright global sky/fog), and apply any radiance attenuation through the shared `CITY_CONFIG.streaming.detailFadeBrightnessFloor` uniform. Use the Debug Audit panel's Prop Visibility & Fade export plus a live motion capture to check populated hidden pools and missing fade hooks.
 - The isolated archetype and time-of-day silhouette gates use the same geometric magenta mask with fog and tone mapping disabled. Do not use sky-color subtraction for limestone/bright facade silhouettes.
 
 ## Engine Audio & Cornering Grip/Stability

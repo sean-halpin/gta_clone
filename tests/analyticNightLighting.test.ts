@@ -7,6 +7,7 @@ import {
   injectAnalyticNightLighting,
   getIlluminatedCrownMaterial,
   getChunkFadeMaterial,
+  ensureDistanceFadeMaterial,
   updateAnalyticNightUniforms,
 } from '../src/lighting/analyticNightLighting';
 
@@ -94,6 +95,58 @@ describe('analyticNightLighting', () => {
     mat.dispose();
   });
 
+  it('dissolves distance-faded roof and facade details over the lower LOD without a fog-color flash', () => {
+    const fadeColor = new THREE.Color(0x272a30);
+    const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      distanceFade: true,
+      distanceFadeColor: fadeColor,
+    });
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    };
+    mat.onBeforeCompile(fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(fakeShader.uniforms.uAnDetailFadeColor.value.getHex()).toBe(fadeColor.getHex());
+    expect(fakeShader.uniforms.uDetailFadeBrightnessFloor).toBeDefined();
+    expect(fakeShader.uniforms.uAnDetailFadeUseAlbedo.value).toBe(0);
+    expect(fakeShader.fragmentShader).toContain('uniform float uDetailFadeBrightnessFloor;');
+    expect(fakeShader.fragmentShader).toContain('uniform vec3 uAnDetailFadeColor;');
+    expect(fakeShader.fragmentShader).toContain('outgoingLight * anFadeRadiance');
+    expect(fakeShader.fragmentShader).toContain('smoothstep( 0.65, 1.0, anLodAlpha )');
+    expect(fakeShader.fragmentShader).toContain('mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo )');
+    expect(fakeShader.fragmentShader).toContain('mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha )');
+    expect(fakeShader.fragmentShader).not.toMatch(/\bdiscard\b/);
+    mat.dispose();
+  });
+
+  it('caches detail fade variants by their underlying roof or wall color', () => {
+    const source = new THREE.MeshStandardMaterial();
+    const roof = new THREE.Color(0x282b30);
+    const wall = new THREE.Color(0xb9aa8e);
+    const roofFade = ensureDistanceFadeMaterial(source, roof);
+    expect(ensureDistanceFadeMaterial(source, roof)).toBe(roofFade);
+    expect(ensureDistanceFadeMaterial(source, wall)).not.toBe(roofFade);
+    expect(roofFade.userData.analyticNightOptions.distanceFadeColor.getHex()).toBe(roof.getHex());
+    source.dispose();
+    roofFade.dispose();
+  });
+
+  it('uses sampled material albedo instead of the bright sky color as the default fade anchor', () => {
+    const source = new THREE.MeshStandardMaterial({ color: 0x34383d });
+    const faded = ensureDistanceFadeMaterial(source) as THREE.MeshStandardMaterial;
+    expect(faded.userData.analyticNightOptions.distanceFadeColor).toBeUndefined();
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    };
+    faded.onBeforeCompile(fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(fakeShader.uniforms.uAnDetailFadeUseAlbedo.value).toBe(1);
+    source.dispose();
+    faded.dispose();
+  });
+
   it('injects street-tree impostor LOD and leaf tint hooks with live uniform updates', () => {
     const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
       distanceFade: true,
@@ -111,6 +164,7 @@ describe('analyticNightLighting', () => {
     );
     expect(fakeShader.uniforms.uTreeImpostorDistance).toBeDefined();
     expect(fakeShader.uniforms.uTreeLeafTint).toBeDefined();
+    expect(fakeShader.uniforms.uAnDetailFadeUseAlbedo.value).toBe(1);
     expect(fakeShader.vertexShader).toContain('aTreeImpostor');
     expect(fakeShader.vertexShader).toContain('instanceMatrix[3].xyz');
     expect(fakeShader.fragmentShader).toContain('uTreeLeafTint');
