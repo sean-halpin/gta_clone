@@ -1050,7 +1050,7 @@ export class HorizonImpostorManager {
    * Updates the far-horizon impostor ring incrementally via a persistent cell-slot pool.
    * - On `force = true` (initial load / config change / tests): builds synchronously.
    * - On `force = false` (live driving / 400 km/h): recycles exiting cell slots and drains
-   *   <= 24 entering/LOD-changed cells per frame (< 0.4ms CPU, under the shared 17 KiB estimated upload slice),
+   *   <= 32 entering/LOD-changed cells per frame (under the shared 17 KiB estimated upload slice),
    *   eliminating the 7.1ms / 2.27 MB single-frame recenter stall completely.
    */
   update(
@@ -1349,22 +1349,41 @@ export class HorizonImpostorManager {
           }
         }
       }
-      // 2. Queue cells entering through the ring's rectangular perimeter, plus
-      // the small annulus whose detailed/proxy flag can change. Avoid scanning
-      // and sorting the full ~17k-cell horizon on every 38m recenter.
+      // 2. Preserve unprocessed work from the previous anchor, then queue cells
+      // entering the new circle through the old circle's corners. Testing only
+      // the old bounding square misses these cells and leaves a growing empty
+      // band in front of a moving player.
+      const previouslyPending = this.pendingRingAdds.slice(this.pendingRingCursor);
       this.pendingRingAdds.length = 0;
       this.pendingRingCursor = 0;
+      const queuedKeys = new Set<string>();
+      const queueCell = (cx: number, cz: number, distSq: number) => {
+        const key = `${cx},${cz}`;
+        if (queuedKeys.has(key)) return;
+        const detailed = Math.sqrt(distSq) <= lod1DetailEdge;
+        const existing = this.cellToSlots.get(key);
+        if (existing && existing.detailed === detailed) return;
+        this.pendingRingAdds.push({ cx, cz, key, detailed, distSq });
+        queuedKeys.add(key);
+      };
+      for (const item of previouslyPending) {
+        const wx = item.cx * cellSize;
+        const wz = item.cz * cellSize;
+        const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
+        if (distSq <= maxDistSq) queueCell(item.cx, item.cz, distSq);
+      }
       for (let dx = -maxCells; dx <= maxCells; dx++) {
         for (let dz = -maxCells; dz <= maxCells; dz++) {
           const cx = ringCx + dx;
           const cz = ringCz + dz;
-          if (Math.abs(cx - oldRingCx) <= maxCells && Math.abs(cz - oldRingCz) <= maxCells) continue;
           const wx = cx * cellSize;
           const wz = cz * cellSize;
           const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
           if (distSq > maxDistSq) continue;
-          const key = `${cx},${cz}`;
-          this.pendingRingAdds.push({ cx, cz, key, detailed: Math.sqrt(distSq) <= lod1DetailEdge, distSq });
+          const oldDx = (cx - oldRingCx) * cellSize;
+          const oldDz = (cz - oldRingCz) * cellSize;
+          const oldDistSq = oldDx * oldDx + oldDz * oldDz;
+          if (oldDistSq > maxDistSq) queueCell(cx, cz, distSq);
         }
       }
       const detailBandCells = Math.ceil((lod1DetailEdge + cellSize * 2) / cellSize);
@@ -1379,9 +1398,7 @@ export class HorizonImpostorManager {
           const key = `${cx},${cz}`;
           const detailed = Math.sqrt(distSq) <= lod1DetailEdge;
           const existing = this.cellToSlots.get(key);
-          if (!existing || existing.detailed !== detailed) {
-            this.pendingRingAdds.push({ cx, cz, key, detailed, distSq });
-          }
+          if (!existing || existing.detailed !== detailed) queueCell(cx, cz, distSq);
         }
       }
       this.pendingRingAdds.sort((a, b) => a.distSq - b.distSq);

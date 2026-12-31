@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CITY_CONFIG } from '../src/config/cityConfig';
+import { CityCellBuilder } from '../src/world/cityBuilder';
+import { generateCell } from '../src/world/cityLayout';
+import { CityBatchPool } from '../src/world/cityBatchPool';
+import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import {
   ART_DECO_SPIRE_MIN_FLOORS,
   ManhattanBuildingGenerator,
@@ -188,6 +192,36 @@ describe('ManhattanBuildingGenerator', () => {
     } finally {
       CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previous;
       generator.dispose();
+    }
+  });
+
+  it('measures packed whole-cell upload savings for the Art Deco upper-wall prototype', () => {
+    const previous = CITY_CONFIG.streaming.analyticArtDecoUpperWalls;
+    const measureCellUpload = (analytic: boolean): number => {
+      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = analytic;
+      const builder = new CityCellBuilder(DEFAULT_CITY_CONFIG);
+      const cell = builder.build(generateCell(0, 0, DEFAULT_CITY_CONFIG));
+      const pool = new CityBatchPool();
+      const propSlots = new Map();
+      const fadeBuffers = new Map();
+      try {
+        const uploadedBytes = pool.setChunk(cell.name.replace('city-cell-', ''), cell, 7, 1, new Map(), propSlots, fadeBuffers);
+        expect(pool.getChunkPayloadBytes('0,0')).toBe(uploadedBytes);
+        return uploadedBytes;
+      } finally {
+        pool.clear(propSlots, fadeBuffers);
+        builder.disposeCell(cell);
+        builder.dispose();
+      }
+    };
+    try {
+      const detailedBytes = measureCellUpload(false);
+      const analyticBytes = measureCellUpload(true);
+      const savedBytes = detailedBytes - analyticBytes;
+      console.log('analytic-upper-cell-upload', { detailedBytes, analyticBytes, savedBytes });
+      expect(savedBytes).toBeGreaterThan(180 * 1024);
+    } finally {
+      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previous;
     }
   });
   it('generates instanced meshes for all three styles and disposes cleanly', () => {

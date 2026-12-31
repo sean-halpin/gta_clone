@@ -9,6 +9,7 @@ import { CITY_CONFIG } from '../src/config/cityConfig';
 import { CityStreamer } from '../src/world/cityStreamer';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { getCellSize } from '../src/world/config';
+import { generateCell } from '../src/world/cityLayout';
 import { getHorizonSectorIndex, HorizonImpostorManager } from '../src/world/horizonImpostors';
 import { InfiniteGroundPlane } from '../src/world/infiniteGround';
 
@@ -162,6 +163,31 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
   it('culls at least half the horizon triangles as eight frustum-tested radial sectors', () => {
     const manager = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
     manager.update(4000, -4000, new Set(), true);
+
+    const captureAndCheckSectorBounds = (): THREE.Vector3[] => manager.sectorMeshes.map((sector) => {
+      const sphere = sector.boundingSphere;
+      expect(sphere).not.toBeNull();
+      expect(sphere!.radius).toBeGreaterThan(0);
+      // A single full-ring sphere would be about sqrt(2) * horizonRadius. Each
+      // sector sphere should remain materially tighter than that after recenter.
+      expect(sphere!.radius).toBeLessThan(CITY_CONFIG.horizon.horizonRadius * 0.9);
+      const matrix = new THREE.Matrix4();
+      const center = new THREE.Vector3();
+      const scale = new THREE.Vector3();
+      const visibility = sector.geometry.getAttribute('aVisibility') as THREE.InstancedBufferAttribute;
+      for (let i = 0; i < sector.count; i++) {
+        // High-water slots can retain stale matrices after a ring recenter. The
+        // vertex shader collapses those zero-visibility instances off-screen.
+        if (visibility.getX(i) < 64) continue;
+        sector.getMatrixAt(i, matrix);
+        center.setFromMatrixPosition(matrix).applyMatrix4(sector.matrixWorld);
+        scale.setFromMatrixScale(matrix);
+        const instanceRadius = sector.geometry.boundingSphere!.radius * Math.max(scale.x, scale.y, scale.z);
+        expect(center.distanceTo(sphere!.center) + instanceRadius).toBeLessThanOrEqual(sphere!.radius + 0.01);
+      }
+      return sphere!.center.clone();
+    });
+    const beforeRecentering = captureAndCheckSectorBounds();
     const coverage = manager.getVisibleCompassCoverageForAudit(4000, -4000, 1500);
     expect(coverage.north).toBeGreaterThan(0);
     expect(coverage.south).toBeGreaterThan(0);
@@ -176,6 +202,50 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(stats.totalTriangles).toBeGreaterThan(100_000);
     expect(stats.culledTriangles / stats.totalTriangles).toBeGreaterThanOrEqual(0.5);
     expect(stats.visibleSectors).toBeLessThanOrEqual(4);
+    manager.update(4038, -4000, new Set(), false);
+    const afterRecentering = captureAndCheckSectorBounds();
+    expect(afterRecentering.some((center, index) => center.distanceTo(beforeRecentering[index]) > 1)).toBe(true);
+    manager.dispose();
+  });
+
+  it('continues generating the forward horizon as the player advances through cell boundaries', () => {
+    const manager = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
+    const cellSize = getCellSize(DEFAULT_CITY_CONFIG);
+    const radius = CITY_CONFIG.horizon.horizonRadius;
+    const active = new Set<string>();
+    const drainAt = (x: number) => {
+      manager.update(x, 0, active, false, () => false, 17 * 1024);
+      manager.takeUploadedBufferBytes();
+      let ticks = 0;
+      while (manager.needsRecenter(x, 0) && ticks < 64) {
+        manager.update(x, 0, active, false, () => false, 17 * 1024);
+        manager.takeUploadedBufferBytes();
+        ticks++;
+      }
+      expect(ticks).toBeLessThan(64);
+    };
+
+    manager.update(0, 0, active, true, () => false);
+    manager.takeUploadedBufferBytes();
+    const initialInstances = manager.getVisibleInstanceCount();
+    let minimumForwardCells = Number.POSITIVE_INFINITY;
+    for (let x = 5; x <= 500; x += 5) {
+      drainAt(x);
+      const ringCx = Math.round(x / cellSize);
+      const edgeOffset = Math.floor((radius - cellSize * 2) / cellSize);
+      let found = false;
+      for (let side = -10; side <= 10; side++) {
+        const key = `${ringCx + edgeOffset},${side}`;
+        if (generateCell(ringCx + edgeOffset, side, DEFAULT_CITY_CONFIG).isPark) continue;
+        if (manager.getCellRepresentationTierForAudit(key, () => false) !== 'none') found = true;
+      }
+      const forwardCells = manager.getVisibleCompassCoverageForAudit(x, 0, radius).east;
+      minimumForwardCells = Math.min(minimumForwardCells, forwardCells);
+      expect(found, `no newly generated horizon building near the forward ring edge at x=${x}`).toBe(true);
+      expect(manager.getVisibleInstanceCount()).toBeGreaterThan(initialInstances * 0.9);
+      expect(forwardCells).toBeGreaterThan(500);
+    }
+    expect(minimumForwardCells).toBeGreaterThan(500);
     manager.dispose();
   });
 
