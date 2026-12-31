@@ -1,7 +1,7 @@
 import { CITY_CONFIG } from '../config/cityConfig';
 import type { DriveTelemetry } from '../physics/joltWorld';
 import { ENGINE_WORKLET_CODE, ENGINE_WORKLET_NAME } from './engineWorklet';
-import { buildImpactVariantBank, type StereoRender } from './impactSynthesis';
+import { renderCarCrash, renderGlassSmash, renderMetalClang, type StereoRender } from './impactSynthesis';
 
 export interface VehicleAudioStatus {
   active: boolean;
@@ -21,14 +21,17 @@ export class VehicleAudioEngine {
   private workletNode: AudioWorkletNode | null = null;
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
+  private engineDuckGain: GainNode | null = null;
   private blobUrl: string | null = null;
   private initializing = false;
   private disposed = false;
   private driveActive = false;
   private crashBuffers: AudioBuffer[] = [];
+  private lightCrashBuffers: AudioBuffer[] = [];
   private glassBuffers: AudioBuffer[] = [];
   private clangBuffers: AudioBuffer[] = [];
   private lastCrashVariant = -1;
+  private lastLightCrashVariant = -1;
   private lastGlassVariant = -1;
   private lastClangVariant = -1;
   private activeSfxVoices = 0;
@@ -101,14 +104,21 @@ export class VehicleAudioEngine {
       const gain = ctx.createGain();
       gain.gain.value = CITY_CONFIG.audio.muted ? 0 : CITY_CONFIG.audio.masterVolume;
 
-      node.connect(comp);
+      // Dedicated engine bus gain lets crash/glass transients briefly duck the drivetrain
+      // (~-6dB hold + fast recovery) for AAA impact clarity without clipping the master.
+      const duck = ctx.createGain();
+      duck.gain.value = 1;
+
+      node.connect(duck);
+      duck.connect(comp);
       comp.connect(gain);
       gain.connect(ctx.destination);
 
       this.workletNode = node;
       this.compressor = comp;
+      this.engineDuckGain = duck;
       this.masterGain = gain;
-      this.buildImpactBuffers(ctx);
+      void this.buildImpactBuffersAsync(ctx);
       this.status.active = true;
 
       if (!this.driveActive || CITY_CONFIG.audio.muted || document.hidden) {
@@ -182,20 +192,50 @@ export class VehicleAudioEngine {
     pm.get('canyonMix')?.setValueAtTime(cfg.canyonMix, t);
   }
 
-  private buildImpactBuffers(ctx: AudioContext): void {
+  private async buildImpactBuffersAsync(ctx: AudioContext): Promise<void> {
+    const toBuffer = (r: StereoRender): AudioBuffer => {
+      const buf = ctx.createBuffer(2, r.left.length, r.sampleRate);
+      buf.copyToChannel(new Float32Array(r.left), 0);
+      buf.copyToChannel(new Float32Array(r.right), 1);
+      return buf;
+    };
+    // Render one variant per macrotask so startup never blocks the render loop for the full bank.
+    const yieldMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
     try {
-      const bank = buildImpactVariantBank(ctx.sampleRate);
-      const toBuffer = (r: StereoRender): AudioBuffer => {
-        const buf = ctx.createBuffer(2, r.left.length, r.sampleRate);
-        buf.copyToChannel(new Float32Array(r.left), 0);
-        buf.copyToChannel(new Float32Array(r.right), 1);
-        return buf;
-      };
-      this.crashBuffers = bank.crashes.map(toBuffer);
-      this.glassBuffers = bank.glass.map(toBuffer);
-      this.clangBuffers = bank.clangs.map(toBuffer);
+      // Priority warm-up: one heavy crash, one light body tap and one glass smash first so
+      // the first collision/glass break is covered even if the user crashes immediately.
+      if (this.disposed || this.ctx !== ctx) return;
+      this.crashBuffers.push(toBuffer(renderCarCrash(101, ctx.sampleRate, 0.92, 0.92)));
+      await yieldMain();
+      if (this.disposed || this.ctx !== ctx) return;
+      this.glassBuffers.push(toBuffer(renderGlassSmash(211, ctx.sampleRate, 0.94)));
+      await yieldMain();
+      if (this.disposed || this.ctx !== ctx) return;
+      this.lightCrashBuffers.push(toBuffer(renderCarCrash(401, ctx.sampleRate, 0.68, 0.42)));
+      await yieldMain();
+      for (let i = 1; i < 6; i++) {
+        if (this.disposed || this.ctx !== ctx) return;
+        this.crashBuffers.push(toBuffer(renderCarCrash(101 + i * 37, ctx.sampleRate, 0.92 + i * 0.05, 0.92 + i * 0.075)));
+        await yieldMain();
+      }
+      for (let i = 1; i < 4; i++) {
+        if (this.disposed || this.ctx !== ctx) return;
+        this.lightCrashBuffers.push(toBuffer(renderCarCrash(401 + i * 43, ctx.sampleRate, 0.68 + i * 0.06, 0.42 + i * 0.055)));
+        await yieldMain();
+      }
+      for (let i = 1; i < 5; i++) {
+        if (this.disposed || this.ctx !== ctx) return;
+        this.glassBuffers.push(toBuffer(renderGlassSmash(211 + i * 53, ctx.sampleRate, 0.94 + i * 0.03)));
+        await yieldMain();
+      }
+      for (let i = 0; i < 3; i++) {
+        if (this.disposed || this.ctx !== ctx) return;
+        this.clangBuffers.push(toBuffer(renderMetalClang(307 + i * 41, ctx.sampleRate)));
+        await yieldMain();
+      }
     } catch {
       this.crashBuffers = [];
+      this.lightCrashBuffers = [];
       this.glassBuffers = [];
       this.clangBuffers = [];
     }
@@ -212,6 +252,22 @@ export class VehicleAudioEngine {
     let idx = start;
     if (idx === last) idx = (idx + 1 + Math.floor(this.nextSfxRandom() * (count - 1))) % count;
     return idx;
+  }
+
+  /** Brief sidechain-style engine duck so crash/glass transients punch through clearly. */
+  private duckEngine(targetGain: number, holdSeconds: number): void {
+    const ctx = this.ctx;
+    const duck = this.engineDuckGain;
+    if (!ctx || !duck) return;
+    try {
+      const now = ctx.currentTime;
+      const g = duck.gain;
+      g.cancelScheduledValues(now);
+      g.setTargetAtTime(Math.max(0.2, Math.min(1, targetGain)), now, 0.008);
+      g.setTargetAtTime(1.0, now + Math.max(0.02, holdSeconds), 0.10);
+    } catch {
+      // Ignore automation errors after context teardown.
+    }
   }
 
   private triggerSfxBuffer(
@@ -288,19 +344,30 @@ export class VehicleAudioEngine {
     const distAtten = 1 / (1 + Math.max(0, distanceMeters) / 26);
     const jitterRate = 0.965 + this.nextSfxRandom() * 0.07;
     if (kind === 'parkedCar') {
-      if (this.crashBuffers.length === 0) return;
-      const idx = this.pickVariant(this.crashBuffers.length, this.lastCrashVariant);
-      this.lastCrashVariant = idx;
-      const gain = Math.pow(clamped, 0.72) * (cfg.impactMix ?? 1) * 0.96 * distAtten;
-      if (this.triggerSfxBuffer(this.crashBuffers[idx], gain, jitterRate, pan, distanceMeters)) {
+      const isLight = clamped < 0.36;
+      const bank = isLight ? this.lightCrashBuffers : this.crashBuffers;
+      if (bank.length === 0) return;
+      const idx = isLight
+        ? this.pickVariant(bank.length, this.lastLightCrashVariant)
+        : this.pickVariant(bank.length, this.lastCrashVariant);
+      if (isLight) this.lastLightCrashVariant = idx;
+      else this.lastCrashVariant = idx;
+      // Light taps keep a tighter, brighter body-hit character; heavy crashes pitch down and open up.
+      const rate = isLight
+        ? 1.04 + this.nextSfxRandom() * 0.075
+        : 0.945 + this.nextSfxRandom() * 0.065;
+      const gain = Math.pow(clamped, 0.68) * (cfg.impactMix ?? 1) * (isLight ? 0.94 : 1.12) * distAtten;
+      this.duckEngine(isLight ? 0.72 : 0.48, isLight ? 0.07 : 0.15);
+      if (this.triggerSfxBuffer(bank[idx], gain, rate, pan, distanceMeters)) {
         this.status.impactsPlayed += 1;
       }
     } else {
       if (this.clangBuffers.length === 0) return;
       const idx = this.pickVariant(this.clangBuffers.length, this.lastClangVariant);
       this.lastClangVariant = idx;
-      const gain = Math.pow(clamped, 0.7) * (cfg.impactMix ?? 1) * 0.7 * distAtten;
+      const gain = Math.pow(clamped, 0.7) * (cfg.impactMix ?? 1) * 0.8 * distAtten;
       const rate = jitterRate * (kind === 'hydrant' ? 1.22 : 0.92);
+      this.duckEngine(0.76, 0.05);
       if (this.triggerSfxBuffer(this.clangBuffers[idx], gain, rate, pan, distanceMeters)) {
         this.status.impactsPlayed += 1;
       }
@@ -321,7 +388,8 @@ export class VehicleAudioEngine {
     const idx = this.pickVariant(this.glassBuffers.length, this.lastGlassVariant);
     this.lastGlassVariant = idx;
     const rate = 0.955 + this.nextSfxRandom() * 0.09;
-    const gain = Math.pow(clamped, 0.75) * (cfg.glassMix ?? 0.95) * 0.88 * distAtten;
+    const gain = Math.pow(clamped, 0.75) * (cfg.glassMix ?? 0.95) * 0.92 * distAtten;
+    this.duckEngine(0.70, 0.08);
     if (this.triggerSfxBuffer(this.glassBuffers[idx], gain, rate, pan, distanceMeters)) {
       this.status.glassSmashesPlayed += 1;
     }
@@ -334,9 +402,11 @@ export class VehicleAudioEngine {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
     this.crashBuffers = [];
+    this.lightCrashBuffers = [];
     this.glassBuffers = [];
     this.clangBuffers = [];
     this.workletNode?.disconnect();
+    this.engineDuckGain?.disconnect();
     this.compressor?.disconnect();
     this.masterGain?.disconnect();
     if (this.blobUrl) {

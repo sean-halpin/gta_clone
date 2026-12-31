@@ -45,6 +45,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Done
 
+- [x] **Crash impact audio overhaul (2026-12-31):** added severity-tiered heavy/light car-crash variant banks with contact crack, dual-stage sub thump, crush/panel layers, granular crumple cloud, dual modal clusters, stress creaks, delayed bounces, rattle/debris tails and street canyon reflections; added engine ducking + panned crash playback; deferred per-variant rendering across macrotasks; updated tests/docs.
+
 - [x] **Engine idle/overall audio overhaul + cornering grip/high-speed stability (2026-12-31):** researched AAA idle layering (separate sub chug / combustion / mechanical beds, low grain-style jitter, physics RPM lope, crossfade off idle) and handling tuning; rebuilt AudioWorklet engine layers (idle lope, valvetrain/injector/belt bed, richer harmonics + saturation, sub weight, exhaust growl/rasp/overrun crackle, intake roar, twin-tone turbo) and added offline worklet tests; retuned GTA V preset for >1.3g/1.44g cornering with 12° lane-change slip stability, added MDM speed-gated intervention + live `downforceScale` slider, and added flat-pad grip/stability regression tests.
 
 - [x] **AAA procedural crash & glass audio + cage-edit Shift/Escape (2026-12-30):** researched game-audio layering/modal-synthesis practice; added pre-rendered stereo crash/glass/metal variant banks with compressor routing, spatial panning/distance filtering, mix sliders, and status counters; mapped Shift+W/S (and Shift+Up/Down/D-pad) to cage-node Z-axis editing and Escape to exit node manipulation.

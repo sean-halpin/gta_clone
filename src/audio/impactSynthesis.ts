@@ -194,7 +194,65 @@ function addOutdoorTail(
   addNoiseBurst(left, right, sr, rng, 0.021, tailDur, 0.02, 0.22, amount * 0.16, 0.6, 'bandpass', 2300, 0.45, 1.0);
 }
 
-function finalizeStereo(left: Float32Array, right: Float32Array, sr: number, targetPeak: number, fadeOutSec: number): void {
+
+function addCreakTone(
+  left: Float32Array,
+  right: Float32Array,
+  sr: number,
+  rng: Rng,
+  startSec: number,
+  durSec: number,
+  amp: number,
+  pan: number,
+  f0: number,
+  f1: number,
+  roughness: number,
+): void {
+  const start = Math.max(0, Math.floor(startSec * sr));
+  const count = Math.min(left.length - start, Math.floor(durSec * sr));
+  if (count <= 0 || amp <= 0) return;
+  const [gl, gr] = panGains(pan);
+  let phase = 0;
+  for (let i = 0; i < count; i++) {
+    const t = i / sr;
+    const frac = t / durSec;
+    const freq = f0 + (f1 - f0) * frac + Math.sin(frac * roughness * 18) * (f0 * 0.035);
+    phase += (2 * Math.PI * Math.max(30, freq)) / sr;
+    // Stick-slip stress envelope: rises then falls with irregular chatter.
+    const env = Math.sin(Math.PI * Math.min(1, frac)) * Math.exp(-t * 1.4 / durSec) *
+      (0.42 + 0.58 * Math.pow(Math.abs(Math.sin(frac * roughness * 6.2 + 0.4)), 3));
+    const s = Math.sin(phase) * amp * env * (0.85 + 0.15 * (rng() * 2 - 1));
+    left[start + i] += s * gl;
+    right[start + i] += s * gr;
+  }
+}
+
+function addCrumpleCloud(
+  left: Float32Array,
+  right: Float32Array,
+  sr: number,
+  rng: Rng,
+  startSec: number,
+  spanSec: number,
+  grains: number,
+  baseGain: number,
+): void {
+  for (let g = 0; g < grains; g++) {
+    const frac = Math.pow(rng(), 1.45);
+    const t = startSec + frac * spanSec;
+    const decay = Math.max(0.28, 1 - frac * 0.72);
+    const amp = baseGain * decay * (0.45 + 0.85 * rng());
+    const pan = randRange(rng, -0.78, 0.78);
+    if (rng() < 0.78) {
+      // Short tearing/crumpling plastic & sheet-metal grain.
+      addNoiseBurst(left, right, sr, rng, t, 0.055, 0.0005, randRange(rng, 0.0035, 0.014), amp, pan, 'bandpass', randRange(rng, 430, 3400), randRange(rng, 0.9, 2.8), randRange(rng, 1.6, 2.6));
+    } else {
+      addModal(left, right, sr, t, randRange(rng, 520, 2300), amp * 0.7, randRange(rng, 0.004, 0.02), pan, randRange(rng, 0, Math.PI * 2));
+    }
+  }
+}
+
+function finalizeStereo(left: Float32Array, right: Float32Array, sr: number, targetPeak: number, fadeOutSec: number, saturate = 0): void {
   const n = left.length;
   let sumL = 0;
   let sumR = 0;
@@ -206,10 +264,16 @@ function finalizeStereo(left: Float32Array, right: Float32Array, sr: number, tar
   const meanR = sumR / Math.max(1, n);
   let peak = 0;
   for (let i = 0; i < n; i++) {
-    left[i] -= meanL;
-    right[i] -= meanR;
-    const al = Math.abs(left[i]);
-    const ar = Math.abs(right[i]);
+    let l = left[i] - meanL;
+    let r = right[i] - meanR;
+    if (saturate > 0) {
+      l = Math.tanh(l * saturate);
+      r = Math.tanh(r * saturate);
+    }
+    left[i] = l;
+    right[i] = r;
+    const al = Math.abs(l);
+    const ar = Math.abs(r);
     if (al > peak) peak = al;
     if (ar > peak) peak = ar;
   }
@@ -226,67 +290,121 @@ function finalizeStereo(left: Float32Array, right: Float32Array, sr: number, tar
   }
 }
 
-/** Renders one stereo car-crash variant (low thump + crunch + metal modes + rattles + street tail). */
-export function renderCarCrash(seed: number, sampleRate = 48000, weight = 1): StereoRender {
+/** Renders one stereo car-crash variant (severity ~0.4 light body hit → ~1.4 severe structural crash). */
+export function renderCarCrash(seed: number, sampleRate = 48000, weight = 1, severity = 1): StereoRender {
   const rng = makeRng((Math.imul(seed | 0, 2654435761) ^ 0x51f15e) >>> 0);
-  const dur = 1.25 + randRange(rng, 0, 0.32);
+  const sev = Math.max(0.3, Math.min(1.5, severity));
+  const sevHeavy = Math.max(0, Math.min(1, (sev - 0.35) / 0.75));
+  const dur = 0.42 + sev * 1.22 + randRange(rng, 0, 0.2);
   const n = Math.max(1, Math.floor(dur * sampleRate));
   const left = new Float32Array(n);
   const right = new Float32Array(n);
 
-  // 1. Low weighty thump (body/chassis) + sub body noise.
-  const f0 = randRange(rng, 82, 112) * (1.04 - 0.04 * Math.min(1.4, weight));
-  const f1 = randRange(rng, 34, 46);
-  addThump(left, right, sampleRate, 0.0, f0, f1, 0.92 * weight, randRange(rng, 0.075, 0.11), 0);
-  addThump(left, right, sampleRate, 0.004, f0 * 0.52, f1 * 0.55, 0.48 * weight, 0.16, 0);
-  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.22, 0.004, 0.052, 0.44 * weight, 0, 'lowpass', randRange(rng, 115, 165), 0.72, 1.8);
-
-  // 2. Wide crunch/smash noise (two decorrelated band-passed streams) + high crack.
-  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.24, 0.0015, randRange(rng, 0.062, 0.1), 0.52 * weight, -0.38, 'bandpass', randRange(rng, 720, 1040), 0.78, 2.2);
-  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.24, 0.0015, randRange(rng, 0.058, 0.096), 0.48 * weight, 0.38, 'bandpass', randRange(rng, 880, 1320), 0.82, 2.2);
-  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.045, 0.0004, 0.0075, 0.40 * weight, -0.22, 'highpass', randRange(rng, 2200, 3300), 0.7, 1.6);
-  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.045, 0.0004, 0.0075, 0.38 * weight, 0.24, 'highpass', randRange(rng, 2400, 3600), 0.7, 1.6);
-
-  // 3. Inharmonic metal panel modes (modal synthesis: 6-10 modes, low damping).
-  const base = randRange(rng, 150, 230);
-  const ratios = [1, 2.31, 3.72, 5.18, 6.84, 8.71, 10.7, 12.9];
-  for (let k = 0; k < ratios.length; k++) {
-    const freq = base * ratios[k] * (1 + randRange(rng, -0.025, 0.025));
-    if (freq > sampleRate * 0.42) continue;
-    const amp = (0.30 * weight) / Math.pow(k + 1, 0.52) * randRange(rng, 0.8, 1.2);
-    const tau = randRange(rng, 0.09, 0.26) / (1 + k * 0.22);
-    addModal(left, right, sampleRate, randRange(rng, 0, 0.008), freq, amp, tau, randRange(rng, -0.62, 0.62), randRange(rng, 0, Math.PI * 2));
-  }
-  // Secondary body/panel bounce after the first impact.
-  const bounceStart = randRange(rng, 0.075, 0.16);
-  const base2 = base * randRange(rng, 0.84, 1.08);
-  for (let k = 0; k < 6; k++) {
-    const freq = base2 * ratios[k] * (1 + randRange(rng, -0.03, 0.03));
-    if (freq > sampleRate * 0.42) continue;
-    const amp = (0.14 * weight) / Math.pow(k + 1, 0.6) * randRange(rng, 0.75, 1.2);
-    const tau = randRange(rng, 0.07, 0.18) / (1 + k * 0.25);
-    addModal(left, right, sampleRate, bounceStart + randRange(rng, 0, 0.012), freq, amp, tau, randRange(rng, -0.7, 0.7), randRange(rng, 0, Math.PI * 2));
+  // 1. Sync-critical initial contact transient: broadband crack + sharp bracket/metal clicks.
+  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.045, 0.00035, randRange(rng, 0.0035, 0.006), 0.62 * weight, -0.18, 'highpass', randRange(rng, 2500, 3700), 0.72, 1.8);
+  addNoiseBurst(left, right, sampleRate, rng, 0.0004, 0.045, 0.00035, randRange(rng, 0.003, 0.0055), 0.55 * weight, 0.22, 'highpass', randRange(rng, 3100, 4400), 0.72, 1.8);
+  const clickCount = 2 + Math.round(sevHeavy * 4);
+  for (let k = 0; k < clickCount; k++) {
+    addModal(left, right, sampleRate, randRange(rng, 0, 0.004), randRange(rng, 1350, 4300), randRange(rng, 0.10, 0.22), randRange(rng, 0.004, 0.014), randRange(rng, -0.65, 0.65), randRange(rng, 0, Math.PI * 2));
   }
 
-  // 4. Settling metallic/plastic rattles & debris ticks.
-  const rattleCount = Math.floor(randRange(rng, 7, 11));
+  // 2. Chassis/sub weight: dual-stage falling thump + sub rumble + low body noise.
+  const f0 = randRange(rng, 82, 112) * (1.04 - 0.045 * Math.min(1.4, weight)) * (1.08 - 0.10 * sevHeavy);
+  const f1 = randRange(rng, 32, 44);
+  addThump(left, right, sampleRate, 0.0, f0, f1, 0.96 * weight * (0.78 + 0.22 * sevHeavy), randRange(rng, 0.085, 0.12), 0);
+  addThump(left, right, sampleRate, 0.004, f0 * 0.5, f1 * 0.54, 0.58 * weight * (0.62 + 0.38 * sevHeavy), randRange(rng, 0.16, 0.26), 0);
+  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.28, 0.004, randRange(rng, 0.055, 0.08), 0.46 * weight, 0, 'lowpass', randRange(rng, 95, 150), 0.72, 1.9);
+
+  // 3. Broadband crunch / panel boom / high crack (decorrelated stereo layers).
+  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.32, 0.0015, randRange(rng, 0.058, 0.095), 0.42 * weight, 0, 'bandpass', randRange(rng, 260, 470), 0.68, 2.4);
+  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.28, 0.0015, randRange(rng, 0.065, 0.11), 0.52 * weight, -0.38, 'bandpass', randRange(rng, 650, 1020), 0.78, 2.5);
+  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.28, 0.0015, randRange(rng, 0.06, 0.10), 0.47 * weight, 0.38, 'bandpass', randRange(rng, 850, 1380), 0.82, 2.5);
+  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.12, 0.0008, randRange(rng, 0.018, 0.032), 0.34 * weight, -0.2, 'bandpass', randRange(rng, 1700, 2900), 0.95, 2.0);
+  addNoiseBurst(left, right, sampleRate, rng, 0.0, 0.12, 0.0008, randRange(rng, 0.018, 0.032), 0.31 * weight, 0.25, 'bandpass', randRange(rng, 2000, 3200), 0.95, 2.0);
+
+  // 4. Granular crumple cloud (sheet metal/plastic tearing) — dense early, thinning out.
+  const grainCount = Math.max(6, Math.round((14 + sevHeavy * 22) * (0.55 + 0.45 * weight)));
+  addCrumpleCloud(left, right, sampleRate, rng, 0.012, 0.28 + sevHeavy * 0.18, grainCount, 0.25 * weight * (0.55 + 0.45 * sevHeavy));
+  if (sevHeavy > 0.45) {
+    addCrumpleCloud(left, right, sampleRate, rng, 0.22, 0.42, Math.round(6 + sevHeavy * 8), 0.12 * weight);
+  }
+
+  // 5. Inharmonic metal panel modes (10 modes low-mid + 6 trim/bracket modes upper-mid).
+  const base = randRange(rng, 132, 212) * (1.05 - 0.08 * sevHeavy);
+  const ratios = [1, 2.22, 3.53, 4.98, 6.61, 8.42, 10.33, 12.4, 14.6, 17.1];
+  const modeCount = sevHeavy < 0.5 ? 6 : 10;
+  for (let k = 0; k < modeCount; k++) {
+    const freq = base * ratios[k] * (1 + randRange(rng, -0.028, 0.028));
+    if (freq > sampleRate * 0.42) continue;
+    const amp = (0.30 * weight) / Math.pow(k + 1, 0.5) * randRange(rng, 0.8, 1.2) * (0.6 + 0.4 * sevHeavy);
+    const tau = randRange(rng, 0.11, 0.32) / (1 + k * 0.2);
+    addModal(left, right, sampleRate, randRange(rng, 0, 0.007), freq, amp, tau, randRange(rng, -0.64, 0.64), randRange(rng, 0, Math.PI * 2));
+  }
+  const trimBase = randRange(rng, 430, 690);
+  const trimRatios = [1, 1.71, 2.63, 3.82, 5.21, 6.9];
+  for (let k = 0; k < trimRatios.length; k++) {
+    const freq = trimBase * trimRatios[k] * (1 + randRange(rng, -0.03, 0.03));
+    if (freq > sampleRate * 0.42) continue;
+    const amp = (0.11 * weight) / Math.pow(k + 1, 0.55) * randRange(rng, 0.75, 1.2) * (0.55 + 0.45 * sevHeavy);
+    const tau = randRange(rng, 0.045, 0.15) / (1 + k * 0.22);
+    addModal(left, right, sampleRate, randRange(rng, 0.002, 0.012), freq, amp, tau, randRange(rng, -0.82, 0.82), randRange(rng, 0, Math.PI * 2));
+  }
+
+  // 6. Metal stress creaks (stick-slip groans as the structure flexes).
+  if (sevHeavy > 0.35) {
+    const creaks = 1 + Math.round(sevHeavy * 2);
+    for (let c = 0; c < creaks; c++) {
+      const start = randRange(rng, 0.035, 0.24);
+      const cf0 = randRange(rng, 260, 560);
+      addCreakTone(left, right, sampleRate, rng, start, randRange(rng, 0.22, 0.52), 0.085 * weight * (0.6 + 0.4 * sevHeavy), randRange(rng, -0.62, 0.62), cf0, cf0 * randRange(rng, 0.42, 0.66), randRange(rng, 1.5, 3.2));
+    }
+    addCreakTone(left, right, sampleRate, rng, randRange(rng, 0.08, 0.3), randRange(rng, 0.3, 0.6), 0.07 * weight, randRange(rng, -0.4, 0.4), randRange(rng, 105, 155), randRange(rng, 58, 82), 2.2);
+  }
+
+  // 7. Secondary bounces/settling impacts (body rocking back + loose panels catching).
+  const bounceCount = sevHeavy < 0.42 ? 1 : sevHeavy < 0.78 ? 2 : 3;
+  let bounceTime = randRange(rng, 0.085, 0.155);
+  for (let b = 0; b < bounceCount; b++) {
+    const scale = 0.50 / (b + 1.15);
+    const bBase = base * randRange(rng, 0.84, 1.08);
+    addThump(left, right, sampleRate, bounceTime, bBase * 0.58, bBase * 0.33, 0.34 * weight * scale, randRange(rng, 0.055, 0.085), 0);
+    addNoiseBurst(left, right, sampleRate, rng, bounceTime, 0.12, 0.0015, randRange(rng, 0.03, 0.055), 0.34 * weight * scale, randRange(rng, -0.3, 0.3), 'bandpass', randRange(rng, 520, 980), 0.8, 2.1);
+    for (let k = 0; k < 5; k++) {
+      const freq = bBase * ratios[k] * (1 + randRange(rng, -0.035, 0.035));
+      if (freq > sampleRate * 0.42) continue;
+      const amp = (0.16 * weight * scale) / Math.pow(k + 1, 0.58) * randRange(rng, 0.75, 1.2);
+      const tau = randRange(rng, 0.06, 0.16) / (1 + k * 0.25);
+      addModal(left, right, sampleRate, bounceTime + randRange(rng, 0, 0.01), freq, amp, tau, randRange(rng, -0.72, 0.72), randRange(rng, 0, Math.PI * 2));
+    }
+    bounceTime += randRange(rng, 0.13, 0.27);
+  }
+
+  // 8. Settling metallic/plastic rattles, debris ticks & loose-part flutter.
+  const rattleCount = Math.max(4, Math.round(6 + sevHeavy * 10));
+  const rattleSpan = Math.min(dur * 0.78, 0.55 + sevHeavy * 0.85);
   for (let i = 0; i < rattleCount; i++) {
-    const t = 0.09 + Math.pow(rng(), 1.65) * 0.72;
-    const amp = (0.20 / (1 + i * 0.55)) * randRange(rng, 0.55, 1.15);
-    const pan = randRange(rng, -0.82, 0.82);
+    const frac = Math.pow(rng(), 1.55);
+    const t = 0.10 + frac * rattleSpan;
+    const amp = (0.17 / (1 + i * 0.42)) * randRange(rng, 0.55, 1.15) * Math.max(0.3, 1 - frac * 0.55) * (0.72 + 0.42 * sevHeavy);
+    const pan = randRange(rng, -0.86, 0.86);
     if (rng() < 0.55) {
-      addNoiseBurst(left, right, sampleRate, rng, t, 0.08, 0.001, randRange(rng, 0.008, 0.024), amp, pan, 'bandpass', randRange(rng, 950, 3600), randRange(rng, 1.2, 3.4), 1.35);
+      addNoiseBurst(left, right, sampleRate, rng, t, 0.075, 0.0008, randRange(rng, 0.007, 0.022), amp, pan, 'bandpass', randRange(rng, 900, 3800), randRange(rng, 1.2, 3.6), 1.4);
     } else {
-      addModal(left, right, sampleRate, t, randRange(rng, 1250, 4300), amp * 0.85, randRange(rng, 0.012, 0.045), pan, randRange(rng, 0, Math.PI * 2));
+      addModal(left, right, sampleRate, t, randRange(rng, 1200, 4600), amp * 0.85, randRange(rng, 0.012, 0.052), pan, randRange(rng, 0, Math.PI * 2));
+    }
+    // Occasional double-click flutter from a loose bracket.
+    if (rng() < 0.22) {
+      addNoiseBurst(left, right, sampleRate, rng, t + randRange(rng, 0.02, 0.055), 0.055, 0.0008, randRange(rng, 0.005, 0.015), amp * 0.55, randRange(rng, -0.7, 0.7), 'bandpass', randRange(rng, 1100, 4200), randRange(rng, 1.4, 4.0), 1.35);
     }
   }
-  // Subtle high glassy tick layer for street collision realism.
-  for (let i = 0; i < 4; i++) {
-    addModal(left, right, sampleRate, 0.03 + rng() * 0.35, randRange(rng, 2600, 5200), randRange(rng, 0.025, 0.055), randRange(rng, 0.006, 0.018), randRange(rng, -0.75, 0.75), randRange(rng, 0, Math.PI * 2));
+  // Faint high tink/plastic ticks (separate from full glass-pane smash audio).
+  const tinkleCount = 3 + Math.round(sevHeavy * 4);
+  for (let i = 0; i < tinkleCount; i++) {
+    addModal(left, right, sampleRate, 0.025 + rng() * (0.25 + sevHeavy * 0.35), randRange(rng, 2600, 5800), randRange(rng, 0.02, 0.05) * (0.6 + 0.4 * sevHeavy), randRange(rng, 0.006, 0.02), randRange(rng, -0.78, 0.78), randRange(rng, 0, Math.PI * 2));
   }
 
-  addOutdoorTail(left, right, sampleRate, rng, 0.16);
-  finalizeStereo(left, right, sampleRate, 0.92, 0.07);
+  addOutdoorTail(left, right, sampleRate, rng, 0.16 + sevHeavy * 0.05);
+  finalizeStereo(left, right, sampleRate, 0.94, 0.11, 1.08);
   return { left, right, sampleRate };
 }
 
@@ -374,14 +492,21 @@ export function renderMetalClang(seed: number, sampleRate = 48000): StereoRender
 /** Builds variant banks once at AudioContext startup. */
 export function buildImpactVariantBank(sampleRate: number): {
   crashes: StereoRender[];
+  lightCrashes: StereoRender[];
   glass: StereoRender[];
   clangs: StereoRender[];
 } {
   const crashes: StereoRender[] = [];
-  for (let i = 0; i < 5; i++) crashes.push(renderCarCrash(101 + i * 37, sampleRate, 0.9 + i * 0.06));
+  for (let i = 0; i < 6; i++) {
+    crashes.push(renderCarCrash(101 + i * 37, sampleRate, 0.92 + i * 0.05, 0.92 + i * 0.075));
+  }
+  const lightCrashes: StereoRender[] = [];
+  for (let i = 0; i < 4; i++) {
+    lightCrashes.push(renderCarCrash(401 + i * 43, sampleRate, 0.68 + i * 0.06, 0.42 + i * 0.055));
+  }
   const glass: StereoRender[] = [];
   for (let i = 0; i < 5; i++) glass.push(renderGlassSmash(211 + i * 53, sampleRate, 0.94 + i * 0.03));
   const clangs: StereoRender[] = [];
   for (let i = 0; i < 3; i++) clangs.push(renderMetalClang(307 + i * 41, sampleRate));
-  return { crashes, glass, clangs };
+  return { crashes, lightCrashes, glass, clangs };
 }

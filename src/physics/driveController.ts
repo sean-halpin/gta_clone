@@ -1303,7 +1303,7 @@ export class DriveModeController {
       );
     }
     this.glassSystem?.applyImpact(ray.contactX, ray.contactY, ray.contactZ, t.speedKmh, this.playerGlassSmashCb);
-    this.audio.playImpact('parkedCar', Math.max(0.15, Math.min(1, t.speedKmh / 100)));
+    this.audio.playImpact('parkedCar', Math.max(0.15, Math.min(1, t.speedKmh / 100)), Math.max(-0.5, Math.min(0.5, ray.contactX * 0.4)), 0);
     if (t.applyPhysicsImpulse && this.jolt) {
       this.jolt.applyLocalImpulse(ray.inwardX, ray.inwardY, ray.inwardZ, t.speedKmh);
     }
@@ -1472,10 +1472,11 @@ export class DriveModeController {
           this.handleParkedImpact(ev);
           continue;
         }
+        const impactPan = Math.max(-0.55, Math.min(0.55, (ev.localX / 1.1) * 0.45));
         if (ev.kind === 'parkedCar' || ev.kind === 'lampPost' || ev.kind === 'hydrant') {
-          this.audio.playImpact(ev.kind, ev.intensity);
+          this.audio.playImpact(ev.kind, ev.intensity, impactPan, 0);
         } else if (ev.kind === 'static' || ev.kind === 'ground') {
-          this.audio.playImpact('parkedCar', ev.intensity * 0.75);
+          this.audio.playImpact('parkedCar', ev.intensity * (ev.kind === 'ground' ? 0.72 : 0.85), impactPan, 0);
         }
         this.camShakeAmp = Math.max(this.camShakeAmp, ev.intensity * (ev.kind === 'parkedCar' ? 0.22 : 0.14));
         if (ev.closingSpeedKmh > 0) {

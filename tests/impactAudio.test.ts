@@ -56,7 +56,7 @@ describe('Procedural AAA impact & glass synthesis', () => {
 
     const peak = peakOf(a);
     expect(peak).toBeGreaterThan(0.55);
-    expect(peak).toBeLessThanOrEqual(0.921);
+    expect(peak).toBeLessThanOrEqual(0.941);
     expect(Number.isFinite(peak)).toBe(true);
     expect(Math.abs(a.left[0])).toBeLessThan(0.01);
     expect(Math.abs(a.left[a.left.length - 1])).toBeLessThan(0.01);
@@ -95,15 +95,29 @@ describe('Procedural AAA impact & glass synthesis', () => {
     expect(rmsOf(clang, 0.02, 0.25)).toBeGreaterThan(1e-4);
 
     const bank = buildImpactVariantBank(16000);
-    expect(bank.crashes.length).toBe(5);
+    expect(bank.crashes.length).toBe(6);
+    expect(bank.lightCrashes.length).toBe(4);
     expect(bank.glass.length).toBe(5);
     expect(bank.clangs.length).toBe(3);
-    for (const r of [...bank.crashes, ...bank.glass, ...bank.clangs]) {
+    for (const r of [...bank.crashes, ...bank.lightCrashes, ...bank.glass, ...bank.clangs]) {
       expect(r.left.length).toBeGreaterThan(1000);
       expect(r.left.length).toBe(r.right.length);
-      expect(peakOf(r)).toBeLessThanOrEqual(0.93);
+      expect(peakOf(r)).toBeLessThanOrEqual(0.941);
       expect(Number.isFinite(r.left[0])).toBe(true);
     }
+  });
+
+  it('separates light body taps from severe structural crashes with longer/deeper tails', () => {
+    const light = renderCarCrash(401, 24000, 0.7, 0.45);
+    const heavy = renderCarCrash(101, 24000, 1.05, 1.25);
+    expect(light.left.length).toBeLessThan(heavy.left.length * 0.8);
+    expect(heavy.left.length).toBeGreaterThan(24000 * 1.6);
+    // Heavy crash keeps more low-end body weight and a longer, denser rattle tail.
+    expect(rmsOf(heavy, 0.0, 0.25)).toBeGreaterThan(rmsOf(light, 0.0, 0.25));
+    expect(rmsOf(heavy, 1.05, 1.5)).toBeGreaterThan(1e-4);
+    expect(rmsOf(heavy, 0.45, 1.0)).toBeGreaterThan(rmsOf(light, 0.45, 1.0) * 0.85);
+    expect(peakOf(light)).toBeLessThanOrEqual(0.941);
+    expect(peakOf(heavy)).toBeLessThanOrEqual(0.941);
   });
 
   it('VehicleAudioEngine impact/glass triggers are safe no-ops before AudioContext startup', () => {
