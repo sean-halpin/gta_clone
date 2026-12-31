@@ -240,3 +240,7 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 
 - Keep crash one-shots severity-tiered (`lightCrashes` for <0.36 intensity bumps, `crashes` for heavy impacts), pre-rendered incrementally per macrotask at AudioContext startup. Heavy crashes need contact crack, dual-stage sub thump, crunch/panel noise, granular crumple, dual modal clusters, stress creaks, delayed bounces, debris rattle tail, and outdoor tail; light taps stay shorter/brighter with fewer layers.
 - Play crash/glass SFX through the master compressor with a brief engine-bus duck (`engineDuckGain`) and contact-X pan; keep peak normalization ≤0.94 and fade edges to zero. Update `tests/impactAudio.test.ts` when changing synth layers or bank counts.
+
+## Chase Camera Pivot
+
+- Anchor the chase/orbit pivot horizontally to the rigid rotated car CoM (`PLAYER_BODY_COM_LOCAL` passed as `VehicleCameraInputs.carCoMLocal`), never to a horizontal low-pass of `carPos`; only damp vertical bump motion. Keep look-ahead offsets out of the orbit look target while the user is orbiting.

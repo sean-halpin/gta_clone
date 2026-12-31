@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import * as THREE from 'three';
 import { VehicleCameraRig, wrapAngle } from '../src/physics/vehicleCamera';
 import { CITY_CONFIG, resetCityConfig } from '../src/config/cityConfig';
+import { PLAYER_BODY_COM_LOCAL } from '../src/vehicle/playerCarSpec';
 
 function makeCam(): THREE.PerspectiveCamera {
   return new THREE.PerspectiveCamera(50, 16 / 9, 0.5, 3000);
@@ -115,6 +116,63 @@ describe('AAA VehicleCameraRig', () => {
       });
       expect(Math.abs(rig.getCurrentYawVel())).toBeLessThanOrEqual(maxRad + 1e-4);
     }
+  });
+
+  it('orbits rigidly around the car centre-of-mass without high-speed boot lag', () => {
+    const rig = new VehicleCameraRig();
+    const cam = makeCam();
+    rig.resetBehind(new THREE.Quaternion());
+    const comLocal = new THREE.Vector3(PLAYER_BODY_COM_LOCAL[0], PLAYER_BODY_COM_LOCAL[1], PLAYER_BODY_COM_LOCAL[2]);
+    const comWorld = new THREE.Vector3();
+    const expectedPivot = new THREE.Vector3();
+    const toPivot = new THREE.Vector3();
+    const camDir = new THREE.Vector3();
+    let z = 0;
+    let minRadius = Infinity;
+    let maxRadius = 0;
+    let minLookDot = 1;
+    for (let i = 0; i < 180; i++) {
+      z += 0.5; // 30 m/s at 60fps (108 km/h)
+      const carPos = new THREE.Vector3(0, 0.84, z);
+      rig.update(cam, {
+        dt: 1 / 60,
+        view: 'close-chase',
+        carPos,
+        carQuat: new THREE.Quaternion(),
+        carVel: new THREE.Vector3(0, 0, 30),
+        carAngVelY: 0,
+        speedKmh: 108,
+        isReversing: false,
+        orbitX: 1,
+        orbitY: 0,
+        lookBack: false,
+        shakeAmp: 0,
+        shakePhase: 0,
+        buildingSize: 0,
+        cellSize: 38,
+        carCoMLocal: comLocal,
+      });
+      if (i > 40) {
+        comWorld.copy(comLocal).add(carPos);
+        const dx = cam.position.x - comWorld.x;
+        const dz = cam.position.z - comWorld.z;
+        const radius = Math.hypot(dx, dz);
+        if (radius < minRadius) minRadius = radius;
+        if (radius > maxRadius) maxRadius = radius;
+        // While orbiting, the look target is the CoM pivot (no forward look-ahead offset).
+        expectedPivot.copy(comWorld);
+        expectedPivot.y += 0.10;
+        toPivot.copy(expectedPivot).sub(cam.position).normalize();
+        cam.getWorldDirection(camDir);
+        const dot = camDir.dot(toPivot);
+        if (dot < minLookDot) minLookDot = dot;
+      }
+    }
+    // Horizontal orbit radius around the car CoM stays tight at 108 km/h (old pivot lag varied by metres).
+    expect(maxRadius - minRadius).toBeLessThan(0.05);
+    expect(minRadius).toBeGreaterThan(4.3);
+    expect(maxRadius).toBeLessThan(4.7);
+    expect(minLookDot).toBeGreaterThan(0.999);
   });
 
   it('is framerate-independent between 60 frames at 1/120s and 15 frames at 1/30s', () => {

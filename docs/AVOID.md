@@ -149,3 +149,5 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 
 - **Rendering the entire impact variant bank synchronously in `ensureStarted()`.** Ten 48kHz stereo crash/glass/clang buffers with granular clouds and modal banks take ~470ms; yield one variant per macrotask (`setTimeout(0)`) so audio startup never blocks the render loop. Also avoid using the same full-crash buffer scaled for light bumps — keep light body-tap and heavy structural-crash tiers.
 - **Leaving crash audio at the same perceived level as the engine bus.** Duck the engine bus (~-6dB hold, fast recovery) during crash/glass transients and pan from contact local X so impacts punch through the drivetrain mix without clipping.
+
+- **Low-pass filtering the chase-camera pivot horizontally while the car is moving.** A 20Hz pivot smoothing lag trails a 30m/s car by ~1.5m, making side/front orbit look like it pivots around the boot. Lock horizontal pivot to the rigid rotated body CoM (`PLAYER_BODY_COM_LOCAL`) and keep only vertical shock damping.

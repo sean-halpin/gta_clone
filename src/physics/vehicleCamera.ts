@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CITY_CONFIG, type DriveCameraView } from '../config/cityConfig';
 import { DriverViewController, type DriverLookState } from '../camera/driverView';
+import { PLAYER_BODY_COM_LOCAL } from '../vehicle/playerCarSpec';
 
 const MIN_PITCH = THREE.MathUtils.degToRad(-3);
 const MAX_PITCH = THREE.MathUtils.degToRad(55);
@@ -34,6 +35,8 @@ export interface VehicleCameraInputs {
   cellSize: number;
   /** CarGroup-local driver eye (GLB eye + meshOffsetY); required for Driver View. */
   driverEyeLocal?: THREE.Vector3;
+  /** Body-local center of mass used as the chase/orbit pivot (defaults to the shared coupe CoM). */
+  carCoMLocal?: THREE.Vector3;
   /** Chase/free-cam near plane restored when leaving Driver View. */
   baseNear?: number;
 }
@@ -62,6 +65,12 @@ export class VehicleCameraRig {
   private lookAheadBlend = 1;
   private readonly driverView = new DriverViewController();
   private readonly defaultDriverEyeLocal = new THREE.Vector3(-0.36, 0.306, -0.27);
+  private readonly defaultComLocal = new THREE.Vector3(
+    PLAYER_BODY_COM_LOCAL[0],
+    PLAYER_BODY_COM_LOCAL[1],
+    PLAYER_BODY_COM_LOCAL[2],
+  );
+  private readonly comWorld = new THREE.Vector3();
   private lastView: DriveCameraView | null = null;
   private springOutValue = 0;
   private springOutVelocity = 0;
@@ -186,18 +195,23 @@ export class VehicleCameraRig {
     this.fwd.set(0, 0, 1).applyQuaternion(inp.carQuat);
     const carYaw = Math.atan2(this.fwd.x, this.fwd.z);
 
-    // 1. Alpha-interpolated geometric center pivot with subtle ~20 Hz shock damping
-    const targetPx = inp.carPos.x;
-    const targetPy = inp.carPos.y + 0.32;
-    const targetPz = inp.carPos.z;
+    // 1. Rigid approximate car centre-of-mass pivot. Horizontal position locks directly to the
+    // physical CoM so orbiting from the side/front never trails behind the car (the old 20Hz
+    // low-pass lagged ~1.5m at 110 km/h, making the chase cam appear to pivot around the boot).
+    // Only vertical motion keeps subtle shock damping for curb bumps.
+    const comLocal = inp.carCoMLocal ?? this.defaultComLocal;
+    this.comWorld.copy(comLocal).applyQuaternion(inp.carQuat).add(inp.carPos);
+    const targetPx = this.comWorld.x;
+    const targetPy = this.comWorld.y + 0.10; // slight framing lift around CoM / visual body centre
+    const targetPz = this.comWorld.z;
     if (!this.pivotInitialized) {
       this.smoothPivot.set(targetPx, targetPy, targetPz);
       this.pivotInitialized = true;
     } else {
-      const pAlpha = 1 - Math.exp(-dt * 20);
-      this.smoothPivot.x += (targetPx - this.smoothPivot.x) * pAlpha;
+      const pAlpha = 1 - Math.exp(-dt * 18);
+      this.smoothPivot.x = targetPx;
+      this.smoothPivot.z = targetPz;
       this.smoothPivot.y += (targetPy - this.smoothPivot.y) * pAlpha;
-      this.smoothPivot.z += (targetPz - this.smoothPivot.z) * pAlpha;
     }
     this.pivot.copy(this.smoothPivot);
 

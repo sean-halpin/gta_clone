@@ -9,6 +9,7 @@ import { type CityConfig, getCellSize } from '../world/config';
 import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
 import {
   PARKED_CAR_BODY_CENTER_Y,
+  PLAYER_BODY_COM_LOCAL,
   PLAYER_WHEEL_POSITIONS,
   PLAYER_WHEEL_RADIUS,
   PLAYER_WHEEL_WIDTH,
@@ -607,7 +608,7 @@ export class JoltPhysicsWorld {
     hullSettings.mMaxConvexRadius = 0.04;
     const comShapeSettings = new Jolt.OffsetCenterOfMassShapeSettings(
       // Subtle forward CoM (+Z 0.055m on 2.76m wheelbase) gives ~52:48 F/R weight distribution.
-      new Jolt.Vec3(0, -0.22, 0.055),
+      new Jolt.Vec3(PLAYER_BODY_COM_LOCAL[0], PLAYER_BODY_COM_LOCAL[1], PLAYER_BODY_COM_LOCAL[2]),
       hullSettings,
     );
     const carShapeResult = comShapeSettings.Create();
@@ -1467,7 +1468,7 @@ export class JoltPhysicsWorld {
     }
     hullSettings.mMaxConvexRadius = 0.04;
     const comSettings = new Jolt.OffsetCenterOfMassShapeSettings(
-      new Jolt.Vec3(0, -0.22, 0.055),
+      new Jolt.Vec3(PLAYER_BODY_COM_LOCAL[0], PLAYER_BODY_COM_LOCAL[1], PLAYER_BODY_COM_LOCAL[2]),
       hullSettings,
     );
     const shape = comSettings.Create().Get();

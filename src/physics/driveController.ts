@@ -22,6 +22,7 @@ import {
 import {
   PARKED_CAR_BODY_CENTER_Y,
   PARKED_CAR_MESH_OFFSET_Y,
+  PLAYER_BODY_COM_LOCAL,
   PLAYER_REST_WHEEL_CENTER_LOCAL_Y,
   PLAYER_WHEEL_HARDPOINT_Y,
   PLAYER_WHEEL_SPECS,
@@ -149,6 +150,11 @@ export class DriveModeController {
   private lastMouseX = 0;
   private lastMouseY = 0;
   private readonly driverEyeLocal = new THREE.Vector3(-0.36, 0.306, -0.27);
+  private readonly carComLocal = new THREE.Vector3(
+    PLAYER_BODY_COM_LOCAL[0],
+    PLAYER_BODY_COM_LOCAL[1],
+    PLAYER_BODY_COM_LOCAL[2],
+  );
   private readonly cameraInputs: VehicleCameraInputs = {
     dt: 0,
     view: 'close-chase',
@@ -1641,6 +1647,7 @@ export class DriveModeController {
     ci.buildingSize = this.config.buildingSize;
     ci.cellSize = this.cellSize;
     ci.driverEyeLocal = this.driverEyeLocal;
+    ci.carCoMLocal = this.carComLocal;
     ci.baseNear = this.getChaseNear();
     this.cameraRig.update(this.camera, ci);
 
