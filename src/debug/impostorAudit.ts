@@ -893,6 +893,83 @@ function captureCroppedTile(
   return ctx.getImageData(0, 0, tileSize, tileSize).data;
 }
 
+function captureBuildingGeometryMask(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  realGroup: THREE.Object3D,
+  impMesh: THREE.Object3D,
+  showReal: boolean,
+  showImp: boolean,
+  rect: ScreenRect,
+  tileSize: number,
+  cropScratch: HTMLCanvasElement,
+): Uint8ClampedArray {
+  const prevBg = scene.background;
+  const prevFog = scene.fog;
+  const prevTone = renderer.toneMapping;
+  const prevTarget = renderer.getRenderTarget();
+  const prevClearColor = renderer.getClearColor(new THREE.Color());
+  const prevClearAlpha = renderer.getClearAlpha();
+  const prevVis = scene.children.map((child) => child.visible);
+  try {
+    for (const child of scene.children) {
+      if (child !== realGroup && child !== impMesh) child.visible = false;
+    }
+    realGroup.visible = showReal;
+    impMesh.visible = showImp;
+    scene.background = null;
+    scene.fog = null;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(0xff00ff, 1.0);
+    renderer.clear(true, true, false);
+    renderer.render(scene, camera);
+    return new Uint8ClampedArray(captureCroppedTile(renderer.domElement, rect, tileSize, cropScratch));
+  } finally {
+    for (let i = 0; i < scene.children.length; i++) scene.children[i].visible = prevVis[i] ?? scene.children[i].visible;
+    renderer.setClearColor(prevClearColor, prevClearAlpha);
+    renderer.setRenderTarget(prevTarget);
+    renderer.toneMapping = prevTone;
+    scene.fog = prevFog;
+    scene.background = prevBg;
+  }
+}
+
+function makeGeometricMaskComparison(
+  realData: Uint8ClampedArray,
+  impData: Uint8ClampedArray,
+  bgData: Uint8ClampedArray,
+  realMaskRgba: Uint8ClampedArray,
+  impMaskRgba: Uint8ClampedArray,
+  pixelCount: number,
+): { real: Uint8ClampedArray; imp: Uint8ClampedArray; bg: Uint8ClampedArray; unionMask: Uint8ClampedArray } {
+  const maskedReal = new Uint8ClampedArray(realData);
+  const maskedImp = new Uint8ClampedArray(impData);
+  const maskedBg = new Uint8ClampedArray(bgData);
+  const unionMask = new Uint8ClampedArray(pixelCount * 4);
+  for (let p = 0; p < pixelCount; p++) {
+    const o = p * 4;
+    const inReal = !(realMaskRgba[o] > 235 && realMaskRgba[o + 1] < 25 && realMaskRgba[o + 2] > 235);
+    const inImp = !(impMaskRgba[o] > 235 && impMaskRgba[o + 1] < 25 && impMaskRgba[o + 2] > 235);
+    const inUnion = inReal || inImp;
+    unionMask[o] = unionMask[o + 1] = unionMask[o + 2] = inUnion ? 255 : 0;
+    unionMask[o + 3] = 255;
+    if (!inUnion) {
+      maskedReal[o] = maskedImp[o] = maskedBg[o] = 0;
+      maskedReal[o + 1] = maskedImp[o + 1] = maskedBg[o + 1] = 0;
+      maskedReal[o + 2] = maskedImp[o + 2] = maskedBg[o + 2] = 0;
+    } else {
+      maskedBg[o] = 255;
+      maskedBg[o + 1] = 0;
+      maskedBg[o + 2] = 255;
+      if (!inReal) { maskedReal[o] = 255; maskedReal[o + 1] = 0; maskedReal[o + 2] = 255; }
+      if (!inImp) { maskedImp[o] = 255; maskedImp[o + 1] = 0; maskedImp[o + 2] = 255; }
+    }
+  }
+  return { real: maskedReal, imp: maskedImp, bg: maskedBg, unionMask };
+}
+
 function rgbaToCanvas(rgba: Uint8ClampedArray, size: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = size;
@@ -1037,22 +1114,33 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         renderNow();
         const impData = captureCroppedTile(gl, rect, tileSize, cropScratch);
 
-        const { metrics, diffRgba } = computeTileMetricsAndDiff(realData, impData, bgData, tileSize * tileSize);
+        const realMaskRgba = captureBuildingGeometryMask(
+          renderer, scene, camera, realGroup, impMesh, true, false, rect, tileSize, cropScratch,
+        );
+        const impMaskRgba = captureBuildingGeometryMask(
+          renderer, scene, camera, realGroup, impMesh, false, true, rect, tileSize, cropScratch,
+        );
+        const geometric = makeGeometricMaskComparison(
+          realData,
+          impData,
+          bgData,
+          realMaskRgba,
+          impMaskRgba,
+          tileSize * tileSize,
+        );
+        const { metrics, diffRgba } = computeTileMetricsAndDiff(
+          geometric.real,
+          geometric.imp,
+          geometric.bg,
+          tileSize * tileSize,
+          { bgTolerance: 10 },
+        );
         if (d.label === '1.0x Swap' && (arch.id === 'art-deco-parapet' || arch.id === 'beaux-arts')) {
-          const mask = new Uint8ClampedArray(tileSize * tileSize * 4);
-          for (let p = 0; p < tileSize * tileSize; p++) {
-            const o = p * 4;
-            const realIn = Math.max(Math.abs(realData[o] - bgData[o]), Math.abs(realData[o + 1] - bgData[o + 1]), Math.abs(realData[o + 2] - bgData[o + 2])) > 10;
-            const impIn = Math.max(Math.abs(impData[o] - bgData[o]), Math.abs(impData[o + 1] - bgData[o + 1]), Math.abs(impData[o + 2] - bgData[o + 2])) > 10;
-            const value = realIn || impIn ? 255 : 0;
-            mask[o] = mask[o + 1] = mask[o + 2] = value;
-            mask[o + 3] = 255;
-          }
           phasePairs.push({
             presetId: 'crisp-morning', archetypeId: arch.id,
             realDataUrl: rgbaToCanvas(realData, tileSize).toDataURL('image/png'),
             impostorDataUrl: rgbaToCanvas(impData, tileSize).toDataURL('image/png'),
-            maskDataUrl: rgbaToCanvas(mask, tileSize).toDataURL('image/png'),
+            maskDataUrl: rgbaToCanvas(geometric.unionMask, tileSize).toDataURL('image/png'),
           });
         }
         allTileReports.push({
@@ -1423,36 +1511,6 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
 
         // Exact geometric silhouette mask helper (no sky-color confusion at night or overcast!).
         // Renders target directly with scene.background = #ff00ff & fog disabled via renderer.render().
-        const captureGeomMask = (showReal: boolean, showImp: boolean): Uint8ClampedArray => {
-          const prevBg = scene.background;
-          const prevFog = scene.fog;
-          const prevTone = renderer.toneMapping;
-          const prevTarget = renderer.getRenderTarget();
-          const prevClearColor = renderer.getClearColor(new THREE.Color());
-          const prevClearAlpha = renderer.getClearAlpha();
-          const prevVis = scene.children.map((c) => c.visible);
-          for (const c of scene.children) {
-            if (c !== realGroup && c !== impMesh) c.visible = false;
-          }
-          realGroup.visible = showReal;
-          impMesh.visible = showImp;
-          scene.background = null;
-          scene.fog = null;
-          renderer.toneMapping = THREE.NoToneMapping;
-          renderer.setRenderTarget(null);
-          renderer.setClearColor(0xff00ff, 1.0);
-          renderer.clear(true, true, false);
-          renderer.render(scene, camera);
-          const data = new Uint8ClampedArray(captureCroppedTile(gl, rect, todTile, cropScratch));
-          for (let i = 0; i < scene.children.length; i++) scene.children[i].visible = prevVis[i];
-          renderer.setClearColor(prevClearColor, prevClearAlpha);
-          renderer.setRenderTarget(prevTarget);
-          renderer.toneMapping = prevTone;
-          scene.fog = prevFog;
-          scene.background = prevBg;
-          return data;
-        };
-
         realGroup.visible = false;
         impMesh.visible = false;
         renderNow();
@@ -1468,44 +1526,30 @@ export async function runImpostorPopAudit(ctx: ImpostorAuditContext): Promise<Im
         renderNow();
         const impData = new Uint8ClampedArray(captureCroppedTile(gl, rect, todTile, cropScratch));
 
-        const realMaskRgba = captureGeomMask(true, false);
-        const impMaskRgba = captureGeomMask(false, true);
-        // Stamp exact background (#ff00ff) into bg comparison buffer only for silhouette check.
-        const maskedReal = new Uint8ClampedArray(realData);
-        const maskedImp = new Uint8ClampedArray(impData);
-        const maskedBg = new Uint8ClampedArray(bgData);
-        const unionMaskRgba = new Uint8ClampedArray(todTile * todTile * 4);
-        for (let p = 0; p < todTile * todTile; p++) {
-          const o = p * 4;
-          const inR = !(realMaskRgba[o] > 235 && realMaskRgba[o + 1] < 25 && realMaskRgba[o + 2] > 235);
-          const inI = !(impMaskRgba[o] > 235 && impMaskRgba[o + 1] < 25 && impMaskRgba[o + 2] > 235);
-          const inU = inR || inI;
-          unionMaskRgba[o] = inU ? 255 : 0;
-          unionMaskRgba[o + 1] = inU ? 255 : 0;
-          unionMaskRgba[o + 2] = inU ? 255 : 0;
-          unionMaskRgba[o + 3] = 255;
-          if (!inU) {
-            maskedReal[o] = maskedImp[o] = maskedBg[o] = 0;
-            maskedReal[o + 1] = maskedImp[o + 1] = maskedBg[o + 1] = 0;
-            maskedReal[o + 2] = maskedImp[o + 2] = maskedBg[o + 2] = 0;
-          } else {
-            maskedBg[o] = 255;
-            maskedBg[o + 1] = 0;
-            maskedBg[o + 2] = 255;
-            if (!inR) { maskedReal[o] = 255; maskedReal[o + 1] = 0; maskedReal[o + 2] = 255; }
-            if (!inI) { maskedImp[o] = 255; maskedImp[o + 1] = 0; maskedImp[o + 2] = 255; }
-          }
-        }
+        const realMaskRgba = captureBuildingGeometryMask(
+          renderer, scene, camera, realGroup, impMesh, true, false, rect, todTile, cropScratch,
+        );
+        const impMaskRgba = captureBuildingGeometryMask(
+          renderer, scene, camera, realGroup, impMesh, false, true, rect, todTile, cropScratch,
+        );
+        const geometric = makeGeometricMaskComparison(
+          realData,
+          impData,
+          bgData,
+          realMaskRgba,
+          impMaskRgba,
+          todTile * todTile,
+        );
         const { metrics, diffRgba } = computeTileMetricsAndDiff(
-          maskedReal,
-          maskedImp,
-          maskedBg,
+          geometric.real,
+          geometric.imp,
+          geometric.bg,
           todTile * todTile,
           { bgTolerance: 10 },
         );
         const realCanvas = rgbaToCanvas(realData, todTile);
         const impCanvas = rgbaToCanvas(impData, todTile);
-        const maskCanvas = rgbaToCanvas(unionMaskRgba, todTile);
+        const maskCanvas = rgbaToCanvas(geometric.unionMask, todTile);
         rawPairs.push({
           presetId: preset.id,
           archetypeId: arch.id,

@@ -657,9 +657,12 @@ export class ManhattanBuildingGenerator {
     const baseW = config.widthBays * bayW;
     const baseD = config.depthBays * bayW;
     const baseCore = new THREE.Mesh(this.unitBoxGeometry, matSet.baseWall);
+    baseCore.name = 'building-base-core';
     baseCore.scale.set(baseW - 0.1, layout.baseHeight, baseD - 0.1);
     baseCore.position.y = layout.baseHeight / 2;
-    baseCore.castShadow = true;
+    // The full-height shell shares this footprint; the base's 0.1m overhang does
+    // not justify another shadow caster draw for each material family.
+    baseCore.castShadow = false;
     baseCore.receiveShadow = true;
     group.add(baseCore);
 
@@ -717,6 +720,7 @@ export class ManhattanBuildingGenerator {
 
       // Solid opaque interior core so no gaps show behind window recesses.
       const core = new THREE.Mesh(this.unitBoxGeometry, matSet.wall);
+      core.name = 'building-core';
       core.scale.set(tierW - 0.12, tier.height, tierD - 0.12);
       core.position.set(tier.offsetX, tier.startY + tier.height / 2, tier.offsetZ);
       core.castShadow = true;
@@ -725,9 +729,12 @@ export class ManhattanBuildingGenerator {
 
       // Roof cap slab at top of each tier, inset slightly inside parapet walls to avoid side Z-fighting.
       const roof = new THREE.Mesh(this.unitBoxGeometry, matSet.roof);
+      roof.name = 'building-roof-slab';
       roof.scale.set(tierW - 0.08, 0.32, tierD - 0.08);
       roof.position.set(tier.offsetX, tier.startY + tier.height - 0.14, tier.offsetZ);
-      roof.castShadow = true;
+      // The thin roof slab is fully occluded by the shell silhouette in the
+      // directional map; parapets/bulkheads and the main wall still cast.
+      roof.castShadow = false;
       roof.receiveShadow = true;
       group.add(roof);
 

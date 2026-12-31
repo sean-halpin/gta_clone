@@ -1,11 +1,14 @@
 // Runs the on-rails corridor audit in Chrome and prints the report + render/program breakdown.
-// Usage: node scripts/bench400.mjs [out.json] [200|400]
+// Usage: node scripts/bench400.mjs [out.json] [200|400] [viewportWidth] [viewportHeight] [deviceScaleFactor]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const PORT = 4174;
 const requestedSpeed = Number(process.argv[3] ?? 400) === 200 ? 200 : 400;
+const viewportWidth = Math.max(640, Number(process.argv[4] ?? 1280));
+const viewportHeight = Math.max(480, Number(process.argv[5] ?? 720));
+const deviceScaleFactor = Math.max(1, Number(process.argv[6] ?? 1));
 const URL = `http://127.0.0.1:${PORT}/?bench=${requestedSpeed}kmh`;
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const OUT = process.argv[2] ?? `benchmarks/bench${requestedSpeed}-out.json`;
@@ -29,7 +32,10 @@ try {
     headless: true,
     args: ['--use-gl=angle', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'],
   });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({
+    viewport: { width: viewportWidth, height: viewportHeight },
+    deviceScaleFactor,
+  });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   page.on('console', (msg) => {
     if (msg.text().includes('[cityUploadIdleTrace]')) console.log(msg.text());
@@ -41,6 +47,14 @@ try {
   const result = await page.evaluate(() => ({
     report: window.__lastIntersectionBench,
     breakdown: window.__lastRenderBreakdown ?? null,
+    viewport: {
+      cssWidth: window.innerWidth,
+      cssHeight: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio,
+      drawingBufferWidth: document.querySelector('canvas')?.width ?? 0,
+      drawingBufferHeight: document.querySelector('canvas')?.height ?? 0,
+      effectivePixelRatio: (document.querySelector('canvas')?.width ?? 0) / Math.max(1, window.innerWidth),
+    },
     gl: (() => {
       const c = document.createElement('canvas').getContext('webgl2');
       const e = c?.getExtension('WEBGL_debug_renderer_info');

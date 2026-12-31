@@ -14,6 +14,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## In Progress
 
+- [ ] **Wide-viewport renderer and pool audit follow-up (2026-12-31):** Added a 2.5M physical-pixel cap and live-slice pool visibility, cut rebake peak to 103 calls, and fixed archetype silhouette measurement to use the same geometric mask as time-of-day. Remaining gates: wide Retina headless 400km/h timing/misses and visual audit's repeated 100km/h temporal FLIP spike / black capture tiles. Not committed.
+
 - [x] **Parked coupe static/wake visual parity (2026-12-31):** Prevented the generic fade wrapper from cloning the coupe material and replacing its custom cache key. Pooled and wake-on-impact paths now share the coupe-owned 120–160m fade. Source/split geometry and attribute parity tests pass; 173 tests, typecheck, build, and visual audit pass (44 programs / 81 calls). See `tests/parkedCarVisualParity.test.ts`.
 
 - [x] **Stage 1 packed city streaming + motion audit (2026-12-30):** Restored the 200m shell with 50m hysteresis, separated core readiness from detail upload tails, restricted outer detail promotion to the forward avenue, serialized detail uploads, retained clear-write chunk ownership, packed merged vertices to 28B, and fixed motion audit's per-render upload accounting/camera path. Unit, typecheck, motion, and visual audits pass. The 400km/h full-avenue benchmark still reports misses and is recorded as a known gap; see `docs/EXPERIMENTS.md`.

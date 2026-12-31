@@ -105,6 +105,14 @@ describe('ManhattanBuildingGenerator', () => {
       });
 
       let instancedCount = 0;
+      const baseCore = building.getObjectByName('building-base-core') as THREE.Mesh | undefined;
+      const roof = building.getObjectByName('building-roof-slab') as THREE.Mesh | undefined;
+      const core = building.getObjectByName('building-core') as THREE.Mesh | undefined;
+      expect(baseCore?.castShadow).toBe(false);
+      expect(baseCore?.receiveShadow).toBe(true);
+      expect(roof?.castShadow).toBe(false);
+      expect(roof?.receiveShadow).toBe(true);
+      expect(core?.castShadow).toBe(true);
       building.traverse((obj) => {
         if (obj instanceof THREE.InstancedMesh) {
           instancedCount += 1;

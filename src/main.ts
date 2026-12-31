@@ -2,6 +2,7 @@ import { computeRenderBreakdown } from './debug/renderBreakdown';
 import { type ImpostorAuditResult, runElevatedRooftopAudit, runImpostorPopAudit } from './debug/impostorAudit';
 import { LookDevCalibrationRig, sanitizeVisualConfigOverride } from './debug/lookDevRig';
 import { ColorGradingPass } from './rendering/colorGrading';
+import { capPixelRatioToBudget } from './rendering/pixelBudget';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -81,7 +82,7 @@ const renderer = new THREE.WebGLRenderer({
   preserveDrawingBuffer: false,
 });
 setAnisotropyHardwareMax(renderer.capabilities.getMaxAnisotropy());
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+renderer.setPixelRatio(capPixelRatioToBudget(window.innerWidth, window.innerHeight, Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO)));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -271,7 +272,7 @@ const flyby = new CinematicFlybyController(camera, renderer, config, {
 const getDprBounds = () => {
   const device = Math.max(1, window.devicePixelRatio || 1);
   const manualCap = Math.max(0.5, Math.min(3, CITY_CONFIG.lighting.pixelRatioCap || MAX_PIXEL_RATIO));
-  const hardMax = Math.min(device, manualCap);
+  const hardMax = capPixelRatioToBudget(window.innerWidth, window.innerHeight, Math.min(device, manualCap, MAX_PIXEL_RATIO));
   const configuredMin = Number.isFinite(CITY_CONFIG.lighting.adaptiveDprMin)
     ? CITY_CONFIG.lighting.adaptiveDprMin
     : 1.0;

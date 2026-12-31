@@ -59,6 +59,26 @@ describe('city batcher buffer integrity', () => {
     expect(classifyCityPoolCategory('batched-mesh')).toBe(0);
   });
 
+  it('hides empty shared pools and re-shows them when a live slice is inserted', () => {
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    const first = makeCell(material);
+    pool.setChunk('first', first, 0, 1, new Map(), propSlots, fades, 1);
+    expect(pool.group.children).toHaveLength(1);
+    expect(pool.group.children[0].visible).toBe(true);
+
+    pool.removeChunk('first', propSlots, fades);
+    expect(pool.group.children[0].visible).toBe(false);
+
+    pool.setChunk('second', makeCell(material), 0, 1, new Map(), propSlots, fades, 2);
+    expect(pool.group.children[0].visible).toBe(true);
+    pool.removeChunk('second', propSlots, fades);
+    pool.dispose(propSlots, fades);
+    material.dispose();
+  });
+
   it('keeps more than sixteen disjoint aligned ranges separate', () => {
     const attr = fakeBuffer();
     for (let i = 0; i < 50; i++) markDirtyUpdateRange(attr, i * 36, 12, 12);

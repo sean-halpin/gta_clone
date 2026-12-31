@@ -523,6 +523,7 @@ class InstancedPool implements PoolEntryBase {
   private hasColorBuffer: boolean;
   private allocationSerial = 0;
   private readonly retiredSlices: InstancedSlice[] = [];
+  private readonly activeAllocations = new Set<string>();
   private blindAttr: THREE.InstancedBufferAttribute | null = null;
   private lightAttr: THREE.InstancedBufferAttribute | null = null;
   private seedAttr: THREE.InstancedBufferAttribute | null = null;
@@ -596,6 +597,7 @@ class InstancedPool implements PoolEntryBase {
       this.mesh.instanceColor = new THREE.InstancedBufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage);
     }
     this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 
   private createMesh(cap: number): THREE.InstancedMesh {
@@ -718,6 +720,8 @@ class InstancedPool implements PoolEntryBase {
     }
 
     const { start } = range;
+    this.activeAllocations.add(allocationKey);
+    this.mesh.visible = true;
     const matArr = this.mesh.instanceMatrix.array as Float32Array;
     const colAttr = this.mesh.instanceColor;
     const colArr = colAttr ? (colAttr.array as Float32Array) : null;
@@ -789,6 +793,9 @@ class InstancedPool implements PoolEntryBase {
     propSlotMap: Map<string, PropSlotRef[]>,
     uploads: DirtyUploadQueue,
   ): number {
+    if (this.activeAllocations.delete(slice.allocationKey) && this.activeAllocations.size === 0) {
+      this.mesh.visible = false;
+    }
     const matArr = this.mesh.instanceMatrix.array as Float32Array;
     for (let i = 0; i < slice.count; i++) {
       matArr.set(ZERO_SCALE_MATRIX.elements, (slice.start + i) * 16);
@@ -925,6 +932,7 @@ class MergedPool implements PoolEntryBase {
   private indexAttr: THREE.BufferAttribute;
   private allocationSerial = 0;
   private readonly retiredSlices: MergedSlice[] = [];
+  private readonly activeAllocations = new Set<string>();
 
   constructor(
     key: string,
@@ -968,6 +976,7 @@ class MergedPool implements PoolEntryBase {
     this.mesh.setMatrixAt(0, IDENTITY_MATRIX);
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.name = name;
+    this.mesh.visible = false;
     this.mesh.castShadow = castShadow;
     this.mesh.receiveShadow = receiveShadow;
     this.mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
@@ -1066,6 +1075,8 @@ class MergedPool implements PoolEntryBase {
 
     let vOffset = vRange.start;
     let iOffset = iRange.start;
+    this.activeAllocations.add(allocationKey);
+    this.mesh.visible = true;
 
     for (const it of items) {
       const g = it.baseGeometry;
@@ -1162,6 +1173,9 @@ class MergedPool implements PoolEntryBase {
   }
 
   releaseSlice(chunkKey: string, slice: MergedSlice, uploads: DirtyUploadQueue): number {
+    if (this.activeAllocations.delete(slice.allocationKey) && this.activeAllocations.size === 0) {
+      this.mesh.visible = false;
+    }
     (this.indexAttr.array as Uint32Array).fill(0, slice.iStart, slice.iStart + slice.iCount);
     uploads.enqueue(
       this.indexAttr, slice.iStart, slice.iCount, chunkKey, `${this.name}.index`, 3,

@@ -4,6 +4,12 @@
 
 Static parked coupes use the full `createSportCoupeGeometry()` with its `aCarPart` shader attribute and remain in the dynamic-prop `InstancedPool`; Stage 1's 28B merged-vertex encoding does not apply. The generic distance-fade wrapper was cloning this specialized material and replacing its custom program cache key despite the coupe shader already owning a smooth 120–160m scale fade. Marked the coupe material as fade-owning so pooled/static and wake-on-impact paths retain the same shader. Added `tests/parkedCarVisualParity.test.ts`. Verified 173 tests pass, typecheck and production build pass, and the real-GPU visual audit passes with 44 programs, 81 draw calls, and 0 Grade F tiles.
 
+## Wide Viewport / Pool / Archetype Audit (2026-12-31)
+
+The renderer now caps drawing buffers at 2.5M pixels in addition to the 1.5 DPR ceiling; empty shared city pools hide when their last live slice retires. Thin roof slabs and the 0.1m podium overhang no longer cast directional shadows, reducing the 400km/h wide-view peak to 103 calls (46 programs). Archetype and time-of-day silhouette reports now share the exact geometric magenta mask; Beaux-Arts is 0.49% / 0.67% / 0.33% at 1.0x / 1.5x / 2.5x, with 0 time-of-day Grade F.
+
+Verification is partial: 176 tests, typecheck, build, and motion audit pass. Wide Retina headless Chrome remains render/compositor bound: 200km/h 48.6 FPS / 39.4ms p99 / 0 hero misses / 100% corridor coverage; 400km/h 49.3 FPS / 56.5ms p99 / 14 hero misses / 70.9% mean corridor coverage. A 1280x720 control also measured 73.6 FPS / 34.4ms p99, so the low headless cadence is not isolated to Retina size. `audit:visual` repeats a 0.2591 temporal FLIP spike and two blank 100km/h filmstrip tiles, despite other scorecard gates passing. Do not treat this as a completed checkpoint.
+
 ## Phase 1 structural stability (2026-12-30)
 
 - Building backing pools `pier-wall` and `storefront-baseWall` now remain in `CORE_SHELL` with window pools; every shared city instanced/merged pool has `frustumCulled = false`. Shell retention is radial from the actual camera with 57m hysteresis; the 0.5s damped lead affects enqueue priority only. LOD1 proxy visibility restores to solid whenever its committed shell is unavailable.

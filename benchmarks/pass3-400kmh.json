@@ -1,0 +1,1140 @@
+{
+  "report": {
+    "timestampIso": "2026-12-30T16:46:29.259Z",
+    "speedTargetKmh": 400,
+    "crossings": 24,
+    "frameCount": 515,
+    "averageDistanceM": 912,
+    "avgFps": 129.03064160761926,
+    "onePctLowFps": 23.437499825377017,
+    "zeroPointOnePctLowFps": 10.548522867177878,
+    "p99FrameMs": 26.100000381469727,
+    "worstFrameMs": 94.80000305175781,
+    "framesOver95Ms": 0,
+    "avgCpuWorkMs": 7.503883486349606,
+    "avgSpeedKmh": 400,
+    "minSpeedKmh": 400,
+    "maxJoltStreamMs": 0.8999998569488525,
+    "maxBatcherMs": 38.400001525878906,
+    "maxPendingVisualChunks": 95,
+    "maxPendingJoltItems": 30,
+    "missedAheadChunks": 18,
+    "maxPendingCellQueueChunks": 50,
+    "maxPendingCityUploadChunks": 78,
+    "idleVisualFrameCount": 0,
+    "maxCityUploadedWhenVisualIdle": 0,
+    "missedHeroAheadChunks": 18,
+    "missedJoltAheadChunks": 0,
+    "missedAheadEvents": [
+      {
+        "frameIndex": 49,
+        "crossingIndex": 3,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 70,
+        "crossingIndex": 4,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 90,
+        "crossingIndex": 5,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 116,
+        "crossingIndex": 6,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 142,
+        "crossingIndex": 7,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 169,
+        "crossingIndex": 8,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 233,
+        "crossingIndex": 11,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 256,
+        "crossingIndex": 12,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 278,
+        "crossingIndex": 13,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 297,
+        "crossingIndex": 14,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 317,
+        "crossingIndex": 15,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 336,
+        "crossingIndex": 16,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 361,
+        "crossingIndex": 17,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 387,
+        "crossingIndex": 18,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 409,
+        "crossingIndex": 19,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 449,
+        "crossingIndex": 21,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 472,
+        "crossingIndex": 22,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      },
+      {
+        "frameIndex": 495,
+        "crossingIndex": 23,
+        "offsetFromCrossing": 0,
+        "heroMissing": true,
+        "joltMissing": false
+      }
+    ],
+    "shadowRebakeCount": 18,
+    "groundRecenterCount": 3,
+    "maxPrograms": 46,
+    "maxDrawCalls": 100,
+    "maxUploadedBufferBytes": 305699,
+    "maxCityUploadedBufferBytes": 293888,
+    "maxHorizonUploadedBufferBytes": 12446,
+    "meanHorizonUploadBytesWhenCityIdle": 0,
+    "worstFrames": [
+      {
+        "prevFrame": {
+          "cpuWorkMs": 97,
+          "blueprintMs": 0,
+          "cityBatcherMs": 0,
+          "impostorMs": 0,
+          "joltStreamMs": 0.40000009536743164,
+          "joltStepMs": 0.3000001907348633,
+          "groundRecenterMs": 0,
+          "vehicleCamAudioMs": 0.2999997138977051,
+          "threeRenderMs": 95.80000305175781,
+          "unaccountedJsMs": 0.20000004768371582,
+          "uploadedBufferBytes": 49152,
+          "shadowRebaked": true,
+          "groundRecentered": false,
+          "drawCalls": 100,
+          "missedHeroAheadChunks": 0,
+          "missedJoltAheadChunks": 0,
+          "triangles": 601205,
+          "programs": 46
+        },
+        "frameIndex": 15,
+        "crossingIndex": 2,
+        "offsetFromCrossing": -5,
+        "rafDeltaMs": 94.80000305175781,
+        "cpuWorkMs": 2.9000000953674316,
+        "prevCpuWorkMs": 97,
+        "gpuOrCompositorStallMs": 0,
+        "blueprintMs": 0,
+        "cityBatcherMs": 0,
+        "impostorMs": 0.40000009536743164,
+        "joltStreamMs": 0,
+        "joltStepMs": 0.8000001907348633,
+        "groundRecenterMs": 0,
+        "vehicleCamAudioMs": 0.39999985694885254,
+        "threeRenderMs": 1.2000000476837158,
+        "unaccountedJsMs": 0.09999990463256836,
+        "uploadedBufferBytes": 49156,
+        "shadowRebaked": false,
+        "groundRecentered": false,
+        "pendingVisualChunks": 46,
+        "pendingJoltItems": 1,
+        "missedAheadChunks": 0,
+        "missedHeroAheadChunks": 0,
+        "missedJoltAheadChunks": 0,
+        "drawCalls": 92,
+        "triangles": 565418,
+        "programs": 46
+      },
+      {
+        "prevFrame": {
+          "cpuWorkMs": 64.69999694824219,
+          "blueprintMs": 23.600000381469727,
+          "cityBatcherMs": 38.400001525878906,
+          "impostorMs": 0.9000000953674316,
+          "joltStreamMs": 0.2999999523162842,
+          "joltStepMs": 0,
+          "groundRecenterMs": 0,
+          "vehicleCamAudioMs": 0.3000001907348633,
+          "threeRenderMs": 0.9000000953674316,
+          "unaccountedJsMs": 0.2999997138977051,
+          "uploadedBufferBytes": 301653,
+          "shadowRebaked": false,
+          "groundRecentered": false,
+          "drawCalls": 92,
+          "missedHeroAheadChunks": 0,
+          "missedJoltAheadChunks": 0,
+          "triangles": 568254,
+          "programs": 46
+        },
+        "frameIndex": 181,
+        "crossingIndex": 9,
+        "offsetFromCrossing": -5,
+        "rafDeltaMs": 53.099998474121094,
+        "cpuWorkMs": 2.799999952316284,
+        "prevCpuWorkMs": 64.69999694824219,
+        "gpuOrCompositorStallMs": 0,
+        "blueprintMs": 0,
+        "cityBatcherMs": 0,
+        "impostorMs": 0.40000009536743164,
+        "joltStreamMs": 0.20000004768371582,
+        "joltStepMs": 0.40000009536743164,
+        "groundRecenterMs": 0,
+        "vehicleCamAudioMs": 0.2999999523162842,
+        "threeRenderMs": 1.0999999046325684,
+        "unaccountedJsMs": 0.39999985694885254,
+        "uploadedBufferBytes": 293888,
+        "shadowRebaked": false,
+        "groundRecentered": false,
+        "pendingVisualChunks": 84,
+        "pendingJoltItems": 8,
+        "missedAheadChunks": 0,
+        "missedHeroAheadChunks": 0,
+        "missedJoltAheadChunks": 0,
+        "drawCalls": 92,
+        "triangles": 568254,
+        "programs": 46
+      },
+      {
+        "prevFrame": {
+          "cpuWorkMs": 18.799999237060547,
+          "blueprintMs": 0,
+          "cityBatcherMs": 0,
+          "impostorMs": 0,
+          "joltStreamMs": 0.09999990463256836,
+          "joltStepMs": 0,
+          "groundRecenterMs": 0,
+          "vehicleCamAudioMs": 0.20000004768371582,
+          "threeRenderMs": 18.399999618530273,
+          "unaccountedJsMs": 0.09999990463256836,
+          "uploadedBufferBytes": 49152,
+          "shadowRebaked": false,
+          "groundRecentered": false,
+          "drawCalls": 92,
+          "missedHeroAheadChunks": 0,
+          "missedJoltAheadChunks": 0,
+          "triangles": 565418,
+          "programs": 45
+        },
+        "frameIndex": 8,
+        "crossingIndex": 1,
+        "offsetFromCrossing": 2,
+        "rafDeltaMs": 27.799999237060547,
+        "cpuWorkMs": 1.7000000476837158,
+        "prevCpuWorkMs": 18.799999237060547,
+        "gpuOrCompositorStallMs": 9.000000953674316,
+        "blueprintMs": 0,
+        "cityBatcherMs": 0,
+        "impostorMs": 0,
+        "joltStreamMs": 0.09999990463256836,
+        "joltStepMs": 0.2999999523162842,
+        "groundRecenterMs": 0,
+        "vehicleCamAudioMs": 0.5000002384185791,
+        "threeRenderMs": 0.7999999523162842,
+        "unaccountedJsMs": 0,
+        "uploadedBufferBytes": 49152,
+        "shadowRebaked": false,
+        "groundRecentered": false,
+        "pendingVisualChunks": 48,
+        "pendingJoltItems": 7,
+        "missedAheadChunks": 0,
+        "missedHeroAheadChunks": 0,
+        "missedJoltAheadChunks": 0,
+        "drawCalls": 92,
+        "triangles": 565418,
+        "programs": 45
+      },
+      {
+        "prevFrame": {
+          "cpuWorkMs": 19.5,
+          "blueprintMs": 0,
+          "cityBatcherMs": 0,
+          "impostorMs": 0.7000000476837158,
+          "joltStreamMs": 0,
+          "joltStepMs": 0.2999999523162842,
+          "groundRecenterMs": 0,
+          "vehicleCamAudioMs": 0.09999990463256836,
+          "threeRenderMs": 18.100000381469727,
+          "unaccountedJsMs": 0.2999999523162842,
+          "uploadedBufferBytes": 294344,
+          "shadowRebaked": false,
+          "groundRecentered": false,
+          "drawCalls": 92,
+          "missedHeroAheadChunks": 0,
+          "missedJoltAheadChunks": 0,
+          "triangles": 580158,
+          "programs": 46
+        },
+        "frameIndex": 221,
+        "crossingIndex": 10,
+        "offsetFromCrossing": 7,
+        "rafDeltaMs": 27.600000381469727,
+        "cpuWorkMs": 2.0999999046325684,
+        "prevCpuWorkMs": 19.5,
+        "gpuOrCompositorStallMs": 8.100000381469727,
+        "blueprintMs": 0,
+        "cityBatcherMs": 0,
+        "impostorMs": 0.9000000953674316,
+        "joltStreamMs": 0,
+        "joltStepMs": 0.2999999523162842,
+        "groundRecenterMs": 0,
+        "vehicleCamAudioMs": 0.10000014305114746,
+        "threeRenderMs": 0.5999999046325684,
+        "unaccountedJsMs": 0.19999980926513672,
+        "uploadedBufferBytes": 296442,
+        "shadowRebaked": false,
+        "groundRecentered": false,
+        "pendingVisualChunks": 89,
+        "pendingJoltItems": 5,
+        "missedAheadChunks": 0,
+        "missedHeroAheadChunks": 0,
+        "missedJoltAheadChunks": 0,
+        "drawCalls": 92,
+        "triangles": 580158,
+        "programs": 46
+      },
+      {
+        "prevFrame": {
+          "cpuWorkMs": 17.700000762939453,
+          "blueprintMs": 0,
+          "cityBatcherMs": 0,
+          "impostorMs": 0.2999999523162842,
+          "joltStreamMs": 0,
+          "joltStepMs": 0.10000014305114746,
+          "groundRecenterMs": 0,
+          "vehicleCamAudioMs": 0.19999980926513672,
+          "threeRenderMs": 17,
+          "unaccountedJsMs": 0.10000014305114746,
+          "uploadedBufferBytes": 49152,
+          "shadowRebaked": false,
+          "groundRecentered": false,
+          "drawCalls": 92,
+          "missedHeroAheadChunks": 0,
+          "missedJoltAheadChunks": 0,
+          "triangles": 520414,
+          "programs": 46
+        },
+        "frameIndex": 84,
+        "crossingIndex": 5,
+        "offsetFromCrossing": -6,
+        "rafDeltaMs": 26.600000381469727,
+        "cpuWorkMs": 16.299999237060547,
+        "prevCpuWorkMs": 17.700000762939453,
+        "gpuOrCompositorStallMs": 8.899999618530273,
+        "blueprintMs": 0,
+        "cityBatcherMs": 0,
+        "impostorMs": 0.40000009536743164,
+        "joltStreamMs": 0,
+        "joltStepMs": 0.2999999523162842,
+        "groundRecenterMs": 0,
+        "vehicleCamAudioMs": 0.3000001907348633,
+        "threeRenderMs": 15.100000381469727,
+        "unaccountedJsMs": 0.19999980926513672,
+        "uploadedBufferBytes": 49152,
+        "shadowRebaked": false,
+        "groundRecentered": false,
+        "pendingVisualChunks": 66,
+        "pendingJoltItems": 0,
+        "missedAheadChunks": 0,
+        "missedHeroAheadChunks": 0,
+        "missedJoltAheadChunks": 0,
+        "drawCalls": 92,
+        "triangles": 520414,
+        "programs": 46
+      }
+    ],
+    "offsetBreakdown": [
+      {
+        "offsetLabel": "T-1",
+        "count": 24,
+        "avgRafMs": 7.383333325386047,
+        "maxRafMs": 16.600000381469727,
+        "avgCpuMs": 6.408333311478297,
+        "maxCpuMs": 12.800000190734863,
+        "avgBatcherMs": 0.01666667064030965,
+        "avgJoltStreamMs": 0.0666666825612386,
+        "avgRenderMs": 5.300000001986821,
+        "shadowRebakes": 1
+      },
+      {
+        "offsetLabel": "T+0",
+        "count": 24,
+        "avgRafMs": 8.420833398898443,
+        "maxRafMs": 16.100000381469727,
+        "avgCpuMs": 7.629166752099991,
+        "maxCpuMs": 19.100000381469727,
+        "avgBatcherMs": 0.050000001986821495,
+        "avgJoltStreamMs": 0.03750000397364298,
+        "avgRenderMs": 5.554166704416275,
+        "shadowRebakes": 0
+      },
+      {
+        "offsetLabel": "T+1",
+        "count": 23,
+        "avgRafMs": 7.395652149034583,
+        "maxRafMs": 21.100000381469727,
+        "avgCpuMs": 8.147826153299082,
+        "maxCpuMs": 18.799999237060547,
+        "avgBatcherMs": 0.021739130434782608,
+        "avgJoltStreamMs": 0.017391308494236157,
+        "avgRenderMs": 7.060869579729826,
+        "shadowRebakes": 1
+      },
+      {
+        "offsetLabel": "T+2",
+        "count": 23,
+        "avgRafMs": 7.98695637350497,
+        "maxRafMs": 27.799999237060547,
+        "avgCpuMs": 6.426086923350459,
+        "maxCpuMs": 18,
+        "avgBatcherMs": 0.02608695237532906,
+        "avgJoltStreamMs": 0.013043465821639351,
+        "avgRenderMs": 5.239130528076835,
+        "shadowRebakes": 1
+      },
+      {
+        "offsetLabel": "T+3",
+        "count": 23,
+        "avgRafMs": 8.391304363375125,
+        "maxRafMs": 24.100000381469727,
+        "avgCpuMs": 8.73913043478261,
+        "maxCpuMs": 22.5,
+        "avgBatcherMs": 0.05217390475065812,
+        "avgJoltStreamMs": 0.02173910970273225,
+        "avgRenderMs": 7.604347892429518,
+        "shadowRebakes": 0
+      },
+      {
+        "offsetLabel": "T+4",
+        "count": 23,
+        "avgRafMs": 7.413043375896371,
+        "maxRafMs": 23.899999618530273,
+        "avgCpuMs": 7.491304376850957,
+        "maxCpuMs": 14.5,
+        "avgBatcherMs": 0.03043477431587551,
+        "avgJoltStreamMs": 0.04347827123559039,
+        "avgRenderMs": 6.3869564844214395,
+        "shadowRebakes": 1
+      }
+    ],
+    "visibleHorizonImpostorCount": 13732,
+    "hlod": {
+      "lod0HeroRadiusM": 130,
+      "lod1ProxyRadiusM": 420,
+      "lod2HorizonRadiusM": 2500,
+      "visibleCells": {
+        "lod0HeroCells": 14,
+        "lod1ProxyCells": 330,
+        "lod2HorizonCells": 12158
+      }
+    }
+  },
+  "breakdown": {
+    "main": {
+      "calls": 93,
+      "triangles": 491072,
+      "topByTriangles": [
+        {
+          "name": "horizon-impostor-ring",
+          "material": "MeshStandardMaterial:",
+          "meshes": 1,
+          "instances": 14840,
+          "triangles": 148400,
+          "calls": 1
+        },
+        {
+          "name": "prop-parked-car-coupe",
+          "material": "MeshStandardMaterial:",
+          "meshes": 1,
+          "instances": 21,
+          "triangles": 43596,
+          "calls": 1
+        },
+        {
+          "name": "player-hero-coupe",
+          "material": "MeshStandardMaterial:sport-coupe-v3",
+          "meshes": 1,
+          "instances": 1,
+          "triangles": 30891,
+          "calls": 1
+        },
+        {
+          "name": "storefront-baseWall",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 25344,
+          "calls": 3
+        },
+        {
+          "name": "entrance-trim",
+          "material": "MeshStandardMaterial:",
+          "meshes": 1,
+          "instances": 1,
+          "triangles": 24216,
+          "calls": 1
+        },
+        {
+          "name": "belt-trim",
+          "material": "MeshStandardMaterial:",
+          "meshes": 2,
+          "instances": 2,
+          "triangles": 21770,
+          "calls": 2
+        },
+        {
+          "name": "prop-fire-escape-metal",
+          "material": "MeshStandardMaterial:",
+          "meshes": 1,
+          "instances": 1,
+          "triangles": 15552,
+          "calls": 1
+        },
+        {
+          "name": "pier-wall",
+          "material": "MeshStandardMaterial:",
+          "meshes": 2,
+          "instances": 2,
+          "triangles": 14350,
+          "calls": 2
+        },
+        {
+          "name": "window-trim",
+          "material": "MeshStandardMaterial:",
+          "meshes": 2,
+          "instances": 2,
+          "triangles": 14020,
+          "calls": 2
+        },
+        {
+          "name": "storefront-mullion",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 12672,
+          "calls": 3
+        }
+      ],
+      "topByCalls": [
+        {
+          "name": "batched-mesh",
+          "material": "MeshStandardMaterial:",
+          "meshes": 10,
+          "instances": 10,
+          "triangles": 6490,
+          "calls": 10
+        },
+        {
+          "name": "entrance-baseWall",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 3720,
+          "calls": 3
+        },
+        {
+          "name": "entrance-mullion",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 1584,
+          "calls": 3
+        },
+        {
+          "name": "entrance-metal",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 3174,
+          "calls": 3
+        },
+        {
+          "name": "storefront-baseWall",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 25344,
+          "calls": 3
+        },
+        {
+          "name": "storefront-mullion",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 12672,
+          "calls": 3
+        },
+        {
+          "name": "spandrel-column-spandrel",
+          "material": "MeshStandardMaterial:",
+          "meshes": 3,
+          "instances": 3,
+          "triangles": 11712,
+          "calls": 3
+        },
+        {
+          "name": "pier-wall",
+          "material": "MeshStandardMaterial:",
+          "meshes": 2,
+          "instances": 2,
+          "triangles": 14350,
+          "calls": 2
+        },
+        {
+          "name": "prop-ac-trim",
+          "material": "MeshStandardMaterial:",
+          "meshes": 2,
+          "instances": 2,
+          "triangles": 4572,
+          "calls": 2
+        },
+        {
+          "name": "prop-flagpole-awning",
+          "material": "MeshStandardMaterial:",
+          "meshes": 2,
+          "instances": 2,
+          "triangles": 216,
+          "calls": 2
+        }
+      ]
+    },
+    "shadow": {
+      "calls": 8,
+      "triangles": 35141,
+      "topByTriangles": [
+        {
+          "name": "player-hero-coupe",
+          "material": "MeshStandardMaterial:sport-coupe-v3",
+          "meshes": 1,
+          "instances": 1,
+          "triangles": 30891,
+          "calls": 1
+        },
+        {
+          "name": "batched-mesh",
+          "material": "MeshStandardMaterial:",
+          "meshes": 7,
+          "instances": 7,
+          "triangles": 4250,
+          "calls": 7
+        }
+      ],
+      "topByCalls": [
+        {
+          "name": "batched-mesh",
+          "material": "MeshStandardMaterial:",
+          "meshes": 7,
+          "instances": 7,
+          "triangles": 4250,
+          "calls": 7
+        },
+        {
+          "name": "player-hero-coupe",
+          "material": "MeshStandardMaterial:sport-coupe-v3",
+          "meshes": 1,
+          "instances": 1,
+          "triangles": 30891,
+          "calls": 1
+        }
+      ]
+    },
+    "programs": [
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "0,1,highp,srgb,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "0,2,highp,srgb,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "0,2,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "3,4,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false",
+        "users": []
+      },
+      {
+        "name": "CubemapToCubeUV",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "5,6,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false",
+        "users": []
+      },
+      {
+        "name": "SphericalGaussianBlur",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "5,7,n,20,CUBEUV_TEXEL_WIDTH,0.002976190476190476,CUBEUV_TEXEL_HEIGHT,0.00390625,CUBEUV_MAX_MIP,6.0,highp,srgb-linear,false,,false,false,false,false,false,false,",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "3,4,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false",
+        "users": [
+          "sky-dome[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "8,9,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false",
+        "users": [
+          "sky-lens-flare[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "batched-mesh[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "batched-mesh[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "batched-mesh[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshBasicMaterial",
+        "usedTimes": 2,
+        "cacheKey": "basic,highp,srgb-linear,false,,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,",
+        "users": [
+          "prop-signal-spill[MeshBasicMaterial]",
+          "prop-car-contact-shadow[MeshBasicMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 6,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "prop-signal-pole[MeshStandardMaterial,distFade]",
+          "prop-signal-green-ave[MeshStandardMaterial,distFade]",
+          "prop-signal-red-cross[MeshStandardMaterial,distFade]",
+          "storefront-awnings[MeshStandardMaterial,distFade]",
+          "prop-sconce-glassLit[MeshStandardMaterial,distFade]",
+          "prop-lamp-post[MeshStandardMaterial,distFade]",
+          "prop-lamp-lens[MeshStandardMaterial,distFade]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 3,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "prop-street-sign-ave[MeshStandardMaterial,distFade]",
+          "prop-street-sign-cross[MeshStandardMaterial,distFade]",
+          "prop-tree-pit[MeshStandardMaterial,distFade]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 6,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "batched-mesh[MeshStandardMaterial]",
+          "entrance-baseWall[MeshStandardMaterial]",
+          "entrance-trim[MeshStandardMaterial]",
+          "pier-wall[MeshStandardMaterial]",
+          "crown-wall[MeshStandardMaterial]",
+          "belt-trim[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 8,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "batched-mesh[MeshStandardMaterial]",
+          "entrance-mullion[MeshStandardMaterial]",
+          "entrance-baseWall[MeshStandardMaterial]",
+          "spandrel-column-spandrel[MeshStandardMaterial]",
+          "entrance-accent[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "entrance-glass[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 10,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "entrance-metal[MeshStandardMaterial,distFade]",
+          "storefront-mullion[MeshStandardMaterial,distFade]",
+          "prop-fire-escape-metal[MeshStandardMaterial,distFade]",
+          "prop-sconce-metal[MeshStandardMaterial,distFade]",
+          "prop-flagpole-awning[MeshStandardMaterial,distFade]",
+          "roof-water-tower-wood[MeshStandardMaterial,distFade]",
+          "roof-water-tower-metal[MeshStandardMaterial,distFade]",
+          "storefront-baseWall[MeshStandardMaterial,distFade]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 3,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "storefront-baseWall[MeshStandardMaterial,distFade]",
+          "prop-ac-trim[MeshStandardMaterial,distFade]",
+          "roof-hvac-trim[MeshStandardMaterial,distFade]",
+          "window-trim[MeshStandardMaterial,distFade]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 2,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "spandrel-column-spandrel[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "crown-dentil[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "10,11,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": [
+          "prop-lamp-cone[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "prop-hydrant-red[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "prop-tree-canopy[MeshStandardMaterial,distFade]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 4,
+        "cacheKey": "12,13,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": [
+          "interior-windows-storefront[ShaderMaterial]",
+          "interior-windows-beaux-arts[ShaderMaterial]",
+          "interior-windows-international[ShaderMaterial]",
+          "interior-windows-art-deco[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "entrance-metal[MeshStandardMaterial,distFade]",
+          "roof-hvac-metal[MeshStandardMaterial,distFade]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "storefront-trim[MeshStandardMaterial,distFade]",
+          "window-trim[MeshStandardMaterial,distFade]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "belt-trim[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 2,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "prop-parked-car-coupe[MeshStandardMaterial]",
+          "player-hero-coupe[sport-coupe-v3]",
+          "wheelCaliper_FR[sport-coupe-v3]",
+          "wheelSpinMesh_FR[sport-coupe-v3]",
+          "wheelCaliper_FL[sport-coupe-v3]",
+          "wheelSpinMesh_FL[sport-coupe-v3]",
+          "wheelCaliper_RR[sport-coupe-v3]",
+          "wheelSpinMesh_RR[sport-coupe-v3]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": [
+          "roof-ziggurat-trim[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "roof-ziggurat-accent[MeshStandardMaterial]",
+          "roof-ziggurat-cap-accent[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 3,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "park-lawn[MeshStandardMaterial]",
+          "park-path-x[MeshStandardMaterial]",
+          "park-wall-h[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "14,15,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": [
+          "infinite-procedural-ground[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "horizon-impostor-ring[MeshStandardMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshDepthMaterial",
+        "usedTimes": 1,
+        "cacheKey": "depth,highp,srgb-linear,false,,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "16,17,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": [
+          "road-skidmarks[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "18,19,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": [
+          "dynamic-parked-car-shadows[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "20,21,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 5,
+        "cacheKey": "22,23,KERNEL_RADIUS,11,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "22,24,NUM_MIPS,5,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "25,26,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": []
+      },
+      {
+        "name": "OutputShader",
+        "type": "RawShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "27,28,SRGB_TRANSFER,,ACES_FILMIC_TONE_MAPPING,,onBeforeCompile() {\n  }",
+        "users": []
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "29,30,highp,srgb,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fals",
+        "users": []
+      },
+      {
+        "name": "hero_car_glass",
+        "type": "MeshStandardMaterial",
+        "usedTimes": 1,
+        "cacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,f",
+        "users": [
+          "player-hero-glass[hero_car_glass]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "ShaderMaterial",
+        "usedTimes": 1,
+        "cacheKey": "31,19,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": [
+          "player-ground-contact-shadow[ShaderMaterial]"
+        ]
+      },
+      {
+        "name": "",
+        "type": "MeshDepthMaterial",
+        "usedTimes": 1,
+        "cacheKey": "depth,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal",
+        "users": []
+      }
+    ],
+    "programCount": 46
+  },
+  "gl": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)"
+}

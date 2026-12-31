@@ -139,3 +139,7 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 # Specialized Distance-Fade Materials
 
 - Do not wrap a material in `ensureDistanceFadeMaterial()` when its own shader already implements the required fade. The generic clone can replace a specialized `customProgramCacheKey()` and create a different static/dynamic shader path. Mark the material's fade ownership explicitly and test pooled versus promoted paths.
+
+# Renderer Pixel Budgets
+
+- A physical-pixel cap alone is not proof of a GPU fix. Compare render/compositor timing at both wide and control viewport sizes and record the actual drawing-buffer dimensions; the 2.5M cap did not improve this headless Chrome run's measured frame cadence.

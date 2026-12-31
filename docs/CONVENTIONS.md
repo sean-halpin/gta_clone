@@ -224,3 +224,9 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 # Vehicle Pool / Wake Parity
 
 - Static parked coupes and wake-on-impact meshes share `createSportCoupeMaterial()` and the same complete `createSportCoupeGeometry()` attribute contract (`position`, `normal`, `uv`, `color`, `aCarPart`). Parked coupe geometry stays in `InstancedPool`, outside the Stage 1 packed merged-vertex encoding. Preserve the material's coupe-owned 120–160m smooth distance fade; do not apply a generic distance-fade clone.
+
+# Pool Visibility and Render Resolution
+
+- Shared merged/instanced pool meshes must be hidden when they have no live allocations and re-shown on insertion, so empty pools do not enter color or shadow submission. Keep that state tied to live allocations, not allocator high-water marks.
+- Bound drawing-buffer resolution by both the DPR cap and a physical-pixel budget at startup and resize; benchmark with a wide CSS viewport and DPR > 1, and report actual drawing-buffer dimensions.
+- The isolated archetype and time-of-day silhouette gates use the same geometric magenta mask with fog and tone mapping disabled. Do not use sky-color subtraction for limestone/bright facade silhouettes.
