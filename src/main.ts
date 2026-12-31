@@ -14,10 +14,11 @@ import { CITY_CONFIG, type MoodPresetId, applyMoodPreset, serializeCityConfig } 
 import { createSessionSaver, restoreCameraPose, restoreCityConfig } from './config/persistence';
 import { FlyCameraController } from './controls/flyCamera';
 import { autoBalanceCurrentLighting } from './debug/autoBalancer';
+import { runLodSilhouetteAudit } from './debug/lodSilhouetteAudit';
 import { DebugMenu } from './debug/debugMenu';
 import { updateAnalyticNightUniforms } from './lighting/analyticNightLighting';
 import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
-import { FAA_BEACON_UNIFORMS } from './world/manhattan/ManhattanBuildingGenerator';
+import { FAA_BEACON_UNIFORMS, ManhattanBuildingGenerator } from './world/manhattan/ManhattanBuildingGenerator';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
 import { cellKey, worldToCell } from './world/cityLayout';
 import {
@@ -38,12 +39,18 @@ import {
 } from './debug/perfProfiler';
 import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG, getCellSize } from './world/config';
-import { CityStreamer, dampForwardPriority } from './world/cityStreamer';
+import { CityStreamer, dampForwardPriority, writeNoclipStreamVectors, type NoclipStreamVectors } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
 import { InfiniteGroundPlane } from './world/infiniteGround';
 import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from './world/textureQuality';
 import { DriveModeController } from './physics/driveController';
 import { DrivingHud } from './physics/drivingHud';
+
+const MAX_COMBINED_STREAM_UPLOAD_BYTES = 315 * 1024;
+// Matching a full macro tier list costs more horizon bytes than the former flat
+// LOD2 box. Reserve enough room for entering ring cells and their sparse ranges.
+const MAX_HORIZON_ESTIMATED_UPLOAD_BYTES = 64 * 1024;
+const MAX_CITY_STREAM_UPLOAD_BYTES = MAX_COMBINED_STREAM_UPLOAD_BYTES - MAX_HORIZON_ESTIMATED_UPLOAD_BYTES;
 
 const container = document.getElementById('app');
 if (!container) {
@@ -56,6 +63,15 @@ const config = DEFAULT_CITY_CONFIG;
 restoreCityConfig();
 const streamForwardScratch = new THREE.Vector3(0, 0, 1);
 const cameraForwardScratch = new THREE.Vector3();
+const streamVelocityScratch = new THREE.Vector3();
+const streamViewForwardScratch = new THREE.Vector3(0, 0, 1);
+const noclipStreamVectors: NoclipStreamVectors = {
+  speedMps: 0,
+  velocityForwardX: 0,
+  velocityForwardZ: 1,
+  viewForwardX: 0,
+  viewForwardZ: 1,
+};
 
 const scene = new THREE.Scene();
 
@@ -517,7 +533,7 @@ const finishBench = (aborted = false): void => {
   };
   (report as unknown as Record<string, unknown>).averageCompleteChunkPayloadBytes =
     cityStreamer.getAverageCompleteChunkPayloadBytes();
-  (window as unknown as Record<string, unknown>).__lastRenderBreakdown = computeRenderBreakdown(scene, renderer, camera);
+  (window as unknown as Record<string, unknown>).__lastRenderBreakdown = computeRenderBreakdown(scene, renderer, camera, sceneRenderStats, useBloom());
   (window as unknown as Record<string, unknown>).__lastIntersectionBench = report;
   if (!aborted) {
     console.log(`[${Math.round(report.speedTargetKmh)}KMH BENCH SUMMARY]`, report);
@@ -544,6 +560,7 @@ async function runImpostorAuditNow(): Promise<ImpostorAuditResult | null> {
       horizonImpostors,
       infiniteGroundMesh: infiniteGround.mesh,
       renderNow: () => {
+        horizonImpostors.updateFrustumVisibility(camera);
         renderer.info.reset();
         if (useBloom()) composer.render();
         else renderer.render(scene, camera);
@@ -721,6 +738,17 @@ const debugMenu = new DebugMenu({
     };
   },
   onRunSceneAudit: runSceneAudit,
+  onCaptureRenderInventory: async () => {
+    const normalFrame = computeRenderBreakdown(scene, renderer, camera, sceneRenderStats, useBloom());
+    if (CITY_CONFIG.lighting.shadowsEnabled && renderer.shadowMap.enabled) {
+      renderer.shadowMap.needsUpdate = true;
+      // RAF callbacks run before their frame render. The second callback sees
+      // StatsCapturePass values from the frame that performed the shadow refresh.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    }
+    const shadowRebakeFrame = computeRenderBreakdown(scene, renderer, camera, sceneRenderStats, useBloom());
+    return { generatedAt: new Date().toISOString(), normalFrame, shadowRebakeFrame };
+  },
   onRunFpsAudit: (onProgress) =>
     runFeatureFpsAudit({
       applyLive: () => {
@@ -807,6 +835,7 @@ const debugMenu = new DebugMenu({
         syncBloomConfig();
       },
       renderFrame: () => {
+        horizonImpostors.updateFrustumVisibility(camera);
         renderer.info.reset();
         if (useBloom()) {
           composer.render();
@@ -861,6 +890,14 @@ if (import.meta.env.DEV) {
     };
   };
   devWin.__calibration = {
+    lodSilhouetteAudit: runLodSilhouetteAudit,
+    lodRuntimeSnapshot: () => ({
+      visibleHorizonImpostorCount: horizonImpostors.getVisibleInstanceCount(),
+      horizonMacroGeometry: horizonImpostors.getVisibleMacroGeometryStats(),
+      sceneTriangles: sceneRenderStats.triangles,
+      drawCalls: sceneRenderStats.calls,
+      programs: renderer.info.programs?.length ?? 0,
+    }),
     optDiagnostics: collectOptDiagnostics,
     heroCarDebug: () => ({
       active: driveController.isActive(),
@@ -892,6 +929,7 @@ if (import.meta.env.DEV) {
       fireImpact: () => driveController.fireDirectionalImpact(),
       repair: () => driveController.repairCar(),
       reset: () => driveController.resetCar(),
+      setForwardCruiseSpeed: (speedKmh: number) => driveController.setForwardCruiseSpeed(speedKmh),
       resetStreetProps: () => driveController.resetStreetProps(),
     },
     flybyControl: {
@@ -910,6 +948,25 @@ if (import.meta.env.DEV) {
     setCamera: (x: number, y: number, z: number, lx: number, ly: number, lz: number) => {
       camera.position.set(x, y, z);
       camera.lookAt(lx, ly, lz);
+    },
+    captureRendererFrame: (x: number, y: number, z: number, lx: number, ly: number, lz: number) => {
+      camera.position.set(x, y, z);
+      camera.lookAt(lx, ly, lz);
+      camera.updateMatrixWorld(true);
+      cityStreamer.update(camera.position.x, camera.position.z);
+      cityStreamer.updateFrustum(camera);
+      if (horizonImpostors.needsRecenter(camera.position.x, camera.position.z)) {
+        horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), false,
+          (key) => cityStreamer.isChunkCommitted(key),
+          Math.min(MAX_HORIZON_ESTIMATED_UPLOAD_BYTES,
+            Math.max(0, MAX_COMBINED_STREAM_UPLOAD_BYTES - cityStreamer.getFrameUploadedBufferBytes())));
+      }
+      infiniteGround.update(camera.position.x, camera.position.z);
+      horizonImpostors.updateFrustumVisibility(camera);
+      renderer.info.reset();
+      if (useBloom()) composer.render();
+      else renderer.render(scene, camera);
+      return renderer.domElement.toDataURL('image/png');
     },
     setTimeOfDay: (hour: number) => {
       applyTimeOfDay(hour);
@@ -942,6 +999,7 @@ if (import.meta.env.DEV) {
           syncBloomConfig();
         },
         renderFrame: () => {
+          horizonImpostors.updateFrustumVisibility(camera);
           renderer.info.reset();
           if (useBloom()) {
             composer.render();
@@ -1071,6 +1129,7 @@ if (import.meta.env.DEV) {
     const rig = new LookDevCalibrationRig();
     rig.placeInFrontOf(camera, 4.6);
     scene.add(rig.group);
+    horizonImpostors.updateFrustumVisibility(camera);
     renderer.info.reset();
     composer.render();
     const metadata = rig.computeScreenMetadata(camera, renderer.domElement.width, renderer.domElement.height);
@@ -1103,19 +1162,84 @@ if (import.meta.env.DEV) {
     horizonImpostors.update(camera.position.x, camera.position.z, cityStreamer.getActiveCellKeys(), true, (key) => cityStreamer.isChunkCommitted(key));
     infiniteGround.update(camera.position.x, camera.position.z);
     renderer.shadowMap.needsUpdate = true;
+    horizonImpostors.updateFrustumVisibility(camera);
     renderer.info.reset();
     composer.render();
     const dataUrl = renderer.domElement.toDataURL('image/png');
+    const horizonStats = horizonImpostors.getSectorCullStatsForAudit(camera);
     const perf = {
       programs: renderer.info.programs?.length ?? 0,
       drawCalls: sceneRenderStats.calls,
       triangles: sceneRenderStats.triangles,
+      horizonTotalTriangles: horizonStats.totalTriangles,
+      horizonVisibleTriangles: horizonStats.visibleTriangles,
+      horizonVisibleInstances: horizonStats.visibleTriangles / 10,
     };
     camera.position.copy(prevPos);
     camera.quaternion.copy(prevQuat);
     camera.fov = prevFov;
     camera.updateProjectionMatrix();
     return { dataUrl, perf };
+  };
+  devWin.__captureAnalyticUpperFacadeComparison = () => {
+    const previousPosition = camera.position.clone();
+    const previousQuaternion = camera.quaternion.clone();
+    const previousFov = camera.fov;
+    const previousEnabled = CITY_CONFIG.streaming.analyticArtDecoUpperWalls;
+    const previousCityVisible = cityStreamer.group.visible;
+    const previousHorizonVisible = horizonImpostors.mesh.visible;
+    const previousGroundVisible = infiniteGround.mesh.visible;
+    const views = {
+      upward25m: { position: [0, 10, 40], target: [0, 58, 8], fov: 58 },
+      grazingAvenue: { position: [0, 12, 110], target: [0, 48, -12], fov: 58 },
+      mid150m: { position: [0, 55, 175], target: [0, 42, 0], fov: 54 },
+    } as const;
+    const captures: Record<string, string> = {};
+    const generator = new ManhattanBuildingGenerator(undefined, config);
+    try {
+      cityStreamer.group.visible = false;
+      horizonImpostors.mesh.visible = false;
+      infiniteGround.mesh.visible = false;
+      for (const enabled of [false, true]) {
+        CITY_CONFIG.streaming.analyticArtDecoUpperWalls = enabled;
+        const building = generator.generate({
+          widthBays: 6,
+          depthBays: 6,
+          floorCount: 20,
+          setbackSteps: 1,
+          style: 'art-deco',
+          seed: 4201,
+        });
+        building.position.set(0, 0, 0);
+        scene.add(building);
+        for (const [viewName, view] of Object.entries(views)) {
+          camera.position.set(view.position[0], view.position[1], view.position[2]);
+          camera.lookAt(view.target[0], view.target[1], view.target[2]);
+          camera.fov = view.fov;
+          camera.updateProjectionMatrix();
+          camera.updateMatrixWorld(true);
+          cityStreamer.updateFrustum(camera);
+          horizonImpostors.updateFrustumVisibility(camera);
+          renderer.info.reset();
+          composer.render();
+          captures[`${enabled ? 'after' : 'before'}_${viewName}`] = renderer.domElement.toDataURL('image/png');
+        }
+        scene.remove(building);
+      }
+      return captures;
+    } finally {
+      generator.dispose();
+      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previousEnabled;
+      cityStreamer.group.visible = previousCityVisible;
+      horizonImpostors.mesh.visible = previousHorizonVisible;
+      infiniteGround.mesh.visible = previousGroundVisible;
+      camera.position.copy(previousPosition);
+      camera.quaternion.copy(previousQuaternion);
+      camera.fov = previousFov;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+      horizonImpostors.updateFrustumVisibility(camera);
+    }
   };
   const urlParams = new URLSearchParams(window.location.search);
   const vcRaw = urlParams.get('visualConfig');
@@ -1136,6 +1260,7 @@ if (import.meta.env.DEV) {
       horizonImpostors,
       infiniteGroundMesh: infiniteGround.mesh,
       renderNow: () => {
+        horizonImpostors.updateFrustumVisibility(camera);
         renderer.info.reset();
         composer.render();
       },
@@ -1162,6 +1287,7 @@ if (import.meta.env.DEV) {
       horizonImpostors,
       infiniteGroundMesh: infiniteGround.mesh,
       renderNow: () => {
+        horizonImpostors.updateFrustumVisibility(camera);
         renderer.info.reset();
         composer.render();
       },
@@ -1211,14 +1337,24 @@ if (import.meta.env.DEV) {
           camera.lookAt(pathX, 16, pathZ + 75);
           camera.updateProjectionMatrix();
           camera.updateMatrixWorld(true);
-          const chunksChanged = cityStreamer.update(pathX, pathZ, pathX, pathZ + leadM, 1.4, 287 * 1024, camera.position.x, camera.position.z);
-          cityStreamer.updateFade(warmDt);
+          const warmFadeFinished = cityStreamer.updateFade(warmDt);
+          const chunksChanged = cityStreamer.update(pathX, pathZ, pathX, pathZ + leadM, 1.4, MAX_CITY_STREAM_UPLOAD_BYTES, camera.position.x, camera.position.z, 0, 1);
           cityStreamer.updateFrustum(camera);
-          const horizonChanged = horizonImpostors.needsRecenter(pathX, pathZ)
-            ? horizonImpostors.update(pathX, pathZ, cityStreamer.getActiveCellKeys(), false, (key) => cityStreamer.isChunkCommitted(key))
-            : false;
-          if (chunksChanged || horizonChanged) horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
+          if (chunksChanged || warmFadeFinished) {
+            horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
+          }
+          if (horizonImpostors.needsRecenter(pathX, pathZ)) {
+            horizonImpostors.update(
+              pathX,
+              pathZ,
+              cityStreamer.getActiveCellKeys(),
+              false,
+              (key) => cityStreamer.isChunkCommitted(key),
+              Math.min(MAX_HORIZON_ESTIMATED_UPLOAD_BYTES, Math.max(0, MAX_COMBINED_STREAM_UPLOAD_BYTES - cityStreamer.getFrameUploadedBufferBytes())),
+            );
+          }
           infiniteGround.update(pathX, pathZ);
+          horizonImpostors.updateFrustumVisibility(camera);
           renderer.info.reset();
           composer.render();
           cityStreamer.takeUploadedBufferBytes();
@@ -1251,6 +1387,10 @@ if (import.meta.env.DEV) {
         let cityUploadedBytes = 0;
         let horizonUploadedBytes = 0;
         let maxSubframeUploadedBytes = 0;
+        let maxSubframeCityUploadedBytes = 0;
+        let maxSubframeHorizonUploadedBytes = 0;
+        let maxIdleCityUploadedBytes = 0;
+        let idleCitySubframes = 0;
         const substeps = 5;
         const subDt = dt / substeps;
         for (let substep = 0; substep < substeps; substep++) {
@@ -1261,24 +1401,36 @@ if (import.meta.env.DEV) {
           camera.fov = street ? 68 : 70;
           camera.updateProjectionMatrix();
           camera.updateMatrixWorld(true);
+          const hadPendingCityWork = cityStreamer.getPendingVisualCount() > 0;
+          const fadeFinished = cityStreamer.updateFade(subDt);
           const chunksChanged = cityStreamer.update(
             pathX,
             pathZ,
             pathX + forwardX * leadM,
             pathZ + forwardZ * leadM,
             speedMps > 0.1 ? leadM / speedMps : 0.5,
-            287 * 1024,
+            MAX_CITY_STREAM_UPLOAD_BYTES,
             camera.position.x,
             camera.position.z,
+            forwardX,
+            forwardZ,
           );
-          cityStreamer.updateFade(subDt);
           cityStreamer.updateFrustum(camera);
-          let horizonChanged = false;
-          if (horizonImpostors.needsRecenter(pathX, pathZ)) {
-            horizonChanged = horizonImpostors.update(pathX, pathZ, cityStreamer.getActiveCellKeys(), false, (key) => cityStreamer.isChunkCommitted(key));
+          if (chunksChanged || fadeFinished) {
+            horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
           }
-          if (chunksChanged || horizonChanged) horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
+          if (horizonImpostors.needsRecenter(pathX, pathZ)) {
+            horizonImpostors.update(
+              pathX,
+              pathZ,
+              cityStreamer.getActiveCellKeys(),
+              false,
+              (key) => cityStreamer.isChunkCommitted(key),
+              Math.min(MAX_HORIZON_ESTIMATED_UPLOAD_BYTES, Math.max(0, MAX_COMBINED_STREAM_UPLOAD_BYTES - cityStreamer.getFrameUploadedBufferBytes())),
+            );
+          }
           infiniteGround.update(pathX, pathZ);
+          horizonImpostors.updateFrustumVisibility(camera);
           renderer.info.reset();
           composer.render();
           // Match the live loop: drain both per-rendered-frame counters after draw.
@@ -1286,7 +1438,13 @@ if (import.meta.env.DEV) {
           const horizonBytes = horizonImpostors.takeUploadedBufferBytes();
           cityUploadedBytes += cityBytes;
           horizonUploadedBytes += horizonBytes;
+          maxSubframeCityUploadedBytes = Math.max(maxSubframeCityUploadedBytes, cityBytes);
+          maxSubframeHorizonUploadedBytes = Math.max(maxSubframeHorizonUploadedBytes, horizonBytes);
           maxSubframeUploadedBytes = Math.max(maxSubframeUploadedBytes, cityBytes + horizonBytes);
+          if (!hadPendingCityWork && !chunksChanged && cityStreamer.getPendingVisualCount() === 0) {
+            idleCitySubframes++;
+            maxIdleCityUploadedBytes = Math.max(maxIdleCityUploadedBytes, cityBytes);
+          }
         }
         const uploadedBytes = cityUploadedBytes + horizonUploadedBytes;
         auditFrameContext.drawImage(renderer.domElement, 0, 0, 320, 180);
@@ -1314,7 +1472,7 @@ if (import.meta.env.DEV) {
         }
         const representedCells = hlodCounts.lod0HeroCells + hlodCounts.lod1ProxyCells + hlodCounts.lod2HorizonCells;
         const missingNearPropCellKeys = cityStreamer.getMissingNearDetailCellKeys(pathX, pathZ, forwardX, forwardZ, 95);
-        frameMetrics.push({ frameIndex, speedKmh, committedShellCells, committedDetailCells: cityStreamer.getCommittedDetailCellCount(), missingNearPropCells: missingNearPropCellKeys.length, missingNearPropCellKeys: missingNearPropCellKeys.join('|'), urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey() ?? '', uploadedBytes, cityUploadedBytes, horizonUploadedBytes, maxSubframeUploadedBytes, pendingVisualChunks: cityStreamer.getPendingVisualCount(), oscillations, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
+        frameMetrics.push({ frameIndex, speedKmh, committedShellCells, committedDetailCells: cityStreamer.getCommittedDetailCellCount(), missingNearPropCells: missingNearPropCellKeys.length, missingNearPropCellKeys: missingNearPropCellKeys.join('|'), urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey() ?? '', uploadedBytes, cityUploadedBytes, horizonUploadedBytes, maxSubframeUploadedBytes, maxSubframeCityUploadedBytes, maxSubframeHorizonUploadedBytes, maxIdleCityUploadedBytes, idleCitySubframes, pendingVisualChunks: cityStreamer.getPendingVisualCount(), oscillations, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
       }
       return {
         mode,
@@ -1334,6 +1492,185 @@ if (import.meta.env.DEV) {
       camera.updateProjectionMatrix();
       smoothedPriorityX = previousPriorityX;
       smoothedPriorityZ = previousPriorityZ;
+      structuralMotionAuditActive = false;
+    }
+  };
+  devWin.__runStage2VisualAudit = () => {
+    structuralMotionAuditActive = true;
+    const previousPosition = camera.position.clone();
+    const previousQuaternion = camera.quaternion.clone();
+    const previousFov = camera.fov;
+    const auditRender = () => {
+      horizonImpostors.updateFrustumVisibility(camera);
+      renderer.info.reset();
+      composer.render();
+      return {
+        programs: renderer.info.programs?.length ?? 0,
+        drawCalls: sceneRenderStats.calls,
+      };
+    };
+    const settleSpawnStreet = () => {
+      const x = 19;
+      const z = 48;
+      const leadM = 30;
+      let uploadPeak = 0;
+      for (let frame = 0; frame < 360; frame++) {
+        camera.position.set(x, 3.8, z - 9);
+        camera.lookAt(x, 13, z + 75);
+        camera.updateMatrixWorld(true);
+        const fadeFinished = cityStreamer.updateFade(1 / 60);
+        const changed = cityStreamer.update(x, z, x, z + leadM, 1.4, MAX_CITY_STREAM_UPLOAD_BYTES,
+          camera.position.x, camera.position.z, 0, 1);
+        cityStreamer.updateFrustum(camera);
+        if (changed || fadeFinished) {
+          horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (key) => cityStreamer.isChunkCommitted(key));
+        }
+        if (horizonImpostors.needsRecenter(x, z)) {
+          horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), false,
+            (key) => cityStreamer.isChunkCommitted(key),
+            Math.min(MAX_HORIZON_ESTIMATED_UPLOAD_BYTES,
+              Math.max(0, MAX_COMBINED_STREAM_UPLOAD_BYTES - cityStreamer.getFrameUploadedBufferBytes())));
+        }
+        infiniteGround.update(x, z);
+        horizonImpostors.updateFrustumVisibility(camera);
+        renderer.info.reset();
+        composer.render();
+        const cityBytes = cityStreamer.takeUploadedBufferBytes();
+        const horizonBytes = horizonImpostors.takeUploadedBufferBytes();
+        uploadPeak = Math.max(uploadPeak, cityBytes + horizonBytes);
+        if (cityStreamer.getMissingNearDetailCellCount(x, z, 0, 1, 95) === 0) break;
+      }
+      camera.position.set(x, 4.5, z - 9);
+      camera.lookAt(x + 3, 8, z + 34);
+      camera.fov = 68;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+      horizonImpostors.updateFrustumVisibility(camera);
+      renderer.info.reset();
+      composer.render();
+      const metrics = {
+        missingNearDetailCells: cityStreamer.getMissingNearDetailCellCount(x, z, 0, 1, 95),
+        uploadPeak,
+        programs: renderer.info.programs?.length ?? 0,
+        drawCalls: sceneRenderStats.calls,
+        png: renderer.domElement.toDataURL('image/png'),
+      };
+      let fadeMaterialCount = 0;
+      const unsafePools: string[] = [];
+      scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh) || object.visible === false) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          const options = material.userData.analyticNightOptions as { distanceFade?: boolean; treeFoliage?: boolean } | undefined;
+          if (!options?.distanceFade && !options?.treeFoliage) continue;
+          fadeMaterialCount++;
+          if (material.transparent && !material.depthWrite) unsafePools.push(object.name || material.name || 'unnamed');
+        }
+      });
+      return { ...metrics, fadeMaterialCount, unsafePools };
+    };
+    const checkOcclusionDepth = () => {
+      const target = new THREE.WebGLRenderTarget(2, 2, { depthBuffer: true, stencilBuffer: false });
+      const probe = new THREE.Scene();
+      const probeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+      probeCamera.position.set(0, 0, 5);
+      probeCamera.lookAt(0, 0, 0);
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({
+        color: 0xff0000, transparent: true, opacity: 1, depthWrite: true, toneMapped: false,
+      }));
+      front.position.z = 1;
+      front.renderOrder = 0;
+      const back = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({
+        color: 0x0000ff, transparent: true, opacity: 1, depthWrite: true, toneMapped: false,
+      }));
+      back.position.z = 0;
+      back.renderOrder = 1;
+      probe.add(front, back);
+      const previousTarget = renderer.getRenderTarget();
+      const pixel = new Uint8Array(4);
+      const previousClearColor = renderer.getClearColor(new THREE.Color()).clone();
+      const previousClearAlpha = renderer.getClearAlpha();
+      try {
+        renderer.setRenderTarget(target);
+        renderer.setClearColor(0x000000, 1);
+        renderer.clear(true, true, true);
+        renderer.render(probe, probeCamera);
+        renderer.readRenderTargetPixels(target, 1, 1, 1, 1, pixel);
+      } finally {
+        renderer.setRenderTarget(previousTarget);
+        renderer.setClearColor(previousClearColor, previousClearAlpha);
+        front.geometry.dispose();
+        back.geometry.dispose();
+        front.material.dispose();
+        back.material.dispose();
+        target.dispose();
+      }
+      return { foregroundRed: pixel[0], backgroundBlue: pixel[2], passed: pixel[0] > 220 && pixel[2] < 35 };
+    };
+    try {
+      const closeCorner = settleSpawnStreet();
+      const spawnVisibleInstances = horizonImpostors.getVisibleInstanceCount();
+      const roofApproachFrames: Array<{ distanceM: number; png: string }> = [];
+      let roofApproachUploadPeak = 0;
+      // Move a high view toward the settled spawn skyline. A box now receives one
+      // camera-distance sample in its vertex shader, so its roof corners stay level.
+      for (let distanceM = 460; distanceM >= 180; distanceM -= 40) {
+        const x = 19;
+        const z = 48 + distanceM;
+        camera.position.set(x + 24, 178, z);
+        camera.lookAt(x, 96, 48);
+        camera.updateMatrixWorld(true);
+        for (let tick = 0; tick < 16; tick++) {
+          horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), false,
+            (key) => cityStreamer.isChunkCommitted(key), MAX_HORIZON_ESTIMATED_UPLOAD_BYTES);
+          horizonImpostors.updateFrustumVisibility(camera);
+          renderer.info.reset();
+          composer.render();
+          roofApproachUploadPeak = Math.max(roofApproachUploadPeak, horizonImpostors.takeUploadedBufferBytes());
+        }
+        roofApproachFrames.push({ distanceM, png: renderer.domElement.toDataURL('image/png') });
+      }
+      let far: Record<string, unknown> = {};
+      const x = 0;
+      const z = 4000;
+      camera.position.set(x, 165, z - 100);
+      camera.lookAt(x, 115, z + 130);
+      camera.fov = 70;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+      let uploadPeak = 0;
+      let recenterFrames = 0;
+      const emptyCity = new Set<string>();
+      while (horizonImpostors.needsRecenter(x, z) && recenterFrames < 2500) {
+        horizonImpostors.update(x, z, emptyCity, false, () => false, MAX_HORIZON_ESTIMATED_UPLOAD_BYTES);
+        infiniteGround.update(x, z);
+        horizonImpostors.updateFrustumVisibility(camera);
+        renderer.info.reset();
+        composer.render();
+        uploadPeak = Math.max(uploadPeak, horizonImpostors.takeUploadedBufferBytes());
+        recenterFrames++;
+      }
+      const coverage = horizonImpostors.getVisibleCompassCoverageForAudit(x, z, 2500);
+      const farRender = auditRender();
+      far = {
+        recenterFrames,
+        spawnVisibleInstances,
+        visibleInstances: horizonImpostors.getVisibleInstanceCount(),
+        visibleInstanceRetention: horizonImpostors.getVisibleInstanceCount() / Math.max(1, spawnVisibleInstances),
+        ...coverage,
+        uploadPeak: Math.max(uploadPeak, roofApproachUploadPeak),
+        roofApproachDistances: roofApproachFrames.map((frame) => frame.distanceM),
+        roofApproachFrames,
+        programs: farRender.programs,
+        drawCalls: farRender.drawCalls,
+        png: renderer.domElement.toDataURL('image/png'),
+      };
+      return { closeCorner, far, occlusion: checkOcclusionDepth() };
+    } finally {
+      camera.position.copy(previousPosition);
+      camera.quaternion.copy(previousQuaternion);
+      camera.fov = previousFov;
+      camera.updateProjectionMatrix();
       structuralMotionAuditActive = false;
     }
   };
@@ -1434,7 +1771,8 @@ function animate(now: number): void {
     !flyby.isRecording() &&
     hudElement?.style.display !== 'none';
   drivingHud.update(showDrivingHud, driveController.getTelemetry(), CITY_CONFIG.driving.stabilityMode);
-  if (!drivingActive && !flyby.update(dt)) {
+  const flybyActive = !drivingActive && flyby.update(dt);
+  if (!drivingActive && !flybyActive) {
     flyCamera.update(dt);
   }
   const focusPos = drivingActive ? driveController.getCarPosition() : camera.position;
@@ -1452,10 +1790,28 @@ function animate(now: number): void {
   const tFadeStart = performance.now();
   const fadeFinished = !seamFrozen && cityStreamer.updateFade(dt);
   lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
+  const noclipActive = !drivingActive && !flybyActive;
   const prestageSpeedKmh = benchProfiler.active ? benchProfiler.speedTargetKmh : benchPrestageSpeedKmh;
   const driveTelemetryForStream = drivingActive ? driveController.getTelemetry() : null;
-  const streamSpeedKmh = prestageSpeedKmh > 0 ? prestageSpeedKmh : (driveTelemetryForStream?.speedKmh ?? 0);
-  const streamSpeedMps = Math.max(0, streamSpeedKmh / 3.6);
+  camera.getWorldDirection(cameraForwardScratch);
+  cameraForwardScratch.y = 0;
+  if (cameraForwardScratch.lengthSq() > 1e-6) cameraForwardScratch.normalize();
+  if (noclipActive) {
+    flyCamera.getVelocity(streamVelocityScratch);
+    writeNoclipStreamVectors(
+      noclipStreamVectors,
+      streamVelocityScratch.x,
+      streamVelocityScratch.z,
+      cameraForwardScratch.x,
+      cameraForwardScratch.z,
+    );
+  }
+  const planarFlySpeedMps = noclipActive ? noclipStreamVectors.speedMps : 0;
+  const streamSpeedMps = noclipActive
+    ? planarFlySpeedMps
+    : prestageSpeedKmh > 0
+      ? prestageSpeedKmh / 3.6
+      : Math.max(0, (driveTelemetryForStream?.speedKmh ?? 0) / 3.6);
   if (drivingActive) {
     const velocity = driveController.getCarVelocity();
     const planarSpeed = Math.hypot(velocity.x, velocity.z);
@@ -1465,11 +1821,16 @@ function animate(now: number): void {
       const yaw = driveController.getCarYaw();
       streamForwardScratch.set(Math.sin(yaw), 0, Math.cos(yaw));
     }
-  } else {
-    camera.getWorldDirection(cameraForwardScratch);
-    cameraForwardScratch.y = 0;
-    if (cameraForwardScratch.lengthSq() > 1e-6) streamForwardScratch.copy(cameraForwardScratch).normalize();
+  } else if (noclipActive) {
+    streamForwardScratch.set(noclipStreamVectors.velocityForwardX, 0, noclipStreamVectors.velocityForwardZ);
+    streamViewForwardScratch.set(noclipStreamVectors.viewForwardX, 0, noclipStreamVectors.viewForwardZ);
+  } else if (cameraForwardScratch.lengthSq() > 1e-6) {
+    streamForwardScratch.copy(cameraForwardScratch);
   }
+  // Flight look direction is an immediate frustum-priority signal. Keep it
+  // separate from velocity direction, which determines the staging lead.
+  if (drivingActive) streamViewForwardScratch.copy(streamForwardScratch);
+  else if (!noclipActive) streamViewForwardScratch.copy(streamForwardScratch);
   // Keep a 1.4s forward streaming focus, capped at 120m, so LOD0 shells and
   // shadow casters across the visible avenue are staged ahead of the car.
   const visualPriorityLead = Math.min(streamSpeedMps * 1.4, 120);
@@ -1498,30 +1859,35 @@ function animate(now: number): void {
     smoothedPriorityX,
     smoothedPriorityZ,
     priorityLeadSeconds,
-    287 * 1024,
+    MAX_CITY_STREAM_UPLOAD_BYTES,
     camera.position.x,
     camera.position.z,
+    streamViewForwardScratch.x,
+    streamViewForwardScratch.z,
   );
   lastPassTimings.chunkGenMs = cityStreamer.lastChunkGenMs;
   lastPassTimings.batchRebuildMs = cityStreamer.lastBatchRebuildMs;
   cityStreamer.updateFrustum(camera);
+  if (!seamFrozen && (chunksChanged || fadeFinished)) {
+    // Include commit visibility/late-fade ranges in the horizon pool's remaining
+    // upload budget before its queued ring writes are admitted this frame.
+    horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k), now * 0.001);
+  }
   if (!seamFrozen) infiniteGround.update(focusPos.x, focusPos.z);
   const tImpostorStart = performance.now();
   if (!seamFrozen && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
-    // Incremental cell-slot ring pool drains <= 20 cells/frame (< 0.35ms CPU, <= 24 KB/frame)
-    // so it runs cleanly alongside chunk streaming without ever starving the distant horizon.
+    // Incremental cell-slot ring pool drains at most 17 KiB of estimated writes/frame,
+    // leaving room for sparse-range expansion when the driver flushes dirty VBO slices.
     rebuiltSinceRender = horizonImpostors.update(
       focusPos.x,
       focusPos.z,
       cityStreamer.getActiveCellKeys(),
       false,
       (key) => cityStreamer.isChunkCommitted(key),
-      Math.max(0, 312 * 1024 - cityStreamer.getFrameUploadedBufferBytes()),
+      Math.min(MAX_HORIZON_ESTIMATED_UPLOAD_BYTES, Math.max(0, MAX_COMBINED_STREAM_UPLOAD_BYTES - cityStreamer.getFrameUploadedBufferBytes())),
     );
   }
-  if ((chunksChanged || fadeFinished) && !horizonImpostors.lastUpdateSyncedVisibility) {
-    horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k));
-  }
+  horizonImpostors.updateTransitionState(now * 0.001, focusPos.x, focusPos.z);
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const shadowForwardOffsetM = drivingActive ? Math.min(65, streamSpeedMps * (65 / (200 / 3.6))) : 0;
@@ -1611,6 +1977,7 @@ function animate(now: number): void {
     }
   }
 
+  horizonImpostors.updateFrustumVisibility(camera);
   renderer.info.reset();
   const tRenderStart = performance.now();
   if (useBloom()) {

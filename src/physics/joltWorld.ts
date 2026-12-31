@@ -7,6 +7,7 @@ import { SteeringFilter, type SteeringFilterTuning, type SteeringInputDevice } f
 import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
 import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
+import { shouldKeepSleepingParkedCarCollider } from '../world/parkedCarVisualContract';
 import {
   PARKED_CAR_BODY_CENTER_Y,
   PLAYER_BODY_COM_LOCAL,
@@ -336,6 +337,16 @@ interface ChunkColliderRecord {
   key: string;
   bodyIds: JoltNS.BodyID[];
   bodies: LiveBodyRecord[];
+  parkedCarCandidates: ParkedCarColliderCandidate[];
+}
+
+interface ParkedCarColliderCandidate {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  colorHex: number;
+  propUid: string;
 }
 
 /**
@@ -380,6 +391,7 @@ export class JoltPhysicsWorld {
   private readonly physicsSystem: JoltNS.PhysicsSystem;
   private readonly bodyInterface: JoltNS.BodyInterface;
   private readonly config: CityConfig;
+  private readonly hasParkedCarVisual: (propUid: string) => boolean;
   private readonly cellSize: number;
 
   // Vehicle & constraint
@@ -414,6 +426,7 @@ export class JoltPhysicsWorld {
   private readonly parkedCarByBodyIdx = new Map<number, DynamicParkedCarRecord>();
   readonly brokenPropIds = new Set<string>();
   readonly dynamicParkedCars: DynamicParkedCarRecord[] = [];
+  private readonly parkedCarByUid = new Map<string, DynamicParkedCarRecord>();
   readonly detachedPartBodies: DetachedPartBodyRecord[] = [];
   readonly brokenLamps: DynamicPropRecord[] = [];
   readonly brokenHydrants: DynamicPropRecord[] = [];
@@ -534,14 +547,18 @@ export class JoltPhysicsWorld {
 
   private debugDirty = true;
 
-  static async create(config: CityConfig): Promise<JoltPhysicsWorld> {
+  static async create(
+    config: CityConfig,
+    hasParkedCarVisual: (propUid: string) => boolean = () => true,
+  ): Promise<JoltPhysicsWorld> {
     const Jolt = await initJolt();
-    return new JoltPhysicsWorld(Jolt, config);
+    return new JoltPhysicsWorld(Jolt, config, hasParkedCarVisual);
   }
 
-  private constructor(Jolt: typeof JoltNS, config: CityConfig) {
+  private constructor(Jolt: typeof JoltNS, config: CityConfig, hasParkedCarVisual: (propUid: string) => boolean) {
     this.Jolt = Jolt;
     this.config = config;
+    this.hasParkedCarVisual = hasParkedCarVisual;
     this.cellSize = getCellSize(config);
 
     // 1. Setup Jolt object & broad-phase layers (NON_MOVING static city vs MOVING vehicles).
@@ -1292,6 +1309,7 @@ export class JoltPhysicsWorld {
       }
     }
 
+    this.syncParkedCarColliders();
     if (this.pendingRemoveKeys.length === 0 && this.pendingRemoveBodies.length === 0 && this.pendingAddKeys.length === 0) {
       this.lastStreamMs = 0;
       return;
@@ -1311,6 +1329,7 @@ export class JoltPhysicsWorld {
           }
           for (let i = this.dynamicParkedCars.length - 1; i >= 0; i--) {
             if (this.dynamicParkedCars[i].chunkKey === key) {
+              this.parkedCarByUid.delete(this.dynamicParkedCars[i].propUid);
               this.removeDetachedPartsForOwner('parkedCar', this.dynamicParkedCars[i].propUid);
               this.dynamicParkedCars.splice(i, 1);
             }
@@ -1345,6 +1364,7 @@ export class JoltPhysicsWorld {
       }
       ops++;
     }
+    this.syncParkedCarColliders();
     this.lastStreamMs = performance.now() - tStream0;
 
     let total = 0;
@@ -1509,10 +1529,11 @@ export class JoltPhysicsWorld {
     };
     this.dynamicParkedCars.push(pRec);
     this.parkedCarByBodyIdx.set(id.GetIndex(), pRec);
+    this.parkedCarByUid.set(propUid, pRec);
   }
 
   private buildChunkRecord(cell: ReturnType<typeof generateCell>): ChunkColliderRecord {
-    const rec: ChunkColliderRecord = { key: cell.key, bodyIds: [], bodies: [] };
+    const rec: ChunkColliderRecord = { key: cell.key, bodyIds: [], bodies: [], parkedCarCandidates: [] };
     const bx = cell.centerX;
     const bz = cell.centerZ;
     const sy = CITY_CONFIG.streetscape.sidewalkHeight; // 0.15m
@@ -1593,12 +1614,65 @@ export class JoltPhysicsWorld {
       const px = bx + c.x;
       const pz = bz + c.z;
       if (Math.hypot(px - this.spawnPos.x, pz - this.spawnPos.z) > 4.2) {
-        // Sleeping dynamic parked BMW coupe (1,650 kg, shared coupe hull & visual offset).
-        this.addDynamicParkedCar(rec, px, PARKED_CAR_BODY_CENTER_Y, pz, c.rotY, c.colorHex, `${cell.building.seed}:car:${i}`);
+        rec.parkedCarCandidates.push({
+          x: px,
+          y: PARKED_CAR_BODY_CENTER_Y,
+          z: pz,
+          rotY: c.rotY,
+          colorHex: c.colorHex,
+          propUid: `${cell.building.seed}:car:${i}`,
+        });
       }
     }
 
     return rec;
+  }
+
+  /**
+   * Jolt's ahead corridor can finish before the visual upload queue. Add sleeping
+   * cars only once the matching opaque pooled instance is drawable, and retire
+   * any still-sleeping collider if its visual slot was evicted.
+   */
+  private syncParkedCarColliders(): void {
+    for (const rec of this.chunks.values()) {
+      for (const candidate of rec.parkedCarCandidates) {
+        if (this.parkedCarByUid.has(candidate.propUid) || !this.hasParkedCarVisual(candidate.propUid)) continue;
+        this.addDynamicParkedCar(
+          rec,
+          candidate.x,
+          candidate.y,
+          candidate.z,
+          candidate.rotY,
+          candidate.colorHex,
+          candidate.propUid,
+        );
+      }
+    }
+
+    for (let i = this.dynamicParkedCars.length - 1; i >= 0; i--) {
+      const car = this.dynamicParkedCars[i];
+      const keep = shouldKeepSleepingParkedCarCollider(
+        this.hasParkedCarVisual(car.propUid),
+        car.moved,
+        this.bodyInterface.IsActive(car.id),
+      );
+      if (keep) continue;
+
+      const rec = this.chunks.get(car.chunkKey);
+      const bodyIndex = car.id.GetIndex();
+      if (rec) {
+        const index = rec.bodyIds.findIndex((id) => id.GetIndex() === bodyIndex);
+        if (index >= 0) {
+          rec.bodyIds.splice(index, 1);
+          rec.bodies.splice(index, 1);
+        }
+      }
+      this.bodyInterface.RemoveBody(car.id);
+      this.bodyInterface.DestroyBody(car.id);
+      this.parkedCarByBodyIdx.delete(bodyIndex);
+      this.parkedCarByUid.delete(car.propUid);
+      this.dynamicParkedCars.splice(i, 1);
+    }
   }
 
   /** Fixed 1/120 s physics step with 80ms frame cap (full 1.00× real-time down to ~12.5 FPS). */
@@ -2379,6 +2453,7 @@ export class JoltPhysicsWorld {
     }
     this.shapeCache.clear();
     this.dynamicParkedCars.length = 0;
+    this.parkedCarByUid.clear();
     this.lastCenterKey = '';
     this.debugDirty = true;
     this.updateChunkColliders(this.currPos.x, this.currPos.z, true);
@@ -2466,6 +2541,7 @@ export class JoltPhysicsWorld {
     }
     this.shapeCache.clear();
     this.dynamicParkedCars.length = 0;
+    this.parkedCarByUid.clear();
     this.breakableByBodyIdx.clear();
     this.parkedCarByBodyIdx.clear();
     this.physicsSystem.RemoveStepListener(this.vehicleStepListener);

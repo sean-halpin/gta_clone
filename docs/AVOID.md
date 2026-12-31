@@ -1,5 +1,9 @@
 # Things to Avoid
 
+## HLOD silhouette checks
+
+- Do not infer LOD2/LOD1 silhouette parity from one full-height box or a vertex morph band. Share the canonical tier/crown box list and compare raster masks. The browser Canvas2D audit is geometry-only; use actual gameplay captures separately to investigate materials, occlusion, or live movement.
+
 - Do not cap background uploads so low that a completed urgent chunk strands the rest of the frame budget. Pack completed nearest chunks depth-first, keep one shared byte ceiling for city+horizon writes, and avoid opening partial writes across an unbounded set of chunks.
 - Do not widen the pending visual admission cap as the first response to an edge-cell miss: a trial at 18 admitted chunks raised observed pending work to 23 and did not improve coverage. First account for footprint margins and prioritize the measured avenue columns.
 - Do not use a full `Array.from(map.keys())` plus whole-ring sort for every horizon recenter, or regenerate the same cell/layout for both byte estimation and emission. Cache queued payload work and restrict normal recenter updates to entering/exiting bands.
@@ -41,6 +45,8 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Camera-relative fading on a cached shadow map.** The player can move within one snapped cell while the map stays fixed. Use the snapped directional-light target to keep the fade aligned to the map.
 - **Reversed GLSL `smoothstep` edges.** GLSL leaves the result undefined when the lower edge is greater than or equal to the upper edge. Use ascending edges and invert the result for a falloff.
 - **4×4 Bayer thresholds for slow chunk handoffs.** Sixteen coverage levels create visible steps. Use the shared stable IGN threshold for the shell and glass.
+- **Transparent close-range facade/prop fades with depth writes disabled.** They let draw-order control visibility, so background mullions or trim can paint over foreground trees, awnings, and poles. Keep these pools opaque with depth writes enabled and fade their lit color toward the shared fog; reserve transparent depth-write-disabled passes for isolated prepassed transitions/effects.
+- **Per-vertex camera distance for box LOD morphs.** A radial distance sampled independently at each vertex gives opposite corners of a roof different heights and tilts the cap. Sample seam distance once from the box center and apply one morph value to every vertex in that box.
 - **Stacked steering smoothing.** Keep gamepad axes raw after polling and remove controller/render-frame steering lerps. `SteeringFilter` owns shaping and rack response once per Jolt fixed step; a second smoothing stage adds latency and breaks 30/60/120 Hz parity.
 
 - **Shadow texture uploads during a city batch rebuild.** Dispatch the height sweep to its worker and publish the finished texture and transform together on a quiet frame.
@@ -139,10 +145,13 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 # Specialized Distance-Fade Materials
 
 - Do not wrap a material in `ensureDistanceFadeMaterial()` when its own shader already implements the required fade. The generic clone can replace a specialized `customProgramCacheKey()` and create a different static/dynamic shader path. Mark the material's fade ownership explicitly and test pooled versus promoted paths.
+- Do not multiply parked-car instance paint by a shared hero material paint tint. Use a white base material with the same deterministic linear per-instance color in static and wake-on-impact paths.
+- Do not create a sleeping parked-car collider from the Jolt lead corridor before its corresponding static instance upload completes; likewise, retire sleeping bodies when their pooled visual slot is evicted.
 
 # Renderer Pixel Budgets
 
 - A physical-pixel cap alone is not proof of a GPU fix. Compare render/compositor timing at both wide and control viewport sizes and record the actual drawing-buffer dimensions; the 2.5M cap did not improve this headless Chrome run's measured frame cadence.
+- Do not drive chunk LOD dissolve with `gl_FragCoord` noise: the threshold swims over static world geometry as the camera moves and can read as bright sparkling patches. Anchor the threshold to quantized world position and inspect the handoff in motion.
 
 - **Relying on a thin single harmonic oscillator for idle.** AAA idle depth comes from separate layers with distinct roles/bands: 40–120Hz combustion chug, mid-range exhaust/firing texture, and a close-mic mechanical valvetrain/injector/belt bed, with physics-driven RPM lope (±15–40 RPM) and firing unevenness. Random pitch jitter should stay tiny (±1–3 cents); idle variation comes from RPM physics and firing trims, not a wide detune.
 - **Evaluating handling changes by feel alone or chasing grip without stability.** Measure steady-corner lateral G, slip angle, and high-speed lane-change recovery on a flat Jolt pad. Raise both axles' lateral grip plateau with rear bias, add speed-squared downforce, and use speed-gated yaw/torque stability assistance; a sharp low-slip grip spike or low high-speed steering lock either feels twitchy or understeers.
@@ -151,3 +160,9 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Leaving crash audio at the same perceived level as the engine bus.** Duck the engine bus (~-6dB hold, fast recovery) during crash/glass transients and pan from contact local X so impacts punch through the drivetrain mix without clipping.
 
 - **Low-pass filtering the chase-camera pivot horizontally while the car is moving.** A 20Hz pivot smoothing lag trails a 30m/s car by ~1.5m, making side/front orbit look like it pivots around the boot. Lock horizontal pivot to the rigid rotated body CoM (`PLAYER_BODY_COM_LOCAL`) and keep only vertical shock damping.
+- Do not preserve pending cell admissions only by putting them in a temporary diff set before clearing the queue. Either keep retained entries in the replacement queue or merge retained and new candidates explicitly; otherwise any replan can silently drop unfinished work. Also do not use a smoothed look-ahead vector as the only turn signal for urgent near-camera scheduling.
+# Avoid: Gating Watertight Shells on Additive Detail
+
+- Do not hold a completed CORE_SHELL behind remaining facade/prop DETAIL uploads in the close zone. This prolongs the LOD1 proxy even though the permanent building shell is ready. Track detail readiness independently and preserve upload ordering/budget constraints.
+- **Adding per-instance shader attributes to the horizon material without checking WebGL limits.** The MeshStandardMaterial variants already consume most available attribute locations; an added transition attribute invalidated the main, depth, and blend programs. Pack transition metadata into an existing attribute or verify `MAX_VERTEX_ATTRIBS` before extending the layout, and check Chrome console errors after shader changes.
+- The sectorized horizon material also had redundant per-instance `aWindowMetrics` data. Its only remaining use was the upper seed byte, so pack that byte with the style ID instead of restoring another attribute. Local compile/build checks do not prove a live WebGL shader links; verify the Chrome console and visible horizon.

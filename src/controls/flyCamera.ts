@@ -154,6 +154,11 @@ export class FlyCameraController {
     }
   }
 
+  /** Copies the current world-space flight velocity into caller-owned scratch storage. */
+  getVelocity(target: THREE.Vector3): THREE.Vector3 {
+    return target.copy(this.velocity);
+  }
+
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);

@@ -15,6 +15,11 @@
 - Before hiding an opaque LOD1 proxy, require the LOD0 shell to be fully uploaded, committed, and active. Uncommit/removal must restore the opaque proxy in the same visibility sync.
 - Run `npm run audit:motion` after streaming/tier changes. It exports street-drive and rooftop-flyover PNG contact sheets plus JSON tier/hole/window and frame-luminance metrics under `output/motion-audit/`; review red-marked temporal outliers in context because camera motion itself changes frame-wide luminance.
 
+## Live Render Inventory Audits
+
+- Use the Performance drawer's **Export Live Render Inventory** action for in-browser program and pool snapshots. Keep renderer last-frame counters separate from CPU traversal estimates; label shadow calls as estimates for a rebake unless a GPU capture identifies per-object submissions.
+- Preserve complete compiled program cache keys, `usedTimes`, and all discovered material users in the JSON export. Do not silently truncate the pool or program inventory in downloaded reports.
+
 Shared conventions for code, architecture, Three.js usage, testing, and git in `gta_clone`. Update this file as the project settles on new standards.
 
 ## Tech Stack
@@ -25,7 +30,7 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 ## Architecture
 
 ### Three-Tier HLOD Telemetry
-- Use the LOD0 / LOD1 / LOD2 radii from `CITY_CONFIG` (`200m / 420m / 2500m`) as the source for the live streamer, proxy ring, debug menu, and audits. At the LOD1→LOD0 seam, only committed detailed LOD1 proxy instances may use the 25m IGN screen-door fade; LOD0 hero meshes and LOD2 skyline instances remain opaque and discard-free.
+- Use the LOD0 / LOD1 / LOD2 radii from `CITY_CONFIG` (`200m / 420m / 2500m`) as the source for the live streamer, proxy ring, debug menu, and audits. LOD1→LOD0 fades use shared depth-prepass and equal-depth alpha passes for committed proxies, with a 0.30s time ramp covering late commits. LOD2, LOD1, and LOD0 share identical macro shaft/setback/crown/spire geometry; LOD2↔LOD1 is a binary ownership switch with no shape morph, growth, or telescoping. Neither proxy seam uses screen-door discard.
 - Proxy visibility is owned by lifecycle commitment, not by whether a full city chunk has been allocated or is staging. Audit reports should include visible tier cell counts and both seam radii.
 - The benchmark's uploaded-byte sample is the sum of actual city and horizon attribute flushes in that rendered frame. Keep the aggregate, not each subsystem separately, under the configured upload budget.
 
@@ -49,7 +54,7 @@ Shared conventions for code, architecture, Three.js usage, testing, and git in `
 
 - Keep opaque draw order in `RENDER_ORDER` (`src/rendering/renderOrder.ts`): city batches `0`, horizon impostors `10`, infinite ground `20`, sky `1000`, transparent overlays `1001`. Strip hidden bottom faces from new solid building/roof/impostor boxes, omit unused vertex attributes on analytic shader meshes, set `.count` to active instances, and use `distanceShrink` for tiny props so they avoid fragment `discard`. Offscreen targets stay `HalfFloatType` with unused depth/stencil/MSAA disabled; anisotropy goes through `registerAnisotropyTexture` (`materials.anisotropyCap`, default 4× hero / 2× minor); bloom stays half-res by default; adaptive DPR lives in `lighting.adaptiveDpr/Min/Max` with manual `pixelRatioCap`; `cameraNear` stays clamped `0.1–1.0m`; freeze static matrices and hoist per-frame GLSL invariants to uniforms. Debug HUD updates are capped at ~4.5 Hz (`220ms`) and skipped while collapsed/hidden; new diagnostics belong in `auditScenePerformance()` / the audit panel.
 
-- Build street and park trees from the shared `src/world/trees.ts` alpha-card atlas + merged detail/impostor geometry via `getStreetTreeAssets()`. Keep foliage opaque (`alphaTest`, never `transparent: true`), `DoubleSide`, `alphaToCoverage`, and one instanced batch; park blocks must reuse the same geometry/material. Live tree knobs go through `CITY_CONFIG.trees` → `TREE_FOLIAGE_UNIFORMS`, while geometry/scale rebuild knobs call `rebuildTreeGeometry()` in `CityCellBuilder.rebuildCaches()`.
+- Build street and park trees from the shared `src/world/trees.ts` alpha-card atlas + merged detail/impostor geometry via `getStreetTreeAssets()`. Keep texture cutouts `alphaTest`ed, `DoubleSide`, and in one instanced batch; park blocks must reuse the same geometry/material. Tree LOD blends toward shared fog color in the opaque shader and keeps `depthWrite: true`, preserving foreground occlusion with zero MSAA targets. Live tree knobs go through `CITY_CONFIG.trees` → `TREE_FOLIAGE_UNIFORMS`, while geometry/scale rebuild knobs call `rebuildTreeGeometry()` in `CityCellBuilder.rebuildCaches()`.
 
 - Build the flyby route from shared `generateCell` / `computeTierLayout` / `computeRooftopSilhouetteBoxes` data with decoupled centripetal `CatmullRomCurve3` position and lookAt splines; clamp storefront/window-climb standoffs inside the street corridor, clamp `dt` in `update()` (`MAX_DT_CLAMP = 0.05`) before damping, and pre-warm chunks at the camera position. Map look spline keyframes in act-aligned groups via `lookCurveParamFromS(s)` (`getPoint`, not arc-length `getPointAt`) so wide Act IV skyline pans cannot skew earlier gaze beats; Act IV must lift from the roof to the horizon and turn `>= 100°` across the skyline. Check the interpolated route against generated building bounds and restore camera FOV (alongside position/quaternion/viewport) on `stop()`.
 
@@ -203,7 +208,7 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 - Detached-part visuals are 1-instance `InstancedMesh` clones using the shared `sport-coupe-v3` material (glass uses `hero-car-glass-v1`) and are driven from Jolt body transforms; prune visuals when Jolt evicts a body and dispose owned clone geometries on repair/reset/chunk unload/dispose.
 - Parked cars use the same tapered coupe hull, CoM offset, `PARKED_CAR_BODY_CENTER_Y` origin, contact-event extraction, and soft-body cage as the player. A damaged parked car lazily clones the procedural split geometry (`createProceduralParkedParts()`), hides its original instanced slot, and is cleaned up when its chunk unloads or street props reset.
 - Ground contact shadows are decoupled yaw-only feathered quads; opacity/scale come from `CITY_CONFIG.ultraRealism.carContactShadowOpacity` / `carContactShadowScale` (player + moved/damaged parked cars) and static parked shadow material opacity syncs in `streetscape.applyLiveConfig()`. Never enable per-frame directional shadow-map updates for vehicle shadows.
-- Persistent LOD0 shell and detail streaming are separate: the shell radius is 200m with 50m unload hysteresis; detail pools stage to 165m on the forward avenue (or 120m elsewhere while moving) and use the shared opaque 155→110m distance fade. Shell readiness is tracked independently from later detail uploads. LOD1/LOD0 uses the configured 200m shell seam; LOD2/LOD1 remains 440→400m.
+- Persistent LOD0 shell and detail streaming are separate: the shell radius is 200m with 50m unload hysteresis; detail pools stage to 165m on the forward avenue (or 120m elsewhere while moving) and blend lit color into shared fog from 165→115m while remaining opaque with depth writes enabled. Small clutter uses base-pivot scale from 165→125m; full-size parked cars and streetlights are not scaled. Shell readiness is tracked independently from later detail uploads. LOD1/LOD0 uses the configured 200→165m seam; LOD2/LOD1 changes exclusive ownership at the 420m proxy radius with identical macro geometry.
 - Merged city vertices use a 28-byte packed layout: float32 position (12B), normalized int8 normal (4B), float16 UV (4B), normalized uint8 color (4B), float32 chunk slot (4B). Core and detail uploads have separate readiness counters so detail tails cannot hold an otherwise complete core shell hidden.
 - Directional shadows may lead the car along horizontal velocity, but the feather center follows the continuous forward-shifted anchor while only the shadow camera target is snapped. Refresh the shadow map in the same frame as each snapped target move; never use a delayed rebake for high-speed driving.
 - Highway streaming reports must measure the full visible forward avenue, including center and both adjacent sides through 160m, rather than a single centerline chunk. Record coverage percentage and active pool-slot high-water mark with the 200/400km/h runs.
@@ -225,10 +230,17 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 
 - Static parked coupes and wake-on-impact meshes share `createSportCoupeMaterial()` and the same complete `createSportCoupeGeometry()` attribute contract (`position`, `normal`, `uv`, `color`, `aCarPart`). Parked coupe geometry stays in `InstancedPool`, outside the Stage 1 packed merged-vertex encoding. Preserve the material's coupe-owned 120–160m smooth distance fade; do not apply a generic distance-fade clone.
 
+## HLOD Macro Silhouette Audit
+
+- `buildHlodMacroMassingBoxes()` is the shared source for horizon LOD2 and proxy LOD1 shaft tiers, setback ledges, crowns, and spires. Keep its output aligned with `computeTierLayout()` and `computeRooftopSilhouetteBoxes()` used by LOD0.
+- Do not add a LOD2↔LOD1 vertex morph. The seam changes which opaque tier owns the cell at the configured proxy radius; a geometry shape or total-height change is a regression.
+- Run `npm run audit:lod-silhouette` after changing building massing or HLOD geometry. It writes `output/lod-silhouette-audit/latest/{lod-silhouette-montage.png,lod-approach-strip.png,live-lod-approach-strip.png,report.json}`. The pairwise silhouette montage uses normalized Canvas2D projections of canonical massing boxes; the separate live approach strip is captured from the game renderer while approaching a deterministic Art Deco ziggurat/spire from 460m to 380m.
+
 # Pool Visibility and Render Resolution
 
 - Shared merged/instanced pool meshes must be hidden when they have no live allocations and re-shown on insertion, so empty pools do not enter color or shadow submission. Keep that state tied to live allocations, not allocator high-water marks.
 - Bound drawing-buffer resolution by both the DPR cap and a physical-pixel budget at startup and resize; benchmark with a wide CSS viewport and DPR > 1, and report actual drawing-buffer dimensions.
+- Chunk LOD dissolve thresholds are world-anchored and deterministic. Avoid screen-space noise for camera-moving transitions; it swims over stationary facades and props.
 - The isolated archetype and time-of-day silhouette gates use the same geometric magenta mask with fog and tone mapping disabled. Do not use sky-color subtraction for limestone/bright facade silhouettes.
 
 ## Engine Audio & Cornering Grip/Stability
@@ -244,3 +256,8 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 ## Chase Camera Pivot
 
 - Anchor the chase/orbit pivot horizontally to the rigid rotated car CoM (`PLAYER_BODY_COM_LOCAL` passed as `VehicleCameraInputs.carCoMLocal`), never to a horizontal low-pass of `carPos`; only damp vertical bump motion. Keep look-ahead offsets out of the orbit look target while the user is orbiting.
+## Close-Range Streaming Priority
+
+- Cells within 80m of the real camera must preempt speculative admission/build work and detail upload locks held by cells beyond 100m. Use the immediate camera/car forward vector for turn changes; keep the damped forward anchor only for look-ahead distance. Preserve retained pending admissions across replans. For cells inside 80m, replace LOD1 as soon as the complete watertight CORE_SHELL payload is resident; DETAIL pools are additive and must not gate shell visibility. Keep the existing per-frame GPU byte budget unchanged. Noclip streaming uses active camera XZ, the fly controller's current planar velocity for look-ahead distance, and the camera's immediate horizontal view direction for turn-sensitive corridor admission. Streaming distance checks are horizontal XZ only.
+
+- Horizon shader changes must count the full vertex-attribute footprint, including `position`, `normal`, all custom instanced attributes, and the four `instanceMatrix` columns. Pack style/seed or other small scalar metadata when needed; validate shader linkage and visible output in Chrome after compile-only checks.

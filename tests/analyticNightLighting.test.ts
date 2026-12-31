@@ -6,6 +6,7 @@ import {
   SHADOW_FADE_UNIFORMS,
   injectAnalyticNightLighting,
   getIlluminatedCrownMaterial,
+  getChunkFadeMaterial,
   updateAnalyticNightUniforms,
 } from '../src/lighting/analyticNightLighting';
 
@@ -76,6 +77,20 @@ describe('analyticNightLighting', () => {
     );
     expect(fakeShader.vertexShader).toContain('transformed *= anShrink');
     expect(fakeShader.fragmentShader).not.toContain('discard;');
+    mat.dispose();
+  });
+
+  it('anchors chunk LOD dissolve noise to world space so it does not shimmer with camera motion', () => {
+    const mat = getChunkFadeMaterial(new THREE.MeshStandardMaterial());
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    };
+    mat.onBeforeCompile(fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(fakeShader.fragmentShader).toContain('discardChunkFragment( vAnChunkFade, vAnalyticWorldPos )');
+    expect(fakeShader.fragmentShader).toContain('floor(worldPos * 10.0 + 0.5)');
+    expect(fakeShader.fragmentShader).not.toContain('gl_FragCoord');
     mat.dispose();
   });
 

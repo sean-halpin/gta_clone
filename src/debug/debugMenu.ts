@@ -39,6 +39,7 @@ import {
 } from './perfProfiler';
 import type { IntersectionBenchReport } from './intersectionBenchmark';
 import { evaluateImpostorAuditGates, type ImpostorAuditResult } from './impostorAudit';
+import type { RenderBreakdown } from './renderBreakdown';
 
 export interface DebugMenuCallbacks {
   onLiveUpdate: (section: CityConfigSection, key: string) => void;
@@ -46,6 +47,7 @@ export interface DebugMenuCallbacks {
   onRunOverlapCheck: () => OverlapReport;
   getTelemetry: () => TelemetrySnapshot;
   onRunSceneAudit: () => SceneAuditReport;
+  onCaptureRenderInventory: () => Promise<{ generatedAt: string; normalFrame: RenderBreakdown; shadowRebakeFrame: RenderBreakdown }>;
   onRunFpsAudit: (onProgress: (label: string, index: number, total: number) => void) => Promise<FeatureAuditReport>;
   onRunFlybyAudit: () => Promise<FlybySpikeAuditReport>;
   onRun200KmhBench?: () => Promise<IntersectionBenchReport | null>;
@@ -472,6 +474,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'bool', key: 'chunkShellDitherEnabled', label: 'Chunk Shell Dither (+15 programs)' },
       { kind: 'range', key: 'chunkFadeDuration', label: 'Chunk Fade Duration (s)', min: 0.1, max: 4.0, step: 0.05 },
       { kind: 'bool', key: 'shaderWindowTrim', label: 'Shader Window Trim' },
+      { kind: 'bool', key: 'analyticArtDecoUpperWalls', label: 'Art Deco Analytic Upper Walls', requiresRebuild: true },
       { kind: 'bool', key: 'analyticalMasonryRelief', label: 'Analytical Masonry Relief' },
       { kind: 'bool', key: 'vertexGeoMorphEnabled', label: 'Vertex Geo-Morph LOD' },
       { kind: 'bool', key: 'smoothDetailDither', label: 'Smooth Detail Dither' },
@@ -2460,6 +2463,39 @@ export class DebugMenu {
             `<table class="dd-audit-table"><thead><tr><th>Prefix</th><th>Calls</th><th>Tris</th><th>Idx</th></tr></thead><tbody>${prefixRows}</tbody></table>`;
         });
 
+        const renderInventoryBtn = document.createElement('button');
+        renderInventoryBtn.type = 'button';
+        renderInventoryBtn.className = 'dd-btn';
+        renderInventoryBtn.style.width = '100%';
+        renderInventoryBtn.style.marginTop = '4px';
+        renderInventoryBtn.textContent = 'Export Live Render Inventory';
+        const renderInventoryStatus = document.createElement('div');
+        renderInventoryStatus.className = 'dd-status';
+        renderInventoryStatus.textContent = 'Captures current draw pools, shader programs, and a forced shadow-map refresh.';
+        renderInventoryBtn.addEventListener('click', async () => {
+          renderInventoryBtn.disabled = true;
+          renderInventoryBtn.textContent = 'Capturing live scene...';
+          try {
+            const inventory = await this.callbacks.onCaptureRenderInventory();
+            const blob = new Blob([JSON.stringify(inventory, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = `live-render-inventory-${inventory.generatedAt.replace(/[:.]/g, '-')}.json`;
+            anchor.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            renderInventoryStatus.textContent =
+              `Saved ${inventory.normalFrame.main.calls} normal / ${inventory.shadowRebakeFrame.main.calls} rebake main calls · ` +
+              `${inventory.shadowRebakeFrame.shadow.calls} estimated shadow calls · ` +
+              `${inventory.shadowRebakeFrame.programCount} programs`;
+          } catch (error) {
+            renderInventoryStatus.textContent = `Render inventory failed: ${error instanceof Error ? error.message : String(error)}`;
+          } finally {
+            renderInventoryBtn.disabled = false;
+            renderInventoryBtn.textContent = 'Export Live Render Inventory';
+          }
+        });
+
         const fpsAuditWrap = document.createElement('div');
         const fpsAuditBtn = document.createElement('button');
         fpsAuditBtn.type = 'button';
@@ -2704,7 +2740,7 @@ export class DebugMenu {
         });
 
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, impDownloads);
+        controls.append(meshAuditBtn, resultEl, auditOutput, renderInventoryBtn, renderInventoryStatus, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, impDownloads);
         trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 400 kmh impostor pop' });
       }
 

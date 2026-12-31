@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { CITY_CONFIG } from '../src/config/cityConfig';
 import {
   ART_DECO_SPIRE_MIN_FLOORS,
   ManhattanBuildingGenerator,
@@ -91,6 +92,64 @@ describe('computeTierLayout', () => {
 });
 
 describe('ManhattanBuildingGenerator', () => {
+
+  it('prototypes single-quad Art Deco upper walls without changing the hero skirt or macro height', () => {
+    const generator = new ManhattanBuildingGenerator();
+    const config = { widthBays: 6, depthBays: 6, floorCount: 20, setbackSteps: 1, style: 'art-deco' as const, seed: 4201 };
+    const previous = CITY_CONFIG.streaming.analyticArtDecoUpperWalls;
+    const countTriangles = (root: THREE.Object3D, names: RegExp): number => {
+      let total = 0;
+      root.traverse((object) => {
+        if (!(object instanceof THREE.Mesh) || !names.test(object.name)) return;
+        const indexCount = object.geometry.index?.count ?? object.geometry.getAttribute('position')?.count ?? 0;
+        total += Math.floor(indexCount / 3) * (object instanceof THREE.InstancedMesh ? object.count : 1);
+      });
+      return total;
+    };
+    const upperUploadBytes = (root: THREE.Object3D): number => {
+      let total = 0;
+      root.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const n = object.name;
+        if (!/^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco|analytic-upper-wall)/.test(n)) return;
+        const positionCount = object.geometry.getAttribute('position')?.count ?? 0;
+        const indexCount = object.geometry.index?.count ?? positionCount;
+        if (n.startsWith('interior-windows-') && object instanceof THREE.InstancedMesh) total += object.count * 100;
+        else total += (positionCount * 28 + indexCount * 4) * (object instanceof THREE.InstancedMesh ? object.count : 1);
+      });
+      return total;
+    };
+    try {
+      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = false;
+      const detailed = generator.generate(config);
+      const detailedUpperTris = countTriangles(detailed, /^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco)/);
+      const detailedSkirtTris = countTriangles(detailed, /^(?:entrance-|storefront-|rusticated-wall|storefront-awnings)/);
+      const detailedBox = new THREE.Box3().setFromObject(detailed);
+
+      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = true;
+      const analytic = generator.generate(config);
+      const analyticUpperTris = countTriangles(analytic, /^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco|analytic-upper-wall)/);
+      const analyticSkirtTris = countTriangles(analytic, /^(?:entrance-|storefront-|rusticated-wall|storefront-awnings)/);
+      const analyticBox = new THREE.Box3().setFromObject(analytic);
+      console.log('analytic-upper-wall-prototype', {
+        detailedUpperTris, analyticUpperTris, detailedSkirtTris, analyticSkirtTris,
+        detailedUpperBytes: upperUploadBytes(detailed), analyticUpperBytes: upperUploadBytes(analytic),
+      });
+      const analyticQuads: THREE.Mesh[] = [];
+      analytic.traverse((object) => { if (object instanceof THREE.Mesh && object.name === 'analytic-upper-wall') analyticQuads.push(object); });
+
+      expect(analyticQuads).toHaveLength(8);
+      expect(analyticUpperTris).toBeLessThanOrEqual(detailedUpperTris * 0.3);
+      expect(analyticSkirtTris).toBe(detailedSkirtTris);
+      expect(analyticBox.min.y).toBeCloseTo(detailedBox.min.y, 5);
+      expect(analyticBox.max.y).toBeCloseTo(detailedBox.max.y, 5);
+      expect(analyticBox.min.x).toBeCloseTo(detailedBox.min.x, 3);
+      expect(analyticBox.max.x).toBeCloseTo(detailedBox.max.x, 3);
+    } finally {
+      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previous;
+      generator.dispose();
+    }
+  });
   it('generates instanced meshes for all three styles and disposes cleanly', () => {
     const generator = new ManhattanBuildingGenerator();
 

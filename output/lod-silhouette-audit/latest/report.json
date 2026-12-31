@@ -1,0 +1,146 @@
+{
+  "generatedAt": "2026-12-31T13:08:11.705Z",
+  "source": "Browser Canvas2D raster projection of canonical shared macro massing boxes; this is a geometric silhouette check, not a live gameplay screenshot.",
+  "gates": {
+    "maxSilhouetteMismatchPct": 3,
+    "maxTopHeightDeltaPct": 2
+  },
+  "audit": {
+    "pass": true,
+    "maxSilhouetteMismatchPct": 0,
+    "maxTopHeightDeltaPct": 0,
+    "pairs": [
+      {
+        "archetype": "art-deco-parapet",
+        "lod2VsLod1Pct": 0,
+        "lod1VsLod0Pct": 0,
+        "lod2VsLod0Pct": 0,
+        "topHeightDeltaPct": 0
+      },
+      {
+        "archetype": "art-deco-ziggurat",
+        "lod2VsLod1Pct": 0,
+        "lod1VsLod0Pct": 0,
+        "lod2VsLod0Pct": 0,
+        "topHeightDeltaPct": 0
+      },
+      {
+        "archetype": "art-deco-spire",
+        "lod2VsLod1Pct": 0,
+        "lod1VsLod0Pct": 0,
+        "lod2VsLod0Pct": 0,
+        "topHeightDeltaPct": 0
+      },
+      {
+        "archetype": "beaux-arts",
+        "lod2VsLod1Pct": 0,
+        "lod1VsLod0Pct": 0,
+        "lod2VsLod0Pct": 0,
+        "topHeightDeltaPct": 0
+      },
+      {
+        "archetype": "beaux-arts",
+        "lod2VsLod1Pct": 0,
+        "lod1VsLod0Pct": 0,
+        "lod2VsLod0Pct": 0,
+        "topHeightDeltaPct": 0
+      },
+      {
+        "archetype": "international",
+        "lod2VsLod1Pct": 0,
+        "lod1VsLod0Pct": 0,
+        "lod2VsLod0Pct": 0,
+        "topHeightDeltaPct": 0
+      },
+      {
+        "archetype": "international",
+        "lod2VsLod1Pct": 0,
+        "lod1VsLod0Pct": 0,
+        "lod2VsLod0Pct": 0,
+        "topHeightDeltaPct": 0
+      }
+    ],
+    "approach": [
+      {
+        "distanceM": 460,
+        "selectedTier": "LOD2",
+        "silhouetteMismatchPct": 0
+      },
+      {
+        "distanceM": 440,
+        "selectedTier": "LOD2",
+        "silhouetteMismatchPct": 0
+      },
+      {
+        "distanceM": 420,
+        "selectedTier": "LOD1",
+        "silhouetteMismatchPct": 0
+      },
+      {
+        "distanceM": 400,
+        "selectedTier": "LOD1",
+        "silhouetteMismatchPct": 0
+      },
+      {
+        "distanceM": 380,
+        "selectedTier": "LOD1",
+        "silhouetteMismatchPct": 0
+      }
+    ]
+  },
+  "liveApproach": {
+    "target": {
+      "cx": -23,
+      "cz": -13,
+      "centerX": -874,
+      "centerZ": -494,
+      "cellSize": 38,
+      "floorCount": 28,
+      "seed": 638299240,
+      "crown": "ziggurat",
+      "totalHeight": 99.5
+    },
+    "frames": [
+      {
+        "distanceM": 460,
+        "tier": "LOD2",
+        "targetCell": "-23,-13"
+      },
+      {
+        "distanceM": 440,
+        "tier": "LOD2",
+        "targetCell": "-23,-13"
+      },
+      {
+        "distanceM": 420,
+        "tier": "LOD1",
+        "targetCell": "-23,-13"
+      },
+      {
+        "distanceM": 400,
+        "tier": "LOD1",
+        "targetCell": "-23,-13"
+      },
+      {
+        "distanceM": 380,
+        "tier": "LOD1",
+        "targetCell": "-23,-13"
+      }
+    ],
+    "capture": "Actual renderer canvas after the camera advanced through 460m→380m toward one deterministic ziggurat/spire cell."
+  },
+  "runtime": {
+    "visibleHorizonImpostorCount": 58998,
+    "horizonMacroGeometry": {
+      "visibleLod1Cells": 348,
+      "visibleLod2Cells": 12084,
+      "currentBoxes": 58998,
+      "previousBoxes": 13750,
+      "currentTriangles": 589980,
+      "previousTriangles": 137500
+    },
+    "sceneTriangles": 853293,
+    "drawCalls": 71,
+    "programs": 45
+  }
+}

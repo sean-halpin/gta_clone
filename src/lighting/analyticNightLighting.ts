@@ -5,6 +5,7 @@ import { CROWN_UPLIGHT_GLSL, FACADE_LIGHT_UNIFORMS, updateFacadeLightUniforms } 
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
 import { BAYER_4X4_GLSL, CHUNK_FADE_GLSL } from '../utils/spatialHash';
 import { CHUNK_SLOT_VEC4_COUNT, MAX_CHUNK_SLOTS } from '../world/chunkLifecycle';
+import { SMALL_PROP_FADE_INNER_M, SMALL_PROP_FADE_OUTER_M } from '../world/lodTransitions';
 
 /**
  * Shared chunk visibility uniform array (`vec4[64]` packing 256 chunk slots)
@@ -47,7 +48,7 @@ export function resetAllChunkSlotVisibility(visible = true): void {
 
 /**
  * Shared live uniform block for zero-cost C1-continuous analytic Manhattan Blue-Hour lighting
- * and smooth 4x4 Bayer distance dither dissolve for 3D facade/street attachments.
+ * and smooth alpha distance dissolve for facade/street attachments.
  */
 export const ANALYTIC_NIGHT_UNIFORMS = {
   uNightFactor: { value: 0.0 },
@@ -231,7 +232,7 @@ const DISTANCE_SHRINK_VERTEX = /* glsl */ `
       anShrinkOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
     #endif
     float anShrinkDist = length( anShrinkOrigin - cameraPosition );
-    float anShrink = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anShrinkDist );
+    float anShrink = 1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anShrinkDist );
     float anPropPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, anShrinkDist );
     transformed *= anShrink;
     transformed.y *= anPropPostRamp;
@@ -397,16 +398,14 @@ const CHUNK_FADE_FRAGMENT_PARS = /* glsl */ `
 `;
 
 const CHUNK_FADE_FRAGMENT_DISCARD = /* glsl */ `
-  if ( discardChunkFragment( vAnChunkFade ) ) discard;
+  if ( discardChunkFragment( vAnChunkFade, vAnalyticWorldPos ) ) discard;
 `;
 
-const DISTANCE_FADE_FRAGMENT_DISCARD = /* glsl */ `
-  if ( uSmoothDetailDither > 0.5 ) {
+const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
+  if ( uAnalyticDistanceFade > 0.5 ) {
     float anCamDist = length( vAnalyticWorldPos - cameraPosition );
     float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
-    if ( anLodAlpha <= 0.001 || ( anLodAlpha < 0.999 && anLodAlpha < bayer4x4( gl_FragCoord.xy ) ) ) {
-      discard;
-    }
+    outgoingLight = mix( uAnFogColor, outgoingLight, anLodAlpha );
   }
 `;
 
@@ -430,6 +429,14 @@ const TREE_VERTEX_BODY = /* glsl */ `
   vTreeDist = length( treeInstOrigin - cameraPosition );
   vTreeImpostor = aTreeImpostor;
   vTreeFoliage = aTreeFoliage;
+  if ( uTreeImpostorEnabled > 0.5 ) {
+    float treeHalf = max( uTreeImpostorTransition, 24.0 ) * 0.5;
+    float treeBlend = smoothstep( uTreeImpostorDistance - treeHalf, uTreeImpostorDistance + treeHalf, vTreeDist );
+    float treeLodScale = aTreeImpostor > 0.5 ? treeBlend : ( 1.0 - treeBlend );
+    transformed *= treeLodScale;
+  } else if ( aTreeImpostor > 0.5 ) {
+    transformed *= 0.0;
+  }
 `;
 
 const TREE_FRAGMENT_PARS = /* glsl */ `
@@ -446,29 +453,6 @@ const TREE_FRAGMENT_PARS = /* glsl */ `
 const TREE_TINT_FRAGMENT = /* glsl */ `
   if ( vTreeFoliage > 0.5 ) {
     diffuseColor.rgb *= uTreeLeafTint * uTreeLeafBrightness;
-  }
-`;
-
-const TREE_LOD_FRAGMENT_DISCARD = /* glsl */ `
-  if ( uTreeImpostorEnabled > 0.5 ) {
-    if ( uTreeImpostorTransition <= 0.001 ) {
-      if ( vTreeImpostor > 0.5 ) {
-        if ( vTreeDist <= uTreeImpostorDistance ) discard;
-      } else {
-        if ( vTreeDist > uTreeImpostorDistance ) discard;
-      }
-    } else {
-      float treeHalf = uTreeImpostorTransition * 0.5;
-      float treeBlend = smoothstep( uTreeImpostorDistance - treeHalf, uTreeImpostorDistance + treeHalf, vTreeDist );
-      float treeThreshold = bayer4x4( gl_FragCoord.xy );
-      if ( vTreeImpostor > 0.5 ) {
-        if ( treeBlend <= 0.001 || treeThreshold >= treeBlend ) discard;
-      } else {
-        if ( treeBlend >= 0.999 || treeThreshold < treeBlend ) discard;
-      }
-    }
-  } else if ( vTreeImpostor > 0.5 ) {
-    discard;
   }
 `;
 
@@ -685,9 +669,8 @@ const PATCHED_LIGHTS_FRAGMENT_BEGIN = THREE.ShaderChunk.lights_fragment_begin.re
  * golden avenue glow, architectural crown uplighting, and feathered shadow-frustum borders
  * into any MeshStandardMaterial.
  *
- * Early-Z preservation: `discard` is ONLY compiled into the fragment shader when
- * `distanceFade: true` or `chunkFade: true` is explicitly requested, keeping all
- * settled opaque building shells, roads, and sidewalks 100% Early-Z eligible.
+ * Early-Z preservation: close facade/prop fades remain opaque and blend into fog
+ * color; only explicit chunk-fade materials may use the existing dither discard.
  */
 export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial>(
   material: T,
@@ -706,6 +689,14 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const chunkFade = hasChunkFade ? 1.0 : 0.0;
   const treeFoliage = Boolean(options.treeFoliage);
   const treeFoliageFlag = treeFoliage ? 1 : 0;
+
+  // The world scene uses zero-sample composer targets, so alpha-to-coverage is
+  // Keep distance-faded details in the opaque pass. Their fade blends toward fog
+  // instead of alpha blending, preserving normal close-range Z-buffer ownership.
+  if (hasDistanceFade || treeFoliage) {
+    material.transparent = false;
+    material.depthWrite = true;
+  }
 
   material.userData.analyticNightOptions = { ...options };
 
@@ -734,7 +725,11 @@ ${crownVarying}
 ${crownLit ? CROWN_UPLIGHT_GLSL : ''}
 ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}
 ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
-  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${hasDistanceFade ? DISTANCE_FADE_FRAGMENT_DISCARD : ''}${treeFoliage ? TREE_LOD_FRAGMENT_DISCARD : ''}${crownFragment}${FRAGMENT_BODY_CORE}`;
+  const detailFade = hasDistanceFade ? OPAQUE_DETAIL_FADE_FRAGMENT : '';
+  const coreWithDetailFade = detailFade
+    ? FRAGMENT_BODY_CORE.replace('#include <opaque_fragment>', `${detailFade}\n#include <opaque_fragment>`)
+    : FRAGMENT_BODY_CORE;
+  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${crownFragment}${coreWithDetailFade}`;
   const treeTintFragment = treeFoliage ? TREE_TINT_FRAGMENT : '';
 
 

@@ -6,6 +6,7 @@ import {
   createSportCoupeMaterial,
   getSportCoupeLightUniforms,
   SPORT_COUPE_PALETTE,
+  createSportCoupePaintColor,
   type HeroCarGlassMaterial,
 } from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
@@ -53,6 +54,7 @@ import { VehicleCameraRig, type VehicleCameraInputs } from './vehicleCamera';
 
 export interface PropTransformSink {
   updateDynamicProp(propUid: string, matrix: THREE.Matrix4): boolean;
+  hasReadyParkedCarVisual(propUid: string): boolean;
   resetDisplacedProps(): void;
 }
 
@@ -130,7 +132,7 @@ export class DriveModeController {
   private readonly tmpSteerQuat = new THREE.Quaternion();
   // GLB steering-wheel rim lies in its local X-Z plane; the column spin axis is local +Y.
   private readonly steeringAxis = new THREE.Vector3(0, 1, 0);
-  private readonly heroWhiteColor = new THREE.Color(1, 1, 1);
+  private readonly heroPaintColor = createSportCoupePaintColor(SPORT_COUPE_PALETTE[1]);
   private readonly contactShadows: VehicleContactShadowSystem;
   private readonly cameraRig = new VehicleCameraRig();
   private readonly carVel = new THREE.Vector3();
@@ -219,8 +221,9 @@ export class DriveModeController {
     // shared transparent hero glass material for the GLB window panes.
     this.carMat = createSportCoupeMaterial();
     this.carMat.name = 'sport-coupe-v3';
-    // Apply vibrant Portimao Blue metallic paint directly to the player's coupe.
-    this.carMat.color.setHex(SPORT_COUPE_PALETTE[1]);
+    // Paint is per-instance for hero and parked cars; a shared blue material tint
+    // would multiply into every wake-on-impact parked-car paint a second time.
+    this.carMat.color.setHex(0xffffff);
     this.heroGlassMat = createHeroCarGlassMaterial();
     this.carGroup.name = 'player-vehicle-root';
     this.scene.add(this.carGroup);
@@ -358,7 +361,7 @@ export class DriveModeController {
   private makeHeroOpaqueMesh(
     geometry: THREE.BufferGeometry,
     name: string,
-    color: THREE.Color = this.heroWhiteColor,
+    color: THREE.Color = this.heroPaintColor,
   ): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(geometry, this.carMat, 1);
     mesh.name = name;
@@ -522,7 +525,7 @@ export class DriveModeController {
     this.softBody = new CarSoftBody(skinGeoms, meshOffsetY);
     if (this.partRuntimes.length > 0) {
       this.damageSystem = new VehicleDamageSystem(this.softBody, this.partRuntimes, {
-        onDetach: (part, ev) => this.handlePartDetach('player', 'player', this.carGroup, part, ev, this.heroWhiteColor),
+        onDetach: (part, ev) => this.handlePartDetach('player', 'player', this.carGroup, part, ev, this.heroPaintColor),
         onReattach: (part) => this.handlePartReattach('player', 'player', part, this.carGroup),
       });
     }
@@ -688,7 +691,7 @@ export class DriveModeController {
       this.parkedCoreTemplate = tpl.core;
       this.parkedPartTemplates = tpl.parts;
     }
-    const color = new THREE.Color(colorHex);
+    const color = createSportCoupePaintColor(colorHex);
     const group = new THREE.Group();
     group.name = `damaged-parked-${propUid}`;
     this.scene.add(group);
@@ -1051,6 +1054,8 @@ export class DriveModeController {
       chunkKey: string;
       moved: boolean;
       damaged: boolean;
+      bodyActive: boolean;
+      staticVisualReady: boolean;
       position: [number, number, number];
       quaternion: [number, number, number, number];
     }> = [];
@@ -1061,6 +1066,8 @@ export class DriveModeController {
         chunkKey: pc.chunkKey,
         moved: pc.moved,
         damaged: this.damagedParked.has(pc.propUid),
+        bodyActive: this.jolt.isBodyActive(pc.id),
+        staticVisualReady: this.propSink?.hasReadyParkedCarVisual(pc.propUid) ?? true,
         position: [this.tmpDynPos.x, this.tmpDynPos.y, this.tmpDynPos.z],
         quaternion: [this.tmpDynQuat.x, this.tmpDynQuat.y, this.tmpDynQuat.z, this.tmpDynQuat.w],
       });
@@ -1228,7 +1235,10 @@ export class DriveModeController {
         // Ensure the staged hero GLB (or procedural fallback) is mounted before driving starts.
         if (this.heroModelLoadPromise) await this.heroModelLoadPromise;
         if (this.disposed) return;
-        this.jolt = await JoltPhysicsWorld.create(this.config);
+        this.jolt = await JoltPhysicsWorld.create(
+          this.config,
+          (propUid) => this.propSink?.hasReadyParkedCarVisual(propUid) ?? true,
+        );
       } finally {
         this.initializing = false;
       }

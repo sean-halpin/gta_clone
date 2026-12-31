@@ -7,7 +7,7 @@ import {
   loadCityConfigFromJson,
   serializeCityConfig,
 } from '../config/cityConfig';
-import { FACADE_LIGHT_UNIFORMS, WINDOW_BLUEPRINT } from '../lighting/facadeLighting';
+import { FACADE_LIGHT_UNIFORMS } from '../lighting/facadeLighting';
 import { HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { ANALYTIC_NIGHT_UNIFORMS } from '../lighting/analyticNightLighting';
 import { ATMOSPHERE_UNIFORMS } from '../lighting/atmosphere';
@@ -679,13 +679,12 @@ function buildIsolatedImpostorMesh(
   stripHiddenBottomFaces(baseGeom);
   baseGeom.deleteAttribute('uv');
 
-  const masonryColors = new Uint8Array(maxBoxes * 3);
+  const masonryColors = new Uint8Array(maxBoxes * 4);
   const spandrelColors = new Uint8Array(maxBoxes * 3);
   const trimColors = new Uint8Array(maxBoxes * 3);
   const layoutMetrics = new Float32Array(maxBoxes * 4);
-  const styleIds = new Float32Array(maxBoxes);
+  const styleSeeds = new Float32Array(maxBoxes);
   const tierBounds = new Float32Array(maxBoxes * 3);
-  const windowMetrics = new Float32Array(maxBoxes * 4);
   const localOrigins = new Float32Array(maxBoxes * 2);
   const visibility = new Uint8Array(maxBoxes);
 
@@ -725,7 +724,8 @@ function buildIsolatedImpostorMesh(
     matrices[o + 14] = z;
     matrices[o + 15] = 1;
 
-    packColorBytes(masonryColors, idx * 3, masonryHex);
+    packColorBytes(masonryColors, idx * 4, masonryHex);
+    masonryColors[idx * 4 + 3] = 255;
     packColorBytes(spandrelColors, idx * 3, spandrelHex);
     packColorBytes(trimColors, idx * 3, trimHexVal);
 
@@ -734,15 +734,10 @@ function buildIsolatedImpostorMesh(
     layoutMetrics[mOff + 1] = bayW;
     layoutMetrics[mOff + 2] = layout.baseHeight;
     layoutMetrics[mOff + 3] = bCfg.seed & 0x00ffffff;
-    styleIds[idx] = styleId;
+    styleSeeds[idx] = styleId + (bCfg.seed >>> 24) * 8;
     tierBounds[idx * 3] = bottomY;
     tierBounds[idx * 3 + 1] = bottomY + height;
     tierBounds[idx * 3 + 2] = illuminated ? 1 : 0;
-    const win = WINDOW_BLUEPRINT[bCfg.style];
-    windowMetrics[mOff] = win.width / bayW;
-    windowMetrics[mOff + 1] = win.height / floorH;
-    windowMetrics[mOff + 2] = win.centerY / floorH;
-    windowMetrics[mOff + 3] = bCfg.seed >>> 24;
     localOrigins[idx * 2] = originX;
     localOrigins[idx * 2 + 1] = originZ;
     visibility[idx] = 128;
@@ -811,9 +806,8 @@ function buildIsolatedImpostorMesh(
   baseGeom.setAttribute('aSpandrelColor', new THREE.InstancedBufferAttribute(spandrelColors, 3, true));
   baseGeom.setAttribute('aTrimColor', new THREE.InstancedBufferAttribute(trimColors, 3, true));
   baseGeom.setAttribute('aLayoutMetrics', new THREE.InstancedBufferAttribute(layoutMetrics, 4));
-  baseGeom.setAttribute('aStyleId', new THREE.InstancedBufferAttribute(styleIds, 1));
+  baseGeom.setAttribute('aStyleSeed', new THREE.InstancedBufferAttribute(styleSeeds, 1));
   baseGeom.setAttribute('aTierBounds', new THREE.InstancedBufferAttribute(tierBounds, 3));
-  baseGeom.setAttribute('aWindowMetrics', new THREE.InstancedBufferAttribute(windowMetrics, 4));
   baseGeom.setAttribute('aLocalOrigin', new THREE.InstancedBufferAttribute(localOrigins, 2));
   // Isolated audit proxies are not committed LOD0 handoffs. Use the same
   // normalized neutral-visible state as a live uncommitted LOD1 proxy so the
@@ -2106,13 +2100,12 @@ function captureRooftopShaderParity(
     instances?: Array<Record<string, unknown>>;
   };
   const liveInstances = liveCellState.instances ?? [];
-  const fields: Array<{ live: string; isolated: string; itemSize: number }> = [
-    { live: 'masonryColor', isolated: 'aMasonryColor', itemSize: 3 },
+  const fields: Array<{ live: string; isolated: string; itemSize: number; isolatedStride?: number }> = [
+    { live: 'masonryColor', isolated: 'aMasonryColor', itemSize: 3, isolatedStride: 4 },
     { live: 'spandrelColor', isolated: 'aSpandrelColor', itemSize: 3 },
     { live: 'trimColor', isolated: 'aTrimColor', itemSize: 3 },
     { live: 'layoutMetrics', isolated: 'aLayoutMetrics', itemSize: 4 },
     { live: 'tierBounds', isolated: 'aTierBounds', itemSize: 3 },
-    { live: 'windowMetrics', isolated: 'aWindowMetrics', itemSize: 4 },
     { live: 'localOrigin', isolated: 'aLocalOrigin', itemSize: 2 },
   ];
   const payloadDiffs: string[] = [];
@@ -2121,12 +2114,14 @@ function captureRooftopShaderParity(
     const live = liveInstances[i];
     const liveMatrix = live.matrix as number[];
     if (liveMatrix.some((value, j) => Math.abs(value - isolatedInstances[i][j]) > 1e-5)) payloadDiffs.push(`matrix:${i}`);
-    if (Number(live.styleId) !== Number(attributes.aStyleId.values[i])) payloadDiffs.push(`styleId:${i}`);
+    const isolatedPackedStyleSeed = Number(attributes.aStyleSeed.values[i]);
+    if (Number(live.styleId) !== isolatedPackedStyleSeed % 8) payloadDiffs.push(`styleId:${i}`);
+    if (Number(live.roomSeedHighByte) !== Math.floor(isolatedPackedStyleSeed / 8)) payloadDiffs.push(`roomSeedHighByte:${i}`);
     for (const field of fields) {
       const expected = attributes[field.isolated].values;
       const actual = live[field.live] as number[];
       for (let c = 0; c < field.itemSize; c++) {
-        const value = expected[i * field.itemSize + c];
+        const value = expected[i * (field.isolatedStride ?? field.itemSize) + c];
         const byteColor = field.live.endsWith('Color');
         const normalized = byteColor ? value : value;
         if (Math.abs(actual[c] - normalized) > (byteColor ? 1 : 1e-5)) {

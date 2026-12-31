@@ -77,6 +77,9 @@ try {
     for (const cam of ['street', 'skyline']) {
       const res = await page.evaluate(({ p, c }) => window.__captureHeroFrame(p, c), { p: preset, c: cam });
       writeDataUrl(path.join(OUT_DIR, `hero_${preset}_${cam}.png`), res.dataUrl);
+      if (cam === 'skyline') {
+        fs.writeFileSync(path.join(OUT_DIR, `hero_${preset}_skyline-meta.json`), JSON.stringify(res.perf, null, 2));
+      }
       if (preset === 'crisp-morning' && cam === 'street') {
         perfSnapshot = res.perf;
       }

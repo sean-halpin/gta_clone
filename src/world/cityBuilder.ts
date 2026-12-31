@@ -48,7 +48,7 @@ export class CityCellBuilder {
 
   constructor(config: CityConfig) {
     this.streetscape = new StreetscapeLibrary(config);
-    this.buildingGenerator = new ManhattanBuildingGenerator();
+    this.buildingGenerator = new ManhattanBuildingGenerator(undefined, config);
 
     for (const style of ARCHITECTURAL_STYLES) {
       this.windowAssets.set(style, createSharedWindowStyleAssets(style));

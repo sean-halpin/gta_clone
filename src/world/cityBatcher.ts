@@ -22,6 +22,7 @@ export interface PropSlotRef {
   mesh: THREE.InstancedMesh;
   index: number;
   isShadow: boolean;
+  chunkKey?: string;
 }
 
 interface BatchBucket {
@@ -288,7 +289,7 @@ export function* buildGlobalInstancedBatchesIncremental(
       if (!includeOuterDetail && isOuterDetail) return;
 
       // Guarantee every distance-culled detail mesh (`window-*`, `facade-*`, `roof-hvac-*`,
-      // `roof-water-tower-*`, `prop-*`, `storefront-*`) has the Bayer distance-dither shader
+      // `roof-water-tower-*`, `prop-*`, `storefront-*`) has the smooth alpha distance-fade shader
       // without adding `discard` to permanent base building shell materials.
       if (isOuterDetail || isCulledProp) {
         mat = ensureDistanceFadeMaterial(mat);

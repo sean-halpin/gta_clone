@@ -743,7 +743,7 @@ class InstancedPool implements PoolEntryBase {
 
       if (uid) {
         recordedUids.push(uid);
-        const ref: PropSlotRef = { mesh: this.mesh, index: slot, isShadow: this.isShadowMesh };
+        const ref: PropSlotRef = { mesh: this.mesh, index: slot, isShadow: this.isShadowMesh, chunkKey };
         const list = propSlotMap.get(uid);
         if (list) list.push(ref);
         else propSlotMap.set(uid, [ref]);

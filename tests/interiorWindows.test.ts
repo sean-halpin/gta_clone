@@ -39,6 +39,7 @@ describe('interiorWindows', () => {
       expect(material.fragmentShader).toContain('uShaderWindowTrim');
       expect(material.fragmentShader).toContain('fwidth(vUv)');
       expect(material.fragmentShader).toContain('evalMullionLayer');
+      expect(material.fragmentShader).toContain('discardChunkFragment(vChunkFade, vWorldPos)');
       expect(material.fragmentShader).toContain('uWindowRecessDepth');
       expect(material.fragmentShader).toContain('uBlindParallaxOffset');
       expect(material.fragmentShader).toContain('pillowGrad');

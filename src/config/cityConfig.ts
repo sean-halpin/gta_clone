@@ -7,9 +7,8 @@ import {
 export const SHADOW_HALF_EXTENT = 110;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
 export const HLOD_LOD0_HERO_RADIUS_M = 200;
-export const HLOD_LOD1_LOD0_DITHER_BAND_M = 35;
+export const HLOD_LOD1_LOD0_FADE_BAND_M = 35;
 export const HLOD_LOD1_PROXY_RADIUS_M = 420;
-export const HLOD_LOD2_LOD1_DITHER_BAND_M = 40;
 export const HLOD_LOD2_HORIZON_RADIUS_M = 2500;
 
 export type CloudMode = 'none' | 'light-high' | 'thick-fluffy' | 'dark-stormy';
@@ -346,6 +345,7 @@ export interface CityRuntimeConfig {
     chunkFadeDuration: number;
     deterministicWindowHash: boolean;
     shaderWindowTrim: boolean;
+    analyticArtDecoUpperWalls: boolean;
     analyticalMasonryRelief: boolean;
     vertexGeoMorphEnabled: boolean;
     detailFadeNear: number;
@@ -725,10 +725,11 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       chunkFadeDuration: 0.25,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
+      analyticArtDecoUpperWalls: true,
       analyticalMasonryRelief: true,
       vertexGeoMorphEnabled: true,
-      detailFadeNear: 110,
-      detailFadeFar: 155,
+      detailFadeNear: 115,
+      detailFadeFar: 165,
       smoothDetailDither: true,
     },
     horizon: {

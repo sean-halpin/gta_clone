@@ -1,0 +1,62 @@
+{
+  "viewport": "1280x720",
+  "dpr": 1,
+  "closeCorner": {
+    "missingNearDetailCells": 0,
+    "uploadPeak": 293913,
+    "programs": 45,
+    "drawCalls": 71,
+    "fadeMaterialCount": 31,
+    "unsafePools": [],
+    "screenshot": "/Users/sean/gta_clone/output/stage2-visual-audit/street-corner-depth.png"
+  },
+  "farHorizon": {
+    "recenterFrames": 372,
+    "spawnVisibleInstances": 13923,
+    "visibleInstances": 12729,
+    "visibleInstanceRetention": 0.914242620124973,
+    "visibleCells": 11093,
+    "north": 5068,
+    "south": 6025,
+    "east": 5507,
+    "west": 5467,
+    "maxDistanceM": 2499.475144905426,
+    "northMaxDistanceM": 2499.414331398458,
+    "southMaxDistanceM": 2499.475144905426,
+    "eastMaxDistanceM": 2499.475144905426,
+    "westMaxDistanceM": 2499.414331398458,
+    "uploadPeak": 17664,
+    "roofApproachDistances": [
+      460,
+      420,
+      380,
+      340,
+      300,
+      260,
+      220,
+      180
+    ],
+    "programs": 45,
+    "drawCalls": 71,
+    "screenshot": "/Users/sean/gta_clone/output/stage2-visual-audit/horizon-4000m.png"
+  },
+  "rooftopApproach": {
+    "distancesM": [
+      460,
+      420,
+      380,
+      340,
+      300,
+      260,
+      220,
+      180
+    ],
+    "screenshot": "/Users/sean/gta_clone/output/stage2-visual-audit/rooftop-approach-strip.png"
+  },
+  "depthOcclusionProbe": {
+    "foregroundRed": 255,
+    "backgroundBlue": 0,
+    "passed": true
+  },
+  "consoleErrors": []
+}

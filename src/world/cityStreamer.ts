@@ -16,6 +16,7 @@ import {
   MAX_CHUNK_SLOTS,
 } from './chunkLifecycle';
 import { setChunkSlotVisible } from '../lighting/analyticNightLighting';
+import { hasReadyParkedCarVisualSlot } from './parkedCarVisualContract';
 import { markDirtyUpdateRange } from './chunkSlotPool';
 import { CityCellBuilder } from './cityBuilder';
 import { type CityConfig, getCellSize } from './config';
@@ -32,6 +33,78 @@ const DETAIL_TIER_HYSTERESIS_M = 40;
 // completely invisible until the existing shader fade starts, giving fast
 // approaches enough time to finish the 83-layer atomic chunk payload.
 const DETAIL_UPLOAD_PRESTAGE_M = 30;
+const CLOSE_RANGE_PRIORITY_M = 80;
+const BACKGROUND_WORK_DISTANCE_M = 100;
+
+export interface StreamCellCandidate {
+  cx: number;
+  cz: number;
+  key?: string;
+}
+
+export interface NoclipStreamVectors {
+  speedMps: number;
+  velocityForwardX: number;
+  velocityForwardZ: number;
+  viewForwardX: number;
+  viewForwardZ: number;
+}
+
+/** Writes planar free-fly motion and immediate view direction without allocating. */
+export function writeNoclipStreamVectors(
+  output: NoclipStreamVectors,
+  velocityX: number,
+  velocityZ: number,
+  viewForwardX: number,
+  viewForwardZ: number,
+): void {
+  const speedMps = Math.hypot(velocityX, velocityZ);
+  const viewLength = Math.hypot(viewForwardX, viewForwardZ);
+  output.speedMps = speedMps;
+  if (speedMps > 0.5) {
+    output.velocityForwardX = velocityX / speedMps;
+    output.velocityForwardZ = velocityZ / speedMps;
+  } else if (viewLength > 1e-4) {
+    output.velocityForwardX = viewForwardX / viewLength;
+    output.velocityForwardZ = viewForwardZ / viewLength;
+  } else {
+    output.velocityForwardX = 0;
+    output.velocityForwardZ = 1;
+  }
+  if (viewLength > 1e-4) {
+    output.viewForwardX = viewForwardX / viewLength;
+    output.viewForwardZ = viewForwardZ / viewLength;
+  } else {
+    output.viewForwardX = output.velocityForwardX;
+    output.viewForwardZ = output.velocityForwardZ;
+  }
+}
+
+/** A replan keeps still-desired queued cells and adds newly discovered cells without dropping either set. */
+export function mergePendingStreamCells<T extends StreamCellCandidate>(retained: readonly T[], discovered: readonly T[]): T[] {
+  const merged = new Map<string, T>();
+  for (const candidate of retained) merged.set(candidate.key ?? cellKey(candidate.cx, candidate.cz), candidate);
+  for (const candidate of discovered) merged.set(candidate.key ?? cellKey(candidate.cx, candidate.cz), candidate);
+  return [...merged.values()];
+}
+
+/** Close visible work is always ordered before background cells, independent of the look-ahead anchor. */
+export function prioritizeStreamCells<T extends StreamCellCandidate>(
+  candidates: readonly T[], cameraX: number, cameraZ: number, cellSize: number,
+): T[] {
+  return [...candidates].sort((a, b) => {
+    const ad = Math.hypot(a.cx * cellSize - cameraX, a.cz * cellSize - cameraZ);
+    const bd = Math.hypot(b.cx * cellSize - cameraX, b.cz * cellSize - cameraZ);
+    const aBand = ad <= CLOSE_RANGE_PRIORITY_M ? 0 : ad <= BACKGROUND_WORK_DISTANCE_M ? 1 : 2;
+    const bBand = bd <= CLOSE_RANGE_PRIORITY_M ? 0 : bd <= BACKGROUND_WORK_DISTANCE_M ? 1 : 2;
+    return aBand - bBand || ad - bd;
+  });
+}
+
+/** A near-cell detail promotion may bypass a distant tier upload lock. */
+export function canPreemptTierUpload(candidateDistanceM: number, inFlightDistanceM: number): boolean {
+  return candidateDistanceM <= CLOSE_RANGE_PRIORITY_M && inFlightDistanceM > BACKGROUND_WORK_DISTANCE_M;
+}
 
 /** Radial shell retention is anchored to the real camera position, never a look-ahead point. */
 export function shouldRetainCoreShellChunk(
@@ -56,6 +129,8 @@ export function dampForwardPriority(current: number, target: number, dtSeconds: 
  * GPU pools (`CityBatchPool`). Unchanged chunks never move, re-bake, or re-upload.
  */
 export class CityStreamer {
+  private readonly parkedCarChunkUploadPending = (chunkKey: string): boolean =>
+    this.batchPool.getChunkCategoryUploadStats(chunkKey, TIER_PARKED_CARS).pending > 0;
   readonly group = new THREE.Group();
   private readonly config: CityConfig;
   private readonly builder: CityCellBuilder;
@@ -64,6 +139,12 @@ export class CityStreamer {
   private readonly parkCellCache = new Map<string, boolean>();
   private readonly pendingLifecycleReleases = new Set<string>();
   private readonly enqueueFrameByKey = new Map<string, number>();
+  private readonly queuedFrameByKey = new Map<string, number>();
+  private readonly enteredCloseRangeFrameByKey = new Map<string, number>();
+  private readonly uploadStartFrameByKey = new Map<string, number>();
+  private readonly coreReadyFrameByKey = new Map<string, number>();
+  private readonly detailReadyFrameByKey = new Map<string, number>();
+  private readonly handoffFrameByKey = new Map<string, number>();
   private updateFrameSerial = 0;
   private readonly chunkFadeProgress = new Map<string, number>();
   private readonly fadeKeys: string[] = [];
@@ -126,6 +207,8 @@ export class CityStreamer {
     maxUploadBytes = 315 * 1024,
     evictionCameraX = worldX,
     evictionCameraZ = worldZ,
+    immediateForwardX = 0,
+    immediateForwardZ = 0,
   ): boolean {
     this.updateFrameSerial += 1;
     this.lastCamX = evictionCameraX;
@@ -151,9 +234,16 @@ export class CityStreamer {
     // Benchmark/live callers pass a 2.5s velocity look-ahead point. Recover its
     // speed estimate in m/s instead of treating the look-ahead distance as 0.5s.
     this.lastSpeedMs = leadLen / Math.max(0.1, priorityLeadSeconds);
-    const fwdX = leadLen > 0.5 ? leadX / leadLen : 0;
-    const fwdZ = leadLen > 0.5 ? leadZ / leadLen : 0;
-    const hasForwardDir = leadLen > 0.5;
+    const immediateForwardLen = Math.hypot(immediateForwardX, immediateForwardZ);
+    const hasImmediateForward = immediateForwardLen > 1e-4;
+    // The velocity-derived lead controls look-ahead depth and time-to-intercept.
+    // Current view direction controls corridor admission immediately (notably
+    // after a noclip 180° turn) instead of waiting for a damped anchor to rotate.
+    const fwdX = hasImmediateForward ? immediateForwardX / immediateForwardLen : leadLen > 0.5 ? leadX / leadLen : 0;
+    const fwdZ = hasImmediateForward ? immediateForwardZ / immediateForwardLen : leadLen > 0.5 ? leadZ / leadLen : 0;
+    const hasForwardDir = hasImmediateForward || leadLen > 0.5;
+    const turnFwdX = hasImmediateForward ? immediateForwardX / immediateForwardLen : fwdX;
+    const turnFwdZ = hasImmediateForward ? immediateForwardZ / immediateForwardLen : fwdZ;
     // The persistent LOD0 shell radius is its own streaming contract. Fog may
     // begin elsewhere, but must not silently pull hero commits inside this seam.
     const swapDistM = CITY_CONFIG.streaming.chunkLoadRadius;
@@ -166,7 +256,7 @@ export class CityStreamer {
     const coreLoadRadiusM = swapDistM;
     const lookAheadRadiusM = swapDistM + stagingLeadM + cellSupportM;
     const directionChanged = hasForwardDir !== this.lastPlanHasForwardDir || (
-      hasForwardDir && (fwdX * this.lastForwardX + fwdZ * this.lastForwardZ) < 0.995
+      hasForwardDir && (turnFwdX * this.lastForwardX + turnFwdZ * this.lastForwardZ) < 0.995
     );
     const lookAheadChanged = Math.abs(lookAheadRadiusM - this.lastLookAheadRadiusM) >= cellSize;
     const retryDeferredAdds = this.deferredCellAdds && this.pendingAddQueue.length === 0 &&
@@ -174,8 +264,8 @@ export class CityStreamer {
     if (centerKey !== this.lastCenterKey || directionChanged || lookAheadChanged || retryDeferredAdds) {
       this.lastCenterKey = centerKey;
       this.lastPlanHasForwardDir = hasForwardDir;
-      this.lastForwardX = fwdX;
-      this.lastForwardZ = fwdZ;
+      this.lastForwardX = turnFwdX;
+      this.lastForwardZ = turnFwdZ;
       this.lastLookAheadRadiusM = lookAheadRadiusM;
 
       const desiredRadius = computeEffectiveChunkRadius(
@@ -199,8 +289,8 @@ export class CityStreamer {
           const dist = Math.hypot(wx, wz);
           if (dist <= coreLoadRadiusM) {
             const key = cellKey(cx, cz);
-            // Once moving, do not admit new work behind the car. Existing cells
-            // remain desired only while they are inside the forward half-plane.
+            // Keep the close disk stageable regardless of heading so an
+            // Once moving, do not admit new work behind the current corridor.
             if (hasForwardDir && (wx * fwdX + wz * fwdZ) / Math.max(dist, 1e-3) < -0.2 && !activeKeys.has(key)) {
               continue;
             }
@@ -218,8 +308,9 @@ export class CityStreamer {
         }
       }
 
-      // Preserve unfinished admissions across cell-boundary replans. Replacing
-      // this queue every 38m let a distant edge cell repeatedly lose its place.
+      // Preserve unfinished admissions across replans. The previous code added
+      // retained keys to plannedKeys, then cleared the queue and only enqueued
+      // `toAdd`; retained work therefore vanished on every direction/lead replan.
       const desiredKeySet = new Set<string>();
       for (const c of desiredCoords) desiredKeySet.add(cellKey(c.cx, c.cz));
       const retainedAdds: typeof this.pendingAddQueue = [];
@@ -230,62 +321,47 @@ export class CityStreamer {
           plannedKeys.add(queued.key);
         }
       }
-      this.pendingAddQueue.length = 0;
-      for (const queued of retainedAdds) this.pendingAddQueue.push(queued);
       const { toAdd } = diffCells(plannedKeys, desiredCoords);
-      // Frustum-prioritized staging queue: preserve the already admitted prefix,
-      // then append newly visible forward-corridor chunks in time-to-intercept order.
+      const allCandidates = mergePendingStreamCells(retainedAdds, toAdd);
+      // Close candidates are ordered by distance from the real camera, not by
+      // the damped look-ahead anchor; turns and braking cannot leave them behind.
+      const orderedCandidates = prioritizeStreamCells(allCandidates, evictionCameraX, evictionCameraZ, cellSize);
       this.pendingAddQueue.length = 0;
-      const scoreChunk = (cx: number, cz: number): number => {
-        const dx = cx * cellSize - worldX;
-        const dz = cz * cellSize - worldZ;
-        const dist = Math.hypot(dx, dz);
-        if (!hasForwardDir || dist < 1e-3) return dist;
-        const dot = (dx * fwdX + dz * fwdZ) / dist;
-        // Prioritize the full forward avenue (center and up to two cells to
-        // either side) by time-to-intercept before off-axis work. Cells already
-        // inside the shell radius are still urgent: they supply the visible
-        // near avenue and must not sit behind the outer perimeter queue.
-        const longitudinalM = dx * fwdX + dz * fwdZ;
-        const lateralM = Math.abs(dx * fwdZ - dz * fwdX);
-        if (longitudinalM >= 0 && lateralM <= cellSize * 3) {
-          // Finish already-visible CORE_SHELL cells nearest the camera first;
-          // then stage cells just outside the seam by time-to-intercept.
-          const corePriority = dist <= swapDistM
-            ? -30000 + dist
-            : -20000 + ((longitudinalM - swapDistM) / Math.max(1, this.lastSpeedMs)) * 100;
-          return corePriority + lateralM * 5 - dot * 20;
-        }
-        return dist + (1 - dot) * 80;
-      };
-      toAdd.sort((a, b) => scoreChunk(a.cx, a.cz) - scoreChunk(b.cx, b.cz));
       this.pendingRemoveQueue.length = 0;
       const pendingBase = this.getPendingVisualCount();
       const pendingPerAddedChunk = CITY_CONFIG.streaming.ditherFadeEnabled ? 2 : 1;
-      const addCapacity = Math.max(
+      const backgroundCapacity = Math.max(
         0,
         Math.floor((MAX_PENDING_VISUAL_CHUNKS - pendingBase) / pendingPerAddedChunk),
       );
-      const nearUrgentAdds: typeof toAdd = [];
-      const speculativeAdds: typeof toAdd = [];
-      for (const candidate of toAdd) {
-        const dx = candidate.cx * cellSize - worldX;
-        const dz = candidate.cz * cellSize - worldZ;
-        (Math.hypot(dx, dz) <= NEAR_URGENT_RADIUS_M ? nearUrgentAdds : speculativeAdds).push(candidate);
+      const urgentCandidates: typeof orderedCandidates = [];
+      const backgroundCandidates: typeof orderedCandidates = [];
+      for (const candidate of orderedCandidates) {
+        const distance = Math.hypot(candidate.cx * cellSize - evictionCameraX, candidate.cz * cellSize - evictionCameraZ);
+        const key = cellKey(candidate.cx, candidate.cz);
+        if (distance <= CLOSE_RANGE_PRIORITY_M && !this.enteredCloseRangeFrameByKey.has(key)) {
+          this.enteredCloseRangeFrameByKey.set(key, this.updateFrameSerial);
+        }
+        (distance <= CLOSE_RANGE_PRIORITY_M ? urgentCandidates : backgroundCandidates).push(candidate);
       }
-      // Reserve all available admissions for near-car work before admitting any
-      // speculative look-ahead cells. Existing uploads are still bounded by the
-      // 12-cell / 24 visual-work ceiling, while pending near detail bypasses the
-      // background byte throttle once admitted.
-      const nearAddCapacity = Math.min(nearUrgentAdds.length, addCapacity);
-      this.deferredCellAdds = nearUrgentAdds.length > nearAddCapacity || speculativeAdds.length > addCapacity - nearAddCapacity;
-      for (let i = 0; i < nearAddCapacity; i++) {
-        const c = nearUrgentAdds[i];
-        this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key: cellKey(c.cx, c.cz) });
+      // Preserve the work cap for background cells, but reserve a direct lane
+      // for visible <=80m work. If the add queue is full, evict its farthest
+      // speculative entries before enqueuing the urgent cell.
+      this.deferredCellAdds = backgroundCandidates.length > backgroundCapacity;
+      const admitted = [...urgentCandidates, ...backgroundCandidates.slice(0, backgroundCapacity)];
+      if (admitted.length > MAX_PENDING_VISUAL_CHUNKS) {
+        admitted.length = MAX_PENDING_VISUAL_CHUNKS;
+        this.deferredCellAdds = true;
       }
-      for (let i = 0; i < Math.min(speculativeAdds.length, addCapacity - nearAddCapacity); i++) {
-        const c = speculativeAdds[i];
-        this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key: cellKey(c.cx, c.cz) });
+      const admittedKeys = new Set(admitted.map((candidate) => cellKey(candidate.cx, candidate.cz)));
+      for (const candidate of allCandidates) {
+        const key = cellKey(candidate.cx, candidate.cz);
+        if (!admittedKeys.has(key)) this.queuedFrameByKey.delete(key);
+      }
+      for (const c of admitted) {
+        const key = cellKey(c.cx, c.cz);
+        this.pendingAddQueue.push({ cx: c.cx, cz: c.cz, key });
+        if (!this.queuedFrameByKey.has(key)) this.queuedFrameByKey.set(key, this.updateFrameSerial);
       }
 
       // Hysteresis unload buffer prevents rapid mount/unmount thrashing at chunk boundaries.
@@ -369,6 +445,12 @@ export class CityStreamer {
         this.activeCells.delete(key);
         this.pendingLifecycleReleases.add(key);
         this.enqueueFrameByKey.delete(key);
+        this.queuedFrameByKey.delete(key);
+        this.enteredCloseRangeFrameByKey.delete(key);
+        this.uploadStartFrameByKey.delete(key);
+        this.coreReadyFrameByKey.delete(key);
+        this.detailReadyFrameByKey.delete(key);
+        this.handoffFrameByKey.delete(key);
         this.cellFades.delete(key);
         this.chunkFadeProgress.delete(key);
         this.cellBounds.delete(key);
@@ -394,6 +476,7 @@ export class CityStreamer {
       cellGroup.userData.cellKey = cellData.key;
       this.activeCells.set(cellData.key, cellGroup);
       this.enqueueFrameByKey.set(cellData.key, this.updateFrameSerial);
+      if (!this.queuedFrameByKey.has(cellData.key)) this.queuedFrameByKey.set(cellData.key, this.updateFrameSerial);
       this.cellBounds.set(
         cellData.key,
         new THREE.Box3(
@@ -446,7 +529,43 @@ export class CityStreamer {
     }
 
     // Re-bake up to 2 existing chunks per frame whose distance tier changed (e.g. entered parkedCarRenderRadius).
-    if (!isInitialLoad && this.pendingTierQueue.length > 0 && !this.tierUploadInFlightKey) {
+    // Re-evaluate the real-camera close zone every frame. A braking or 90° turn
+    // can bring an already-active proxy inside 80m without crossing a cell or
+    // changing the damped look-ahead radius that normally rebuilds the tier list.
+    for (const [key, cell] of this.activeCells) {
+      const dx = cell.position.x - evictionCameraX;
+      const dz = cell.position.z - evictionCameraZ;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq > CLOSE_RANGE_PRIORITY_M * CLOSE_RANGE_PRIORITY_M) continue;
+      if (!this.enteredCloseRangeFrameByKey.has(key)) {
+        this.enteredCloseRangeFrameByKey.set(key, this.updateFrameSerial);
+      }
+      const desiredTier = this.computeTierMask(
+        distanceSq,
+        maxDistSq,
+        maxOuterSq,
+        parkedCarSq,
+        this.batchPool.getChunkTier(key) ?? 0,
+        maxPropExitSq,
+        maxOuterExitSq,
+      );
+      if (this.batchPool.getChunkTier(key) !== desiredTier && !this.pendingTierQueue.includes(key)) {
+        this.pendingTierQueue.unshift(key);
+      }
+    }
+    const tierLockCell = this.tierUploadInFlightKey ? this.activeCells.get(this.tierUploadInFlightKey) : undefined;
+    const tierLockDistance = tierLockCell
+      ? Math.hypot(tierLockCell.position.x - evictionCameraX, tierLockCell.position.z - evictionCameraZ)
+      : Number.POSITIVE_INFINITY;
+    const hasNearTierCandidate = this.pendingTierQueue.some((key) => {
+      const cell = this.activeCells.get(key);
+      return !!cell && Math.hypot(cell.position.x - evictionCameraX, cell.position.z - evictionCameraZ) <= CLOSE_RANGE_PRIORITY_M;
+    });
+    const tierWorkMayStart = !this.tierUploadInFlightKey || canPreemptTierUpload(
+      CLOSE_RANGE_PRIORITY_M,
+      tierLockDistance,
+    ) && hasNearTierCandidate;
+    if (!isInitialLoad && this.pendingTierQueue.length > 0 && tierWorkMayStart) {
       // DETAIL payloads can be hundreds of KiB. Start one nearest chunk per
       // frame so the shared upload budget completes it before opening several
       // competing writes that would starve the 120m avenue and grow the queue.
@@ -454,7 +573,18 @@ export class CityStreamer {
       let updated = 0;
       const p0 = performance.now();
       while (this.pendingTierQueue.length > 0 && updated < maxTierUpdates) {
-        const key = this.pendingTierQueue.shift()!;
+        let queueIndex = 0;
+        if (this.tierUploadInFlightKey && tierLockDistance > BACKGROUND_WORK_DISTANCE_M) {
+          queueIndex = this.pendingTierQueue.findIndex((candidateKey) => {
+            const candidateCell = this.activeCells.get(candidateKey);
+            return !!candidateCell && canPreemptTierUpload(
+              Math.hypot(candidateCell.position.x - evictionCameraX, candidateCell.position.z - evictionCameraZ),
+              tierLockDistance,
+            );
+          });
+          if (queueIndex < 0) break;
+        }
+        const [key] = this.pendingTierQueue.splice(queueIndex, 1);
         const cellGroup = this.activeCells.get(key);
         if (!cellGroup) continue;
         const dx = cellGroup.position.x - evictionCameraX;
@@ -501,7 +631,9 @@ export class CityStreamer {
             slotId,
           );
           if (this.batchPool.getChunkUploadStats(key).pending > 0) {
-            this.tierUploadInFlightKey = key;
+            if (!this.tierUploadInFlightKey || tierLockDistance <= BACKGROUND_WORK_DISTANCE_M) {
+              this.tierUploadInFlightKey = key;
+            }
           }
           updated += 1;
           changed = true;
@@ -633,17 +765,40 @@ export class CityStreamer {
       const dz = cell.position.z - worldZ;
       const distM = Math.hypot(dx, dz);
       const coreStats = this.batchPool.getChunkCategoryUploadStats(key, 0);
-      // LOD0 visibility depends on the atomic core shell only. The independently
-      // distance-faded DETAIL tier may continue uploading after the shell commits.
-      if (coreStats.pending === 0 && this.lifecycle.getState(key) === 'STAGING') {
-        this.lifecycle.markReady(key);
+      // CORE_SHELL is the watertight building contract. Commit it as soon as
+      // its complete index/vertex payload is resident; DETAIL remains additive
+      // and can finish later without holding LOD1 over the real shell.
+      if (coreStats.pending === 0) {
+        if (this.lifecycle.getState(key) === 'STAGING') this.lifecycle.markReady(key);
+        if (!this.coreReadyFrameByKey.has(key)) this.coreReadyFrameByKey.set(key, this.updateFrameSerial);
       }
-      if (!this.batchPool.hasPendingRetiredSlotsForKey(key) && this.lifecycle.tryCommit(key, distM)) {
+      const desiredTier = this.computeTierMask(
+        dx * dx + dz * dz,
+        maxDistSq,
+        maxOuterSq,
+        parkedCarSq,
+        this.batchPool.getChunkTier(key) ?? 0,
+        maxPropExitSq,
+        maxOuterExitSq,
+      );
+      const currentTier = this.batchPool.getChunkTier(key) ?? 0;
+      const detailResident = (currentTier & desiredTier) === desiredTier;
+      const uploadsPending = this.batchPool.getChunkUploadStats(key).pending;
+      if (desiredTier !== 0 && detailResident && uploadsPending === 0 && !this.detailReadyFrameByKey.has(key)) {
+        this.detailReadyFrameByKey.set(key, this.updateFrameSerial);
+      }
+      if (!this.batchPool.hasPendingRetiredSlotsForKey(key) && coreStats.pending === 0 && this.lifecycle.tryCommit(key, distM)) {
         this.lastCommitDistM = Math.round(distM);
+        this.handoffFrameByKey.set(key, this.updateFrameSerial);
         commitChanged = true;
       } else if (this.lifecycle.shouldDowngrade(key, distM)) {
         this.lifecycle.demoteToReady(key);
         commitChanged = true;
+      }
+    }
+    for (const [key] of this.activeCells) {
+      if (!this.uploadStartFrameByKey.has(key) && this.batchPool.getChunkUploadStats(key).flushed > 0) {
+        this.uploadStartFrameByKey.set(key, this.updateFrameSerial);
       }
     }
     if (!isInitialLoad) {
@@ -853,6 +1008,17 @@ export class CityStreamer {
     return this.pendingAddQueue.length + this.pendingRemoveQueue.length;
   }
 
+  /** Read-only pending GPU upload distances for deterministic stream diagnostics. */
+  getPendingUploadChunkSnapshot(cameraX: number, cameraZ: number): Array<{ key: string; distanceM: number; pending: number }> {
+    const snapshot: Array<{ key: string; distanceM: number; pending: number }> = [];
+    for (const [key, cell] of this.activeCells) {
+      const pending = this.batchPool.getChunkUploadStats(key).pending;
+      if (pending <= 0) continue;
+      snapshot.push({ key, distanceM: Math.hypot(cell.position.x - cameraX, cell.position.z - cameraZ), pending });
+    }
+    return snapshot;
+  }
+
 
   getPendingUploadChunkCount(): number {
     return this.getPendingUniqueUploadCount();
@@ -968,14 +1134,25 @@ export class CityStreamer {
     uploaded: number;
     total: number;
     pending: number;
+    coreUploaded: number;
+    coreTotal: number;
+    corePending: number;
     committed: boolean;
     state: string;
     slotId: number;
     enqueuedFrame: number;
     distanceM: number;
     pendingRetiredClear: boolean;
+    queuedFrame: number;
+    cpuBuildFrame: number;
+    gpuUploadStartFrame: number;
+    coreReadyFrame: number;
+    detailReadyFrame: number;
+    lod1HideFrame: number;
+    enteredCloseRangeFrame: number;
   } {
     const stats = this.batchPool.getChunkUploadStats(key);
+    const coreStats = this.batchPool.getChunkCategoryUploadStats(key, 0);
     const total = Math.max(1, stats.total);
     const uploaded = Math.min(total, stats.flushed);
     const committed = this.lifecycle.isCommitted(key);
@@ -985,12 +1162,22 @@ export class CityStreamer {
       uploaded,
       total,
       pending: stats.pending,
+      coreUploaded: coreStats.flushed,
+      coreTotal: coreStats.total,
+      corePending: coreStats.pending,
       committed,
       state: this.lifecycle.getState(key),
       slotId: this.lifecycle.getSlotId(key),
       enqueuedFrame: this.enqueueFrameByKey.get(key) ?? -1,
       distanceM,
       pendingRetiredClear: this.batchPool.hasPendingRetiredSlotsForKey(key),
+      queuedFrame: this.queuedFrameByKey.get(key) ?? -1,
+      cpuBuildFrame: this.enqueueFrameByKey.get(key) ?? -1,
+      gpuUploadStartFrame: this.uploadStartFrameByKey.get(key) ?? -1,
+      coreReadyFrame: this.coreReadyFrameByKey.get(key) ?? -1,
+      detailReadyFrame: this.detailReadyFrameByKey.get(key) ?? -1,
+      lod1HideFrame: this.handoffFrameByKey.get(key) ?? -1,
+      enteredCloseRangeFrame: this.enteredCloseRangeFrameByKey.get(key) ?? -1,
     };
   }
 
@@ -1169,6 +1356,13 @@ export class CityStreamer {
     this.pendingAddQueue.length = 0;
     this.pendingRemoveQueue.length = 0;
     this.pendingTierQueue.length = 0;
+    this.enqueueFrameByKey.clear();
+    this.queuedFrameByKey.clear();
+    this.enteredCloseRangeFrameByKey.clear();
+    this.uploadStartFrameByKey.clear();
+    this.coreReadyFrameByKey.clear();
+    this.detailReadyFrameByKey.clear();
+    this.handoffFrameByKey.clear();
     this.lastCenterKey = null;
     this.update(worldX, worldZ);
     this.applyLiveConfig();
@@ -1190,6 +1384,13 @@ export class CityStreamer {
     this.pendingAddQueue.length = 0;
     this.pendingRemoveQueue.length = 0;
     this.pendingTierQueue.length = 0;
+    this.enqueueFrameByKey.clear();
+    this.queuedFrameByKey.clear();
+    this.enteredCloseRangeFrameByKey.clear();
+    this.uploadStartFrameByKey.clear();
+    this.coreReadyFrameByKey.clear();
+    this.detailReadyFrameByKey.clear();
+    this.handoffFrameByKey.clear();
     this.builder.dispose();
   }
 
@@ -1253,6 +1454,11 @@ export class CityStreamer {
       markDirtyUpdateRange(r.mesh.instanceMatrix, r.index * 16, 16, 16);
     }
     return true;
+  }
+
+  /** True only after the static coupe instance is resident and its category upload completed. */
+  hasReadyParkedCarVisual(propUid: string): boolean {
+    return hasReadyParkedCarVisualSlot(this.propSlotMap.get(propUid), this.parkedCarChunkUploadPending);
   }
 
   /** Clears all displaced/broken prop overrides and restores affected chunks in place. */

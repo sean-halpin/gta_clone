@@ -19,6 +19,7 @@ import {
   SPORT_COUPE_PALETTE,
   createSportCoupeGeometry,
   createSportCoupeMaterial,
+  createSportCoupePaintColor,
   updateSportCoupeUniforms,
 } from './sportCoupe';
 import { type AnisotropyTier, registerAnisotropyTexture } from './textureQuality';
@@ -948,7 +949,7 @@ export class StreetscapeLibrary {
       polygonOffsetUnits: -1,
     }), { distanceShrink: true, streetScale: 0.0, storefrontScale: 0.0 });
 
-    // Shared prop materials (all street micro-props smoothly Bayer-dither fade across detailFadeNear -> detailFadeFar)
+    // Shared prop materials use smooth alpha fades across detailFadeNear -> detailFadeFar.
     this.ironMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 }),
       { distanceFade: true },
@@ -1124,7 +1125,7 @@ export class StreetscapeLibrary {
     for (let i = 0; i < props.parkedCars.length; i++) {
       const c = props.parkedCars[i];
       carMats.push(makeMat(c.x, 0.0, c.z, c.rotY, 1));
-      carColors.push(new THREE.Color(c.colorHex));
+      carColors.push(createSportCoupePaintColor(c.colorHex));
       carUids.push(`${seed}:car:${i}`);
     }
 

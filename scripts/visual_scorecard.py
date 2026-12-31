@@ -354,13 +354,14 @@ def evaluate_gates(scorecard: dict) -> dict:
         "threshold": f"<= {GATE_SILHOUETTE_PCT}%",
         "pass": worst_sil <= GATE_SILHOUETTE_PCT,
     })
-    # Horizon presence guard (bans empty distant horizon regression)
-    h_pres = scorecard.get("horizonPresencePct", 0.0)
+    # Read actual frustum-visible horizon instances emitted by the browser. The
+    # old image-color heuristic counted the infinite-ground road grid as buildings.
+    h_instances = int(scorecard.get("horizonVisibleInstances", 0))
     checks.append({
-        "name": "horizon_presence_pct",
-        "value": round(h_pres, 1),
-        "threshold": ">= 25.0%",
-        "pass": h_pres >= 25.0,
+        "name": "horizon_visible_instances",
+        "value": h_instances,
+        "threshold": "> 10000 instances in elevated skyline capture",
+        "pass": h_instances > 10000,
     })
     # Handoff smoothness
     min_cov = scorecard["handoffSummary"]["minCoveragePct"]
@@ -634,17 +635,11 @@ def main() -> int:
         if spike_norm > temporal_spike:
             temporal_spike = spike_norm
 
-    # Horizon Presence Guard: verify elevated skyline hero has >= 25% non-sky/non-road building pixels
-    # in the upper-horizon band (y: 25%..55%) so an empty horizon can NEVER pass silently.
-    horizon_presence_pct = 0.0
-    hero_sky_p = in_dir / "hero_crisp-morning_skyline.png"
-    if hero_sky_p.exists():
-        h_arr = np.array(Image.open(hero_sky_p).convert("RGB"), dtype=np.float32)
-        hh = h_arr.shape[0]
-        sky_sample = h_arr[: max(4, hh // 12), :, :].mean(axis=(0, 1))
-        band = h_arr[int(hh * 0.25) : int(hh * 0.55), :, :]
-        dist_from_sky = np.linalg.norm(band - sky_sample, axis=-1)
-        horizon_presence_pct = float(np.mean(dist_from_sky > 18.0) * 100.0)
+    # Browser-side sector-AABB culling provides an actual rendered-horizon count;
+    # pixel color differences are invalid here because the ground grid fills the band.
+    skyline_meta_path = in_dir / "hero_crisp-morning_skyline-meta.json"
+    skyline_meta = json.loads(skyline_meta_path.read_text()) if skyline_meta_path.exists() else {}
+    horizon_visible_instances = int(skyline_meta.get("horizonVisibleInstances", 0))
 
     # Grade isolated telephoto tiles with the same A–F macro bands as
     # gradePopSeverity in impostorAudit.ts. Sigma-6px FLIP remains diagnostic;
@@ -673,7 +668,9 @@ def main() -> int:
         "backend": "nvidia-flip" if HAS_FLIP else "cielab-sobel-fallback",
         "perf": perf,
         "lookdev": lookdev_results,
-        "horizonPresencePct": round(horizon_presence_pct, 1),
+        "horizonVisibleInstances": horizon_visible_instances,
+        "horizonVisibleTriangles": int(skyline_meta.get("horizonVisibleTriangles", 0)),
+        "horizonTotalTriangles": int(skyline_meta.get("horizonTotalTriangles", 0)),
         "impostorSummary": {
             "worstMeanFlip": round(worst_flip, 4),
             "meanFlipAcrossPairs": round(float(np.mean([p["meanFlip"] for p in pair_flip_scores])), 4) if pair_flip_scores else round(worst_flip, 4),

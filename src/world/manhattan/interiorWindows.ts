@@ -177,7 +177,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   ${HORIZON_SHADOW_GLSL}
 
   void main() {
-    if (uDitherFadeEnabled > 0.5 && discardChunkFragment(vChunkFade)) {
+    if (uDitherFadeEnabled > 0.5 && discardChunkFragment(vChunkFade, vWorldPos)) {
       discard;
     }
 

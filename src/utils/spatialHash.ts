@@ -86,11 +86,17 @@ float bayer4x4(vec2 fragCoord) {
 }
 `;
 
-/** Stable screen-space threshold shared by shell and glass during the chunk handoff. */
+/** Stable world-space threshold shared by shell and glass during the chunk handoff. */
 export const CHUNK_FADE_GLSL = /* glsl */ `
-bool discardChunkFragment(float fade) {
+float chunkFadeThreshold(vec3 worldPos) {
+  // Quantize at 10 cells per metre, matching spatialHash()'s 0.1m world grid.
+  // Screen-space IGN swims over static facades as the camera moves, which reads
+  // as bright sparkling patches while the incoming LOD is being revealed.
+  vec3 cell = floor(worldPos * 10.0 + 0.5);
+  return fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+bool discardChunkFragment(float fade, vec3 worldPos) {
   if (fade >= 0.999) return false;
-  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  return fade <= ign;
+  return fade <= chunkFadeThreshold(worldPos);
 }
 `;

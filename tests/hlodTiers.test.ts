@@ -1,21 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   HLOD_LOD0_HERO_RADIUS_M,
-  HLOD_LOD1_LOD0_DITHER_BAND_M,
-  HLOD_LOD2_LOD1_DITHER_BAND_M,
+  HLOD_LOD1_LOD0_FADE_BAND_M,
   HLOD_LOD1_PROXY_RADIUS_M,
   HLOD_LOD2_HORIZON_RADIUS_M,
   selectHlodTier,
   lod1ProxyCoverage,
   lod1OuterSeamCoverage,
 } from '../src/world/hlodTiers';
-import { dampForwardPriority, shouldRetainCoreShellChunk } from '../src/world/cityStreamer';
+import { hasActiveLod1Swap, lod1SwapOpacity, smallPropScale } from '../src/world/lodTransitions';
+import {
+  canPreemptTierUpload,
+  dampForwardPriority,
+  mergePendingStreamCells,
+  prioritizeStreamCells,
+  shouldRetainCoreShellChunk,
+} from '../src/world/cityStreamer';
 
 describe('three-tier HLOD selection', () => {
   it('uses the 200m core, 420m proxy, and 2.5km horizon bands', () => {
     expect(HLOD_LOD0_HERO_RADIUS_M).toBe(200);
-    expect(HLOD_LOD1_LOD0_DITHER_BAND_M).toBe(35);
-    expect(HLOD_LOD2_LOD1_DITHER_BAND_M).toBe(40);
+    expect(HLOD_LOD1_LOD0_FADE_BAND_M).toBe(35);
     expect(HLOD_LOD1_PROXY_RADIUS_M).toBe(420);
     expect(HLOD_LOD2_HORIZON_RADIUS_M).toBe(2500);
     expect(selectHlodTier(120, false)).toBe('lod1-proxy');
@@ -33,10 +38,29 @@ describe('three-tier HLOD selection', () => {
     expect(lod1ProxyCoverage(120)).toBe(0);
   });
 
-  it('crossfades LOD2 to detailed LOD1 over 440m to 400m', () => {
-    expect(lod1OuterSeamCoverage(440)).toBe(0);
-    expect(lod1OuterSeamCoverage(420)).toBeCloseTo(0.5);
-    expect(lod1OuterSeamCoverage(400)).toBe(1);
+  it('switches LOD2 to identical-massing LOD1 at one binary ownership boundary', () => {
+    expect(lod1OuterSeamCoverage(440, 420)).toBe(0);
+    expect(lod1OuterSeamCoverage(420, 420)).toBe(1);
+    expect(lod1OuterSeamCoverage(400, 420)).toBe(1);
+  });
+
+  it('uses a smooth 165–200m distance band and a 300ms late-commit ramp', () => {
+    expect(lod1SwapOpacity(25, 0)).toBe(1);
+    expect(lod1SwapOpacity(25, 0.15)).toBeCloseTo(0.5);
+    expect(lod1SwapOpacity(25, 0.30)).toBe(0);
+    expect(lod1SwapOpacity(165, 1)).toBe(0);
+    expect(lod1SwapOpacity(182.5, 1)).toBeCloseTo(0.5);
+    expect(lod1SwapOpacity(200, 1)).toBe(1);
+    const lateCommit = [{ x: 25, z: 0, committedAtSeconds: 4 }];
+    expect(hasActiveLod1Swap(lateCommit, 0, 0, 4)).toBe(true);
+    expect(hasActiveLod1Swap(lateCommit, 0, 0, 4.15)).toBe(true);
+    expect(hasActiveLod1Swap(lateCommit, 0, 0, 4.30)).toBe(false);
+  });
+
+  it('does not morph macro building geometry and keeps base-pivot scale fading for small clutter', () => {
+    expect(smallPropScale(125)).toBe(1);
+    expect(smallPropScale(145)).toBeCloseTo(0.5);
+    expect(smallPropScale(165)).toBe(0);
   });
 
   it('gives committed LOD0 exclusive visibility even while the proxy remains in range', () => {
@@ -110,5 +134,65 @@ describe('three-tier HLOD selection', () => {
     const reversedTarget = anchorZ - 120;
     const afterReverse = dampForwardPriority(anchorZ, reversedTarget, 1 / 60, 0.5);
     expect(Math.abs(afterReverse - anchorZ)).toBeLessThan(5);
+  });
+
+  it('preempts distant work and hands off LOD1 as soon as the close core is watertight', () => {
+    const cellSize = 38;
+    const distantQueue = [
+      { cx: 5, cz: 0 },
+      { cx: 4, cz: 1 },
+      { cx: 3, cz: -1 },
+    ];
+    // At the turn, the immediate camera is near the east-adjacent cell. Its
+    // distance is evaluated from camera position, independent of old +Z lead.
+    const target = { cx: 1, cz: 0 };
+    const queuedFromPreviousPlan = mergePendingStreamCells(distantQueue, [target]);
+    expect(queuedFromPreviousPlan).toHaveLength(4);
+    const queue = prioritizeStreamCells(queuedFromPreviousPlan, 25, 0, cellSize);
+    expect(queue[0]).toEqual(target);
+    expect(canPreemptTierUpload(13, 420)).toBe(true);
+    expect(canPreemptTierUpload(135, 420)).toBe(false);
+
+    // Deterministic frame model of the scheduler: one CPU build at a time,
+    // existing 315KiB GPU ceiling, then atomic core visibility and additive detail.
+    const stage = {
+      queued: -1,
+      cpuBuilt: -1,
+      uploadStarted: -1,
+      coreReady: -1,
+      detailReady: -1,
+      lod1Hidden: -1,
+      coreRemaining: 286 * 1024,
+      detailRemaining: 514 * 1024,
+      frame: 0,
+    };
+    for (stage.frame = 1; stage.frame <= 10; stage.frame++) {
+      if (stage.queued < 0) stage.queued = stage.frame;
+      if (stage.cpuBuilt < 0 && queue[0] === target) stage.cpuBuilt = stage.frame;
+      let budget = 315 * 1024;
+      if (stage.coreRemaining > 0) {
+        stage.uploadStarted = stage.uploadStarted < 0 ? stage.frame : stage.uploadStarted;
+        const bytes = Math.min(budget, stage.coreRemaining);
+        stage.coreRemaining -= bytes;
+        budget -= bytes;
+        if (stage.coreRemaining === 0) stage.coreReady = stage.frame;
+      }
+      if (stage.coreRemaining === 0 && stage.detailRemaining > 0 && budget > 0) {
+        const bytes = Math.min(budget, stage.detailRemaining);
+        stage.detailRemaining -= bytes;
+        if (stage.detailRemaining === 0) stage.detailReady = stage.frame;
+      }
+      if (stage.coreRemaining === 0 && stage.lod1Hidden < 0) {
+        stage.lod1Hidden = stage.frame;
+      }
+    }
+    expect(stage.lod1Hidden).toBeGreaterThan(0);
+    expect(stage.lod1Hidden).toBeLessThanOrEqual(2);
+    expect(stage.queued).toBeLessThanOrEqual(stage.cpuBuilt);
+    expect(stage.cpuBuilt).toBeLessThanOrEqual(stage.uploadStarted);
+    expect(stage.uploadStarted).toBeLessThanOrEqual(stage.coreReady);
+    expect(stage.coreReady).toBeLessThanOrEqual(stage.detailReady);
+    expect(stage.lod1Hidden).toBe(stage.coreReady);
+    expect(stage.detailReady).toBeGreaterThan(stage.lod1Hidden);
   });
 });

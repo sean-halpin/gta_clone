@@ -14,6 +14,11 @@ export const SPORT_COUPE_PALETTE = [
   0x2a4578, // Tanzanite Metallic
 ] as const;
 
+/** Shared sRGB-hex to linear paint conversion for static pool and wake-on-impact instances. */
+export function createSportCoupePaintColor(colorHex: number): THREE.Color {
+  return new THREE.Color(colorHex);
+}
+
 export const SPORT_COUPE_PART = {
   PAINT: 0,
   GLASS: 1,
@@ -836,6 +841,8 @@ function buildChassisPartsOnly(): TaggedPart[] {
  */
 export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
+    // Per-car paint is supplied by instanceColor in both static and dynamic paths.
+    // Keeping the material white prevents the hero's default blue from tinting parked cars.
     color: 0xffffff,
     roughness: 0.18,
     metalness: 0.65,

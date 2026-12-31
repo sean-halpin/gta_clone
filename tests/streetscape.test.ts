@@ -83,9 +83,35 @@ describe('streetscape', () => {
     const treeMat = treeMesh.material as THREE.MeshStandardMaterial;
     expect(treeMat.map).toBeTruthy();
     expect(treeMat.transparent).toBe(false);
+    expect(treeMat.depthWrite).toBe(true);
     expect(treeMat.alphaTest).toBeGreaterThan(0.2);
     expect(treeMat.side).toBe(THREE.DoubleSide);
     expect(treeMat.userData.analyticNightOptions?.treeFoliage).toBe(true);
+
+    const intentionallyBlendedEffects = new Set(['prop-lamp-cone', 'prop-signal-spill', 'prop-car-contact-shadow']);
+    const closeOccludingProps = new Set([
+      'prop-lamp-post', 'prop-signal-pole', 'prop-tree-canopy', 'prop-manhole',
+      'prop-storm-grate', 'prop-trash-bin', 'prop-parked-car-coupe',
+    ]);
+    street.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        const standard = mat as THREE.MeshStandardMaterial;
+        if (closeOccludingProps.has(obj.name)) {
+          expect(standard.transparent).toBe(false);
+          expect(standard.depthWrite).toBe(true);
+        }
+        if (standard.userData.analyticNightOptions?.distanceFade || standard.userData.analyticNightOptions?.treeFoliage) {
+          expect(standard.transparent).toBe(false);
+          expect(standard.depthWrite).toBe(true);
+        }
+        if (obj.name.startsWith('prop-') && !intentionallyBlendedEffects.has(obj.name)) {
+          expect(standard.transparent).toBe(false);
+          expect(standard.depthWrite).toBe(true);
+        }
+      }
+    });
 
     expect(pointLights).toBe(0);
     expect(instancedCount).toBeGreaterThanOrEqual(12);
@@ -110,6 +136,18 @@ describe('streetscape', () => {
     ) as THREE.InstancedMesh | undefined;
     expect(storefrontMesh).toBeDefined();
     expect((storefrontMesh!.material as THREE.ShaderMaterial).fog).toBe(true);
+
+    group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const material of materials) {
+        const mat = material as THREE.Material & { userData: Record<string, any> };
+        const options = mat.userData.analyticNightOptions;
+        if (options?.distanceFade || options?.treeFoliage) {
+          expect(mat.depthWrite, `${obj.name} must keep close-range Z writes`).toBe(true);
+        }
+      }
+    });
 
     builder.disposeCell(group);
     builder.dispose();

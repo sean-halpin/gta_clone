@@ -1,5 +1,11 @@
 # Tasks
 
+- [ ] Visually confirm the world-anchored chunk LOD dissolve removes bright shimmer in live Chrome; run motion audit and record the result.
+
+- [x] **HLOD macro silhouette parity (2026-12-31):** LOD2 and LOD1 now emit the same canonical shaft/setback/crown/spire box list aligned to LOD0 blueprint helpers, with a binary ownership switch at the existing 420m seam and no LOD2↔LOD1 vertex morph. Added deterministic archetype/crown coverage and `npm run audit:lod-silhouette`; PNG/JSON artifacts are under `output/lod-silhouette-audit/latest/`. Tests and build verification recorded in the current task response; no commit/push per request.
+
+- [x] **Live render inventory export (2026-12-31):** Added a Performance menu action that downloads paired normal-frame and forced-shadow-refresh scene inventories, with per-pool draw estimates, material/custom shader keys, shadow eligibility, program `usedTimes`, and renderer counters. Shadow counts are labeled as estimates because Three.js does not expose per-object shadow submissions through `renderer.info`. Typecheck and production build pass; tests were not run.
+
 - [x] **Phase 1 structural stability + motion audits (2026-12-30):** Move enclosing pier/storefront wall pools into the persistent core, disable stale culling on city-wide pools, retain shells from camera position with 57m hysteresis, smooth enqueue lead over 0.5s, restore a solid LOD1 proxy on shell loss, add variable-speed/turn/reverse invariants, and export street-drive/rooftop PNG contact sheets. See `output/motion-audit/report.json` and the Phase 1 entry in `docs/EXPERIMENTS.md`.
 
 - [x] **Pass 2 checkpoint:** `c86fc88` records shared lighting/AO parity. Isolated test-booth Dusk/Night and FLIP remain diagnostic/deferred. Local push was rejected by approval review because the remote trust was not verified.
@@ -13,6 +19,10 @@
 Track planned, active, and completed work here. Keep items short, specific, and linked to relevant files or experiments when helpful.
 
 ## In Progress
+
+- [x] **Parked-car wake color and collider/visual sync (2026-12-31):** Align static and impact-wake linear paint and gate sleeping Jolt cars on an uploaded live pool slot. Four focused regression tests; full suite 193/193, typecheck, and build pass. Chrome sustained 400km/h to 2.54km from origin: 12 parked bodies / 12 visible statics / 0 sleeping-without-visual; staged impact hid the static slot and retained the active dynamic car. 51 programs / 110 peak calls, no console errors. Left uncommitted as requested.
+
+- [x] **Stage 2 detail occlusion, roof morph, far-horizon recenter (2026-12-31):** Kept close detail pools opaque with shared-fog color fades, used per-box LOD morph distances so roofs stay level, and verified four-direction skyline coverage beyond 2km after 4–5km car/noclip travel. 191 tests, typecheck, build, Stage 2 browser audit, and motion audit pass. Left uncommitted for review as requested.
 
 - [ ] **Wide-viewport renderer and pool audit follow-up (2026-12-31):** Added a 2.5M physical-pixel cap and live-slice pool visibility, cut rebake peak to 103 calls, and fixed archetype silhouette measurement to use the same geometric mask as time-of-day. Remaining gates: wide Retina headless 400km/h timing/misses and visual audit's repeated 100km/h temporal FLIP spike / black capture tiles. Not committed.
 
@@ -236,3 +246,15 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 - [x] Pass 4 final verification: locked approach A/B, Beaux-Arts dusk score, visual audit, tests, typecheck, build, and 400 km/h benchmark completed. Commit recorded after review.
 - [x] **Stage 1.5 catch-up and shadow overhead** (`cityStreamer.ts`, `cityBatchPool.ts`, `horizonImpostors.ts`, `environment.ts`): added a drive-mode readiness gate for the committed 120m spawn disk, greedily drained completed urgent shell uploads into the next nearest chunk under the shared 312 KiB city+horizon cap, bounded pending visual admissions at 12, moved the texel-aligned shadow snap to ~24m with a 110m half-extent, and replaced full-ring horizon rescan/sort work with perimeter/annulus updates, cached queued payload estimates, and incremental commit-state slot updates. Fresh Chrome benchmarks: 200 km/h `0/0` hero/Jolt misses, `100%` mean corridor coverage, `18` rebakes, `47` programs, `110` calls, `309,221B` peak uploads; 400 km/h `0/0`, `99.04%` mean coverage, `37` rebakes, `47` programs, `110` calls, `317,274B` peak uploads, `maxImpostorMs 1.2`, and `11,827` visible horizon impostors. Fresh visual audit passes with `0` Grade F and `1.54%` worst silhouette; current Beaux-Arts silhouette is below `1%`, so the older reported `25–27.6%` mismatch was not reproducible. Tests/typecheck/build, motion audit, and visual audit pass.
+
+- [x] **Prioritize close-range LOD0 catch-up after turns and braking** (`src/world/cityStreamer.ts`, `src/main.ts`, `tests/hlodTiers.test.ts`): fixed retained admissions being dropped on replan, passed immediate camera forward into planning, promoted camera-near cells ahead of background queue work, allowed <=80m detail to bypass a >100m tier upload lock, and gated close LOD1 hide on completed core+detail. Six-stage frame telemetry is exposed by `getChunkUploadProgress`; a real-streamer 90° turn test verifies a 25m cell with distant GPU work pending commits core+detail and hides LOD1 in six updates. Verified: 183 tests pass, typecheck and production build pass; motion audit stays within upload/program/draw-call budgets.
+# Active: Noclip Close-Range LOD Catch-Up (2026-12-31)
+
+- [x] Feed free-fly streaming with the controller's actual velocity and immediate camera look direction; keep streaming distance in XZ.
+- [x] Remove the <=80m DETAIL gate from LOD1 -> CORE_SHELL; shell commits when core GPU uploads and retired-slot safety are complete.
+- [x] Add real CityStreamer regression for a 50m-altitude, instant 180° turn and close shell handoff before DETAIL is ready.
+- [x] Run full tests, typecheck, build, and motion audit; report without committing.
+
+- [x] Replace screen-door LOD1/LOD2/detail transitions with smooth LOD1 depth-prepass + equal-depth alpha, late-commit time ramp, opaque LOD2 tier morph, and alpha/scale detail fades; keep the transition data inside existing instanced attributes to avoid WebGL attribute overflow. Verified by transition tests, full suite, typecheck, build, and Chrome motion audit.
+
+- [ ] Restore horizon visibility after sectorization: keep the horizon shader below WebGL vertex-attribute limits and verify a populated live Chrome frame; verify ≥50% sector triangle culling after tightening/validating bounds.

@@ -9,53 +9,92 @@ export interface BreakdownRow {
   calls: number;
 }
 
+export interface RenderInventoryDrawRow {
+  subsystem: string;
+  name: string;
+  geometryKind: 'merged' | 'instanced' | 'mesh';
+  materialType: string;
+  materialName: string;
+  materialCustomProgramKey: string;
+  compiledProgramCacheKey: string;
+  hasOnBeforeCompilePatch: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  objectCount: number;
+  instances: number;
+  triangles: number;
+  mainCalls: number;
+  shadowCallsPerRebake: number;
+}
+
 export interface RenderBreakdown {
+  capturedAt: string;
+  rendererFrame: {
+    calls: number;
+    triangles: number;
+    shadowMapEnabled: boolean;
+    shadowMapAutoUpdate: boolean;
+    shadowMapNeedsUpdate: boolean;
+  };
+  postFx: { active: boolean; estimatedCalls: number; estimatedTriangles: number };
   main: { calls: number; triangles: number; topByTriangles: BreakdownRow[]; topByCalls: BreakdownRow[] };
   shadow: { calls: number; triangles: number; topByTriangles: BreakdownRow[]; topByCalls: BreakdownRow[] };
-  programs: Array<{ name: string; type: string; usedTimes: number; cacheKey: string; users: string[] }>;
+  drawCalls: RenderInventoryDrawRow[];
+  programs: Array<{
+    index: number;
+    name: string;
+    type: string;
+    usedTimes: number;
+    cacheKey: string;
+    dead: boolean;
+    users: string[];
+  }>;
   programCount: number;
 }
 
-function geometryTris(geom: THREE.BufferGeometry): number {
-  const full = geom.index ? geom.index.count : (geom.getAttribute('position')?.count ?? 0);
-  const count = geom.drawRange && Number.isFinite(geom.drawRange.count)
-    ? Math.min(full, geom.drawRange.count)
-    : full;
-  return Math.floor(count / 3);
+function materialCustomKey(material: THREE.Material): string {
+  try {
+    return material.customProgramCacheKey();
+  } catch {
+    return '';
+  }
 }
 
-function collect(scene: THREE.Object3D, frustum: THREE.Frustum, shadowPass: boolean): Map<string, BreakdownRow> {
-  const rows = new Map<string, BreakdownRow>();
-  const sphere = new THREE.Sphere();
-  scene.traverseVisible((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    if (shadowPass && !obj.castShadow) return;
-    const geom = obj.geometry as THREE.BufferGeometry;
-    if (!geom) return;
-    if (obj.frustumCulled && !shadowPass) {
-      if (!geom.boundingSphere) geom.computeBoundingSphere();
-      if (geom.boundingSphere) {
-        sphere.copy(geom.boundingSphere).applyMatrix4(obj.matrixWorld);
-        if (obj instanceof THREE.InstancedMesh && obj.boundingSphere) {
-          sphere.copy(obj.boundingSphere).applyMatrix4(obj.matrixWorld);
-        }
-        if (!frustum.intersectsSphere(sphere)) return;
-      }
-    }
-    const mat = (Array.isArray(obj.material) ? obj.material[0] : obj.material) as THREE.Material;
-    const instances = obj instanceof THREE.InstancedMesh ? obj.count : 1;
-    const key = `${obj.name || '(unnamed)'}|${mat?.name || mat?.type}`;
-    let row = rows.get(key);
-    if (!row) {
-      row = { name: obj.name || '(unnamed)', material: `${mat?.type}:${mat?.name ?? ''}`, meshes: 0, instances: 0, triangles: 0, calls: 0 };
-      rows.set(key, row);
-    }
-    row.meshes += 1;
-    row.instances += instances;
-    row.triangles += geometryTris(geom) * instances;
-    row.calls += 1;
-  });
-  return rows;
+function materialHasCompilePatch(material: THREE.Material): boolean {
+  return material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
+}
+
+function geometryKind(obj: THREE.Mesh): RenderInventoryDrawRow['geometryKind'] {
+  if (obj.userData.isMergedBatch === true) return 'merged';
+  if (obj instanceof THREE.InstancedMesh) return 'instanced';
+  return 'mesh';
+}
+
+function renderSubsystem(obj: THREE.Mesh): string {
+  const name = obj.name.toLowerCase();
+  if (name === 'horizon-impostor-ring' || name.startsWith('horizon-impostor-sector-') || name.startsWith('horizon-impostor-swap-')) {
+    return 'HorizonImpostorManager';
+  }
+  if (name === 'infinite-procedural-ground' || name.includes('road') || name.includes('sidewalk') || name.includes('marking')) {
+    return 'roads-ground';
+  }
+  if (name.startsWith('sky-') || name.includes('atmosphere')) return 'sky-atmosphere-postfx';
+  if (name.startsWith('player-') || name.startsWith('vehicle-') || name.startsWith('debris-player-')) return 'player-dynamic-vehicle';
+  if (obj.userData.isPooledBatch === true || obj.userData.isMergedBatch === true) return 'cityBatchPool';
+  for (let parent = obj.parent; parent; parent = parent.parent) {
+    if (parent.name === 'streetscape') return 'roads-ground';
+    if (parent.name.startsWith('debug-') || parent.name.startsWith('vfx-') || parent.name.startsWith('lookdev-')) return 'debug-helpers';
+  }
+  if (name.startsWith('debug-') || name.startsWith('vfx-') || name.startsWith('lookdev-')) return 'debug-helpers';
+  return 'other';
+}
+
+function buildFrustum(camera: THREE.Camera): THREE.Frustum {
+  const frustum = new THREE.Frustum();
+  frustum.setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+  );
+  return frustum;
 }
 
 function summarize(rows: Map<string, BreakdownRow>) {
@@ -68,38 +107,180 @@ function summarize(rows: Map<string, BreakdownRow>) {
   };
 }
 
-/** CPU-side estimate of what the main and shadow passes submit (dev/audit only; allocates). */
+/** Captures the current scene inventory. Shadow counts are estimates for a shadow-map refresh. */
 export function computeRenderBreakdown(
-  scene: THREE.Object3D,
+  scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   camera: THREE.Camera,
+  renderedFrame?: { calls: number; triangles: number },
+  postFxActive = false,
 ): RenderBreakdown {
-  const frustum = new THREE.Frustum();
-  frustum.setFromProjectionMatrix(
-    new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-  );
-  const usersByKey = new Map<string, Set<string>>();
+  const mainFrustum = buildFrustum(camera);
+  const shadowFrusta: THREE.Frustum[] = [];
   scene.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (const m of mats) {
-      const prog = (renderer.properties.get(m) as { currentProgram?: { cacheKey: string } }).currentProgram;
-      if (!prog) continue;
-      let set = usersByKey.get(prog.cacheKey);
-      if (!set) usersByKey.set(prog.cacheKey, (set = new Set()));
-      set.add(`${obj.name || '?'}[${m.name || m.type}${m.userData?.analyticNightOptions?.chunkFade ? ',chunkFade' : ''}${m.userData?.analyticNightOptions?.distanceFade ? ',distFade' : ''}]`);
+    if (obj instanceof THREE.Light && obj.castShadow && obj.shadow?.camera) {
+      const shadowCamera = obj.shadow.camera;
+      shadowCamera.updateMatrixWorld(true);
+      shadowCamera.matrixWorldInverse.copy(shadowCamera.matrixWorld).invert();
+      shadowFrusta.push(buildFrustum(shadowCamera));
     }
   });
-  const programs = (renderer.info.programs ?? []).map((p) => ({
-    name: p.name,
-    type: (p as unknown as { type?: string }).type ?? '',
-    usedTimes: p.usedTimes,
-    cacheKey: String(p.cacheKey).slice(0, 160),
-    users: Array.from(usersByKey.get(p.cacheKey) ?? []).slice(0, 8),
+
+  const mainRows = new Map<string, BreakdownRow>();
+  const shadowRows = new Map<string, BreakdownRow>();
+  const drawRows = new Map<string, RenderInventoryDrawRow>();
+  const usersByKey = new Map<string, Set<string>>();
+  const sphere = new THREE.Sphere();
+
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const materialList = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const material of materialList) {
+      const prop = renderer.properties.get(material) as { currentProgram?: { cacheKey?: string } };
+      const cacheKey = prop.currentProgram?.cacheKey;
+      if (!cacheKey) continue;
+      let users = usersByKey.get(cacheKey);
+      if (!users) usersByKey.set(cacheKey, (users = new Set()));
+      users.add(`${obj.name || '(unnamed)'}[${material.name || material.type}]`);
+    }
+  });
+
+  scene.traverseVisible((obj) => {
+    if (!(obj instanceof THREE.Mesh) || (obj instanceof THREE.InstancedMesh && obj.count === 0)) return;
+    const materialList = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const geom = obj.geometry as THREE.BufferGeometry;
+    if (!geom) return;
+    const instances = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+    const fullCount = geom.index ? geom.index.count : (geom.getAttribute('position')?.count ?? 0);
+    const drawStart = Math.max(0, geom.drawRange.start || 0);
+    const requestedCount = Number.isFinite(geom.drawRange.count) ? geom.drawRange.count : fullCount;
+    const drawEnd = Math.min(fullCount, drawStart + requestedCount);
+    const groups = geom.groups.length > 0
+      ? geom.groups
+      : [{ start: 0, count: fullCount, materialIndex: 0 }];
+    let mainVisible = true;
+    if (obj.frustumCulled) {
+      if (!geom.boundingSphere) geom.computeBoundingSphere();
+      if (geom.boundingSphere) {
+        sphere.copy(geom.boundingSphere).applyMatrix4(obj.matrixWorld);
+        if (obj instanceof THREE.InstancedMesh && obj.boundingSphere) {
+          sphere.copy(obj.boundingSphere).applyMatrix4(obj.matrixWorld);
+        }
+        mainVisible = mainFrustum.intersectsSphere(sphere);
+      }
+    }
+    const shadowVisible = renderer.shadowMap.enabled && obj.castShadow && shadowFrusta.some((frustum) => {
+      if (!obj.frustumCulled) return true;
+      if (!geom.boundingSphere) geom.computeBoundingSphere();
+      if (!geom.boundingSphere) return true;
+      sphere.copy(geom.boundingSphere).applyMatrix4(obj.matrixWorld);
+      if (obj instanceof THREE.InstancedMesh && obj.boundingSphere) {
+        sphere.copy(obj.boundingSphere).applyMatrix4(obj.matrixWorld);
+      }
+      return frustum.intersectsSphere(sphere);
+    });
+
+    groups.forEach((group) => {
+      const material = materialList[group.materialIndex ?? 0] ?? materialList[0];
+      if (!material || !material.visible) return;
+      const groupStart = Math.max(group.start, drawStart);
+      const groupEnd = Math.min(group.start + group.count, drawEnd);
+      const groupCount = Math.max(0, groupEnd - groupStart);
+      if (groupCount <= 0) return;
+      const triangles = Math.floor(groupCount / 3) * instances;
+      const name = obj.name || '(unnamed)';
+      const kind = geometryKind(obj);
+      const customKey = materialCustomKey(material);
+      const program = (renderer.properties.get(material) as { currentProgram?: { cacheKey?: string } }).currentProgram;
+      const programKey = program?.cacheKey ?? '';
+      const rowKey = `${name}|${kind}|${material.type}|${material.name}|${customKey}|${programKey}|${obj.castShadow}|${obj.receiveShadow}`;
+
+      if (mainVisible) {
+        const row = mainRows.get(rowKey) ?? {
+          name,
+          material: `${material.type}:${material.name}`,
+          meshes: 0,
+          instances: 0,
+          triangles: 0,
+          calls: 0,
+        };
+        row.meshes += 1;
+        row.instances += instances;
+        row.triangles += triangles;
+        row.calls += 1;
+        mainRows.set(rowKey, row);
+      }
+      if (shadowVisible) {
+        const row = shadowRows.get(rowKey) ?? {
+          name,
+          material: `${material.type}:${material.name}`,
+          meshes: 0,
+          instances: 0,
+          triangles: 0,
+          calls: 0,
+        };
+        row.meshes += 1;
+        row.instances += instances;
+        row.triangles += triangles;
+        row.calls += 1;
+        shadowRows.set(rowKey, row);
+      }
+
+      let detail = drawRows.get(rowKey);
+      if (!detail) {
+        detail = {
+          subsystem: renderSubsystem(obj),
+          name,
+          geometryKind: kind,
+          materialType: material.type,
+          materialName: material.name,
+          materialCustomProgramKey: customKey,
+          compiledProgramCacheKey: programKey,
+          hasOnBeforeCompilePatch: materialHasCompilePatch(material),
+          castShadow: obj.castShadow,
+          receiveShadow: obj.receiveShadow,
+          objectCount: 0,
+          instances: 0,
+          triangles: 0,
+          mainCalls: 0,
+          shadowCallsPerRebake: 0,
+        };
+        drawRows.set(rowKey, detail);
+      }
+      detail.objectCount += 1;
+      detail.instances += instances;
+      detail.triangles += triangles;
+      if (mainVisible) detail.mainCalls += 1;
+      if (shadowVisible) detail.shadowCallsPerRebake += 1;
+    });
+  });
+
+  const programs = (renderer.info.programs ?? []).map((program, index) => ({
+    index,
+    name: program.name,
+    type: (program as unknown as { type?: string }).type ?? '',
+    usedTimes: program.usedTimes,
+    cacheKey: String(program.cacheKey),
+    dead: program.usedTimes === 0,
+    users: Array.from(usersByKey.get(program.cacheKey) ?? []),
   }));
   return {
-    main: summarize(collect(scene, frustum, false)),
-    shadow: summarize(collect(scene, frustum, true)),
+    capturedAt: new Date().toISOString(),
+    rendererFrame: {
+      calls: renderedFrame?.calls ?? renderer.info.render.calls,
+      triangles: renderedFrame?.triangles ?? renderer.info.render.triangles,
+      shadowMapEnabled: renderer.shadowMap.enabled,
+      shadowMapAutoUpdate: renderer.shadowMap.autoUpdate,
+      shadowMapNeedsUpdate: renderer.shadowMap.needsUpdate,
+    },
+    postFx: {
+      active: postFxActive,
+      estimatedCalls: postFxActive ? 13 : 0,
+      estimatedTriangles: postFxActive ? 26 : 0,
+    },
+    main: summarize(mainRows),
+    shadow: summarize(shadowRows),
+    drawCalls: Array.from(drawRows.values()).sort((a, b) => a.name.localeCompare(b.name) || a.materialType.localeCompare(b.materialType)),
     programs,
     programCount: programs.length,
   };

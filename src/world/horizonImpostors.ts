@@ -9,37 +9,37 @@ import { type CityConfig, getCellSize } from './config';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
 import {
   CROWN_UPLIGHT_GLSL, FACADE_BAY_STRIDE, FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL,
-  ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT,
+  ROOM_OCCUPANCY_GLSL,
 } from '../lighting/facadeLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { WINDOW_PANE_LIGHTING_GLSL } from '../lighting/windowPaneLighting';
 import { HorizonShadowMap } from './horizonShadowMap';
-import {
-  HLOD_LOD1_LOD0_DITHER_BAND_M,
-  HLOD_LOD2_LOD1_DITHER_BAND_M,
-} from './hlodTiers';
-import {
-  computeRooftopSilhouetteBoxes,
-  computeTierLayout,
-} from './manhattan/ManhattanBuildingGenerator';
+import { computeRooftopSilhouetteBoxes, computeTierLayout } from './manhattan/ManhattanBuildingGenerator';
+import { buildHlodMacroMassingBoxes } from './hlodSilhouette';
 import { type ArchitecturalStyle, METRIC, STYLE_PALETTES } from './manhattan/types';
 import { stripHiddenBottomFaces } from './manhattan/geometryUtils';
 import { RENDER_ORDER } from '../rendering/renderOrder';
 import { canHideImpostorForChunk } from './chunkLifecycle';
+import {
+  hasActiveLod1Swap,
+  LOD1_SWAP_INNER_M,
+  LOD1_SWAP_OUTER_M,
+  LOD1_SWAP_TIME_SECONDS,
+  type Lod1SwapState,
+} from './lodTransitions';
 
-const MAX_IMPOSTOR_INSTANCES = 28000;
-// Re-evaluate the 40m LOD2/LOD1 overlap at half-cell intervals so its dither
-// band cannot be skipped by a 190m ring recenter.
+// Every LOD2 cell now carries the same macro shaft/setback/crown boxes as LOD1.
+// 96k slots cover a full 2.6km ring while retaining one instanced draw per pass.
+const MAX_IMPOSTOR_INSTANCES = 96000;
+export const HORIZON_SECTOR_COUNT = 8;
+const HORIZON_SECTOR_CAPACITY = MAX_IMPOSTOR_INSTANCES / HORIZON_SECTOR_COUNT;
+const MAX_HORIZON_CELLS_PER_FRAME = 32;
 const IMPOSTOR_REBUILD_STRIDE_CELLS = 1;
 
 const IMP_TIER_LOD2 = 0;
 const IMP_TIER_LOD1 = 1;
-const IMP_TIER_LOD2_BLEND = 2;
-const IMP_TIER_LOD1_BLEND = 3;
 const IMP_VIS_LOD2 = 102;
 const IMP_VIS_LOD1 = 153;
-const IMP_VIS_LOD2_BLEND = 82;
-const IMP_VIS_LOD1_BLEND = 173;
 const IMP_VIS_COMMITTED_LOD1 = 230;
 
 export interface HlodTierCounts {
@@ -51,6 +51,14 @@ export interface HlodTierCounts {
 
 function styleToId(style: ArchitecturalStyle): number {
   return style === 'international' ? 2 : style === 'beaux-arts' ? 1 : 0;
+}
+
+const compareSlotIndices = (a: number, b: number): number => a - b;
+
+/** Slot 0 is the inner disk; slots 1..7 are equal outer radial wedges. */
+export function getHorizonSectorIndex(dx: number, dz: number): number {
+  const angle = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2);
+  return 1 + Math.min(6, Math.floor((angle / (Math.PI * 2)) * (HORIZON_SECTOR_COUNT - 1)));
 }
 
 const LINEAR_PALETTE_BYTES = new Map<number, number>();
@@ -79,49 +87,70 @@ function packColorBytes(target: Uint8Array, offset: number, hex: number): void {
  * Built directly on THREE.MeshStandardMaterial + onBeforeCompile so distant impostors
  * execute the EXACT same GGX BRDF, PMREM IBL reflections, HemisphereLight, DirectionalLight,
  * shared height fog, exposure, tone mapping, and 32^3 3D LUT as real buildings.
- * - Retired instances collapse in the vertex shader; only committed LOD1 proxy fragments use IGN discard in the 25m swap band.
+ * - Retired instances collapse in the vertex shader; committed LOD1 proxies use two shared opaque-depth/alpha passes.
  * - Samples 3 baked orthographic G-buffer atlases (albedo+AO, normal+ORM, window mask).
  */
 export class HorizonImpostorManager {
-  readonly mesh: THREE.InstancedMesh;
+  /** Group root keeps the legacy visibility handle while each radial sector owns a cullable draw. */
+  readonly mesh: THREE.Group;
+  readonly sectorMeshes: THREE.InstancedMesh[] = [];
+  readonly sectorDepthMeshes: THREE.InstancedMesh[] = [];
+  readonly sectorBlendMeshes: THREE.InstancedMesh[] = [];
+  readonly primaryMesh: THREE.InstancedMesh;
+  readonly transitionDepthMesh: THREE.InstancedMesh;
+  readonly transitionBlendMesh: THREE.InstancedMesh;
   readonly material: THREE.MeshStandardMaterial;
+  readonly transitionDepthMaterial: THREE.MeshStandardMaterial;
+  readonly transitionBlendMaterial: THREE.MeshStandardMaterial;
   readonly uniforms: Record<string, THREE.IUniform>;
   readonly shadowHeightMap: HorizonShadowMap;
-  private readonly geometry: THREE.BufferGeometry;
+  private readonly sectorGeometries: THREE.BufferGeometry[] = [];
+  private readonly sectorBounds = Array.from({ length: HORIZON_SECTOR_COUNT }, () => new THREE.Box3());
+  private readonly sectorBoundsMin = new THREE.Vector3();
+  private readonly sectorBoundsMax = new THREE.Vector3();
+  private readonly sectorFrustum = new THREE.Frustum();
+  private readonly sectorProjectionView = new THREE.Matrix4();
+  private transitionActive = false;
+  private readonly instanceMatrices = new Float32Array(MAX_IMPOSTOR_INSTANCES * 16);
+  private readonly sectorHighWater = new Uint16Array(HORIZON_SECTOR_COUNT);
+  private readonly sectorFreeSlots: number[][] = Array.from({ length: HORIZON_SECTOR_COUNT }, () => []);
+  private readonly masonryAttrs: THREE.InstancedBufferAttribute[] = [];
+  private readonly spandrelAttrs: THREE.InstancedBufferAttribute[] = [];
+  private readonly trimAttrs: THREE.InstancedBufferAttribute[] = [];
+  private readonly layoutAttrs: THREE.InstancedBufferAttribute[] = [];
+  private readonly styleSeedAttrs: THREE.InstancedBufferAttribute[] = [];
+  private readonly boundsAttrs: THREE.InstancedBufferAttribute[] = [];
+  private readonly originAttrs: THREE.InstancedBufferAttribute[] = [];
+  private readonly visibilityAttrs: THREE.InstancedBufferAttribute[] = [];
   private readonly config: CityConfig;
 
   // Compact packed instanced attributes
-  private readonly masonryColors = new Uint8Array(MAX_IMPOSTOR_INSTANCES * 3);
+  private readonly masonryColors = new Uint8Array(MAX_IMPOSTOR_INSTANCES * 4);
   private readonly spandrelColors = new Uint8Array(MAX_IMPOSTOR_INSTANCES * 3);
   private readonly trimColors = new Uint8Array(MAX_IMPOSTOR_INSTANCES * 3);
   private readonly layoutMetrics = new Float32Array(MAX_IMPOSTOR_INSTANCES * 4);
-  private readonly styleIds = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
-  private readonly windowMetrics = new Float32Array(MAX_IMPOSTOR_INSTANCES * 4);
+  // style id (0..5) plus the high seed byte * 8 preserves room-hash inputs
+  // while using one vertex attribute instead of separate style/window vectors.
+  private readonly styleSeeds = new Float32Array(MAX_IMPOSTOR_INSTANCES);
   private readonly tierBounds = new Float32Array(MAX_IMPOSTOR_INSTANCES * 3);
   private readonly localOrigins = new Float32Array(MAX_IMPOSTOR_INSTANCES * 2);
   private readonly visibilityFlags = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
   private readonly tierFlags = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
-
-  private readonly masonryAttr: THREE.InstancedBufferAttribute;
-  private readonly spandrelAttr: THREE.InstancedBufferAttribute;
-  private readonly trimAttr: THREE.InstancedBufferAttribute;
-  private readonly layoutAttr: THREE.InstancedBufferAttribute;
-  private readonly styleAttr: THREE.InstancedBufferAttribute;
-  private readonly windowMetricsAttr: THREE.InstancedBufferAttribute;
-  private readonly boundsAttr: THREE.InstancedBufferAttribute;
-  private readonly originAttr: THREE.InstancedBufferAttribute;
-  private readonly visibilityAttr: THREE.InstancedBufferAttribute;
+  private readonly coreSlotFlags = new Uint8Array(MAX_IMPOSTOR_INSTANCES);
 
   private readonly instanceCellKeys: string[] = [];
   private readonly cellToSlots = new Map<string, { slots: number[]; detailed: boolean }>();
   private readonly committedCellState = new Map<string, boolean>();
-  private readonly freeSlots: number[] = [];
+  private readonly transitionStates = new Map<string, Lod1SwapState>();
+  private readonly transitionStateList: Lod1SwapState[] = [];
+  private readonly dirtyVisibilitySlots: number[] = [];
+  private readonly dirtyMasonrySlots: number[] = [];
   private readonly pendingRingAdds: Array<{
     cx: number; cz: number; key: string; detailed: boolean; distSq: number; estimatedBytes?: number;
     payload?: {
       cell: ReturnType<typeof generateCell>;
       layout: ReturnType<typeof computeTierLayout>;
-      crownBoxes?: ReturnType<typeof computeRooftopSilhouetteBoxes>;
+      macroBoxes?: ReturnType<typeof buildHlodMacroMassingBoxes>;
     };
   }> = [];
   private pendingRingCursor = 0;
@@ -141,21 +170,22 @@ export class HorizonImpostorManager {
     const entry = this.cellToSlots.get(key);
     const instances = (entry?.slots ?? []).map((slot) => {
       const m = slot * 16;
-      const c = slot * 3;
+      const c = slot * 4;
       const q = slot * 4;
       const b = slot * 3;
       const o = slot * 2;
       return {
         slot,
         visible: this.visibilityFlags[slot] / 255,
-        matrix: Array.from(this.mesh.instanceMatrix.array.slice(m, m + 16)),
+        matrix: Array.from(this.instanceMatrices.slice(m, m + 16)),
         masonryColor: Array.from(this.masonryColors.slice(c, c + 3)),
+        masonryAlpha: this.masonryColors[c + 3],
         spandrelColor: Array.from(this.spandrelColors.slice(c, c + 3)),
         trimColor: Array.from(this.trimColors.slice(c, c + 3)),
         layoutMetrics: Array.from(this.layoutMetrics.slice(q, q + 4)),
-        styleId: this.styleIds[slot],
+        styleId: this.styleSeeds[slot] % 8,
+        roomSeedHighByte: Math.floor(this.styleSeeds[slot] / 8),
         tierBounds: Array.from(this.tierBounds.slice(b, b + 3)),
-        windowMetrics: Array.from(this.windowMetrics.slice(q, q + 4)),
         localOrigin: Array.from(this.localOrigins.slice(o, o + 2)),
       };
     });
@@ -164,9 +194,9 @@ export class HorizonImpostorManager {
 
   /** Audit-only visibility isolation for a locked single-cell LOD seam capture. */
   setOnlyCellVisibleForAudit(key: string | null): void {
-    let start = this.mesh.count;
+    let start = MAX_IMPOSTOR_INSTANCES;
     let end = -1;
-    for (let slot = 0; slot < this.mesh.count; slot++) {
+    for (let slot = 0; slot < MAX_IMPOSTOR_INSTANCES; slot++) {
       const target = key && this.instanceCellKeys[slot] === key ? IMP_VIS_LOD1 : 0;
       if (this.visibilityFlags[slot] === target) continue;
       this.visibilityFlags[slot] = target;
@@ -174,9 +204,7 @@ export class HorizonImpostorManager {
       end = slot;
     }
     if (end >= start) {
-      this.visibilityAttr.addUpdateRange(start, end - start + 1);
-      this.visibilityAttr.needsUpdate = true;
-      this.pendingUploadBytes += end - start + 1;
+      this.pendingUploadBytes += this.markSlotRange(this.visibilityAttrs, start, end - start + 1);
     }
   }
 
@@ -184,7 +212,7 @@ export class HorizonImpostorManager {
   setCellVisibleForAudit(key: string, visible: boolean): void {
     const entry = this.cellToSlots.get(key);
     if (!entry) return;
-    let start = this.mesh.count;
+    let start = MAX_IMPOSTOR_INSTANCES;
     let end = -1;
     const target = visible ? IMP_VIS_LOD1 : 0;
     for (const slot of entry.slots) {
@@ -194,9 +222,7 @@ export class HorizonImpostorManager {
       end = Math.max(end, slot);
     }
     if (end >= start) {
-      this.visibilityAttr.addUpdateRange(start, end - start + 1);
-      this.visibilityAttr.needsUpdate = true;
-      this.pendingUploadBytes += end - start + 1;
+      this.pendingUploadBytes += this.markSlotRange(this.visibilityAttrs, start, end - start + 1);
     }
   }
 
@@ -207,31 +233,186 @@ export class HorizonImpostorManager {
     return entry.slots.map((slot) => this.visibilityFlags[slot]);
   }
 
+  private markSlotRange(attrs: THREE.InstancedBufferAttribute[], startSlot: number, countSlots: number): number {
+    if (countSlots <= 0) return 0;
+    const itemSize = attrs[0]?.itemSize ?? 1;
+    const endSlot = startSlot + countSlots;
+    let bytes = 0;
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const sectorStart = sector * HORIZON_SECTOR_CAPACITY;
+      const sectorEnd = sectorStart + HORIZON_SECTOR_CAPACITY;
+      const overlapStart = Math.max(startSlot, sectorStart);
+      const overlapEnd = Math.min(endSlot, sectorEnd);
+      if (overlapEnd <= overlapStart) continue;
+      const attr = attrs[sector];
+      const localStart = (overlapStart - sectorStart) * itemSize;
+      const count = (overlapEnd - overlapStart) * itemSize;
+      attr.addUpdateRange(localStart, count);
+      attr.needsUpdate = true;
+      bytes += count * attr.array.BYTES_PER_ELEMENT;
+    }
+    return bytes;
+  }
+
+  private markDirtySlots(attrs: THREE.InstancedBufferAttribute[], slots: number[], maxGap = 4): number {
+    if (slots.length === 0) return 0;
+    slots.sort(compareSlotIndices);
+    let bytes = 0;
+    let start = slots[0];
+    let end = start;
+    const flush = () => { bytes += this.markSlotRange(attrs, start, end - start + 1); };
+    for (let i = 1; i < slots.length; i++) {
+      const slot = slots[i];
+      if (slot <= end + maxGap + 1) {
+        end = slot;
+      } else {
+        flush();
+        start = end = slot;
+      }
+    }
+    flush();
+    slots.length = 0;
+    return bytes;
+  }
+
+  private syncSectorCountsAndBounds(): void {
+    const sphere = new THREE.Sphere();
+    const point = new THREE.Vector3();
+    const farA = new THREE.Vector3();
+    const farB = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const count = this.sectorHighWater[sector];
+      const main = this.sectorMeshes[sector];
+      const depth = this.sectorDepthMeshes[sector];
+      const blend = this.sectorBlendMeshes[sector];
+      main.count = depth.count = blend.count = count;
+      const base = sector * HORIZON_SECTOR_CAPACITY;
+      let firstSlot = -1;
+      let maxHalfDiagonal = 0;
+      const bounds = this.sectorBounds[sector].makeEmpty();
+      for (let local = 0; local < count; local++) {
+        const slot = base + local;
+        if (!this.instanceCellKeys[slot]) continue;
+        const o = slot * 16;
+        const hx = Math.abs(this.instanceMatrices[o]) * 0.5;
+        const hy = Math.abs(this.instanceMatrices[o + 5]) * 0.5;
+        const hz = Math.abs(this.instanceMatrices[o + 10]) * 0.5;
+        if (firstSlot < 0) firstSlot = slot;
+        maxHalfDiagonal = Math.max(maxHalfDiagonal, Math.hypot(hx, hy, hz));
+        this.sectorBoundsMin.set(
+          this.instanceMatrices[o + 12] - hx,
+          this.instanceMatrices[o + 13] - hy,
+          this.instanceMatrices[o + 14] - hz,
+        );
+        this.sectorBoundsMax.set(
+          this.instanceMatrices[o + 12] + hx,
+          this.instanceMatrices[o + 13] + hy,
+          this.instanceMatrices[o + 14] + hz,
+        );
+        bounds.expandByPoint(this.sectorBoundsMin).expandByPoint(this.sectorBoundsMax);
+      }
+      if (firstSlot < 0) {
+        sphere.center.set(0, 0, 0);
+        sphere.radius = 0;
+        bounds.min.set(0, 0, 0);
+        bounds.max.set(0, 0, 0);
+      } else {
+        const getPoint = (slot: number, target: THREE.Vector3) => {
+          const o = slot * 16;
+          return target.set(this.instanceMatrices[o + 12], this.instanceMatrices[o + 13], this.instanceMatrices[o + 14]);
+        };
+        getPoint(firstSlot, farA);
+        let farthest = -1;
+        for (let local = 0; local < count; local++) {
+          const slot = base + local;
+          if (!this.instanceCellKeys[slot]) continue;
+          getPoint(slot, point);
+          const d = farA.distanceToSquared(point);
+          if (d > farthest) { farthest = d; getPoint(slot, farB); }
+        }
+        farthest = -1;
+        for (let local = 0; local < count; local++) {
+          const slot = base + local;
+          if (!this.instanceCellKeys[slot]) continue;
+          getPoint(slot, point);
+          const d = farB.distanceToSquared(point);
+          if (d > farthest) { farthest = d; getPoint(slot, center); }
+        }
+        sphere.center.copy(farB).add(center).multiplyScalar(0.5);
+        sphere.radius = Math.sqrt(farthest) * 0.5;
+        for (let local = 0; local < count; local++) {
+          const slot = base + local;
+          if (!this.instanceCellKeys[slot]) continue;
+          getPoint(slot, point);
+          const distance = point.distanceTo(sphere.center);
+          if (distance > sphere.radius) {
+            const nextRadius = (sphere.radius + distance) * 0.5;
+            sphere.center.addScaledVector(point.sub(sphere.center), (nextRadius - sphere.radius) / distance);
+            sphere.radius = nextRadius;
+          }
+        }
+        sphere.radius += maxHalfDiagonal;
+      }
+      main.boundingSphere = sphere.clone();
+      depth.boundingSphere = sphere.clone();
+      blend.boundingSphere = sphere.clone();
+    }
+  }
+
+  /**
+   * Apply tight world-space sector bounds before scene traversal. Three's default
+   * InstancedMesh sphere test cannot reject radial wedges whose enclosing spheres
+   * include the camera, so it leaves the whole skyline active.
+   */
+  updateFrustumVisibility(camera: THREE.Camera): void {
+    camera.updateMatrixWorld(true);
+    this.sectorProjectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.sectorFrustum.setFromProjectionMatrix(this.sectorProjectionView);
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const main = this.sectorMeshes[sector];
+      const inView = this.mesh.visible && main.count > 0 && this.sectorFrustum.intersectsBox(this.sectorBounds[sector]);
+      main.visible = inView;
+      this.sectorDepthMeshes[sector].visible = inView && this.transitionActive;
+      this.sectorBlendMeshes[sector].visible = inView && this.transitionActive;
+    }
+  }
+
   constructor(config: CityConfig) {
     this.config = config;
     this.shadowHeightMap = new HorizonShadowMap(config);
-    this.geometry = stripHiddenBottomFaces(new THREE.BoxGeometry(1, 1, 1));
-    this.geometry.deleteAttribute('uv');
+    const makeSectorAttribute = <T extends Uint8Array | Float32Array>(array: T, itemSize: number, normalized = false) => {
+      const attrs: THREE.InstancedBufferAttribute[] = [];
+      for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+        const start = sector * HORIZON_SECTOR_CAPACITY * itemSize;
+        const end = start + HORIZON_SECTOR_CAPACITY * itemSize;
+        attrs.push(new THREE.InstancedBufferAttribute(array.subarray(start, end), itemSize, normalized).setUsage(THREE.DynamicDrawUsage));
+      }
+      return attrs;
+    };
+    const baseGeometry = stripHiddenBottomFaces(new THREE.BoxGeometry(1, 1, 1));
+    baseGeometry.deleteAttribute('uv');
+    this.masonryAttrs.push(...makeSectorAttribute(this.masonryColors, 4, true));
+    this.spandrelAttrs.push(...makeSectorAttribute(this.spandrelColors, 3, true));
+    this.trimAttrs.push(...makeSectorAttribute(this.trimColors, 3, true));
+    this.layoutAttrs.push(...makeSectorAttribute(this.layoutMetrics, 4));
+    this.styleSeedAttrs.push(...makeSectorAttribute(this.styleSeeds, 1));
+    this.boundsAttrs.push(...makeSectorAttribute(this.tierBounds, 3));
+    this.originAttrs.push(...makeSectorAttribute(this.localOrigins, 2));
+    this.visibilityAttrs.push(...makeSectorAttribute(this.visibilityFlags, 1, true));
 
-    this.masonryAttr = new THREE.InstancedBufferAttribute(this.masonryColors, 3, true);
-    this.spandrelAttr = new THREE.InstancedBufferAttribute(this.spandrelColors, 3, true);
-    this.trimAttr = new THREE.InstancedBufferAttribute(this.trimColors, 3, true);
-    this.layoutAttr = new THREE.InstancedBufferAttribute(this.layoutMetrics, 4);
-    this.styleAttr = new THREE.InstancedBufferAttribute(this.styleIds, 1, false);
-    this.windowMetricsAttr = new THREE.InstancedBufferAttribute(this.windowMetrics, 4);
-    this.boundsAttr = new THREE.InstancedBufferAttribute(this.tierBounds, 3);
-    this.originAttr = new THREE.InstancedBufferAttribute(this.localOrigins, 2);
-    this.visibilityAttr = new THREE.InstancedBufferAttribute(this.visibilityFlags, 1, true);
-
-    this.geometry.setAttribute('aMasonryColor', this.masonryAttr);
-    this.geometry.setAttribute('aSpandrelColor', this.spandrelAttr);
-    this.geometry.setAttribute('aTrimColor', this.trimAttr);
-    this.geometry.setAttribute('aLayoutMetrics', this.layoutAttr);
-    this.geometry.setAttribute('aStyleId', this.styleAttr);
-    this.geometry.setAttribute('aTierBounds', this.boundsAttr);
-    this.geometry.setAttribute('aWindowMetrics', this.windowMetricsAttr);
-    this.geometry.setAttribute('aLocalOrigin', this.originAttr);
-    this.geometry.setAttribute('aVisibility', this.visibilityAttr);
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const geometry = baseGeometry.clone();
+      geometry.setAttribute('aMasonryColor', this.masonryAttrs[sector]);
+      geometry.setAttribute('aSpandrelColor', this.spandrelAttrs[sector]);
+      geometry.setAttribute('aTrimColor', this.trimAttrs[sector]);
+      geometry.setAttribute('aLayoutMetrics', this.layoutAttrs[sector]);
+      geometry.setAttribute('aStyleSeed', this.styleSeedAttrs[sector]);
+      geometry.setAttribute('aTierBounds', this.boundsAttrs[sector]);
+      geometry.setAttribute('aLocalOrigin', this.originAttrs[sector]);
+      geometry.setAttribute('aVisibility', this.visibilityAttrs[sector]);
+      this.sectorGeometries.push(geometry);
+    }
 
     this.uniforms = {
       ...HORIZON_SHADOW_UNIFORMS,
@@ -249,8 +430,7 @@ export class HorizonImpostorManager {
       uImpostorFogEnabled: { value: CITY_CONFIG.horizon.impostorFogEnabled ? 1.0 : 0.0 },
       uVertexAoIntensity: { value: CITY_CONFIG.horizon.impostorVertexAoIntensity },
       uLod0HeroRadiusM: { value: CITY_CONFIG.streaming.chunkLoadRadius },
-      uLod1ProxyRadiusM: { value: CITY_CONFIG.horizon.lod1ProxyRadiusM },
-      uLod2Lod1BandM: { value: HLOD_LOD2_LOD1_DITHER_BAND_M },
+      uHlodNowSeconds: { value: 0 },
       uSunPerMeter: { value: new THREE.Vector2(0.49 / 0.53, 0.69 / 0.53) },
       uSkyZenithColor: { value: new THREE.Color(CITY_CONFIG.skyDome.zenithColor) },
       uFogColor: ANALYTIC_NIGHT_UNIFORMS.uFogColor,
@@ -278,30 +458,28 @@ export class HorizonImpostorManager {
       toneMapped: true,
       transparent: false,
     });
-    this.material.customProgramCacheKey = () => 'horizon-impostor-pbr-lod1-ign-v2';
+    this.material.customProgramCacheKey = () => 'horizon-impostor-pbr-smooth-hlod-v4-packed-seed';
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms);
+      shader.uniforms.uHlodRenderPass = { value: 0.0 };
 
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           /* glsl */ `
           #include <common>
-          attribute vec3 aMasonryColor;
+          attribute vec4 aMasonryColor;
           attribute vec3 aSpandrelColor;
           attribute vec3 aTrimColor;
           attribute vec4 aLayoutMetrics;
-          attribute float aStyleId;
+          attribute float aStyleSeed;
           attribute vec3 aTierBounds;
-          attribute vec4 aWindowMetrics;
           attribute vec2 aLocalOrigin;
           attribute float aVisibility;
-          varying float vImpSwapFadeActive;
-          varying float vImpLod1Tier;
-          varying float vImpLodTransitionActive;
+          varying float vImpSwapOpacity;
+          uniform float uHlodRenderPass;
+          uniform float uHlodNowSeconds;
           uniform float uLod0HeroRadiusM;
-          uniform float uLod1ProxyRadiusM;
-          uniform float uLod2Lod1BandM;
           uniform float uVertexAoIntensity;
 
           varying vec3 vImpWorldPos;
@@ -311,7 +489,7 @@ export class HorizonImpostorManager {
           varying vec3 vSpandrelColor;
           varying vec3 vTrimColor;
           flat varying vec4 vLayoutMetrics;
-          flat varying vec4 vWindowMetrics;
+          flat varying float vRoomSeedHighByte;
           varying float vStyleId;
           varying vec3 vTierBounds;
           varying vec2 vLocalOrigin;
@@ -323,21 +501,33 @@ export class HorizonImpostorManager {
         .replace(
           '#include <project_vertex>',
           /* glsl */ `
-          if (aVisibility < 0.25) {
+          bool isCommittedLod1 = aVisibility >= 0.85;
+          if (aVisibility < 0.25 || (uHlodRenderPass < 0.5 && isCommittedLod1) ||
+              (uHlodRenderPass > 0.5 && !isCommittedLod1)) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
-          vImpLod1Tier = step(0.50, aVisibility);
-          vImpLodTransitionActive =
-            step(0.28, aVisibility) * (1.0 - step(0.38, aVisibility)) +
-            step(0.62, aVisibility) * (1.0 - step(0.75, aVisibility));
-          vImpSwapFadeActive = step(0.85, aVisibility);
-          vMasonryColor = aMasonryColor;
+          vImpSwapOpacity = 1.0;
+          if (isCommittedLod1) {
+            vec3 committedOrigin = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+            float swapDistance = length(committedOrigin.xz - cameraPosition.xz);
+            float distanceOpacity = smoothstep(${LOD1_SWAP_INNER_M.toFixed(1)}, ${LOD1_SWAP_OUTER_M.toFixed(1)}, swapDistance);
+            float elapsed = aMasonryColor.a > 0.999 ? 1.0 : fract(uHlodNowSeconds - aMasonryColor.a);
+            float timeOpacity = aMasonryColor.a > 0.999
+              ? 0.0
+              : 1.0 - smoothstep(0.0, ${LOD1_SWAP_TIME_SECONDS.toFixed(2)}, elapsed);
+            vImpSwapOpacity = max(distanceOpacity, timeOpacity);
+            if (vImpSwapOpacity <= 0.001) {
+              gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+              return;
+            }
+          }
+          vMasonryColor = aMasonryColor.rgb;
           vSpandrelColor = aSpandrelColor;
           vTrimColor = aTrimColor;
           vLayoutMetrics = aLayoutMetrics;
-          vWindowMetrics = aWindowMetrics;
-          vStyleId = aStyleId;
+          vStyleId = mod(aStyleSeed, 8.0);
+          vRoomSeedHighByte = floor(aStyleSeed / 8.0);
           vTierBounds = aTierBounds;
           vLocalOrigin = aLocalOrigin;
           vImpLocalNormal = normal;
@@ -388,8 +578,7 @@ export class HorizonImpostorManager {
           uniform float uImpostorFogEnabled;
           uniform float uAtlasEnabled;
           uniform float uLod0HeroRadiusM;
-          uniform float uLod1ProxyRadiusM;
-          uniform float uLod2Lod1BandM;
+          uniform float uHlodRenderPass;
           uniform float uAtlasAoStrength;
           uniform sampler2D uAtlasAlbedoAo;
           uniform sampler2D uAtlasNormalOrm;
@@ -402,16 +591,14 @@ export class HorizonImpostorManager {
           varying vec3 vSpandrelColor;
           varying vec3 vTrimColor;
           flat varying vec4 vLayoutMetrics;
-          flat varying vec4 vWindowMetrics;
+          flat varying float vRoomSeedHighByte;
           varying float vStyleId;
           varying vec3 vTierBounds;
           varying vec2 vLocalOrigin;
           varying float vImpAo;
           varying vec4 vRoofMetrics;
           varying float vImpFogDepth;
-          varying float vImpSwapFadeActive;
-          varying float vImpLod1Tier;
-          varying float vImpLodTransitionActive;
+          varying float vImpSwapOpacity;
 
           ${SHARED_HEIGHT_FOG_GLSL}
           ${HORIZON_SHADOW_GLSL}
@@ -504,7 +691,7 @@ export class HorizonImpostorManager {
               float rawBayG = floor(impGrid.x);
               float faceBayCountG = ceil((abs(impN.x) > 0.5 ? vRoofMetrics.w : vRoofMetrics.z) / impBayW);
               float orientedBayG = (faceG == 1.0 || faceG == 2.0) ? faceBayCountG - 1.0 - rawBayG : rawBayG;
-              vec4 rkG = vec4(vLayoutMetrics.w, isPodG ? 0.0 : floor(impGrid.y), orientedBayG + faceG * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
+              vec4 rkG = vec4(vLayoutMetrics.w, isPodG ? 0.0 : floor(impGrid.y), orientedBayG + faceG * ${FACADE_BAY_STRIDE}.0, vRoomSeedHighByte);
               float blindG = isPodG ? 0.0 : step(1.0 - facadeBlindHeight(rkG), impBayUv.y);
               // International's real parallax glass carries a cool sky/PMREM fill during
               // daylight. Keep the macro pane brighter and bluer than the limestone atlas
@@ -628,7 +815,7 @@ export class HorizonImpostorManager {
             float orientedBay = (face == 1.0 || face == 2.0) ? faceBayCount - 1.0 - bay : bay;
             float style = isPodium ? 3.0 : vStyleId;
             float floorIdx = isPodium ? 0.0 : floor(impGrid.y);
-            vec4 roomKey = vec4(vLayoutMetrics.w, floorIdx, orientedBay + face * ${FACADE_BAY_STRIDE}.0, vWindowMetrics.w);
+            vec4 roomKey = vec4(vLayoutMetrics.w, floorIdx, orientedBay + face * ${FACADE_BAY_STRIDE}.0, vRoomSeedHighByte);
             float litMask = facadeRoomLit(roomKey, style);
             float roomSeed = facadeRoomHash(roomKey, 127u);
             float blind = isPodium ? 0.0 : step(1.0 - facadeBlindHeight(roomKey), impBayUv.y);
@@ -645,7 +832,7 @@ export class HorizonImpostorManager {
             impWindowEmissive = room * (litMask * impIsGlass);
             totalEmissiveRadiance += impWindowEmissive;
           }
-          if (vTierBounds.z > 0.5) {
+          if (vTierBounds.z > 0.25 && vTierBounds.z < 1.5) {
             totalEmissiveRadiance += illuminatedCrown(vImpWorldPos.y - vTierBounds.x, impN.y);
           }
           `,
@@ -708,33 +895,7 @@ export class HorizonImpostorManager {
           if (uAmbientShadowFloor > 0.001) {
             outgoingLight = max(outgoingLight, diffuseColor.rgb * (uAmbientShadowFloor * impCanyonMask));
           }
-          float impDistanceToCamera = length(vImpWorldPos.xz - cameraPosition.xz);
-          float impIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-          float impCoverage = 1.0;
-          float impKeepBelowThreshold = 1.0;
-          if (vImpLodTransitionActive > 0.5) {
-            float lod1HalfBand = uLod2Lod1BandM * 0.5;
-            float lod1Coverage = 1.0 - smoothstep(
-              uLod1ProxyRadiusM - lod1HalfBand,
-              uLod1ProxyRadiusM + lod1HalfBand,
-              impDistanceToCamera
-            );
-            impCoverage = lod1Coverage;
-            impKeepBelowThreshold = vImpLod1Tier;
-          }
-          if (vImpSwapFadeActive > 0.5) {
-            float swapRadius = uLod0HeroRadiusM;
-            float proxyCoverage = clamp(
-              (impDistanceToCamera - (swapRadius - ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)})) /
-                ${HLOD_LOD1_LOD0_DITHER_BAND_M.toFixed(1)},
-              0.0,
-              1.0
-            );
-            impCoverage = proxyCoverage;
-            impKeepBelowThreshold = 1.0;
-          }
-          if ((impKeepBelowThreshold > 0.5 && impIgn > impCoverage) ||
-              (impKeepBelowThreshold <= 0.5 && impIgn <= impCoverage)) discard;
+          if (uHlodRenderPass > 1.5) diffuseColor.a *= vImpSwapOpacity;
           #include <opaque_fragment>
           `,
         )
@@ -775,26 +936,85 @@ export class HorizonImpostorManager {
         .replace('#include <fog_fragment>', '');
     };
 
+    const baseProgramKey = this.material.customProgramCacheKey();
+    const baseCompile = this.material.onBeforeCompile;
+    this.transitionDepthMaterial = this.material.clone();
+    this.transitionDepthMaterial.name = 'horizon-impostor-swap-depth';
+    this.transitionDepthMaterial.onBeforeCompile = (shader, renderer) => {
+      baseCompile.call(this.material, shader, renderer);
+      shader.uniforms.uHlodRenderPass = { value: 1.0 };
+    };
+    this.transitionDepthMaterial.customProgramCacheKey = () => `${baseProgramKey}-swap-depth`;
+    this.transitionDepthMaterial.colorWrite = false;
+    this.transitionDepthMaterial.depthWrite = true;
+    this.transitionDepthMaterial.depthFunc = THREE.LessEqualDepth;
+    this.transitionDepthMaterial.transparent = false;
+    this.transitionDepthMaterial.polygonOffset = true;
+    this.transitionDepthMaterial.polygonOffsetFactor = -1;
+    this.transitionDepthMaterial.polygonOffsetUnits = -1;
+
+    this.transitionBlendMaterial = this.material.clone();
+    this.transitionBlendMaterial.name = 'horizon-impostor-swap-blend';
+    this.transitionBlendMaterial.onBeforeCompile = (shader, renderer) => {
+      baseCompile.call(this.material, shader, renderer);
+      shader.uniforms.uHlodRenderPass = { value: 2.0 };
+    };
+    this.transitionBlendMaterial.customProgramCacheKey = () => `${baseProgramKey}-swap-blend`;
+    this.transitionBlendMaterial.transparent = true;
+    this.transitionBlendMaterial.depthWrite = false;
+    this.transitionBlendMaterial.depthFunc = THREE.EqualDepth;
+    this.transitionBlendMaterial.blending = THREE.NormalBlending;
+    this.transitionBlendMaterial.polygonOffset = true;
+    this.transitionBlendMaterial.polygonOffsetFactor = -1;
+    this.transitionBlendMaterial.polygonOffsetUnits = -1;
+
     this.loadBakedAtlases();
 
-    this.mesh = new THREE.InstancedMesh(this.geometry, this.material, MAX_IMPOSTOR_INSTANCES);
+    this.mesh = new THREE.Group();
     this.mesh.name = 'horizon-impostor-ring';
-    this.mesh.count = 0;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.visibilityAttr.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.castShadow = false;
-    this.mesh.receiveShadow = false;
-    this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.updateMatrix();
-    this.mesh.renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? RENDER_ORDER.HORIZON_IMPOSTORS : RENDER_ORDER.CITY_OPAQUE;
+    const renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? RENDER_ORDER.HORIZON_IMPOSTORS : RENDER_ORDER.CITY_OPAQUE;
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const start = sector * HORIZON_SECTOR_CAPACITY * 16;
+      const end = start + HORIZON_SECTOR_CAPACITY * 16;
+      const instanceMatrix = new THREE.InstancedBufferAttribute(this.instanceMatrices.subarray(start, end), 16).setUsage(THREE.DynamicDrawUsage);
+      const main = new THREE.InstancedMesh(this.sectorGeometries[sector], this.material, HORIZON_SECTOR_CAPACITY);
+      const depth = new THREE.InstancedMesh(this.sectorGeometries[sector], this.transitionDepthMaterial, HORIZON_SECTOR_CAPACITY);
+      const blend = new THREE.InstancedMesh(this.sectorGeometries[sector], this.transitionBlendMaterial, HORIZON_SECTOR_CAPACITY);
+      main.instanceMatrix = instanceMatrix;
+      depth.instanceMatrix = instanceMatrix;
+      blend.instanceMatrix = instanceMatrix;
+      main.name = sector === 0 ? 'horizon-impostor-sector-0' : `horizon-impostor-sector-${sector}`;
+      depth.name = `horizon-impostor-swap-depth-sector-${sector}`;
+      blend.name = `horizon-impostor-swap-blend-sector-${sector}`;
+      main.count = depth.count = blend.count = 0;
+      for (const item of [main, depth, blend]) {
+        item.castShadow = false;
+        item.receiveShadow = false;
+        item.frustumCulled = true;
+        item.matrixAutoUpdate = false;
+        item.updateMatrix();
+        item.renderOrder = item === blend ? renderOrder + 1 : renderOrder;
+      }
+      depth.visible = true;
+      blend.visible = true;
+      main.add(depth, blend);
+      this.mesh.add(main);
+      this.sectorMeshes.push(main);
+      this.sectorDepthMeshes.push(depth);
+      this.sectorBlendMeshes.push(blend);
+    }
+    this.primaryMesh = this.sectorMeshes[0];
+    this.transitionDepthMesh = this.sectorDepthMeshes[0];
+    this.transitionBlendMesh = this.sectorBlendMeshes[0];
   }
 
   /**
    * Updates the far-horizon impostor ring incrementally via a persistent cell-slot pool.
    * - On `force = true` (initial load / config change / tests): builds synchronously.
    * - On `force = false` (live driving / 400 km/h): recycles exiting cell slots and drains
-   *   <= 24 entering/LOD-changed cells per frame (< 0.4ms CPU, <= 32 KB/frame GPU upload),
+   *   <= 24 entering/LOD-changed cells per frame (< 0.4ms CPU, under the shared 17 KiB estimated upload slice),
    *   eliminating the 7.1ms / 2.27 MB single-frame recenter stall completely.
    */
   update(
@@ -835,38 +1055,35 @@ export class HorizonImpostorManager {
     const buildRadius = horizonRadius + stride * cellSize * Math.SQRT1_2;
     const maxCells = Math.ceil(buildRadius / cellSize);
     const maxDistSq = buildRadius * buildRadius;
-    // LOD1 uses the existing stepped 3D block proxies (same opaque instanced mesh,
-    // atlas PBR material, shared shadows/AO/fog). Beyond 420m, LOD2 uses one simple
-    // block per building. Both tiers share this ring and never overlap per cell.
+    // LOD1 and LOD2 use the same stepped macro box list (same opaque instanced mesh,
+    // atlas PBR material, shared shadows/AO/fog). Only tier ownership changes at the
+    // proxy radius; both tiers remain exclusive for each cell.
     const lod1Radius = THREE.MathUtils.clamp(CITY_CONFIG.horizon.lod1ProxyRadiusM, 130, horizonRadius);
-    const lod1DetailEdge = lod1Radius + HLOD_LOD2_LOD1_DITHER_BAND_M * 0.5;
-    const crownDetailSq = Math.pow(Math.min(horizonRadius, 1200), 2);
+    const lod1DetailEdge = lod1Radius;
     const bayW = METRIC.bayWidth;
     const floorH = METRIC.shaftFloorHeight;
     const sidewalkY = CITY_CONFIG.streetscape.sidewalkHeight;
-    const matrices = this.mesh.instanceMatrix.array;
+    const matrices = this.instanceMatrices;
 
-    const dirtyAttrs = [
-      this.mesh.instanceMatrix,
-      this.masonryAttr,
-      this.spandrelAttr,
-      this.trimAttr,
-      this.layoutAttr,
-      this.styleAttr,
-      this.boundsAttr,
-      this.windowMetricsAttr,
-      this.originAttr,
-      this.visibilityAttr,
+    const dirtyAttrSets = [
+      this.sectorMeshes.map((mesh) => mesh.instanceMatrix),
+      this.masonryAttrs, this.spandrelAttrs, this.trimAttrs, this.layoutAttrs,
+      this.styleSeedAttrs, this.boundsAttrs, this.originAttrs,
+      this.visibilityAttrs,
     ];
 
     const writtenSlots: number[] = [];
     let minVisSlot = MAX_IMPOSTOR_INSTANCES;
     let maxVisSlot = -1;
 
-    const allocSlot = (): number => {
-      if (this.freeSlots.length > 0) return this.freeSlots.pop()!;
-      if (this.highWaterCount >= MAX_IMPOSTOR_INSTANCES) return -1;
-      return this.highWaterCount++;
+    const allocSlot = (sector: number): number => {
+      const free = this.sectorFreeSlots[sector];
+      if (free.length > 0) return sector * HORIZON_SECTOR_CAPACITY + free.pop()!;
+      const local = this.sectorHighWater[sector];
+      if (local >= HORIZON_SECTOR_CAPACITY || this.highWaterCount >= MAX_IMPOSTOR_INSTANCES) return -1;
+      this.sectorHighWater[sector] = local + 1;
+      this.highWaterCount++;
+      return sector * HORIZON_SECTOR_CAPACITY + local;
     };
 
     const writeBoxAt = (
@@ -904,8 +1121,12 @@ export class HorizonImpostorManager {
       matrices[offset + 12] = x;
       matrices[offset + 13] = bottomY + shrinkH * 0.5;
       matrices[offset + 14] = z;
+      // Instanced box transforms must remain affine points, not directions. A
+      // zero homogeneous component drops view-matrix translation and made far
+      // skyline boxes project from world origin, effectively erasing them.
+      matrices[offset + 15] = 1;
 
-      packColorBytes(this.masonryColors, slot * 3, masonryHex);
+      packColorBytes(this.masonryColors, slot * 4, masonryHex);
       packColorBytes(this.spandrelColors, slot * 3, spandrelHex);
       packColorBytes(this.trimColors, slot * 3, trimHex);
 
@@ -915,22 +1136,17 @@ export class HorizonImpostorManager {
       this.layoutMetrics[mOff + 2] = podiumH;
       this.layoutMetrics[mOff + 3] = seed & 0x00ffffff;
 
-      this.styleIds[slot] = styleId;
+      this.styleSeeds[slot] = styleId + (seed >>> 24) * 8;
       this.tierBounds[slot * 3] = bottomY;
       this.tierBounds[slot * 3 + 1] = bottomY + height;
-      this.tierBounds[slot * 3 + 2] = illuminated ? 1 : 0;
-      const win = WINDOW_BLUEPRINT[style];
-      this.windowMetrics[mOff] = win.width / bayW;
-      this.windowMetrics[mOff + 1] = win.height / floorH;
-      this.windowMetrics[mOff + 2] = win.centerY / floorH;
-      this.windowMetrics[mOff + 3] = seed >>> 24;
+      this.tierBounds[slot * 3 + 2] = illuminated ? 0.5 : 0;
+      this.masonryColors[slot * 4 + 3] = 255;
       this.localOrigins[slot * 2] = originX;
       this.localOrigins[slot * 2 + 1] = originZ;
       this.visibilityFlags[slot] = visibleByte;
-      this.tierFlags[slot] = visibleByte === IMP_VIS_LOD2_BLEND ? IMP_TIER_LOD2_BLEND
-        : visibleByte === IMP_VIS_LOD1_BLEND ? IMP_TIER_LOD1_BLEND
-          : visibleByte === IMP_VIS_LOD1 || visibleByte === IMP_VIS_COMMITTED_LOD1 ? IMP_TIER_LOD1
-            : IMP_TIER_LOD2;
+      this.coreSlotFlags[slot] = 0;
+      this.tierFlags[slot] = visibleByte === IMP_VIS_LOD1 || visibleByte === IMP_VIS_COMMITTED_LOD1
+        ? IMP_TIER_LOD1 : IMP_TIER_LOD2;
       this.instanceCellKeys[slot] = cellKeyStr;
       writtenSlots.push(slot);
     };
@@ -938,11 +1154,14 @@ export class HorizonImpostorManager {
     const releaseCell = (key: string) => {
       const entry = this.cellToSlots.get(key);
       if (!entry) return;
+      this.removeTransitionState(key);
       for (let i = 0; i < entry.slots.length; i++) {
         const s = entry.slots[i];
         this.visibilityFlags[s] = 0;
+        this.coreSlotFlags[s] = 0;
         this.instanceCellKeys[s] = '';
-        this.freeSlots.push(s);
+        const sector = Math.floor(s / HORIZON_SECTOR_CAPACITY);
+        this.sectorFreeSlots[sector].push(s - sector * HORIZON_SECTOR_CAPACITY);
         if (s < minVisSlot) minVisSlot = s;
         if (s > maxVisSlot) maxVisSlot = s;
       }
@@ -958,26 +1177,27 @@ export class HorizonImpostorManager {
       if (cell.isPark) return;
       const wx = cx * cellSize;
       const wz = cz * cellSize;
+      // Reserve sector 0 for the compact inner disk. Mixing this disk into an
+      // outer wedge gave that wedge a sphere spanning from the camera to the
+      // horizon, so it was always visible and defeated radial culling. Eight
+      // cells keeps the reserve within its fixed slot capacity.
+      const dxToAnchor = wx - ringX;
+      const dzToAnchor = wz - ringZ;
+      const isCoreCell = dxToAnchor * dxToAnchor + dzToAnchor * dzToAnchor <= Math.pow(cellSize * 8, 2);
+      const sector = isCoreCell ? 0 : getHorizonSectorIndex(dxToAnchor, dzToAnchor);
       const committed = canHideImpostorForChunk(
         isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key),
       );
       const cellDistM = Math.sqrt(distSq);
-      const seamHalfBandM = HLOD_LOD2_LOD1_DITHER_BAND_M * 0.5;
-      const inLod2Lod1Blend = Math.abs(cellDistM - lod1Radius) < seamHalfBandM;
-      const lod2VisibleByte = cellDistM >= lod1Radius - seamHalfBandM
-        ? (inLod2Lod1Blend ? IMP_VIS_LOD2_BLEND : IMP_VIS_LOD2)
-        : 0;
+      const lod2VisibleByte = cellDistM > lod1Radius ? IMP_VIS_LOD2 : 0;
       const lod1VisibleByte = detailed
-        ? (committed
-          ? IMP_VIS_COMMITTED_LOD1
-          : (inLod2Lod1Blend ? IMP_VIS_LOD1_BLEND : IMP_VIS_LOD1))
+        ? (committed ? IMP_VIS_COMMITTED_LOD1 : IMP_VIS_LOD1)
         : 0;
       const layout = payload?.layout ?? computeTierLayout(cell.building);
       const palette = STYLE_PALETTES[cell.building.style];
       const sId = styleToId(cell.building.style);
       const trimHex = cell.building.style === 'international' ? palette.mullion : palette.trim;
-      const baseW = cell.building.widthBays * bayW;
-      const baseD = cell.building.depthBays * bayW;
+      const macroBoxes = payload?.macroBoxes ?? buildHlodMacroMassingBoxes(cell.building, layout);
       const slots: number[] = [];
 
       const push = (
@@ -986,52 +1206,29 @@ export class HorizonImpostorManager {
         visibleByte: number, applyEpsilon = true, illuminated = false,
       ) => {
         if (visibleByte === 0) return;
-        const slot = allocSlot();
+      const slot = allocSlot(sector);
         if (slot < 0) return;
         writeBoxAt(
           slot, key, x, bottomY, height, z, w, d, styleId, originX, originZ,
           masonryHex, palette.spandrel, trimHex, layout.baseHeight,
           cell.building.seed, cell.building.style, visibleByte, applyEpsilon, illuminated,
         );
+        if (isCoreCell) this.coreSlotFlags[slot] = 1;
         slots.push(slot);
       };
 
-      if (lod2VisibleByte !== 0) {
-        push(
-          wx, sidewalkY, layout.totalHeight, wz, baseW, baseD, sId,
-          wx - baseW * 0.5, wz - baseD * 0.5, palette.wall,
-          lod2VisibleByte,
-        );
-      }
-      if (lod1VisibleByte !== 0) {
-        const firstTier = layout.shaftTiers[0];
-        const lowerH = layout.baseHeight + firstTier.height;
-        push(
-          wx + firstTier.offsetX, sidewalkY, lowerH, wz + firstTier.offsetZ, baseW, baseD, sId,
-          wx + firstTier.offsetX - baseW * 0.5, wz + firstTier.offsetZ - baseD * 0.5, palette.wall,
-          lod1VisibleByte,
-        );
-        for (let t = 1; t < layout.shaftTiers.length; t++) {
-          const tier = layout.shaftTiers[t];
-          const tw = tier.widthBays * bayW;
-          const td = tier.depthBays * bayW;
+      const visibleByte = lod2VisibleByte || lod1VisibleByte;
+      if (visibleByte !== 0) {
+        for (const box of macroBoxes) {
+          const cHex = box.isSpireOrTrim || cell.building.style === 'international' ? palette.trim : palette.wall;
           push(
-            wx + tier.offsetX, sidewalkY + tier.startY, tier.height, wz + tier.offsetZ, tw, td, sId,
-            wx + tier.offsetX - tw * 0.5, wz + tier.offsetZ - td * 0.5, palette.wall,
-            lod1VisibleByte,
+            wx + box.offsetX, sidewalkY + box.bottomY, box.height,
+            wz + box.offsetZ, box.width, box.depth,
+            box.isSpireOrTrim || box.illuminated ? 3 + sId : sId,
+            wx + box.offsetX - box.width * 0.5,
+            wz + box.offsetZ - box.depth * 0.5,
+            cHex, visibleByte, !box.isSpireOrTrim, box.illuminated ?? false,
           );
-        }
-        if (distSq <= crownDetailSq) {
-          const crownBoxes = payload?.crownBoxes ?? computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns);
-          for (const cb of crownBoxes) {
-            const cHex = cb.isSpireOrTrim || cell.building.style === 'international' ? palette.trim : palette.wall;
-            push(
-              wx + cb.offsetX, sidewalkY + cb.bottomY, cb.height, wz + cb.offsetZ,
-              cb.width, cb.depth, 3 + sId,
-              wx + cb.offsetX - cb.width * 0.5, wz + cb.offsetZ - cb.depth * 0.5,
-              cHex, lod1VisibleByte, !cb.isSpireOrTrim, cb.illuminated ?? false,
-            );
-          }
         }
       }
       if (slots.length > 0) {
@@ -1045,7 +1242,10 @@ export class HorizonImpostorManager {
       this.lastHorizonRadius = horizonRadius;
       this.lastInwardEpsilon = eps;
       this.cellToSlots.clear();
-      this.freeSlots.length = 0;
+      this.transitionStates.clear();
+      this.transitionStateList.length = 0;
+      this.sectorHighWater.fill(0);
+      for (const free of this.sectorFreeSlots) free.length = 0;
       this.pendingRingAdds.length = 0;
       this.pendingRingCursor = 0;
       this.instanceCellKeys.length = 0;
@@ -1069,13 +1269,13 @@ export class HorizonImpostorManager {
           );
         }
       }
-      this.mesh.count = this.highWaterCount;
-      for (const attr of dirtyAttrs) {
-        attr.clearUpdateRanges();
-        attr.addUpdateRange(0, this.highWaterCount * attr.itemSize);
-        attr.needsUpdate = true;
-        this.pendingUploadBytes += this.highWaterCount * attr.itemSize * attr.array.BYTES_PER_ELEMENT;
+      for (const attrSet of dirtyAttrSets) {
+        for (const attr of attrSet) attr.clearUpdateRanges();
+        for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+          this.pendingUploadBytes += this.markSlotRange(attrSet, sector * HORIZON_SECTOR_CAPACITY, this.sectorHighWater[sector]);
+        }
       }
+      this.syncSectorCountsAndBounds();
       return true;
     }
 
@@ -1162,8 +1362,12 @@ export class HorizonImpostorManager {
       this.lastUpdateSyncedVisibility = true;
     }
 
-    // 3. Time-slice entering cell uploads: <= 16 cells/frame, leaving time for city streaming.
-    const bytesPerSlot = 127;
+    // 3. Time-slice entering cell uploads: inspect up to 32 cells/frame. The 17 KiB
+    // byte budget remains the hard cap, while this avoids a long empty skyline tail
+    // after a large noclip relocation where many park cells cost no GPU slots.
+    // Float32 instanced payload is 120B (matrix 64, layout 16, style 4,
+    // windows 16, bounds 12, origin 8); normalized byte payload is 11B.
+    const bytesPerSlot = 131;
     const estimateItemBytes = (item: (typeof this.pendingRingAdds)[number]): number => {
       if (item.estimatedBytes !== undefined) return item.estimatedBytes;
       const oldCount = this.cellToSlots.get(item.key)?.slots.length ?? 0;
@@ -1174,18 +1378,9 @@ export class HorizonImpostorManager {
         return oldCount;
       }
       const layout = computeTierLayout(cell.building);
-      let slots = Math.sqrt(item.distSq) >= lod1Radius - HLOD_LOD2_LOD1_DITHER_BAND_M * 0.5 ? 1 : 0;
-      if (item.detailed) {
-        slots += layout.shaftTiers.length;
-        let crownBoxes: ReturnType<typeof computeRooftopSilhouetteBoxes> | undefined;
-        if (item.distSq <= crownDetailSq) {
-          crownBoxes = computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns);
-          slots += crownBoxes.length;
-        }
-        item.payload = { cell, layout, crownBoxes };
-      } else {
-        item.payload = { cell, layout };
-      }
+      const macroBoxes = buildHlodMacroMassingBoxes(cell.building, layout);
+      const slots = macroBoxes.length;
+      item.payload = { cell, layout, macroBoxes };
       item.estimatedBytes = Math.max(slots, oldCount) * bytesPerSlot + oldCount;
       return item.estimatedBytes;
     };
@@ -1193,9 +1388,8 @@ export class HorizonImpostorManager {
     // city commit changes are synchronized by main.ts once per committed frame;
     // avoid a second full instance scan while a ring queue is draining.
     let remainingUploadBytes = Math.max(0, uploadBudgetBytes - this.pendingUploadBytes);
-    const maxCellsPerFrame = 16;
     let drained = 0;
-    while (this.pendingRingCursor < this.pendingRingAdds.length && drained < maxCellsPerFrame) {
+    while (this.pendingRingCursor < this.pendingRingAdds.length && drained < MAX_HORIZON_CELLS_PER_FRAME) {
       const item = this.pendingRingAdds[this.pendingRingCursor];
       const estimatedBytes = estimateItemBytes(item);
       if (estimatedBytes > remainingUploadBytes) break;
@@ -1209,7 +1403,7 @@ export class HorizonImpostorManager {
       this.pendingRingCursor = 0;
     }
 
-    this.mesh.count = this.highWaterCount;
+    this.syncSectorCountsAndBounds();
     if (writtenSlots.length > 0) {
       // Merge into disjoint contiguous runs so scattered recycled slots NEVER bridge gaps into MB uploads!
       writtenSlots.sort((a, b) => a - b);
@@ -1217,10 +1411,8 @@ export class HorizonImpostorManager {
       let runEnd = runStart;
       const flushRun = (s: number, e: number) => {
         const span = e - s + 1;
-        for (const attr of dirtyAttrs) {
-          attr.addUpdateRange(s * attr.itemSize, span * attr.itemSize);
-          attr.needsUpdate = true;
-          this.pendingUploadBytes += span * attr.itemSize * attr.array.BYTES_PER_ELEMENT;
+        for (const attrSet of dirtyAttrSets) {
+          this.pendingUploadBytes += this.markSlotRange(attrSet, s, span);
         }
       };
       for (let i = 1; i < writtenSlots.length; i++) {
@@ -1235,9 +1427,7 @@ export class HorizonImpostorManager {
       flushRun(runStart, runEnd);
     } else if (maxVisSlot >= minVisSlot) {
       const span = maxVisSlot - minVisSlot + 1;
-      this.visibilityAttr.addUpdateRange(minVisSlot, span);
-      this.visibilityAttr.needsUpdate = true;
-      this.pendingUploadBytes += span;
+      this.pendingUploadBytes += this.markSlotRange(this.visibilityAttrs, minVisSlot, span);
     }
 
     return drained > 0 || ringMoved;
@@ -1258,10 +1448,137 @@ export class HorizonImpostorManager {
   getVisibleInstanceCount(): number {
     if (!this.mesh.visible) return 0;
     let visible = 0;
-    for (let i = 0; i < this.mesh.count; i++) {
+    for (let i = 0; i < MAX_IMPOSTOR_INSTANCES; i++) {
       if (this.visibilityFlags[i] >= 64) visible += 1;
     }
     return visible;
+  }
+
+  getSectorCullStatsForAudit(camera: THREE.Camera): { totalTriangles: number; visibleTriangles: number; culledTriangles: number; visibleSectors: number } {
+    camera.updateMatrixWorld(true);
+    const frustum = new THREE.Frustum();
+    frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    let totalTriangles = 0;
+    let visibleTriangles = 0;
+    let visibleSectors = 0;
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const base = sector * HORIZON_SECTOR_CAPACITY;
+      let activeInstances = 0;
+      for (let local = 0; local < this.sectorHighWater[sector]; local++) {
+        if (this.visibilityFlags[base + local] >= 64) activeInstances++;
+      }
+      const tris = activeInstances * 10;
+      totalTriangles += tris;
+      if (activeInstances > 0 && frustum.intersectsBox(this.sectorBounds[sector])) {
+        visibleSectors++;
+        visibleTriangles += tris;
+      }
+    }
+    return { totalTriangles, visibleTriangles, culledTriangles: totalTriangles - visibleTriangles, visibleSectors };
+  }
+
+  /** Audit-time geometry comparison against the former flat LOD2 box representation. */
+  getVisibleMacroGeometryStats(): { visibleLod1Cells: number; visibleLod2Cells: number; currentBoxes: number; previousBoxes: number; currentTriangles: number; previousTriangles: number } {
+    let visibleLod1Cells = 0;
+    let visibleLod2Cells = 0;
+    let currentBoxes = 0;
+    let previousBoxes = 0;
+    const cellSize = getCellSize(this.config);
+    const crownDistanceSq = Math.pow(Math.min(CITY_CONFIG.horizon.horizonRadius, 1200), 2);
+    for (const [key, entry] of this.cellToSlots) {
+      let visibleSlots = 0;
+      for (const slot of entry.slots) if (this.visibilityFlags[slot] >= 64) visibleSlots++;
+      if (visibleSlots === 0) continue;
+      currentBoxes += visibleSlots;
+      if (!entry.detailed) {
+        visibleLod2Cells++;
+        previousBoxes++;
+        continue;
+      }
+      visibleLod1Cells++;
+      const [cx, cz] = key.split(',').map(Number);
+      const cell = generateCell(cx, cz, this.config);
+      const layout = computeTierLayout(cell.building);
+      previousBoxes += layout.shaftTiers.length;
+      const dx = cx * cellSize - this.ringX;
+      const dz = cz * cellSize - this.ringZ;
+      if (dx * dx + dz * dz <= crownDistanceSq) {
+        previousBoxes += computeRooftopSilhouetteBoxes(cell.building, layout).length;
+      }
+    }
+    return {
+      visibleLod1Cells,
+      visibleLod2Cells,
+      currentBoxes,
+      previousBoxes,
+      currentTriangles: currentBoxes * 10,
+      previousTriangles: previousBoxes * 10,
+    };
+  }
+
+  /** Audit-only coverage of the live ring around an arbitrary world-space center. */
+  getVisibleCompassCoverageForAudit(
+    centerX: number,
+    centerZ: number,
+    radiusM = Math.max(400, Math.min(2600, CITY_CONFIG.horizon.horizonRadius)),
+  ): {
+    visibleCells: number;
+    north: number;
+    south: number;
+    east: number;
+    west: number;
+    maxDistanceM: number;
+    northMaxDistanceM: number;
+    southMaxDistanceM: number;
+    eastMaxDistanceM: number;
+    westMaxDistanceM: number;
+  } {
+    const coverage = {
+      visibleCells: 0,
+      north: 0,
+      south: 0,
+      east: 0,
+      west: 0,
+      maxDistanceM: 0,
+      northMaxDistanceM: 0,
+      southMaxDistanceM: 0,
+      eastMaxDistanceM: 0,
+      westMaxDistanceM: 0,
+    };
+    const cellSize = getCellSize(this.config);
+    const maxDistanceSq = radiusM * radiusM;
+    for (const [key, entry] of this.cellToSlots) {
+      let isVisible = false;
+      for (const slot of entry.slots) {
+        if (this.visibilityFlags[slot] >= 64) {
+          isVisible = true;
+          break;
+        }
+      }
+      if (!isVisible) continue;
+      const comma = key.indexOf(',');
+      const dx = Number(key.slice(0, comma)) * cellSize - centerX;
+      const dz = Number(key.slice(comma + 1)) * cellSize - centerZ;
+      const distanceM = Math.hypot(dx, dz);
+      if (distanceM * distanceM > maxDistanceSq) continue;
+      coverage.visibleCells++;
+      coverage.maxDistanceM = Math.max(coverage.maxDistanceM, distanceM);
+      if (dz < 0) {
+        coverage.north++;
+        coverage.northMaxDistanceM = Math.max(coverage.northMaxDistanceM, distanceM);
+      } else if (dz > 0) {
+        coverage.south++;
+        coverage.southMaxDistanceM = Math.max(coverage.southMaxDistanceM, distanceM);
+      }
+      if (dx > 0) {
+        coverage.east++;
+        coverage.eastMaxDistanceM = Math.max(coverage.eastMaxDistanceM, distanceM);
+      } else if (dx < 0) {
+        coverage.west++;
+        coverage.westMaxDistanceM = Math.max(coverage.westMaxDistanceM, distanceM);
+      }
+    }
+    return coverage;
   }
 
   /** One-shot audit snapshot of the mutually exclusive cell representations. */
@@ -1291,27 +1608,42 @@ export class HorizonImpostorManager {
   syncActiveChunks(
     activeChunkKeys: ReadonlySet<string>,
     isChunkCommitted?: (key: string) => boolean,
+    nowSeconds = performance.now() * 0.001,
   ): void {
-    let start = this.mesh.count;
-    let end = -1;
+    this.dirtyVisibilitySlots.length = 0;
+    this.dirtyMasonrySlots.length = 0;
     const updateCell = (key: string, committed: boolean) => {
       const entry = this.cellToSlots.get(key);
       if (!entry) return;
       for (const i of entry.slots) {
         const tier = this.tierFlags[i];
         const target = committed
-          ? ((tier === IMP_TIER_LOD1 || tier === IMP_TIER_LOD1_BLEND) && isChunkCommitted
+          ? (tier === IMP_TIER_LOD1 && isChunkCommitted
             ? IMP_VIS_COMMITTED_LOD1
             : 0)
-          : (tier === IMP_TIER_LOD2_BLEND ? IMP_VIS_LOD2_BLEND
-            : tier === IMP_TIER_LOD1_BLEND ? IMP_VIS_LOD1_BLEND
-              : tier === IMP_TIER_LOD1 ? IMP_VIS_LOD1
-                : IMP_VIS_LOD2);
+          : (tier === IMP_TIER_LOD1 ? IMP_VIS_LOD1 : IMP_VIS_LOD2);
         if (this.visibilityFlags[i] !== target) {
           this.visibilityFlags[i] = target;
-          start = Math.min(start, i);
-          end = Math.max(end, i);
+          this.dirtyVisibilitySlots.push(i);
         }
+      }
+    };
+    const beginTransition = (key: string, entry: { slots: number[]; detailed: boolean }) => {
+      if (!entry.detailed || this.transitionStates.has(key)) return;
+      const [cx, cz] = key.split(',').map(Number);
+      const transitionState = {
+        key,
+        x: cx * getCellSize(this.config),
+        z: cz * getCellSize(this.config),
+        committedAtSeconds: nowSeconds,
+      };
+      this.transitionStates.set(key, transitionState);
+      this.transitionStateList.push(transitionState);
+      const phaseByte = Math.min(254, Math.floor((((nowSeconds % 1) + 1) % 1) * 255));
+      for (const slot of entry.slots) {
+        if (this.tierFlags[slot] !== IMP_TIER_LOD1) continue;
+        this.masonryColors[slot * 4 + 3] = phaseByte;
+        this.dirtyMasonrySlots.push(slot);
       }
     };
 
@@ -1321,19 +1653,71 @@ export class HorizonImpostorManager {
     // impostor instance on each ring recenter.
     for (const key of activeChunkKeys) {
       const committed = canHideImpostorForChunk(isChunkCommitted ? isChunkCommitted(key) : true);
-      if (this.committedCellState.get(key) === committed) continue;
+      if (this.committedCellState.get(key) === committed) {
+        if (committed) {
+          const entry = this.cellToSlots.get(key);
+          if (entry) beginTransition(key, entry);
+        }
+        continue;
+      }
       this.committedCellState.set(key, committed);
       updateCell(key, committed);
+      const entry = this.cellToSlots.get(key);
+      if (committed && entry?.detailed) {
+        beginTransition(key, entry);
+      } else {
+        this.removeTransitionState(key);
+      }
     }
     for (const [key, committed] of this.committedCellState) {
       if (activeChunkKeys.has(key)) continue;
       this.committedCellState.delete(key);
       if (committed) updateCell(key, false);
+      this.removeTransitionState(key);
+    }
+    this.pendingUploadBytes += this.markDirtySlots(this.visibilityAttrs, this.dirtyVisibilitySlots);
+    this.pendingUploadBytes += this.markDirtySlots(this.masonryAttrs, this.dirtyMasonrySlots);
+  }
+
+  /** Advances the shared LOD1 blend clock and submits the two extra passes only while needed. */
+  updateTransitionState(nowSeconds: number, cameraX: number, cameraZ: number): void {
+    this.uniforms.uHlodNowSeconds.value = nowSeconds;
+    let start = MAX_IMPOSTOR_INSTANCES;
+    let end = -1;
+    for (let i = 0; i < this.transitionStateList.length; i++) {
+      const state = this.transitionStateList[i];
+      if (state.expired || nowSeconds - state.committedAtSeconds < LOD1_SWAP_TIME_SECONDS) continue;
+      state.expired = true;
+      const entry = state.key ? this.cellToSlots.get(state.key) : undefined;
+      if (!entry) continue;
+      for (const slot of entry.slots) {
+        if (this.tierFlags[slot] !== IMP_TIER_LOD1) continue;
+        this.masonryColors[slot * 4 + 3] = 255;
+        start = Math.min(start, slot);
+        end = Math.max(end, slot);
+      }
     }
     if (end >= start) {
-      this.visibilityAttr.addUpdateRange(start, end - start + 1);
-      this.visibilityAttr.needsUpdate = true;
-      this.pendingUploadBytes += (end - start + 1) * this.visibilityAttr.itemSize * this.visibilityAttr.array.BYTES_PER_ELEMENT;
+      const span = end - start + 1;
+      this.pendingUploadBytes += this.markSlotRange(this.masonryAttrs, start, span);
+    }
+    const active = hasActiveLod1Swap(this.transitionStateList, cameraX, cameraZ, nowSeconds);
+    this.transitionActive = active;
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const inView = this.sectorMeshes[sector].visible;
+      this.sectorDepthMeshes[sector].visible = inView && active;
+      this.sectorBlendMeshes[sector].visible = inView && active;
+    }
+  }
+
+  private removeTransitionState(key: string): void {
+    const state = this.transitionStates.get(key);
+    if (!state) return;
+    this.transitionStates.delete(key);
+    const index = this.transitionStateList.indexOf(state);
+    if (index >= 0) {
+      const last = this.transitionStateList.pop();
+      if (last && index < this.transitionStateList.length) this.transitionStateList[index] = last;
     }
   }
 
@@ -1346,11 +1730,16 @@ export class HorizonImpostorManager {
   /** Syncs scene lighting, fog bounds, renderOrder, and live uniforms with zero rebuilds. */
   applyLiveConfig(): void {
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
-    this.mesh.renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? RENDER_ORDER.HORIZON_IMPOSTORS : RENDER_ORDER.CITY_OPAQUE;
+    const renderOrder = CITY_CONFIG.horizon.impostorEarlyZOrder ? RENDER_ORDER.HORIZON_IMPOSTORS : RENDER_ORDER.CITY_OPAQUE;
+    for (const mesh of this.sectorMeshes) mesh.renderOrder = renderOrder;
+    for (const mesh of this.sectorDepthMeshes) mesh.renderOrder = renderOrder;
+    for (const mesh of this.sectorBlendMeshes) mesh.renderOrder = renderOrder + 1;
     // Keep scene-environment specular energy on the exact real-building scale. The
     // previous 0.72 multiplier made dusk/night roof and curtain-wall highlights dimmer
     // across the live swap than the real material envMapIntensity in ManhattanBuildingGenerator.
     this.material.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
+    this.transitionDepthMaterial.envMapIntensity = this.material.envMapIntensity;
+    this.transitionBlendMaterial.envMapIntensity = this.material.envMapIntensity;
 
     const u = this.uniforms;
     u.uShaderLodDistance.value = CITY_CONFIG.horizon.shaderLodDistance;
@@ -1360,8 +1749,6 @@ export class HorizonImpostorManager {
     u.uImpostorFogEnabled.value = CITY_CONFIG.horizon.impostorFogEnabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
     u.uVertexAoIntensity.value = CITY_CONFIG.horizon.impostorVertexAoIntensity;
     u.uLod0HeroRadiusM.value = CITY_CONFIG.streaming.chunkLoadRadius;
-    u.uLod1ProxyRadiusM.value = CITY_CONFIG.horizon.lod1ProxyRadiusM;
-    u.uLod2Lod1BandM.value = HLOD_LOD2_LOD1_DITHER_BAND_M;
 
     const angles = getSunAngles();
     const az = THREE.MathUtils.degToRad(angles.sunAzimuth);
@@ -1421,8 +1808,13 @@ export class HorizonImpostorManager {
     for (const tex of this.atlasTextures) tex.dispose();
     this.atlasTextures.length = 0;
     this.shadowHeightMap.dispose();
-    this.geometry.dispose();
+    for (const geometry of this.sectorGeometries) geometry.dispose();
     this.material.dispose();
-    this.mesh.dispose();
+    this.transitionDepthMaterial.dispose();
+    this.transitionBlendMaterial.dispose();
+    for (const mesh of this.sectorMeshes) mesh.dispose();
+    for (const mesh of this.sectorDepthMeshes) mesh.dispose();
+    for (const mesh of this.sectorBlendMeshes) mesh.dispose();
+    this.mesh.clear();
   }
 }

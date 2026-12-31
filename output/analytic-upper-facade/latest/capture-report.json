@@ -1,0 +1,17 @@
+{
+  "viewport": "1280x720 DPR 1",
+  "views": [
+    "upward25m",
+    "grazingAvenue",
+    "mid150m"
+  ],
+  "captures": [
+    "before_upward25m",
+    "before_grazingAvenue",
+    "before_mid150m",
+    "after_upward25m",
+    "after_grazingAvenue",
+    "after_mid150m"
+  ],
+  "browserErrors": []
+}
