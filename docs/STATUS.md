@@ -1,5 +1,9 @@
 # Status
 
+## Parked Cars (2026-12-31)
+
+Static parked coupes use the full `createSportCoupeGeometry()` with its `aCarPart` shader attribute and remain in the dynamic-prop `InstancedPool`; Stage 1's 28B merged-vertex encoding does not apply. The generic distance-fade wrapper was cloning this specialized material and replacing its custom program cache key despite the coupe shader already owning a smooth 120–160m scale fade. Marked the coupe material as fade-owning so pooled/static and wake-on-impact paths retain the same shader. Added `tests/parkedCarVisualParity.test.ts`. Verified 173 tests pass, typecheck and production build pass, and the real-GPU visual audit passes with 44 programs, 81 draw calls, and 0 Grade F tiles.
+
 ## Phase 1 structural stability (2026-12-30)
 
 - Building backing pools `pier-wall` and `storefront-baseWall` now remain in `CORE_SHELL` with window pools; every shared city instanced/merged pool has `frustumCulled = false`. Shell retention is radial from the actual camera with 57m hysteresis; the 0.5s damped lead affects enqueue priority only. LOD1 proxy visibility restores to solid whenever its committed shell is unavailable.

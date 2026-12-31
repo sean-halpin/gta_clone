@@ -847,6 +847,10 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
     uCarBrake: { value: 0 },
   };
   mat.userData.carLightUniforms = lightUniforms;
+  // Parked coupes implement their own opaque 120–160m scale fade below. Keep
+  // this material out of the generic fragment-dither wrapper so pooled static
+  // cars and wake-on-impact meshes compile and render through the same shader.
+  mat.userData.handlesDistanceFade = true;
 
   injectAnalyticNightLighting(mat, {
     streetScale: 1.12,

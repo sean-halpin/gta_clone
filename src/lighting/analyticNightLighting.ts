@@ -833,6 +833,10 @@ const chunkFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
  * has `distanceFade: true` injected without adding `discard` to the permanent base building shell material.
  */
 export function ensureDistanceFadeMaterial(material: THREE.Material): THREE.Material {
+  // Materials with an equivalent built-in fade must not be wrapped in a second
+  // shader variant. Sport coupes use a shared vertex-scale fade and wake-on-
+  // impact meshes must retain the exact same material path as their pooled form.
+  if (material.userData.handlesDistanceFade === true) return material;
   const opts = material.userData.analyticNightOptions as AnalyticNightInjectOptions | undefined;
   if (opts?.distanceFade || opts?.distanceShrink) return material;
 

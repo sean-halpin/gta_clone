@@ -136,3 +136,6 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Using identical crash/glass one-shots or raw `Math.random()`-per-play without variation.** The ear detects exact repetition instantly (machine-gun effect). Pick a non-repeating variant, add ±3.5% playback-rate jitter, scale gain by impact intensity, and pan/distance-filter glass by the pane's world position.
 - **Leaving a newly spawned shard/particle pool gated on a count that is only updated after the first `update()`.** Set a `hasAlive`/dirty flag in `spawnBurst()` (or drop the early return) so spawned shards render on the next frame.
 - **Assuming Shift is only for sprint/run in drive mode.** While a crash-cage node is selected, Shift repurposes W/S/Up/Down onto the Z depth axis and Escape must deselect the node so normal throttle/brake resumes; keep HUD and Debug Menu hints in sync.
+# Specialized Distance-Fade Materials
+
+- Do not wrap a material in `ensureDistanceFadeMaterial()` when its own shader already implements the required fade. The generic clone can replace a specialized `customProgramCacheKey()` and create a different static/dynamic shader path. Mark the material's fade ownership explicitly and test pooled versus promoted paths.

@@ -14,6 +14,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## In Progress
 
+- [x] **Parked coupe static/wake visual parity (2026-12-31):** Prevented the generic fade wrapper from cloning the coupe material and replacing its custom cache key. Pooled and wake-on-impact paths now share the coupe-owned 120–160m fade. Source/split geometry and attribute parity tests pass; 173 tests, typecheck, build, and visual audit pass (44 programs / 81 calls). See `tests/parkedCarVisualParity.test.ts`.
+
 - [x] **Stage 1 packed city streaming + motion audit (2026-12-30):** Restored the 200m shell with 50m hysteresis, separated core readiness from detail upload tails, restricted outer detail promotion to the forward avenue, serialized detail uploads, retained clear-write chunk ownership, packed merged vertices to 28B, and fixed motion audit's per-render upload accounting/camera path. Unit, typecheck, motion, and visual audits pass. The 400km/h full-avenue benchmark still reports misses and is recorded as a known gap; see `docs/EXPERIMENTS.md`.
 
 - [x] Step B + forward avenue streaming: keep the real shell active to 290m; stream details at 165m with 155→110m fade; blend LOD2/LOD1 over 440→400m and LOD1/LOD0 over 290→245m. Forward-shifted shadow and streaming priorities verified across four block columns (two on each side of the half-cell avenue center) out to 160m at 200/400km/h: 100% min/mean coverage, 0 hero/Jolt misses, max 155/255 slots, 47 programs, 106 draws, and <=315 KiB upload. Chrome visual audit, 154 tests, typecheck, and build pass.
