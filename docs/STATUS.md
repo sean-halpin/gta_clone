@@ -95,6 +95,14 @@ Current snapshot of `gta_clone`. Update this whenever a milestone lands, behavio
 
 Add street-level details (sidewalks, road markings) or tune lighting/performance based on in-browser FPS measurements.
 
+## Stage 1.5 Catch-Up Verification (2026-12-31)
+
+- Spawn now holds drive activation until every non-park core cell within 120m is committed. City uploads greedily consume remaining urgent byte budget after each completed chunk; pending visual admissions remain capped at 12, and city+horizon upload limits are 312 KiB/frame.
+- Directional shadow frustum half-extent is 110m, with a texel-aligned ~23.97m target snap. 400 km/h benchmark rebaked shadows 37 times over 912m; 200 km/h rebaked 18 times over 456m.
+- Horizon recenter work releases only the departing annulus during normal recentering, caches queued proxy layout/byte estimates, and updates commit visibility only for changed cells. Benchmark telemetry now reports exact `maxImpostorMs`.
+- 200 km/h Chrome: `0` hero / `0` Jolt misses, `100%` minimum and mean avenue coverage, `47` programs, `110` calls, `309,221B` maximum upload (`maxImpostorMs 1.1`). 400 km/h: `0/0` misses, `84.62%` minimum and `99.04%` mean coverage, `47` programs, `110` calls, `317,274B` maximum upload (`maxImpostorMs 1.2`, `11,827` visible horizon impostors). Browser rAF figures varied with host compositor load (`71–80 avg FPS`, `34.8ms` p99 / `46.5ms` worst on the recorded 400 run); streaming and upload gates passed.
+- Fresh `audit:visual`: `0` Grade F, worst silhouette `1.54%`, Beaux-Arts `0.48–0.62%` silhouette, horizon presence `100%`, handoff coverage `98.5%`, `44` programs / `81` draw calls. `audit:motion` passed with no missing near props, oscillations, or floating-window frames. All `171` tests, typecheck, and build pass.
+
 ## Intersection Stress Benchmark (2026-12-29)
 
 - Added deterministic `400 km/h` on-rails benchmark (`912m` across 24 `38m` cell crossings), `?bench=400kmh`, debug action, `window.__lastRenderBreakdown`, `CityBatchPool` persistent per-material pooled meshes (`InterleavedBuffer` + `ChunkSlotPool` + disjoint dirty ranges + throttled `flushDirtyUploads(3)`), `chunkShellDitherEnabled: false` default (`-15` lazy mid-drive programs), collapsed bloom kernel (`-4` programs), disabled `vertexMorph` on permanent macro `wall`/`trim` shells, skipped redundant Beaux-Arts 3D sill boxes when `shaderWindowTrim` is enabled, dropped `illuminatedCrown` clone on rare spire lanterns, and added 8-frame warmup.

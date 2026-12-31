@@ -4,7 +4,7 @@ import {
   saveHandlingPresetId,
 } from '../physics/handlingPresets';
 
-export const SHADOW_HALF_EXTENT = 100;
+export const SHADOW_HALF_EXTENT = 110;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
 export const HLOD_LOD0_HERO_RADIUS_M = 200;
 export const HLOD_LOD1_LOD0_DITHER_BAND_M = 35;

@@ -122,6 +122,7 @@ export interface IntersectionBenchReport {
   minSpeedKmh: number;
   maxJoltStreamMs: number;
   maxBatcherMs: number;
+  maxImpostorMs: number;
   maxPendingVisualChunks: number;
   maxPendingCellQueueChunks: number;
   maxPendingCityUploadChunks: number;
@@ -362,7 +363,7 @@ export class IntersectionBenchmarkProfiler {
         timestampIso: new Date().toISOString(), speedTargetKmh: this.speedTargetKmh, crossings: 0, frameCount: 0,
         averageDistanceM: 0, avgFps: 0, onePctLowFps: 0, zeroPointOnePctLowFps: 0, p99FrameMs: 0,
         worstFrameMs: 0, framesOver95Ms: 0, avgCpuWorkMs: 0, avgSpeedKmh: 0, minSpeedKmh: 0,
-        maxJoltStreamMs: 0, maxBatcherMs: 0, maxPendingVisualChunks: 0,
+        maxJoltStreamMs: 0, maxBatcherMs: 0, maxImpostorMs: 0, maxPendingVisualChunks: 0,
         maxPendingCellQueueChunks: 0, maxPendingCityUploadChunks: 0,
         idleVisualFrameCount: 0, maxCityUploadedWhenVisualIdle: 0, maxPendingJoltItems: 0,
         missedAheadChunks: 0, missedHeroAheadChunks: 0, missedJoltAheadChunks: 0,
@@ -377,7 +378,7 @@ export class IntersectionBenchmarkProfiler {
 
     const sorted = Array.from(this.rafDelta.subarray(0, n)).sort((a, b) => a - b);
     let sumRaf = 0, sumCpu = 0, sumSpeed = 0, minSpeed = Infinity;
-    let framesOver95Ms = 0, maxJoltStreamMs = 0, maxBatcherMs = 0;
+    let framesOver95Ms = 0, maxJoltStreamMs = 0, maxBatcherMs = 0, maxImpostorMs = 0;
     let maxPendingVisualChunks = 0, maxPendingJoltItems = 0, missedAheadChunks = 0;
     let missedHeroAheadChunks = 0, missedJoltAheadChunks = 0;
     let minForwardCorridorCoveragePct = 100, sumForwardCorridorCoveragePct = 0, maxActiveChunkSlots = 0;
@@ -393,6 +394,7 @@ export class IntersectionBenchmarkProfiler {
       if (raf > 95) framesOver95Ms++;
       if (this.joltStream[i] > maxJoltStreamMs) maxJoltStreamMs = this.joltStream[i];
       if (this.cityBatcher[i] > maxBatcherMs) maxBatcherMs = this.cityBatcher[i];
+      if (this.impostor[i] > maxImpostorMs) maxImpostorMs = this.impostor[i];
       if (this.pendingVisual[i] > maxPendingVisualChunks) maxPendingVisualChunks = this.pendingVisual[i];
       if (this.pendingJolt[i] > maxPendingJoltItems) maxPendingJoltItems = this.pendingJolt[i];
       missedAheadChunks += this.missedAhead[i];
@@ -515,7 +517,7 @@ export class IntersectionBenchmarkProfiler {
       zeroPointOnePctLowFps: low01Sum > 0 ? 1000 / (low01Sum / low01Count) : 0,
       p99FrameMs, worstFrameMs, framesOver95Ms, avgCpuWorkMs: sumCpu / n,
       avgSpeedKmh: sumSpeed / n, minSpeedKmh: Number.isFinite(minSpeed) ? minSpeed : 0,
-      maxJoltStreamMs, maxBatcherMs, maxPendingVisualChunks, maxPendingJoltItems, missedAheadChunks,
+      maxJoltStreamMs, maxBatcherMs, maxImpostorMs, maxPendingVisualChunks, maxPendingJoltItems, missedAheadChunks,
       maxPendingCellQueueChunks: this.maxPendingCellQueueChunks,
       maxPendingCityUploadChunks: this.maxPendingCityUploadChunks,
       idleVisualFrameCount: this.idleVisualFrameCount,

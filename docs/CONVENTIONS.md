@@ -1,5 +1,13 @@
 # Conventions
 
+## Stage 1.5 Streaming and Shadow Budget
+
+- Keep `MAX_PENDING_VISUAL_CHUNKS` bounded at 12. Finish the nearest urgent core payload before starting a farther one; after completion, pack remaining urgent bytes into the next nearest eligible payload, always under the shared 312 KiB/frame city+horizon cap.
+- Gate drive activation on `CityStreamer.isCoreShellCorridorReady(..., 120)` plus drained visual work so the spawn disk is committed before the car starts moving.
+- Keep directional shadow target motion texel-aligned (`223` texels, ~23.97m for the current 110m half-extent); keep the continuous shadow fade anchor independent from the snapped camera target.
+- Horizon recentering should update the entering perimeter and LOD seam annulus only, cache each queued item's estimated/generated payload, and change instance visibility by committed-cell state rather than scanning all horizon slots.
+- Include exact maximum horizon update time in benchmark telemetry (`maxImpostorMs`) alongside the complete city+horizon uploaded-byte total.
+
 ## Structural HLOD Stability Audits
 
 - Keep opaque enclosing wall slices (`pier-wall`, `storefront-baseWall`, and equivalent shell backing) in the same persistent tier as `interior-windows-*` panes. Shared global city pools must use `frustumCulled = false` unless they receive a correct per-frame world bound.

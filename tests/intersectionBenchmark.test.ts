@@ -69,6 +69,7 @@ describe('intersection stress benchmark', () => {
     expect(report.frameCount).toBe(11);
     expect(report.averageDistanceM).toBe(76);
     expect(report.shadowRebakeCount).toBe(1);
+    expect(report.maxImpostorMs).toBe(1);
     expect(report.groundRecenterCount).toBe(1);
     expect(report.framesOver95Ms).toBe(2);
     expect(report.missedAheadChunks).toBe(1);

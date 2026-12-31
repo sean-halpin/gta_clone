@@ -450,10 +450,25 @@ let benchPrestageSpeedKmh = 0;
 let benchResolve: ((r: IntersectionBenchReport | null) => void) | null = null;
 let firstHeroMissLogged = false;
 
+async function prewarmSpawnHeroCorridor(): Promise<boolean> {
+  // Hold the drive-mode ready gate until the near spawn disk is committed as
+  // real LOD0 shells. The render loop continues draining the shared upload cap.
+  for (let frame = 0; frame < 600; frame++) {
+    if (cityStreamer.getPendingVisualCount() === 0 &&
+        cityStreamer.isCoreShellCorridorReady(camera.position.x, camera.position.z, 120)) {
+      return true;
+    }
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  console.error('[CityStreamer] Spawn hero corridor did not finish warming; drive mode was not entered.');
+  return false;
+}
+
 async function runIntersectionBenchmark(speedKmh: number, crossings: number): Promise<IntersectionBenchReport | null> {
   if (benchProfiler.active) return null;
   if (flyby.isActive()) flyby.stop();
   if (!driveController.isActive()) {
+    if (!await prewarmSpawnHeroCorridor()) return null;
     await driveController.enter();
   }
   const roadCenterX = driveController.snapToAvenueCenterline(0);
@@ -617,7 +632,12 @@ const debugMenu = new DebugMenu({
       if (key === 'enabled') {
         if (CITY_CONFIG.driving.enabled && !driveController.isActive()) {
           if (flyby.isActive()) flyby.stop();
-          void driveController.enter();
+          void prewarmSpawnHeroCorridor().then((ready) => {
+            if (ready && CITY_CONFIG.driving.enabled && !driveController.isActive()) {
+              return driveController.enter();
+            }
+            return undefined;
+          });
         } else if (!CITY_CONFIG.driving.enabled && driveController.isActive()) {
           driveController.exit();
         }
@@ -1495,10 +1515,10 @@ function animate(now: number): void {
       cityStreamer.getActiveCellKeys(),
       false,
       (key) => cityStreamer.isChunkCommitted(key),
-      Math.max(0, 315 * 1024 - cityStreamer.getFrameUploadedBufferBytes()),
+      Math.max(0, 312 * 1024 - cityStreamer.getFrameUploadedBufferBytes()),
     );
   }
-  if (chunksChanged || fadeFinished) {
+  if ((chunksChanged || fadeFinished) && !horizonImpostors.lastUpdateSyncedVisibility) {
     horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k));
   }
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;

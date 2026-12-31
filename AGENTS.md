@@ -252,6 +252,13 @@ Real 3D buildings and horizon impostors must stay in sync. Update both render pa
 
 ## Documentation Index
 
+## Stage 1.5 Verified Streaming Notes (2026-12-31)
+
+- Spawn readiness waits for the non-park 120m LOD0 core disk to commit before entering drive mode. Preserve the 12-item pending visual admission cap and shared 312 KiB/frame upload limit.
+- Directional shadow frustum half-extent is 110m; its cached target snaps by 223 shadow texels (~23.97m), while the fade anchor follows the continuous player/forward anchor.
+- Horizon ring updates should stay incremental (entering perimeter and LOD seam annulus), avoid duplicate cell/layout generation, and update visibility only for cells whose commit state changed.
+- Latest checks: 200/400 km/h both recorded zero hero/Jolt misses; mean forward coverage was 100% / 99.04%; shadow rebakes were 18 / 37; programs 47, calls 110, peak upload 309,221B / 317,274B. Fresh visual audit had zero Grade F; current Beaux-Arts silhouette was below 1% in its three archetype tiles.
+
 | Document | Purpose |
 | --- | --- |
 | [docs/TASKS.md](docs/TASKS.md) | Backlog, active tasks, and completed tasks |

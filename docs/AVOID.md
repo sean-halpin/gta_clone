@@ -1,5 +1,10 @@
 # Things to Avoid
 
+- Do not cap background uploads so low that a completed urgent chunk strands the rest of the frame budget. Pack completed nearest chunks depth-first, keep one shared byte ceiling for city+horizon writes, and avoid opening partial writes across an unbounded set of chunks.
+- Do not widen the pending visual admission cap as the first response to an edge-cell miss: a trial at 18 admitted chunks raised observed pending work to 23 and did not improve coverage. First account for footprint margins and prioritize the measured avenue columns.
+- Do not use a full `Array.from(map.keys())` plus whole-ring sort for every horizon recenter, or regenerate the same cell/layout for both byte estimation and emission. Cache queued payload work and restrict normal recenter updates to entering/exiting bands.
+- Treat old standalone archetype screenshots as non-authoritative until the current `audit:visual` regenerates montage and scorecard from the current source/runtime; the reported Beaux-Arts 25–27.6% silhouette issue did not reproduce in the fresh audit.
+
 - **Do not fade enclosing `pier-wall` / `storefront-baseWall` independently of `interior-windows-*`.** They provide opaque backing for persistent window panes and must stay in `CORE_SHELL` unless an equivalent persistent backing mesh is guaranteed.
 - **Do not use a forward-look-ahead anchor for chunk eviction.** Velocity look-ahead is for enqueue ordering only; remove shells by actual camera distance with hysteresis so a sharp brake, turn, or reverse cannot evict visible geometry.
 - **Do not treat frame-wide luminance delta as proof of a structural flicker during a moving-camera audit.** Route turns and skyline entry change the whole image; pair temporal metrics with explicit tier representation and floating-window checks, and keep flagged frames reviewable in the PNG contact sheet.

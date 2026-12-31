@@ -22,9 +22,6 @@ import { type CityConfig, getCellSize } from './config';
 import { cellKey, diffCells, generateCell, parseCellKey, worldToCell } from './cityLayout';
 
 const URGENT_CITY_UPLOAD_BUDGET_BYTES = 300 * 1024;
-// Leave headroom for same-frame horizon-slot updates so combined city + HLOD
-// uploads remain below the 320 KiB pass budget.
-const BACKGROUND_CITY_UPLOAD_BUDGET_BYTES = 48 * 1024;
 // Leave staging headroom inside the user-visible <=24 ceiling. The old wide
 // admission filled every slot on initial load before adjacent forward cells could enter.
 const MAX_PENDING_VISUAL_CHUNKS = 12;
@@ -213,9 +210,10 @@ export class CityStreamer {
           if (hasForwardDir && dist <= lookAheadRadiusM) {
             const forwardDot = (wx * fwdX + wz * fwdZ) / Math.max(dist, 1e-3);
             const lateralM = Math.abs(wx * fwdZ - wz * fwdX);
-            // Stage a four-block-wide corridor around the velocity vector so
-            // both avenue sides are already READY at the shell seam.
-            if (forwardDot >= 0.72 && lateralM <= cellSize * 2) desiredCoords.push({ cx, cz });
+            // Stage center plus both adjacent avenue blocks. A small footprint
+            // margin keeps floating-point boundary cells inside the measured
+            // corridor without admitting the full diagonal cell radius.
+            if (forwardDot >= 0.72 && lateralM <= cellSize * 2.1) desiredCoords.push({ cx, cz });
           }
         }
       }
@@ -589,16 +587,44 @@ export class CityStreamer {
       this.urgentUploadChunkKey = urgentChunkKey;
     }
     let urgentChunkIncomplete = false;
-    if (urgentChunkKey) {
-      const remainingUploadBudget = Math.max(0, urgentBudgetBytes - flushedUploadBytes);
-      this.lastUrgentUploadBytes = this.batchPool.flushChunkUploads(
+    // Greedily pack the city budget. Keep depth-first ordering inside a cell,
+    // then immediately spend leftover bytes on the next nearest urgent cell.
+    // This avoids stranding most of a frame behind a small background cap.
+    while (urgentChunkKey && flushedUploadBytes < urgentBudgetBytes) {
+      const remainingUploadBudget = urgentBudgetBytes - flushedUploadBytes;
+      const bytes = this.batchPool.flushChunkUploads(
         urgentChunkKey,
         this.markChunkReady,
         remainingUploadBudget,
       );
-      flushedUploadBytes += this.lastUrgentUploadBytes;
+      this.lastUrgentUploadBytes += bytes;
+      flushedUploadBytes += bytes;
       urgentChunkIncomplete = this.batchPool.getChunkUploadStats(urgentChunkKey).pending > 0;
-      if (!urgentChunkIncomplete) this.urgentUploadChunkKey = null;
+      if (urgentChunkIncomplete) break;
+      this.urgentUploadChunkKey = null;
+
+      // Pick the next highest-priority cell after the previous atomic payload
+      // completed. Do not start a farther chunk if the remaining budget cannot
+      // make progress; flushChunkUploads safely enforces the byte ceiling.
+      let nextKey: string | null = null;
+      let nextPriority = Number.POSITIVE_INFINITY;
+      for (const [key, cell] of this.activeCells) {
+        if (key === urgentChunkKey || this.batchPool.getChunkUploadStats(key).pending <= 0) continue;
+        const dx = cell.position.x - worldX;
+        const dz = cell.position.z - worldZ;
+        const distM = Math.hypot(dx, dz);
+        if (distM > NEAR_URGENT_RADIUS_M) continue;
+        const pending = this.batchPool.getChunkUploadStats(key).pending;
+        const corePending = this.batchPool.getChunkCategoryUploadStats(key, 0).pending;
+        const priorityClass = distM <= 120 ? 0 : corePending > 0 ? 1 : 2;
+        const priority = priorityClass * 100_000 + distM + (pending - corePending) * 0.001;
+        if (priority < nextPriority) {
+          nextPriority = priority;
+          nextKey = key;
+        }
+      }
+      urgentChunkKey = nextKey;
+      this.urgentUploadChunkKey = nextKey;
     }
 
     // Atomic Stage-Hidden -> Commit / Hysteresis Downgrade check for all active chunks.
@@ -623,15 +649,13 @@ export class CityStreamer {
     if (!isInitialLoad) {
       const queued = this.batchPool.getPendingUploadCount();
       const remainingUploadBudget = Math.min(
-        BACKGROUND_CITY_UPLOAD_BUDGET_BYTES,
         Math.max(0, urgentBudgetBytes - flushedUploadBytes),
         Math.max(0, streamUploadBudgetBytes - flushedUploadBytes),
       );
       if (queued > 0 && remainingUploadBudget > 0 && !urgentChunkIncomplete) {
         // Flush dead-ahead atomic chunks first, then spend the remaining shared-frame budget on background cells.
-        const budget = Math.min(12, Math.max(6, Math.ceil(queued / 4)));
         flushedUploadBytes += this.batchPool.flushDirtyUploads(
-          budget,
+          Number.POSITIVE_INFINITY,
           (key) => this.lifecycle.markReady(key),
           remainingUploadBudget,
         );
@@ -743,6 +767,27 @@ export class CityStreamer {
       if (!this.batchPool.hasPendingUploadChunk(key) && !this.chunkFadeProgress.has(key)) pending++;
     }
     return pending;
+  }
+
+  /** True when every non-park core cell in the spawn/near-car disk is committed. */
+  isCoreShellCorridorReady(worldX: number, worldZ: number, radiusM = 120): boolean {
+    const cellSize = getCellSize(this.config);
+    const center = worldToCell(worldX, worldZ, this.config);
+    const cellRadius = Math.ceil(radiusM / cellSize) + 1;
+    const radiusSq = radiusM * radiusM;
+    for (let dx = -cellRadius; dx <= cellRadius; dx++) {
+      for (let dz = -cellRadius; dz <= cellRadius; dz++) {
+        const cx = center.cx + dx;
+        const cz = center.cz + dz;
+        const cellX = cx * cellSize;
+        const cellZ = cz * cellSize;
+        const ox = cellX - worldX;
+        const oz = cellZ - worldZ;
+        if (ox * ox + oz * oz > radiusSq || this.isParkCell(cx, cz)) continue;
+        if (!this.isChunkCommitted(cellKey(cx, cz))) return false;
+      }
+    }
+    return true;
   }
 
   /** Number of committed active chunks with their complete near-detail tier mounted. */

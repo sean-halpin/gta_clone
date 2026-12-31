@@ -114,13 +114,23 @@ export class HorizonImpostorManager {
 
   private readonly instanceCellKeys: string[] = [];
   private readonly cellToSlots = new Map<string, { slots: number[]; detailed: boolean }>();
+  private readonly committedCellState = new Map<string, boolean>();
   private readonly freeSlots: number[] = [];
-  private readonly pendingRingAdds: Array<{ cx: number; cz: number; key: string; detailed: boolean; distSq: number }> = [];
+  private readonly pendingRingAdds: Array<{
+    cx: number; cz: number; key: string; detailed: boolean; distSq: number; estimatedBytes?: number;
+    payload?: {
+      cell: ReturnType<typeof generateCell>;
+      layout: ReturnType<typeof computeTierLayout>;
+      crownBoxes?: ReturnType<typeof computeRooftopSilhouetteBoxes>;
+    };
+  }> = [];
+  private pendingRingCursor = 0;
   private highWaterCount = 0;
 
   private ringX = Number.POSITIVE_INFINITY;
   private ringZ = Number.POSITIVE_INFINITY;
   private pendingUploadBytes = 0;
+  lastUpdateSyncedVisibility = false;
   private lastHorizonRadius = -1;
   private lastInwardEpsilon = -1;
   private atlasTextures: THREE.Texture[] = [];
@@ -795,6 +805,7 @@ export class HorizonImpostorManager {
     isChunkCommitted?: (key: string) => boolean,
     uploadBudgetBytes = 315 * 1024,
   ): boolean {
+    this.lastUpdateSyncedVisibility = false;
     this.mesh.visible = CITY_CONFIG.horizon.horizonImpostorsEnabled;
     if (!this.mesh.visible) return false;
 
@@ -817,6 +828,7 @@ export class HorizonImpostorManager {
 
     if (!needsFullReset && !ringMoved && this.pendingRingAdds.length === 0) {
       this.syncActiveChunks(activeChunkKeys, isChunkCommitted);
+      this.lastUpdateSyncedVisibility = true;
       return false;
     }
 
@@ -937,9 +949,12 @@ export class HorizonImpostorManager {
       this.cellToSlots.delete(key);
     };
 
-    const emitCell = (cx: number, cz: number, key: string, detailed: boolean, distSq: number) => {
+    const emitCell = (
+      cx: number, cz: number, key: string, detailed: boolean, distSq: number,
+      payload?: (typeof this.pendingRingAdds)[number]['payload'],
+    ) => {
       if (this.cellToSlots.has(key)) releaseCell(key);
-      const cell = generateCell(cx, cz, this.config);
+      const cell = payload?.cell ?? generateCell(cx, cz, this.config);
       if (cell.isPark) return;
       const wx = cx * cellSize;
       const wz = cz * cellSize;
@@ -957,7 +972,7 @@ export class HorizonImpostorManager {
           ? IMP_VIS_COMMITTED_LOD1
           : (inLod2Lod1Blend ? IMP_VIS_LOD1_BLEND : IMP_VIS_LOD1))
         : 0;
-      const layout = computeTierLayout(cell.building);
+      const layout = payload?.layout ?? computeTierLayout(cell.building);
       const palette = STYLE_PALETTES[cell.building.style];
       const sId = styleToId(cell.building.style);
       const trimHex = cell.building.style === 'international' ? palette.mullion : palette.trim;
@@ -1007,7 +1022,7 @@ export class HorizonImpostorManager {
           );
         }
         if (distSq <= crownDetailSq) {
-          const crownBoxes = computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns);
+          const crownBoxes = payload?.crownBoxes ?? computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns);
           for (const cb of crownBoxes) {
             const cHex = cb.isSpireOrTrim || cell.building.style === 'international' ? palette.trim : palette.wall;
             push(
@@ -1032,6 +1047,7 @@ export class HorizonImpostorManager {
       this.cellToSlots.clear();
       this.freeSlots.length = 0;
       this.pendingRingAdds.length = 0;
+      this.pendingRingCursor = 0;
       this.instanceCellKeys.length = 0;
       this.highWaterCount = 0;
 
@@ -1064,23 +1080,66 @@ export class HorizonImpostorManager {
     }
 
     if (ringMoved) {
+      const oldRingCx = Number.isFinite(this.ringX) ? Math.round(this.ringX / cellSize) : ringCx;
+      const oldRingCz = Number.isFinite(this.ringZ) ? Math.round(this.ringZ / cellSize) : ringCz;
+      const shiftCells = Math.hypot(ringCx - oldRingCx, ringCz - oldRingCz);
       this.ringX = ringX;
       this.ringZ = ringZ;
-      // 1. Release exiting cells beyond maxDistSq (O(active cells), marks only visibility bytes dirty).
-      for (const key of Array.from(this.cellToSlots.keys())) {
-        const comma = key.indexOf(',');
-        const cx = Number(key.slice(0, comma));
-        const cz = Number(key.slice(comma + 1));
-        const dxM = cx * cellSize - ringX;
-        const dzM = cz * cellSize - ringZ;
-        if (dxM * dxM + dzM * dzM > maxDistSq) {
-          releaseCell(key);
+      // 1. Release only the old ring's outer annulus during normal one-cell
+      // recentering (the circular symmetric difference fits inside this band).
+      // Large teleports fall back to a full map scan so no stale cells survive.
+      if (shiftCells > 4) {
+        for (const key of this.cellToSlots.keys()) {
+          const comma = key.indexOf(',');
+          const cx = Number(key.slice(0, comma));
+          const cz = Number(key.slice(comma + 1));
+          const dxM = cx * cellSize - ringX;
+          const dzM = cz * cellSize - ringZ;
+          if (dxM * dxM + dzM * dzM > maxDistSq) releaseCell(key);
+        }
+      } else {
+        const oldRadiusCells = buildRadius / cellSize;
+        const bandCells = Math.ceil(shiftCells) + 2;
+        const releaseIfOutside = (key: string) => {
+          if (!this.cellToSlots.has(key)) return;
+          const comma = key.indexOf(',');
+          const cx = Number(key.slice(0, comma));
+          const cz = Number(key.slice(comma + 1));
+          const dxM = cx * cellSize - ringX;
+          const dzM = cz * cellSize - ringZ;
+          if (dxM * dxM + dzM * dzM > maxDistSq) releaseCell(key);
+        };
+        for (let dx = -maxCells; dx <= maxCells; dx++) {
+          const zEdge = Math.sqrt(Math.max(0, oldRadiusCells * oldRadiusCells - dx * dx));
+          const zStart = Math.max(0, Math.floor(zEdge) - bandCells);
+          const zEnd = Math.min(maxCells, Math.ceil(zEdge) + 1);
+          for (let dz = zStart; dz <= zEnd; dz++) {
+            releaseIfOutside(`${oldRingCx + dx},${oldRingCz + dz}`);
+            if (dz > 0) releaseIfOutside(`${oldRingCx + dx},${oldRingCz - dz}`);
+          }
         }
       }
-      // 2. Queue only newly entering cells & cells crossing farSimplifySq (closest first).
+      // 2. Queue cells entering through the ring's rectangular perimeter, plus
+      // the small annulus whose detailed/proxy flag can change. Avoid scanning
+      // and sorting the full ~17k-cell horizon on every 38m recenter.
       this.pendingRingAdds.length = 0;
+      this.pendingRingCursor = 0;
       for (let dx = -maxCells; dx <= maxCells; dx++) {
         for (let dz = -maxCells; dz <= maxCells; dz++) {
+          const cx = ringCx + dx;
+          const cz = ringCz + dz;
+          if (Math.abs(cx - oldRingCx) <= maxCells && Math.abs(cz - oldRingCz) <= maxCells) continue;
+          const wx = cx * cellSize;
+          const wz = cz * cellSize;
+          const distSq = (wx - ringX) * (wx - ringX) + (wz - ringZ) * (wz - ringZ);
+          if (distSq > maxDistSq) continue;
+          const key = `${cx},${cz}`;
+          this.pendingRingAdds.push({ cx, cz, key, detailed: Math.sqrt(distSq) <= lod1DetailEdge, distSq });
+        }
+      }
+      const detailBandCells = Math.ceil((lod1DetailEdge + cellSize * 2) / cellSize);
+      for (let dx = -detailBandCells; dx <= detailBandCells; dx++) {
+        for (let dz = -detailBandCells; dz <= detailBandCells; dz++) {
           const cx = ringCx + dx;
           const cz = ringCz + dz;
           const wx = cx * cellSize;
@@ -1098,36 +1157,56 @@ export class HorizonImpostorManager {
       this.pendingRingAdds.sort((a, b) => a.distSq - b.distSq);
     }
 
-    // 3. Time-slice entering cell uploads: <= 20 cells/frame (< 0.35ms CPU, <= 40 KB/frame GPU upload).
+    if (ringMoved) {
+      this.syncActiveChunks(activeChunkKeys, isChunkCommitted);
+      this.lastUpdateSyncedVisibility = true;
+    }
+
+    // 3. Time-slice entering cell uploads: <= 16 cells/frame, leaving time for city streaming.
     const bytesPerSlot = 127;
     const estimateItemBytes = (item: (typeof this.pendingRingAdds)[number]): number => {
+      if (item.estimatedBytes !== undefined) return item.estimatedBytes;
       const oldCount = this.cellToSlots.get(item.key)?.slots.length ?? 0;
       const cell = generateCell(item.cx, item.cz, this.config);
-      if (cell.isPark) return oldCount;
+      if (cell.isPark) {
+        item.payload = { cell, layout: computeTierLayout(cell.building) };
+        item.estimatedBytes = oldCount;
+        return oldCount;
+      }
+      const layout = computeTierLayout(cell.building);
       let slots = Math.sqrt(item.distSq) >= lod1Radius - HLOD_LOD2_LOD1_DITHER_BAND_M * 0.5 ? 1 : 0;
       if (item.detailed) {
-        const layout = computeTierLayout(cell.building);
         slots += layout.shaftTiers.length;
+        let crownBoxes: ReturnType<typeof computeRooftopSilhouetteBoxes> | undefined;
         if (item.distSq <= crownDetailSq) {
-          slots += computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns).length;
+          crownBoxes = computeRooftopSilhouetteBoxes(cell.building, layout, CITY_CONFIG.crowns);
+          slots += crownBoxes.length;
         }
+        item.payload = { cell, layout, crownBoxes };
+      } else {
+        item.payload = { cell, layout };
       }
-      return Math.max(slots, oldCount) * bytesPerSlot + oldCount;
+      item.estimatedBytes = Math.max(slots, oldCount) * bytesPerSlot + oldCount;
+      return item.estimatedBytes;
     };
-    // Apply chunk-commit visibility first, then spend only the remaining shared
-    // city+horizon frame allowance on ring slot replacement uploads.
-    this.syncActiveChunks(activeChunkKeys, isChunkCommitted);
+    // `emitCell` initializes each new slot from the current commit state. Live
+    // city commit changes are synchronized by main.ts once per committed frame;
+    // avoid a second full instance scan while a ring queue is draining.
     let remainingUploadBytes = Math.max(0, uploadBudgetBytes - this.pendingUploadBytes);
-    const maxCellsPerFrame = 20;
+    const maxCellsPerFrame = 16;
     let drained = 0;
-    while (this.pendingRingAdds.length > 0 && drained < maxCellsPerFrame) {
-      const item = this.pendingRingAdds[0];
+    while (this.pendingRingCursor < this.pendingRingAdds.length && drained < maxCellsPerFrame) {
+      const item = this.pendingRingAdds[this.pendingRingCursor];
       const estimatedBytes = estimateItemBytes(item);
       if (estimatedBytes > remainingUploadBytes) break;
-      this.pendingRingAdds.shift();
-      emitCell(item.cx, item.cz, item.key, item.detailed, item.distSq);
+      this.pendingRingCursor += 1;
+      emitCell(item.cx, item.cz, item.key, item.detailed, item.distSq, item.payload);
       remainingUploadBytes -= estimatedBytes;
       drained += 1;
+    }
+    if (this.pendingRingCursor >= this.pendingRingAdds.length) {
+      this.pendingRingAdds.length = 0;
+      this.pendingRingCursor = 0;
     }
 
     this.mesh.count = this.highWaterCount;
@@ -1167,7 +1246,7 @@ export class HorizonImpostorManager {
   needsRecenter(worldX: number, worldZ: number): boolean {
     if (!this.mesh.visible) return false;
     // Always keep draining queued entering horizon cells until the ring is 100% populated!
-    if (this.pendingRingAdds.length > 0) return true;
+    if (this.pendingRingCursor < this.pendingRingAdds.length) return true;
     const halfStride = IMPOSTOR_REBUILD_STRIDE_CELLS * getCellSize(this.config) * 0.5;
     return (
       worldX < this.ringX - halfStride || worldX >= this.ringX + halfStride ||
@@ -1215,26 +1294,41 @@ export class HorizonImpostorManager {
   ): void {
     let start = this.mesh.count;
     let end = -1;
-    for (let i = 0; i < this.instanceCellKeys.length; i++) {
-      const key = this.instanceCellKeys[i];
-      // Released free slots have empty key '' and must remain hidden (0).
-      const committed = key
-        ? canHideImpostorForChunk(isChunkCommitted ? isChunkCommitted(key) : activeChunkKeys.has(key))
-        : false;
-      const tier = this.tierFlags[i];
-      const target = !key ? 0 : (committed
-        ? ((tier === IMP_TIER_LOD1 || tier === IMP_TIER_LOD1_BLEND) && isChunkCommitted
-          ? IMP_VIS_COMMITTED_LOD1
-          : 0)
-        : (tier === IMP_TIER_LOD2_BLEND ? IMP_VIS_LOD2_BLEND
-          : tier === IMP_TIER_LOD1_BLEND ? IMP_VIS_LOD1_BLEND
-            : tier === IMP_TIER_LOD1 ? IMP_VIS_LOD1
-              : IMP_VIS_LOD2));
-      if (this.visibilityFlags[i] !== target) {
-        this.visibilityFlags[i] = target;
-        start = Math.min(start, i);
-        end = i;
+    const updateCell = (key: string, committed: boolean) => {
+      const entry = this.cellToSlots.get(key);
+      if (!entry) return;
+      for (const i of entry.slots) {
+        const tier = this.tierFlags[i];
+        const target = committed
+          ? ((tier === IMP_TIER_LOD1 || tier === IMP_TIER_LOD1_BLEND) && isChunkCommitted
+            ? IMP_VIS_COMMITTED_LOD1
+            : 0)
+          : (tier === IMP_TIER_LOD2_BLEND ? IMP_VIS_LOD2_BLEND
+            : tier === IMP_TIER_LOD1_BLEND ? IMP_VIS_LOD1_BLEND
+              : tier === IMP_TIER_LOD1 ? IMP_VIS_LOD1
+                : IMP_VIS_LOD2);
+        if (this.visibilityFlags[i] !== target) {
+          this.visibilityFlags[i] = target;
+          start = Math.min(start, i);
+          end = Math.max(end, i);
+        }
       }
+    };
+
+    // City commits change for only a few of the ~17k horizon cells per frame.
+    // Track per-cell state so we inspect the small active city set and update
+    // only slots whose LOD0 handoff state changed, rather than scanning every
+    // impostor instance on each ring recenter.
+    for (const key of activeChunkKeys) {
+      const committed = canHideImpostorForChunk(isChunkCommitted ? isChunkCommitted(key) : true);
+      if (this.committedCellState.get(key) === committed) continue;
+      this.committedCellState.set(key, committed);
+      updateCell(key, committed);
+    }
+    for (const [key, committed] of this.committedCellState) {
+      if (activeChunkKeys.has(key)) continue;
+      this.committedCellState.delete(key);
+      if (committed) updateCell(key, false);
     }
     if (end >= start) {
       this.visibilityAttr.addUpdateRange(start, end - start + 1);

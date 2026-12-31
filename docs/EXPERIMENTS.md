@@ -389,6 +389,15 @@ The 1% lows use the benchmark's small-sample worst-frame calculation (roughly on
 - **Damage/glass fixes:** Found `extractTrianglesGeometry` treated already-resolved vertex indices as index-buffer offsets, giving every procedural fallback/parked part whole-car bounds; fixed to use vertex indices directly so all 10 panels have localized bounds and detach correctly. Routed `fireDirectionalImpact()` through `VehicleDamageSystem` + glass smash so the Debug Menu Fire Impact button reproduces bend-then-detach. Added `VehicleGlassSystem` (GLB panes windshield/rear/quarter/door, procedural parked pane extraction, direct-impact + nearby pillar/roof support deformation triggers) and pooled `GlassShardSystem`. Fixed glass-shard update early-return (`hasAlive` flag).
 - **Live verification:** Headless Chrome 1280×720, zero console/page errors: camera cycle `close-chase -> driver -> close-chase -> driver -> close-chase` (no cinematic); Fire Impact #1 bent `fender_FL`, smashed `windshield` with 10 active shards; Fire Impact #2 detached `fender_FL` with debris body; repair restored parts/glass/debris to 0. Parked-car ram #1 bent `quarter_RL`, #2 detached `quarter_RL` (and player front bumper) with debris; parked glass smashed on side impact (`quarter_R/windshield/door_R` before support-node localization). Unit suite 34 files / 158 tests, typecheck, and production build pass.
 
+### 2026-12-31 — Stage 1.5 upload packing, spawn readiness, horizon recenter
+
+- Removed the 48 KiB background drain ceiling after a completed urgent chunk. Urgent uploads remain depth-first, and leftover bytes continue into the next nearest eligible cell under a shared 312 KiB/frame city+horizon limit. Kept the admitted pending-work cap at 12 after an 18-item trial raised observed pending work to 23 without improving coverage.
+- Added a spawn readiness gate that waits for the 120m non-park core-shell disk to commit while the render loop drains its normal upload cap.
+- Shadow target snap changed from 123 shadow texels (~12m) at 100m half-extent to 223 texels (~23.97m) at 110m half-extent. Observed rebakes: 18 at 200 km/h and 37 at 400 km/h.
+- Horizon recenter previously regenerated cell/layout data during byte estimation and again during emission, sorted the whole ring, and rescanned every instance for visibility. Normal movement now queues the perimeter/detail annulus, caches estimates and generated proxy payloads, and syncs changed commit states by cell. Added exact `maxImpostorMs` to benchmark output.
+- Final successful 200/400 Chrome samples: zero hero/Jolt misses at both speeds; mean avenue coverage `100%` / `99.04%`; peak uploads `309,221B` / `317,274B`; `47` programs and `110` draw calls; rebakes `18` / `37`; `maxImpostorMs 1.1` / `1.2`. The 400 run had `11,827` visible horizon instances.
+- Current visual audit reports `0` Grade F and `1.54%` worst silhouette. Beaux-Arts tiles at 1.0x/1.5x/2.5x measured `0.62% / 0.48% / 0.55%`; the supplied older 25–27.6% archetype mismatch was not present. Motion, unit, typecheck, and build checks passed.
+
 
 ### 2026-12-30 — Procedural AAA crash & glass-smash audio, Shift/Escape cage editing
 
