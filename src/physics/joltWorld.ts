@@ -976,7 +976,7 @@ export class JoltPhysicsWorld {
 
     this.activeYawDamping = preset?.yawDamping ?? 0;
     this.activeCounterSteer = preset?.counterSteerAssist ?? 0;
-    this.activeAeroDownforce = preset?.aeroDownforceScale ?? 0;
+    this.activeAeroDownforce = cfg.downforceScale ?? preset?.aeroDownforceScale ?? 0;
     this.activeB2dEnabled = preset?.brakeToDriftAssist ?? false;
     this.activeHandbrakeTorque = preset?.handbrakeTorque ?? 5400;
     this.activeMaxSteerAngleDeg = preset?.maxSteerDeg ?? 36;
@@ -1629,10 +1629,15 @@ export class JoltPhysicsWorld {
         forward *= Math.max(0.42, 1 - (this.telemetry.slipLong - 0.30) * 0.85);
       }
     } else if (mode === 'mdm' && speedKmh > 22 && !input.reverse && input.handbrake < 0.2) {
-      // Allow lively 15–25° power oversteer before gently moderating torque.
-      if (slipAbs > 22) {
-        forward *= Math.max(0.55, 1 - (slipAbs - 22) / 30);
-        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.18, (slipAbs - 22) * 0.015);
+      // M Dynamic Mode: loyally allows ~13° slip at low/mid speed for playful rotation, then
+      // progressively tightens to ~9° at high speed with gentle torque trim and stabilizing
+      // counter-steer — preserving GTA-style arcade drift while killing 140+ km/h snap oversteer.
+      const highSpeedT = THREE.MathUtils.clamp((speedKmh - 70) / 110, 0, 1);
+      const slipGate = 13 - highSpeedT * 4;
+      if (slipAbs > slipGate) {
+        const over = slipAbs - slipGate;
+        forward *= Math.max(0.42, 1 - over * (0.018 + highSpeedT * 0.010));
+        steer += Math.sign(this.telemetry.slipAngleDeg) * Math.min(0.26, over * (0.014 + highSpeedT * 0.008));
       }
     }
     // DSC OFF: zero throttle cut, zero yaw intervention (full burnouts, donuts, slides).

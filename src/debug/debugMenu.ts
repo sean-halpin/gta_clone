@@ -581,6 +581,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'brakeBiasFront', label: 'Brake Bias Front', min: 0.45, max: 0.85, step: 0.01 },
       { kind: 'range', key: 'lateralPeakSlipDeg', label: 'Lateral Peak Slip (°)', min: 5, max: 16, step: 0.5 },
       { kind: 'range', key: 'lateralHighSlipGrip', label: 'High-Slip Grip Retention', min: 0.55, max: 0.98, step: 0.02 },
+      { kind: 'range', key: 'downforceScale', label: 'Aero Downforce Scale', min: 0, max: 1.2, step: 0.02 },
       { kind: 'range', key: 'digitalTriggerRampMs', label: 'Digital Trigger Ramp (ms)', min: 60, max: 450, step: 10 },
       { kind: 'range', key: 'stickDeadzone', label: 'Camera Stick Deadzone', min: 0.02, max: 0.25, step: 0.01 },
       { kind: 'range', key: 'cameraAutoCenterDelay', label: 'Cam Auto-Center (s)', min: 0.4, max: 4.0, step: 0.1 },
@@ -1313,7 +1314,7 @@ export class DebugMenu {
     }
     if (
       section === 'driving' &&
-      ['tireGripScale', 'rearGripScale', 'suspensionFrequency', 'suspensionDamping', 'antiRollStiffness', 'engineTorqueScale', 'brakeBiasFront', 'lateralPeakSlipDeg', 'lateralHighSlipGrip', 'steerGamma', 'speedSensitivity', 'turnInSpeed', 'returnMultiplier', 'casterAssist'].includes(key) &&
+      ['tireGripScale', 'rearGripScale', 'suspensionFrequency', 'suspensionDamping', 'antiRollStiffness', 'engineTorqueScale', 'brakeBiasFront', 'lateralPeakSlipDeg', 'lateralHighSlipGrip', 'downforceScale', 'steerGamma', 'speedSensitivity', 'turnInSpeed', 'returnMultiplier', 'casterAssist'].includes(key) &&
       CITY_CONFIG.driving.handlingPreset !== 'custom'
     ) {
       CITY_CONFIG.driving.handlingPreset = 'custom';

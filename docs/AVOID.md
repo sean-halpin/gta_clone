@@ -143,3 +143,6 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 # Renderer Pixel Budgets
 
 - A physical-pixel cap alone is not proof of a GPU fix. Compare render/compositor timing at both wide and control viewport sizes and record the actual drawing-buffer dimensions; the 2.5M cap did not improve this headless Chrome run's measured frame cadence.
+
+- **Relying on a thin single harmonic oscillator for idle.** AAA idle depth comes from separate layers with distinct roles/bands: 40–120Hz combustion chug, mid-range exhaust/firing texture, and a close-mic mechanical valvetrain/injector/belt bed, with physics-driven RPM lope (±15–40 RPM) and firing unevenness. Random pitch jitter should stay tiny (±1–3 cents); idle variation comes from RPM physics and firing trims, not a wide detune.
+- **Evaluating handling changes by feel alone or chasing grip without stability.** Measure steady-corner lateral G, slip angle, and high-speed lane-change recovery on a flat Jolt pad. Raise both axles' lateral grip plateau with rear bias, add speed-squared downforce, and use speed-gated yaw/torque stability assistance; a sharp low-slip grip spike or low high-speed steering lock either feels twitchy or understeers.

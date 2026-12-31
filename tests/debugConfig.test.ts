@@ -181,6 +181,7 @@ describe('CITY_CONFIG', () => {
     CITY_CONFIG.driving.brakeBiasFront = 0.6;
     CITY_CONFIG.driving.lateralPeakSlipDeg = 9.5;
     CITY_CONFIG.driving.lateralHighSlipGrip = 0.78;
+    CITY_CONFIG.driving.downforceScale = 0.3;
     CITY_CONFIG.audio.impactMix = 1.2;
     CITY_CONFIG.audio.glassMix = 0.8;
     const dumped = serializeCityConfig();
@@ -223,6 +224,7 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.driving.brakeBiasFront).toBeCloseTo(0.6, 5);
     expect(CITY_CONFIG.driving.lateralPeakSlipDeg).toBe(9.5);
     expect(CITY_CONFIG.driving.lateralHighSlipGrip).toBeCloseTo(0.78, 5);
+    expect(CITY_CONFIG.driving.downforceScale).toBe(0.3);
     expect(CITY_CONFIG.audio.impactMix).toBe(1.2);
     expect(CITY_CONFIG.audio.glassMix).toBeCloseTo(0.8, 5);
 

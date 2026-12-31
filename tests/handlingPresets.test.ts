@@ -93,6 +93,7 @@ describe('Multi-Game Handling Presets', () => {
       expect(CITY_CONFIG.driving.brakeBiasFront).toBe(p.brakeBiasFront);
       expect(CITY_CONFIG.driving.lateralPeakSlipDeg).toBe(p.lateralPeakSlipDeg);
       expect(CITY_CONFIG.driving.lateralHighSlipGrip).toBe(p.lateralHighSlipGrip);
+      expect(CITY_CONFIG.driving.downforceScale).toBe(p.aeroDownforceScale);
       expect(CITY_CONFIG.driving.steerGamma).toBe(p.steerGamma);
       expect(CITY_CONFIG.driving.speedSensitivity).toBe(p.speedSensitivity);
       expect(CITY_CONFIG.driving.turnInSpeed).toBe(p.turnInSpeed);

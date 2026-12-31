@@ -227,6 +227,7 @@ export interface CityRuntimeConfig {
     brakeBiasFront: number;
     lateralPeakSlipDeg: number;
     lateralHighSlipGrip: number;
+    downforceScale: number;
     steerGamma: number;
     speedSensitivity: number;
     turnInSpeed: number;
@@ -597,14 +598,15 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       stabilityMode: 'mdm',
       cameraView: 'close-chase',
       // Mirrors GTA V (Research Tuned): 1.36 F / 1.46 R staggered grip, progressive 11° lateral peak.
-      tireGripScale: 1.36 / 1.08,
-      suspensionFrequency: 2.15,
-      suspensionDamping: 0.72,
-      antiRollStiffness: 1.35,
+      tireGripScale: 1.66 / 1.08,
+      suspensionFrequency: 2.25,
+      suspensionDamping: 0.74,
+      antiRollStiffness: 1.45,
       engineTorqueScale: 1.22,
       brakeBiasFront: 0.66,
-      lateralPeakSlipDeg: 11,
-      lateralHighSlipGrip: 0.86,
+      lateralPeakSlipDeg: 12,
+      lateralHighSlipGrip: 0.92,
+      downforceScale: 0.46,
       steerGamma: 1.72,
       speedSensitivity: 0.80,
       turnInSpeed: 4.5,
@@ -620,7 +622,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       colliderShowContacts: false,
       handbrakeRearGripMult: 0.26,
       combinedSlipCoupling: 0.78,
-      rearGripScale: 1.46 / (1.36 / 1.08),
+      rearGripScale: 1.84 / (1.66 / 1.08),
       skidmarksEnabled: true,
       skidmarksOpacity: 0.72,
       breakablePropsEnabled: true,
@@ -1307,6 +1309,7 @@ export function applyHandlingPreset(id: Exclude<HandlingPresetId, 'custom'>): vo
   d.brakeBiasFront = preset.brakeBiasFront;
   d.lateralPeakSlipDeg = preset.lateralPeakSlipDeg;
   d.lateralHighSlipGrip = preset.lateralHighSlipGrip;
+  d.downforceScale = preset.aeroDownforceScale;
   d.steerGamma = preset.steerGamma;
   d.speedSensitivity = preset.speedSensitivity;
   d.turnInSpeed = preset.turnInSpeed;
