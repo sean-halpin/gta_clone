@@ -24,6 +24,9 @@ export const HERO_SHADOW_UNIFORMS = {
   uHeroShadowMatrix: { value: new THREE.Matrix4() },
   uHeroShadowTexelSize: { value: HERO_SHADOW_TEXEL_SIZE },
   uHeroShadowStrength: { value: 0.0 },
+  // Distance-clamped rear taillight ground bounce (world-space rear bumper midpoint & rear dir + intensity).
+  uHeroTailPos: { value: new THREE.Vector3(0, -100, 0) },
+  uHeroTailDir: { value: new THREE.Vector4(0, 0, -1, 0) },
 };
 
 /**
@@ -36,6 +39,8 @@ uniform sampler2D uHeroShadowMap;
 uniform mat4 uHeroShadowMatrix;
 uniform float uHeroShadowTexelSize;
 uniform float uHeroShadowStrength;
+uniform vec3 uHeroTailPos;
+uniform vec4 uHeroTailDir;
 
 float sampleHeroVehicleShadow(vec3 worldPos, vec3 worldNormal) {
   if (uHeroShadowStrength <= 0.001) return 1.0;
@@ -51,7 +56,7 @@ float sampleHeroVehicleShadow(vec3 worldPos, vec3 worldNormal) {
   float heroBorderFade = smoothstep(0.0, 0.05, heroBorderDist);
   if (heroBorderFade <= 0.001) return 1.0;
 
-  float heroBias = 0.0016 + 0.0012 * (1.0 - clamp(worldNormal.y, 0.0, 1.0));
+  float heroBias = 0.0018 + 0.0014 * (1.0 - clamp(worldNormal.y, 0.0, 1.0));
   float heroReceiverDepth = heroProj.z - heroBias;
   float heroRadius = uHeroShadowTexelSize * 1.45;
   vec2 heroUv = heroProj.xy;
@@ -69,6 +74,27 @@ float sampleHeroVehicleShadow(vec3 worldPos, vec3 worldNormal) {
 
   float heroShadow = heroLit * (1.0 / 9.0);
   return mix(1.0, heroShadow, heroBorderFade * uHeroShadowStrength);
+}
+
+// Distance-clamped warm-red taillight bounce behind the hero rear bumper (opaque, zero extra lights).
+vec3 sampleHeroTaillightBounce(vec3 worldPos, vec3 worldNormal) {
+  float intensity = uHeroTailDir.w;
+  if (intensity <= 0.001 || worldPos.y > 0.55 || worldNormal.y < 0.25) return vec3(0.0);
+  vec2 delta = worldPos.xz - uHeroTailPos.xz;
+  float dist2 = dot(delta, delta);
+  if (dist2 > 18.0) return vec3(0.0);
+  vec2 rearDir = normalize(uHeroTailDir.xz + vec2(1e-5, 0.0));
+  vec2 sideDir = vec2(-rearDir.y, rearDir.x);
+  float along = dot(delta, rearDir);
+  float across = abs(dot(delta, sideDir));
+  float fwdMask = smoothstep(-0.35, 0.25, along) * (1.0 - smoothstep(0.6, 4.0, along));
+  float latMask = 1.0 - smoothstep(0.55, 1.85, across);
+  // Twin left/right taillight peaks so the bounce feels sculpted instead of one flat blob.
+  float twinL = exp(-pow((across - 0.58) / 0.52, 2.0));
+  float falloff = exp(-max(along, 0.0) * 0.62) * (0.45 + 0.55 * twinL);
+  float yFade = 1.0 - smoothstep(0.05, 0.55, abs(worldPos.y - uHeroTailPos.y));
+  float mask = fwdMask * latMask * falloff * yFade * intensity;
+  return vec3(1.0, 0.11, 0.05) * mask;
 }
 `;
 

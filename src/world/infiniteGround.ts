@@ -221,9 +221,10 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float grime = 1.0 + clamp(tireTrack * 0.09 - smoothstep(4.8, 7.0, min(roadAve, roadSt)) * 0.08, -0.14, 0.14);
     float asphaltRoughShift = 0.0;
 
-    // Gritty NYC asphalt aggregate grain, rectangular utility-cut tar patches, and sealed crack seams.
+    // Gritty NYC asphalt aggregate grain (layered fine + micro stone sparkle), utility-cut tar patches, and sealed crack seams.
     if (isSidewalk < 0.99 && nearDetailFade > 0.005) {
-      float aggNoise = (gHash21(floor(vWorldPos.xz * 18.0)) - 0.5) * 0.11 * microDetailFade;
+      float aggNoise = (gHash21(floor(vWorldPos.xz * 18.0)) - 0.5) * 0.13 * microDetailFade;
+      float microGrain = (gHash21(floor(vWorldPos.xz * 46.0)) - 0.5) * 0.16 * microDetailFade;
       float macroMottle = (gNoise2(vWorldPos.xz * 0.45) - 0.5) * 0.12 * nearDetailFade;
       // Occasional rectangular utility-cut tar patches along road corridors.
       vec2 patchGrid = floor(vWorldPos.xz / 7.5);
@@ -236,12 +237,12 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
       // Faint meandering tar-sealed crack seams.
       float crackField = gNoise2(vWorldPos.xz * 0.92 + vec2(gNoise2(vWorldPos.xz * 0.35) * 2.2));
       float crackLine = (1.0 - smoothstep(0.0, 0.045, abs(crackField - 0.5))) * microDetailFade * 0.48;
-      // Darken patches & crack seams and nudge patch roughness slightly smoother (tar).
+      // Darken patches & crack seams and break up roughness finely so reflections sparkle like real aggregate.
       float patchMix = inPatchBox * (1.0 - isSidewalk) * nearDetailFade;
-      grime *= (1.0 + aggNoise + macroMottle);
+      grime *= (1.0 + aggNoise + microGrain + macroMottle);
       grime = mix(grime, grime * patchTone, patchMix);
       grime *= (1.0 - crackLine * 0.35);
-      asphaltRoughShift -= patchMix * 0.18 + crackLine * 0.20;
+      asphaltRoughShift += microGrain * 0.55 - patchMix * 0.18 - crackLine * 0.20;
     }
 
     albedo = mix(albedo * grime, albedo, isSidewalk);
@@ -314,7 +315,7 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float crossBandZ = filteredBox(absL.x, fw.x, uSidewalkHalf - 3.1, uSidewalkHalf - 0.1)
                      * filteredBox(absL.y, fw.y, uSidewalkHalf, halfPitch + 0.5)
                      * stripeWaveZ;
-    float crosswalkWear = 1.0 - clamp(tireTrack * 0.42 + (gNoise2(vWorldPos.xz * 2.4) - 0.3) * 0.25 * nearDetailFade, 0.0, 0.62);
+    float crosswalkWear = 1.0 - clamp(tireTrack * 0.48 + (gNoise2(vWorldPos.xz * 2.6) - 0.28) * 0.30 * nearDetailFade + (gHash21(floor(vWorldPos.xz * 28.0)) - 0.5) * 0.12 * microDetailFade, 0.0, 0.70);
     float crosswalkMask = max(crossBandX, crossBandZ) * (1.0 - isSidewalk) * markingFade * crosswalkWear;
     float whiteMask = clamp(max(crosswalkMask, max(stopBarMask, dashedMask)), 0.0, 1.0);
 
@@ -333,13 +334,14 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // Curb-gutter soot & AO strip (~0.35m wide) along every curb edge to ground raised sidewalks.
-    float curbEdgeX = filteredBox(absL.x - uSidewalkHalf, fw.x, 0.0, 0.38)
-                    * filteredBox(absL.y, fw.y, -uSidewalkHalf - 0.38, uSidewalkHalf + 0.38);
-    float curbEdgeZ = filteredBox(absL.y - uSidewalkHalf, fw.y, 0.0, 0.38)
-                    * filteredBox(absL.x, fw.x, -uSidewalkHalf - 0.38, uSidewalkHalf + 0.38);
+    float curbEdgeX = filteredBox(absL.x - uSidewalkHalf, fw.x, 0.0, 0.35)
+                    * filteredBox(absL.y, fw.y, -uSidewalkHalf - 0.35, uSidewalkHalf + 0.35);
+    float curbEdgeZ = filteredBox(absL.y - uSidewalkHalf, fw.y, 0.0, 0.35)
+                    * filteredBox(absL.x, fw.x, -uSidewalkHalf - 0.35, uSidewalkHalf + 0.35);
     float curbMask = max(curbEdgeX, curbEdgeZ) * (1.0 - isSidewalk) * markingFade;
-    albedo = mix(albedo, asphaltCol * 0.56, curbMask * 0.65);
-    asphaltRoughShift -= curbMask * 0.16;
+    float curbWeathered = 0.86 + 0.14 * gNoise2(vWorldPos.xz * 3.8);
+    albedo = mix(albedo, asphaltCol * (0.48 * curbWeathered), curbMask * 0.72);
+    asphaltRoughShift -= curbMask * 0.18;
 
     // Warmer worn off-white thermoplastic paint (slightly weathered yellow & cream-white).
     albedo = mix(albedo, vec3(0.52, 0.35, 0.045), yellowMask * 0.80);
@@ -373,6 +375,10 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     if (uAmbientShadowFloor > 0.001) {
       lit = max(lit, albedo * uAmbientShadowFloor);
     }
+
+    // Distance-clamped warm-red hero taillight ground bounce (opaque, zero extra lights/calls).
+    vec3 tailBounce = sampleHeroTaillightBounce(vWorldPos, vec3(0.0, 1.0, 0.0));
+    lit += tailBounce * (albedo * 1.45 + vec3(0.08, 0.01, 0.005));
 
     if (uNightFactor > 0.01) {
       float dAve = absL.x - halfPitch;

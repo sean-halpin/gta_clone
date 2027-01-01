@@ -11,7 +11,8 @@ import {
 } from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { VehicleContactShadowSystem } from '../effects/contactShadows';
-import { HeroVehicleShadowSystem } from '../lighting/heroVehicleShadow';
+import { HeroVehicleShadowSystem, HERO_SHADOW_UNIFORMS } from '../lighting/heroVehicleShadow';
+import { ANALYTIC_NIGHT_UNIFORMS } from '../lighting/analyticNightLighting';
 import { GlassShardSystem } from '../effects/glassShards';
 import { SkidmarkSystem } from '../effects/skidmarks';
 import { CarSoftBody, type WheelPoseSample } from '../vehicle/carSoftBody';
@@ -1307,6 +1308,7 @@ export class DriveModeController {
     this.debugCollidersGroup.visible = false;
     this.contactShadows.playerShadow.visible = false;
     this.contactShadows.parkedShadows.count = 0;
+    HERO_SHADOW_UNIFORMS.uHeroTailDir.value.w = 0;
     this.camera.position.copy(this.savedPos);
     this.camera.quaternion.copy(this.savedQuat);
     this.camera.fov = this.savedFov;
@@ -1608,6 +1610,33 @@ export class DriveModeController {
     const baseShadowOp = shadowCfg.carContactShadows ? shadowCfg.carContactShadowOpacity : 0.0;
     this.contactShadows.setShadowScale(shadowCfg.carContactShadowScale);
     this.contactShadows.updatePlayer(baseShadowOp > 0, this.carPos, this.carQuat, playerGroundY, baseShadowOp);
+
+    // Distance-clamped warm-red rear taillight ground bounce (reuses scratch vectors, 0 allocations / 0 extra calls).
+    {
+      const tailUniforms = getSportCoupeLightUniforms(this.carMat);
+      const brakeVal = tailUniforms ? tailUniforms.uCarBrake.value : 0;
+      const nightVal = ANALYTIC_NIGHT_UNIFORMS.uNightFactor.value;
+      const bounceCol = ANALYTIC_NIGHT_UNIFORMS.uCanyonBounceColor.value;
+      const duskWarm = Math.max(0, Math.min(1, (bounceCol.r - bounceCol.b * 0.5) * 1.4));
+      const effectiveNight = Math.max(nightVal, duskWarm * 0.85);
+      const intactRear = tailUniforms
+        ? Math.max(tailUniforms.uCarLightIntact.value.z, tailUniforms.uCarLightIntact.value.w)
+        : 1;
+      const bounceIntensity = (effectiveNight * 0.68 + brakeVal * 0.78 + 0.14 * (1 - effectiveNight)) * intactRear;
+      this.tmpLocalOff.set(0, -0.18, -2.32).applyQuaternion(this.carQuat);
+      HERO_SHADOW_UNIFORMS.uHeroTailPos.value.set(
+        this.carPos.x + this.tmpLocalOff.x,
+        Math.max(0.05, playerGroundY + 0.35),
+        this.carPos.z + this.tmpLocalOff.z,
+      );
+      this.tmpLocalOff.set(0, 0, -1).applyQuaternion(this.carQuat);
+      HERO_SHADOW_UNIFORMS.uHeroTailDir.value.set(
+        this.tmpLocalOff.x,
+        this.tmpLocalOff.y,
+        this.tmpLocalOff.z,
+        this.active ? bounceIntensity : 0,
+      );
+    }
 
     // Sync moved/displaced parked BMWs in place + decoupled ground-projected shadows.
     this.contactShadows.beginParkedFrame(baseShadowOp);

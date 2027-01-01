@@ -81,14 +81,19 @@ export class VehicleContactShadowSystem {
         varying vec2 vUv;
         varying float vInstOp;
         void main() {
-          // Softly feathered elliptical contact shadow (no hard rectangular plate edges)
+          // Softly feathered elliptical underbody occlusion + 4 tight tire contact patches.
           vec2 p = (vUv - 0.5) * 2.0;
-          float d = length(vec2(p.x * 1.05, p.y * 0.96));
-          float core = 1.0 - smoothstep(0.32, 0.98, d);
+          float d = length(vec2(p.x * 1.08, p.y * 0.98));
+          float core = 1.0 - smoothstep(0.24, 0.92, d);
           float soft = 1.0 - smoothstep(0.0, 1.0, d);
-          float a = (core * 0.72 + soft * 0.28) * uOpacity * vInstOp;
+          // Metric local XZ matching 2.45m x 5.15m quad (wheels at ±0.905m X, ±1.38m Z).
+          vec2 m = vec2(abs(p.x) * 1.225, abs(p.y) * 2.575);
+          vec2 td = (m - vec2(0.905, 1.38)) / vec2(0.24, 0.44);
+          float tirePatch = 1.0 - smoothstep(0.18, 1.0, length(td));
+          float bodyA = core * 0.78 + soft * 0.22;
+          float a = clamp(max(bodyA, tirePatch * 1.15), 0.0, 1.0) * uOpacity * vInstOp;
           if (a < 0.005) discard;
-          gl_FragColor = vec4(0.02, 0.025, 0.035, a);
+          gl_FragColor = vec4(0.015, 0.018, 0.025, a);
         }
       `,
       transparent: true,
