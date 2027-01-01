@@ -181,6 +181,15 @@ Record anti-patterns, dead ends, subtle bugs, and rejected approaches here. Chec
 - **Relying on the generator's own metrics as the only export test.** Independently sample glTF animation channels, skin weights, and the hero coupe steering pivot in tests; this catches axis-conversion, clip-name/duration, and weight-bone regressions that Blender-side checks can miss.
 - **Comparing preview captures that include noisy car glass or closed doors.** Hide `window_*` panes and open `door_L` in preview-only setup so seated fit is legible; never modify the hero car GLB or runtime materials for pedestrian previews.
 
+# Character Pipeline Pitfalls
+
+- **Shipping multiple flat materials with no UVs on a game character.** Pack the palette into one PBR atlas (`M_Ped_Atlas`) with a real UV map, embedded BC + ORM textures, and one primitive per skinned part; keep the material single-sided.
+- **Mixing bone naming styles or leaving fingers/twist-conventions inconsistent.** Use lowercase UE5 Mannequin-compatible names with `_l`/`_r`, three-joint finger chains, consistent bone rolls, and a root bone at origin with identity glTF rest transform. Do not use `.L`/`.R` (Blender-only mirror convention) in engine-facing exports.
+- **Exporting a posed armature or redundant constant scale tracks.** Reset to the rest/bind pose before export and drop constant channels; verify the GLB directly (rotation channels for all bones + root translation only).
+- **Relying on separate LOD files without verifying skeleton/clip parity.** Decimation must preserve UVs, allowed bone chains, normalized ≤4 influences, and identical rest offsets/animation poses across LODs; test sampled poses on every LOD.
+- **Leaving skeleton metadata only in a JSON sidecar.** Store per-bone physics metadata in glTF `extras` and named `SOCKET_*` nodes in the GLB itself so engine/tooling can consume it without custom parsing.
+- **Making an A-pose rest change without re-adducting FK arms.** After moving rest arms to A-pose, locomotion/ragdoll FK arm rotations must cancel the added abduction or the character will walk with arms stuck out.
+
 # Avoid: Gating Watertight Shells on Additive Detail
 
 - When renaming audit telemetry, update the scorecard consumer in the same change. A missing JSON key silently defaulted the horizon-visible count to zero and failed an otherwise healthy visual audit; keep estimate fields explicitly named and test the producer/consumer schema together.

@@ -1,15 +1,18 @@
 # Experiments
 
-### 2027-01-01 — Park grass/stone seam elimination & organic planting visual loop
+### 2027-01-02 — Online character-convention audit and Blender pedestrian upgrade
 
-- **Goal:** Eliminate grass/stone intersections, lawn wrap seams, flat mulch slabs, and boxy/faceted park bushes inside the existing 3 static park batches (`park-lawn`, `park-paver`, `park-detail`, `0` extra draw calls).
-- **Method:** Captured fixed camera views (`overview`, `corner_bush`, `fountain_seam`, `topdown_lawn`) of park cell `(2, -1)` at `(76, -38)` under `crisp-morning` and `dusk-night` (`1280×720`, DPR `1`) via `window.__calibration.captureRendererFrame` across 3 focused iterations.
-- **Root causes found:**
-  1. `park-lawn` geometry already had box center `y = 0.055` (top `0.11 m`), and `addSingle` applied a second `y = 0.055` translation, raising the lawn to `0.165 m` — burying mulch beds (`0.126–0.128 m`) and cutting through the circular plaza hub (`0.142 m`).
-  2. Non-periodic sine terms (`sin((x+y)*0.11)`) in `createParkLawnTexture()` plus per-sub-box `repeat(3,3)` UV mapping caused visible checkerboard/grid lawn seams and stretched walkway pavers.
-  3. Non-indexed `THREE.IcosahedronGeometry` kept flat per-triangle normals even after `computeVertexNormals()`.
-- **Iterations:** `iter1` fixed the double Y-offset, replaced overlapping boxes with unified extruded hub+walkway pavers and hub-cutout quadrant lawns with world-aligned metric UVs, integer-cycle periodic lawn waves, and edge AO; `iter2` replaced box hedges and dodecahedron rocks with mounded bark-mulch beds, granite landscape edging, non-overlapping L-shaped perimeter beds, and multi-lobe shrub clusters; `iter3` replaced flat normals with smooth analytic perturbed outward normals, closed the L-hedge corner junction, and sharpened mulch bark-chip tonal breakup.
-- **Result:** Zero grass/stone intersections, zero lawn/paver UV seams, grounded smooth organic hedges/shrubs, and finished edged mulch beds in both Day and Dusk/Night with `0` extra draw calls.
+- **Goal / Hypothesis:** Check current online game-character conventions (Khronos glTF/3D Commerce, Vulkan glTF character pipeline, Epic naming/LOD docs, MoCap Online/CGTyphoon rigging guides, Kemorig Blender practices, Moonjump LOD guidance) and apply them to `SKEL_Pedestrian` without breaking the coupe fit or original requirements.
+- **Approach:** Rebuilt the generator to export a 53-bone UE5 Mannequin-compatible rig (`_l/_r`, `lowerarm`, `calf`, `ball`, `neck_01`, 3-joint fingers) in a 40.9° A-pose; moved the character palette into one 512² BC+ORM atlas material with UVs; added 11 bone-parented `SOCKET_*` nodes, a 15-body/72.2 kg `PHYS_Pedestrian` capsule contract in glTF joint `extras.physics` + hidden `.blend` proxies; added standard `Idle` clip and finger articulation; enabled root-only translation + per-bone rotation channels (no scale tracks); generated LOD1/LOD2 GLBs via UV/weight-preserving collapse decimation. Updated `pedestrianSpec.ts`, independent GLB tests, previews, and docs.
+- **Findings / fixes:**
+  - Blender glTF bone-axis conversion makes a root bone pointing along Blender `+Z` export with no rest rotation; pointing it along `+Y` produced a `-90°` X rot that broke the identity-root convention. Restored `+Z` root direction and verified `root` has no TRS in GLB.
+  - Merging two texture-image nodes in the atlas material triggered the exporter “More than one shader node tex image used for a texture” warning but still produced two embedded images; setting `use_backface_culling` removed the `doubleSided` flag.
+  - Hiding `start_adduct` in ragdoll/Idle was required because changing rest arms to A-pose otherwise leaves FK arms stuck outward. Finger curls were verified visually and by a SteerCar-vs-Idle finger quaternion delta test.
+  - LOD export from a duplicated armature initially risked losing actions; assigning each action + slot on the duplicate armature before export produced identical 8 clips × 54 channels on LOD0/LOD1/LOD2 (verified via independent GLB sampling).
+- **Result:** Generator validation `27/27` checks; LOD0 `5,372` tris / `4,772` glTF verts / 1 material / 53 bones, LOD1 `2,466` tris (`45.9%`), LOD2 `1,178` tris (`21.9%`); 8 clips, 0 scale channels, 0 IK clamps; seated headroom `0.0208 m`; palm-to-rim `0.0000 m`; 11 pedestrian tests + full suite/typecheck/build green. Preview JPEGs total ~3 MB (including new LOD comparison). Asset remains runtime-unloaded, so engine programs/calls are unchanged.
+- **Decision:** Keep. See [CHARACTER_CONVENTIONS.md](CHARACTER_CONVENTIONS.md).
+
+
 
 ### 2027-01-02 — Blender pedestrian asset & hero-coupe fit calibration
 
@@ -23,6 +26,17 @@
   - Preview-render investigation showed the car's shark-fin antenna and the opened frameless door glass reading as stray blue geometry; hiding `window_*` car glass for previews made the cabin fit legible. Preview JPEG quality `90` keeps all nine captures at `1.5 MB` total instead of `18 MB` PNG.
 - **Result:** Blender validation: `19/19` checks pass; `5,252` tris, `4,432` Blender verts (`4,532` glTF split verts), `9` materials, `23` bones, `6` skinned parts, `7` actions (`0` clamped frames); seated bounds `[-0.6964, 0.2804, -0.3944] → [-0.0262, 1.3392, 0.7517] m`; palm-to-rim `0.0000 m`; `EnterCar→SitCar` and `ExitCar→SitCar` delta `0.00000 m`. Independent GLB test suite: 9 tests pass; full project `52` files / `273` tests, typecheck, and build pass. Asset is not yet wired into live gameplay; no programs/draw calls changed.
 - **Decision:** Keep. Regenerate and validate with `/Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/generate_pedestrian.py`.
+
+### 2027-01-01 — Park grass/stone seam elimination & organic planting visual loop
+
+- **Goal:** Eliminate grass/stone intersections, lawn wrap seams, flat mulch slabs, and boxy/faceted park bushes inside the existing 3 static park batches (`park-lawn`, `park-paver`, `park-detail`, `0` extra draw calls).
+- **Method:** Captured fixed camera views (`overview`, `corner_bush`, `fountain_seam`, `topdown_lawn`) of park cell `(2, -1)` at `(76, -38)` under `crisp-morning` and `dusk-night` (`1280×720`, DPR `1`) via `window.__calibration.captureRendererFrame` across 3 focused iterations.
+- **Root causes found:**
+  1. `park-lawn` geometry already had box center `y = 0.055` (top `0.11 m`), and `addSingle` applied a second `y = 0.055` translation, raising the lawn to `0.165 m` — burying mulch beds (`0.126–0.128 m`) and cutting through the circular plaza hub (`0.142 m`).
+  2. Non-periodic sine terms (`sin((x+y)*0.11)`) in `createParkLawnTexture()` plus per-sub-box `repeat(3,3)` UV mapping caused visible checkerboard/grid lawn seams and stretched walkway pavers.
+  3. Non-indexed `THREE.IcosahedronGeometry` kept flat per-triangle normals even after `computeVertexNormals()`.
+- **Iterations:** `iter1` fixed the double Y-offset, replaced overlapping boxes with unified extruded hub+walkway pavers and hub-cutout quadrant lawns with world-aligned metric UVs, integer-cycle periodic lawn waves, and edge AO; `iter2` replaced box hedges and dodecahedron rocks with mounded bark-mulch beds, granite landscape edging, non-overlapping L-shaped perimeter beds, and multi-lobe shrub clusters; `iter3` replaced flat normals with smooth analytic perturbed outward normals, closed the L-hedge corner junction, and sharpened mulch bark-chip tonal breakup.
+- **Result:** Zero grass/stone intersections, zero lawn/paver UV seams, grounded smooth organic hedges/shrubs, and finished edged mulch beds in both Day and Dusk/Night with `0` extra draw calls.
 
 ### 2027-01-01 — Breakable street & park props (trees excluded)
 
