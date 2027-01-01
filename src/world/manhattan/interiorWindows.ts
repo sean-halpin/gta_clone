@@ -794,7 +794,7 @@ export function createStorefrontInteriorTexture(): THREE.Texture {
     });
   }
 
-  const tile = 256;
+  const tile = 512;
   const canvas = document.createElement('canvas');
   canvas.width = tile * 4;
   canvas.height = tile;
@@ -808,6 +808,13 @@ export function createStorefrontInteriorTexture(): THREE.Texture {
     ) => {
       ctx.fillStyle = wall;
       ctx.fillRect(ox, 0, tile, tile);
+      // Warm/cool ambient depth vignette inside the room box
+      const grad = ctx.createRadialGradient(
+        ox + tile * 0.5, tile * 0.42, tile * 0.08,
+        ox + tile * 0.5, tile * 0.5, tile * 0.65,
+      );
+      grad.addColorStop(0.0, 'rgba(255,255,255,0.12)');
+      grad.addColorStop(1.0, 'rgba(0,0,0,0.32)');
       ctx.fillStyle = ceiling;
       ctx.beginPath();
       ctx.moveTo(ox, 0);
@@ -824,7 +831,7 @@ export function createStorefrontInteriorTexture(): THREE.Texture {
       ctx.lineTo(ox + tile * 0.25, tile * 0.75);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.beginPath();
       ctx.moveTo(ox, 0);
       ctx.lineTo(ox + tile * 0.25, tile * 0.25);
@@ -839,78 +846,119 @@ export function createStorefrontInteriorTexture(): THREE.Texture {
       ctx.lineTo(ox + tile, tile);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = grad;
+      ctx.fillRect(ox, 0, tile, tile);
     };
 
     // Tile 0: Cool 6000K fluorescent bodega / pharmacy
     drawRoomShell(0, '#c8d6df', '#eef7ff', '#6a747c');
     ctx.fillStyle = '#f2fbff';
-    ctx.fillRect(tile * 0.28, tile * 0.08, tile * 0.44, tile * 0.06);
-    ctx.fillRect(tile * 0.30, tile * 0.17, tile * 0.40, tile * 0.04);
+    ctx.fillRect(tile * 0.27, tile * 0.08, tile * 0.46, tile * 0.055);
+    ctx.fillRect(tile * 0.30, tile * 0.16, tile * 0.40, tile * 0.035);
+    // Subtle glowing pharmacy green cross on back wall
+    ctx.fillStyle = '#24995d';
+    ctx.fillRect(tile * 0.47, tile * 0.27, tile * 0.06, tile * 0.02);
+    ctx.fillRect(tile * 0.49, tile * 0.255, tile * 0.02, tile * 0.05);
+    // Detailed product aisles
     for (let row = 0; row < 4; row++) {
-      const ry = tile * (0.34 + row * 0.09);
-      ctx.fillStyle = '#9aa8b4';
-      ctx.fillRect(tile * 0.26, ry, tile * 0.48, 3);
-      for (let col = 0; col < 6; col++) {
-        ctx.fillStyle = col % 3 === 0 ? '#4f90c4' : col % 3 === 1 ? '#d85548' : '#e6ebe9';
-        ctx.fillRect(tile * (0.28 + col * 0.072), ry - 11, 11, 10);
+      const ry = tile * (0.37 + row * 0.082);
+      ctx.fillStyle = '#8b99a6';
+      ctx.fillRect(tile * 0.26, ry, tile * 0.48, 5);
+      for (let col = 0; col < 10; col++) {
+        ctx.fillStyle = ['#4f90c4', '#d85548', '#e6ebe9', '#d4a644', '#509e74'][(col + row * 2) % 5];
+        const ph = 14 + ((col * 7 + row * 3) % 10);
+        ctx.fillRect(tile * (0.275 + col * 0.044), ry - ph, 14, ph);
       }
     }
     ctx.fillStyle = '#dce4ea';
-    ctx.fillRect(tile * 0.25, tile * 0.68, tile * 0.5, tile * 0.10);
+    ctx.fillRect(tile * 0.25, tile * 0.69, tile * 0.5, tile * 0.09);
+    ctx.fillStyle = '#7c8b99';
+    ctx.fillRect(tile * 0.25, tile * 0.685, tile * 0.5, 4);
 
-    // Tile 1: Warm 2700K diner / cafe
+    // Tile 1: Warm 2700K diner / cafe (chalkboard menu + espresso counter + glowing pendants)
     const ox1 = tile;
-    drawRoomShell(ox1, '#8b6848', '#cfa97a', '#3b2e23');
-    for (const px of [0.36, 0.5, 0.64]) {
-      ctx.fillStyle = '#3a2c20';
-      ctx.fillRect(ox1 + tile * px - 1, 0, 2, tile * 0.14);
-      ctx.fillStyle = '#ffe5aa';
+    drawRoomShell(ox1, '#7c5c3e', '#bfa074', '#33271e');
+    for (const px of [0.35, 0.5, 0.65]) {
+      ctx.fillStyle = '#2e2218';
+      ctx.fillRect(ox1 + tile * px - 2, 0, 4, tile * 0.145);
+      const pg = ctx.createRadialGradient(ox1 + tile * px, tile * 0.16, 4, ox1 + tile * px, tile * 0.16, 46);
+      pg.addColorStop(0.0, 'rgba(255, 224, 150, 0.92)');
+      pg.addColorStop(0.35, 'rgba(255, 194, 102, 0.35)');
+      pg.addColorStop(1.0, 'rgba(255, 194, 102, 0.0)');
+      ctx.fillStyle = pg;
       ctx.beginPath();
-      ctx.arc(ox1 + tile * px, tile * 0.15, tile * 0.04, 0, Math.PI * 2);
+      ctx.arc(ox1 + tile * px, tile * 0.16, 46, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff0c8';
+      ctx.beginPath();
+      ctx.arc(ox1 + tile * px, tile * 0.16, 10, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = '#4f3825';
-    ctx.fillRect(ox1 + tile * 0.28, tile * 0.34, tile * 0.44, tile * 0.26);
-    for (let row = 0; row < 3; row++) {
-      const ry = tile * (0.37 + row * 0.08);
-      ctx.fillStyle = '#d4aa72';
-      ctx.fillRect(ox1 + tile * 0.3, ry, tile * 0.4, 3);
-      for (let col = 0; col < 5; col++) {
-        ctx.fillStyle = col % 2 === 0 ? '#c4965a' : '#8e3d35';
-        ctx.fillRect(ox1 + tile * (0.32 + col * 0.075), ry - 11, 10, 10);
-      }
+    // Dark cafe menu board with crisp chalk lines
+    ctx.fillStyle = '#232629';
+    ctx.fillRect(ox1 + tile * 0.31, tile * 0.29, tile * 0.38, tile * 0.17);
+    ctx.strokeStyle = '#9c7848';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(ox1 + tile * 0.31, tile * 0.29, tile * 0.38, tile * 0.17);
+    ctx.fillStyle = '#e8dfd0';
+    for (let l = 0; l < 4; l++) {
+      ctx.fillRect(ox1 + tile * 0.34, tile * (0.325 + l * 0.032), tile * (l % 2 === 0 ? 0.24 : 0.18), 4);
     }
-    ctx.fillStyle = '#2d2017';
-    ctx.fillRect(ox1 + tile * 0.25, tile * 0.64, tile * 0.5, tile * 0.12);
-    ctx.fillStyle = '#c8a97e';
-    ctx.fillRect(ox1 + tile * 0.25, tile * 0.635, tile * 0.5, 4);
+    // Warm timber backbar + coffee machine + bottles
+    ctx.fillStyle = '#473220';
+    ctx.fillRect(ox1 + tile * 0.27, tile * 0.49, tile * 0.46, tile * 0.17);
+    ctx.fillStyle = '#b4b8bc';
+    ctx.fillRect(ox1 + tile * 0.32, tile * 0.54, tile * 0.11, tile * 0.09); // espresso machine
+    ctx.fillStyle = '#d4a66a';
+    for (let b = 0; b < 6; b++) {
+      ctx.fillStyle = b % 2 === 0 ? '#c4965a' : '#8e3d35';
+      ctx.fillRect(ox1 + tile * (0.48 + b * 0.036), tile * 0.52, 10, 26);
+    }
+    // Countertop + 3 stools
+    ctx.fillStyle = '#2a1d14';
+    ctx.fillRect(ox1 + tile * 0.25, tile * 0.65, tile * 0.5, tile * 0.12);
+    ctx.fillStyle = '#d2b285';
+    ctx.fillRect(ox1 + tile * 0.25, tile * 0.642, tile * 0.5, 6);
+    for (const sx of [0.34, 0.5, 0.66]) {
+      ctx.fillStyle = '#1f1914';
+      ctx.fillRect(ox1 + tile * sx - 16, tile * 0.72, 32, 8);
+      ctx.fillRect(ox1 + tile * sx - 4, tile * 0.728, 8, 28);
+    }
 
     // Tile 2: Dim steel-blue bank / office lobby
     const ox2 = tile * 2;
     drawRoomShell(ox2, '#495868', '#68798a', '#2c343d');
-    ctx.fillStyle = '#8fa9c4';
-    ctx.fillRect(ox2 + tile * 0.33, tile * 0.09, tile * 0.34, tile * 0.045);
-    // Vertical architectural lobby columns & glass desk
-    ctx.fillStyle = '#36414d';
-    ctx.fillRect(ox2 + tile * 0.29, tile * 0.25, tile * 0.06, tile * 0.50);
-    ctx.fillRect(ox2 + tile * 0.65, tile * 0.25, tile * 0.06, tile * 0.50);
-    ctx.fillStyle = '#5c7185';
-    ctx.fillRect(ox2 + tile * 0.38, tile * 0.56, tile * 0.24, tile * 0.18);
+    ctx.fillStyle = '#9bb6cf';
+    ctx.fillRect(ox2 + tile * 0.33, tile * 0.085, tile * 0.34, tile * 0.045);
+    // Vertical architectural lobby columns & brushed elevator doors
+    ctx.fillStyle = '#323d48';
+    ctx.fillRect(ox2 + tile * 0.28, tile * 0.25, tile * 0.06, tile * 0.50);
+    ctx.fillRect(ox2 + tile * 0.66, tile * 0.25, tile * 0.06, tile * 0.50);
+    ctx.fillStyle = '#6c7c8c';
+    ctx.fillRect(ox2 + tile * 0.42, tile * 0.31, tile * 0.16, tile * 0.38);
+    ctx.fillStyle = '#28313a';
+    ctx.fillRect(ox2 + tile * 0.498, tile * 0.31, 4, tile * 0.38);
     ctx.fillStyle = '#b4c8dc';
-    ctx.fillRect(ox2 + tile * 0.42, tile * 0.36, tile * 0.16, tile * 0.10);
+    ctx.fillRect(ox2 + tile * 0.46, tile * 0.275, tile * 0.08, tile * 0.02);
+    // Reception desk
+    ctx.fillStyle = '#404f5e';
+    ctx.fillRect(ox2 + tile * 0.36, tile * 0.60, tile * 0.28, tile * 0.14);
 
-    // Tile 3: Darkened closed storefront with subtle rolled security-gate ribbing
+    // Tile 3: Darkened closed storefront with detailed rolled steel security gate
     const ox3 = tile * 3;
     drawRoomShell(ox3, '#2d3136', '#353a40', '#23262a');
-    for (let y = 0; y < tile; y += 8) {
-      ctx.fillStyle = y % 16 === 0 ? '#3a3f46' : '#262a2e';
-      ctx.fillRect(ox3, y, tile, 5);
-      ctx.fillStyle = '#1b1d21';
-      ctx.fillRect(ox3, y + 5, tile, 3);
+    for (let y = 0; y < tile; y += 12) {
+      ctx.fillStyle = y % 24 === 0 ? '#3d424a' : '#2c3036';
+      ctx.fillRect(ox3, y, tile, 8);
+      ctx.fillStyle = '#181a1e';
+      ctx.fillRect(ox3, y + 8, tile, 4);
     }
+    // Side steel tracks & bottom lock plate
     ctx.fillStyle = '#202428';
-    ctx.fillRect(ox3 + 6, 0, 8, tile);
-    ctx.fillRect(ox3 + tile - 14, 0, 8, tile);
+    ctx.fillRect(ox3 + 10, 0, 14, tile);
+    ctx.fillRect(ox3 + tile - 24, 0, 14, tile);
+    ctx.fillStyle = '#4a5058';
+    ctx.fillRect(ox3 + tile * 0.46, tile * 0.72, tile * 0.08, tile * 0.06);
   }
 
   const texture = new THREE.CanvasTexture(canvas);

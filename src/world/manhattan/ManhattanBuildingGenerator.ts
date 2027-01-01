@@ -472,15 +472,13 @@ function createShadedShaftCoreGeometry(): THREE.BufferGeometry {
   return stripHiddenTopFaces(createShadedCoreBoxGeometry());
 }
 
-const FASCIA_SIGN_LABELS = ['DELI', 'COFFEE', 'PHARMACY', 'PIZZA', 'LAUNDRY', 'BAKERY'] as const;
-
 const FASCIA_SIGN_TINTS = [
-  0xfff1cc, // warm bodega cream
-  0xffe0b2, // diner amber
-  0xdcf7e8, // pharmacy mint
-  0xffd6d2, // pizza red-tint
-  0xdceeff, // laundry cool white
-  0xfae7c3, // bakery gold
+  0xefd7a8, // warm bodega cream
+  0xe3a86b, // diner amber-gold
+  0x9ad4b5, // pharmacy sage-mint
+  0xe5988a, // pizza terracotta-red
+  0x9eb8d6, // laundry/dry-clean steel blue
+  0xdcc292, // bakery warm gold
 ] as const;
 
 function createFasciaSignAtlasTexture(): THREE.Texture {
@@ -497,19 +495,19 @@ function createFasciaSignAtlasTexture(): THREE.Texture {
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Classic backlit NYC storefront fascia signbox (dark border, warm luminous panel, bold typography).
-    ctx.fillStyle = '#1b1d22';
+    // Classic backlit NYC storefront fascia signbox (dark anodized frame, soft warm diffuser, crisp lettering).
+    ctx.fillStyle = '#181a1f';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#fff5dc';
+    ctx.fillStyle = '#efe6d2';
     ctx.fillRect(6, 6, w - 12, h - 12);
-    ctx.strokeStyle = '#9c2c24';
+    ctx.strokeStyle = '#6e2824';
     ctx.lineWidth = 4;
     ctx.strokeRect(10, 10, w - 20, h - 20);
-    ctx.fillStyle = '#1e2228';
-    ctx.font = 'bold 42px "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillStyle = '#1d2128';
+    ctx.font = 'bold 38px "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(FASCIA_SIGN_LABELS.slice(0, 3).join('  •  '), w / 2, h / 2 + 2);
+    ctx.fillText('DELI  •  COFFEE  •  BAKERY', w / 2, h / 2 + 2);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -604,15 +602,17 @@ export class ManhattanBuildingGenerator {
     this.awningGeometry = ensureVertexColors(ensureSequentialIndex(awningExtrude));
 
     this.fasciaSignAtlasTexture = createFasciaSignAtlasTexture();
-    const signBox = new THREE.BoxGeometry(METRIC.bayWidth - 0.72, 0.40, 0.14);
-    signBox.translate(0, METRIC.baseFloorHeight - 0.62, 0.56);
+    // Sized & positioned cleanly inside the bay transom: y=4.39–4.73m (clears awning top 4.31m & belt 5.0m),
+    // width 3.04m (clears side piers ±1.52m), z=0.47m (flush proud, zero clipping).
+    const signBox = new THREE.BoxGeometry(METRIC.bayWidth - 0.96, 0.34, 0.09);
+    signBox.translate(0, METRIC.baseFloorHeight - 0.44, 0.47);
     this.fasciaSignGeometry = ensureVertexColors(ensureSequentialIndex(signBox));
     this.fasciaSignMaterial = new THREE.MeshStandardMaterial({
       map: this.fasciaSignAtlasTexture,
       emissiveMap: this.fasciaSignAtlasTexture,
-      emissive: 0xffe4b3,
-      emissiveIntensity: 0.78,
-      roughness: 0.35,
+      emissive: 0xffd9a0,
+      emissiveIntensity: 0.44,
+      roughness: 0.42,
       metalness: 0.05,
       vertexColors: false,
     });

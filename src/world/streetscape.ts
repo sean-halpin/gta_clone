@@ -105,34 +105,62 @@ function createAsphaltMaps(): {
   };
 
   const albedoCanvas = makeCanvas((data) => {
+    // Neutral dusty NYC charcoal asphalt (no bluish tint) with aggregate grain and subtle tire-track polish.
     for (let y = 0; y < size; y++) {
       const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        // Lift weathered asphalt from obsidian (#25282b) to mid-dark charcoal-slate (#44484d)
-        // with slightly lighter polished tire-wear lane tracks and darker gutter edges.
-        const trackA = Math.exp(-Math.pow((u - 0.25) / 0.08, 2));
-        const trackB = Math.exp(-Math.pow((u - 0.75) / 0.08, 2));
-        const polish = (trackA + trackB) * 10.0;
-        const gutter = (Math.exp(-Math.pow(u / 0.06, 2)) + Math.exp(-Math.pow((1 - u) / 0.06, 2))) * 10.0;
-        const damp =
-          Math.max(0, Math.sin(u * Math.PI * 2 + 0.6) * Math.sin(v * Math.PI * 2 - 0.4));
-        const speck = (rand() - 0.5) * 10.0;
-        const base = Math.max(46, Math.min(92, Math.round(68 + speck + polish - gutter - damp * 5.0)));
+        const trackA = Math.exp(-Math.pow((u - 0.25) / 0.09, 2));
+        const trackB = Math.exp(-Math.pow((u - 0.75) / 0.09, 2));
+        const polish = (trackA + trackB) * 7.5;
+        const gutter = (Math.exp(-Math.pow(u / 0.06, 2)) + Math.exp(-Math.pow((1 - u) / 0.06, 2))) * 14.0;
+        const mottle = Math.sin(u * Math.PI * 2 + 0.5) * Math.sin(v * Math.PI * 2 - 0.3) * 5.0;
+        const speck = (rand() - 0.5) * 14.0;
+        const base = Math.max(40, Math.min(96, Math.round(70 + speck + polish - gutter + mottle)));
         const idx = (y * size + x) * 4;
         data[idx] = base;
-        data[idx + 1] = base + 3;
-        data[idx + 2] = base + 7;
+        data[idx + 1] = base + 1;
+        data[idx + 2] = base + 2;
         data[idx + 3] = 255;
       }
     }
   });
+  // Stamp deterministic rectangular utility-cut tar patches & meandering crack seams onto albedo.
+  const aCtx = albedoCanvas.getContext('2d');
+  if (aCtx) {
+    const patches: Array<[number, number, number, number, string]> = [
+      [64, 96, 86, 58, 'rgba(34, 34, 36, 0.72)'],
+      [290, 210, 112, 66, 'rgba(42, 42, 44, 0.65)'],
+      [152, 368, 72, 92, 'rgba(30, 31, 33, 0.76)'],
+    ];
+    for (const [px, py, pw, ph, fill] of patches) {
+      aCtx.fillStyle = fill;
+      aCtx.fillRect(px, py, pw, ph);
+      aCtx.strokeStyle = 'rgba(20, 20, 22, 0.85)';
+      aCtx.lineWidth = 3;
+      aCtx.strokeRect(px, py, pw, ph);
+    }
+    aCtx.strokeStyle = 'rgba(22, 22, 24, 0.72)';
+    aCtx.lineWidth = 2;
+    for (let c = 0; c < 4; c++) {
+      let cx = Math.floor(rand() * size);
+      let cy = Math.floor(rand() * size);
+      aCtx.beginPath();
+      aCtx.moveTo(cx, cy);
+      for (let s = 0; s < 14; s++) {
+        cx += (rand() - 0.35) * 32;
+        cy += (rand() - 0.5) * 28;
+        aCtx.lineTo(cx, cy);
+      }
+      aCtx.stroke();
+    }
+  }
   const map = configureTexture(new THREE.CanvasTexture(albedoCanvas), true, true);
-  map.repeat.set(4, 4);
+  map.repeat.set(3, 3);
 
   const heightCanvas = makeCanvas((data) => {
     for (let i = 0; i < size * size; i++) {
-      const v = Math.max(92, Math.min(172, Math.round(128 + (rand() - 0.5) * 52)));
+      const v = Math.max(114, Math.min(142, Math.round(128 + (rand() - 0.5) * 22)));
       const idx = i * 4;
       data[idx] = v;
       data[idx + 1] = v;
@@ -140,15 +168,15 @@ function createAsphaltMaps(): {
       data[idx + 3] = 255;
     }
   });
-  const normalMap = heightCanvasToNormalTexture(heightCanvas, 1.8);
-  normalMap.repeat.set(4, 4);
+  const normalMap = heightCanvasToNormalTexture(heightCanvas, 0.55);
+  normalMap.repeat.set(3, 3);
 
   const roughCanvas = makeCanvas((data) => {
     for (let y = 0; y < size; y++) {
       const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        // Softer worn tire tracks (~0.48) vs. surrounding asphalt (~0.78), modulated by tireTrackContrast.
+        // Matte weathered NYC asphalt (0.84–0.94) with subtly smoother tire ruts (~0.74).
         const track = Math.min(
           1,
           Math.exp(-Math.pow((u - 0.25) / 0.1, 2)) +
@@ -156,12 +184,11 @@ function createAsphaltMaps(): {
         );
         const dampPatch = Math.pow(
           Math.max(0, Math.sin(u * Math.PI * 2 + 0.6) * Math.sin(v * Math.PI * 2 - 0.4)),
-          1.4,
+          1.6,
         );
-
-        const trackDrop = 0.3 * CITY_CONFIG.streetscape.tireTrackContrast;
-        let rough = 0.78 - track * trackDrop - dampPatch * 0.14 + (rand() - 0.5) * 0.08;
-        rough = Math.max(0.32, Math.min(0.9, rough));
+        const trackDrop = 0.12 * CITY_CONFIG.streetscape.tireTrackContrast;
+        let rough = 0.89 - track * trackDrop - dampPatch * 0.06 + (rand() - 0.5) * 0.06;
+        rough = Math.max(0.68, Math.min(0.95, rough));
         const byte = Math.round(rough * 255);
         const idx = (y * size + x) * 4;
         data[idx] = byte;
@@ -171,8 +198,15 @@ function createAsphaltMaps(): {
       }
     }
   });
+  const rCtx = roughCanvas.getContext('2d');
+  if (rCtx) {
+    rCtx.fillStyle = 'rgb(176, 176, 176)'; // smoother tar patches (~0.69 roughness)
+    rCtx.fillRect(64, 96, 86, 58);
+    rCtx.fillRect(290, 210, 112, 66);
+    rCtx.fillRect(152, 368, 72, 92);
+  }
   const roughnessMap = configureTexture(new THREE.CanvasTexture(roughCanvas), true, false);
-  roughnessMap.repeat.set(4, 4);
+  roughnessMap.repeat.set(3, 3);
 
   return { map, normalMap, roughnessMap };
 }
@@ -395,8 +429,8 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
   const roadHalf = (cellSize - sidewalkExtent) / 2;
   const halfCell = cellSize / 2;
 
-  const yellow = '#c9a130';
-  const white = '#b4bac2';
+  const yellow = '#c99f2e';
+  const white = '#c4c0b6'; // warmer off-white weathered NYC thermoplastic paint
 
   const crossBandLen = 3.0;
   const stripeW = 0.5;
@@ -472,16 +506,24 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
     }
   }
 
-  // Subtle asphalt grain speckles punched through painted markings for realistic wear.
-  const wear = Math.max(0, Math.min(1, CITY_CONFIG.streetscape.markingWear));
+  // Curb-gutter soot & AO strip (~0.45m wide) around the sidewalk perimeter to ground raised curbs.
+  const swHalf = px(sidewalkExtent / 2);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(18, 19, 22, 0.42)';
+  ctx.lineWidth = px(0.85);
+  ctx.strokeRect(px(halfCell) - swHalf - px(0.18), px(halfCell) - swHalf - px(0.18), swHalf * 2 + px(0.36), swHalf * 2 + px(0.36));
+  ctx.restore();
+
+  // Tire-track erosion & asphalt grain speckles punched through painted markings for worn NYC realism.
+  const wear = Math.max(0.38, Math.min(1, CITY_CONFIG.streetscape.markingWear));
   if (wear > 0.01) {
     const wearRand = createSeededRandom(799);
-    const speckleCount = Math.round(wear * 1600);
+    const speckleCount = Math.round(wear * 2400);
     ctx.save();
     ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = `rgba(0, 0, 0, ${0.45 + wear * 0.35})`;
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.42 + wear * 0.32})`;
     for (let i = 0; i < speckleCount; i++) {
-      ctx.fillRect(wearRand() * size, wearRand() * size, 1.5 + wearRand() * 2.5, 1.5 + wearRand() * 2.5);
+      ctx.fillRect(wearRand() * size, wearRand() * size, 1.5 + wearRand() * 3.0, 1.5 + wearRand() * 3.0);
     }
     ctx.restore();
   }
@@ -489,8 +531,9 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
   return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
-/** Creates a chamfered square sidewalk slab centered at (0,0,0), extruded from y=0 to y=0.15m. */
-function createChamferedSidewalkGeometry(extent: number, height: number, chamfer: number): THREE.ExtrudeGeometry {
+/** Creates a chamfered square sidewalk slab centered at (0,0,0), extruded from y=0 to y=0.15m,
+ *  with 8 raised safety-yellow tactile ADA curb-ramp bump pads merged at the crosswalk corners (0 extra draw calls). */
+function createChamferedSidewalkGeometry(extent: number, height: number, chamfer: number): THREE.BufferGeometry {
   const half = extent / 2;
   const c = Math.min(chamfer, half * 0.25);
 
@@ -530,8 +573,31 @@ function createChamferedSidewalkGeometry(extent: number, height: number, chamfer
     geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
 
-  geom.computeBoundingSphere();
-  return geom;
+  // Merge 8 raised safety-yellow tactile ADA curb-ramp pads at the crosswalk corners.
+  const parts: THREE.BufferGeometry[] = [geom];
+  const padColor = new THREE.Color(0xe6b41c);
+  const paintPad = (g: THREE.BufferGeometry) => {
+    const p = g.getAttribute('position');
+    const cArr = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      cArr[i * 3] = padColor.r;
+      cArr[i * 3 + 1] = padColor.g;
+      cArr[i * 3 + 2] = padColor.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cArr, 3));
+    return g;
+  };
+  const padInset = half - 0.52;
+  const padCross = half - 2.35;
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      parts.push(paintPad(createBoxPart(0.62, 0.018, 1.35, sx * padInset, height + 0.008, sz * padCross)));
+      parts.push(paintPad(createBoxPart(1.35, 0.018, 0.62, sx * padCross, height + 0.008, sz * padInset)));
+    }
+  }
+  const merged = mergeBufferGeometries(parts);
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 export interface CellStreetPropPlacement {
@@ -648,7 +714,7 @@ export class StreetscapeLibrary {
   readonly sidewalkExtent: number;
   private roadGeometry: THREE.PlaneGeometry;
   private markingsGeometry: THREE.PlaneGeometry;
-  private sidewalkGeometry: THREE.ExtrudeGeometry;
+  private sidewalkGeometry: THREE.BufferGeometry;
 
   private readonly roadMaterial: THREE.MeshStandardMaterial;
   private readonly markingsMaterial: THREE.MeshStandardMaterial;
@@ -752,11 +818,11 @@ export class StreetscapeLibrary {
       new THREE.MeshStandardMaterial({
         map: asphalt.map,
         normalMap: asphalt.normalMap,
-        normalScale: new THREE.Vector2(0.8, 0.8),
+        normalScale: new THREE.Vector2(0.35, 0.35),
         roughnessMap: asphalt.roughnessMap,
-        roughness: 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.25,
-        metalness: 0.08,
-        envMapIntensity: 0.85,
+        roughness: 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.08,
+        metalness: 0.03,
+        envMapIntensity: 0.38,
       }),
       { streetScale: 0.92, storefrontScale: 0.78 },
     );
@@ -944,23 +1010,38 @@ export class StreetscapeLibrary {
       // Pedestrian countdown signal box mounted on the pole facing the crosswalk
       paintColor(createBoxPart(0.28, 0.34, 0.20, 0, 2.72, 0.18), 0x1e2228),
     ]);
-    // Readable NYC DOT dark-green street name blades + ONE WAY plaques (use BoxGeometry to keep [0,1] face UVs!).
-    const aveSignBox = new THREE.BoxGeometry(1.06, 0.44, 0.05);
-    aveSignBox.translate(0, 4.08, 0.0);
+    // Readable NYC DOT dark-green street name blades + ONE WAY plaques offset CLEAR of the pole centerline.
+    const aveSignBox = new THREE.BoxGeometry(1.12, 0.44, 0.05);
+    aveSignBox.translate(0.64, 4.08, 0.0);
     this.streetSignAveGeom = ensureSequentialIndex(aveSignBox);
-    const crossSignBox = new THREE.BoxGeometry(0.05, 0.44, 1.06);
-    crossSignBox.translate(0, 4.54, 0.0);
+    const crossSignBox = new THREE.BoxGeometry(0.05, 0.44, 1.12);
+    crossSignBox.translate(0.0, 4.54, 0.64);
     this.streetSignCrossGeom = ensureSequentialIndex(crossSignBox);
+
+    // Traffic lenses + crisp 3D pedestrian icons (orange raised hand / white walker silhouette, 0 extra draw calls).
     const redLens = new THREE.SphereGeometry(0.08, 6, 6);
     redLens.translate(0, 5.18, 2.29);
-    const pedHand = createBoxPart(0.11, 0.13, 0.025, 0, 2.72, 0.285);
-    this.signalRedGeom = mergeBufferGeometries([redLens, pedHand]) as unknown as THREE.SphereGeometry;
+    const handPalm = createBoxPart(0.095, 0.085, 0.022, 0, 2.69, 0.286);
+    const handFingers = createBoxPart(0.095, 0.055, 0.022, 0, 2.755, 0.286);
+    const handThumb = new THREE.BoxGeometry(0.026, 0.05, 0.022);
+    handThumb.rotateZ(0.45);
+    handThumb.translate(-0.058, 2.705, 0.286);
+    this.signalRedGeom = mergeBufferGeometries([redLens, handPalm, handFingers, handThumb]) as unknown as THREE.SphereGeometry;
+
     this.signalAmberGeom = new THREE.SphereGeometry(0.08, 6, 6);
     this.signalAmberGeom.translate(0, 4.92, 2.29);
+
     const greenLens = new THREE.SphereGeometry(0.08, 6, 6);
     greenLens.translate(0, 4.66, 2.29);
-    const pedWalk = createBoxPart(0.11, 0.13, 0.025, 0, 2.72, 0.285);
-    this.signalGreenGeom = mergeBufferGeometries([greenLens, pedWalk]) as unknown as THREE.SphereGeometry;
+    const walkHead = createBoxPart(0.042, 0.042, 0.022, 0.004, 2.79, 0.286);
+    const walkTorso = createBoxPart(0.052, 0.082, 0.022, 0, 2.725, 0.286);
+    const walkLegL = new THREE.BoxGeometry(0.024, 0.075, 0.022);
+    walkLegL.rotateZ(0.35);
+    walkLegL.translate(-0.022, 2.652, 0.286);
+    const walkLegR = new THREE.BoxGeometry(0.024, 0.075, 0.022);
+    walkLegR.rotateZ(-0.35);
+    walkLegR.translate(0.024, 2.652, 0.286);
+    this.signalGreenGeom = mergeBufferGeometries([greenLens, walkHead, walkTorso, walkLegL, walkLegR]) as unknown as THREE.SphereGeometry;
 
     // Alpha-card street trees + crossed-plane distant impostor in one shared geometry/batch.
     this.treePitGeometry = new THREE.BoxGeometry(1.2, 0.03, 1.2);
@@ -1310,9 +1391,9 @@ export class StreetscapeLibrary {
     }
     this.roadMaterial.color.setScalar(CITY_CONFIG.streetscape.asphaltAlbedoScale);
     this.sidewalkMaterial.color.setScalar(CITY_CONFIG.streetscape.sidewalkAlbedoScale);
-    this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.3;
+    this.roadMaterial.roughness = 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.1;
     const env = CITY_CONFIG.lighting.envMapIntensity;
-    this.roadMaterial.envMapIntensity = env * (0.75 + CITY_CONFIG.ultraRealism.asphaltWetness * 0.35);
+    this.roadMaterial.envMapIntensity = env * 0.36; // Keep shaded NYC asphalt matte charcoal, never glossy navy.
     this.sidewalkMaterial.envMapIntensity = env * 0.22; // Keep sidewalks neutral grey, never dyed blue at night.
     this.carCoupeMaterial.envMapIntensity = env * 1.35;
     this.carShadowMaterial.opacity = CITY_CONFIG.ultraRealism.carContactShadowOpacity;
