@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as THREE from 'three';
+import sportCoupeSrc from '../src/world/sportCoupe.ts?raw';
+import infiniteGroundSrc from '../src/world/infiniteGround.ts?raw';
+import heroShadowSrc from '../src/lighting/heroVehicleShadow.ts?raw';
 import {
   HERO_MATERIAL_SLOTS,
   createFallbackHeroCarModel,
@@ -365,5 +368,35 @@ describe('Hero sport coupe GLB player vehicle', () => {
       controller.dispose();
       delete (globalThis as unknown as { window?: unknown }).window;
     }
+  });
+
+  it('enforces hero car realism invariants: clamped alloy rims, clearcoat paint, Fresnel glass, taillight bounce', () => {
+    // Alloy rim bloom fix: linear albedo <= 0.72, satin roughness 0.28, metalness 0.88, bloom shoulder
+    expect(sportCoupeSrc).toContain('diffuseColor.rgb = vec3( 0.32, 0.34, 0.37 ) * spokeAo;');
+    expect(sportCoupeSrc).toContain('roughnessFactor = 0.28;');
+    expect(sportCoupeSrc).toContain('metalnessFactor = 0.88;');
+    expect(sportCoupeSrc).toContain('bool isEmitter =');
+
+    // Dual-lobe clearcoat paint + procedural NYC license plate
+    expect(sportCoupeSrc).toContain('evalNycLicensePlate');
+    expect(sportCoupeSrc).toContain('ccFresnel');
+    expect(sportCoupeSrc).toContain('rockerAo');
+    expect(sportCoupeSrc).toContain('panelGap');
+
+    // Curved Fresnel tinted glass
+    expect(sportCoupeSrc).toContain('mix( 0.42, 0.90, gFresnel )');
+    expect(sportCoupeSrc).toContain("mat.customProgramCacheKey = () => 'hero-car-glass-v1'");
+
+    // Taillight ground bounce & discard-free ground
+    expect(heroShadowSrc).toContain('sampleHeroTaillightBounce');
+    expect(heroShadowSrc).toContain('uHeroTailPos');
+    expect(heroShadowSrc).toContain('uHeroTailDir');
+    const frag = infiniteGroundSrc.slice(
+      infiniteGroundSrc.indexOf('const GROUND_FRAGMENT_SHADER'),
+      infiniteGroundSrc.indexOf('export class InfiniteGroundPlane'),
+    );
+    expect(frag).toContain('microGrain');
+    expect(frag).toContain('sampleHeroTaillightBounce');
+    expect(frag).not.toMatch(/\bdiscard\b/);
   });
 });

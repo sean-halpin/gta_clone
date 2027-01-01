@@ -847,10 +847,10 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
     // Per-car paint is supplied by instanceColor in both static and dynamic paths.
     // Keeping the material white prevents the hero's default blue from tinting parked cars.
     color: 0xffffff,
-    roughness: 0.18,
-    metalness: 0.65,
+    roughness: 0.24,
+    metalness: 0.48,
     vertexColors: true,
-    envMapIntensity: 1.75,
+    envMapIntensity: 1.32,
   });
   const lightUniforms: SportCoupeLightUniforms = {
     uCarLightIntact: { value: new THREE.Vector4(1, 1, 1, 1) },
@@ -863,8 +863,8 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
   mat.userData.handlesDistanceFade = true;
 
   injectAnalyticNightLighting(mat, {
-    streetScale: 1.12,
-    storefrontScale: 1.0,
+    streetScale: 0.72,
+    storefrontScale: 0.65,
     distanceFade: false,
     distanceShrink: false,
   });
@@ -887,13 +887,15 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         uniform float uCarFadeDistance;
         varying float vCarPart;
         varying float vCarOriginDist;
-        varying vec3 vCarLocalPos;`,
+        varying vec3 vCarLocalPos;
+        varying vec3 vCarLocalNormal;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vCarPart = aCarPart;
         vCarLocalPos = position;
+        vCarLocalNormal = normal;
         {
           vec3 carOrigin;
           #ifdef USE_INSTANCING
@@ -921,7 +923,45 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         uniform float uCarBrake;
         varying float vCarPart;
         varying float vCarOriginDist;
-        varying vec3 vCarLocalPos;`,
+        varying vec3 vCarLocalPos;
+        varying vec3 vCarLocalNormal;
+
+        // Crisp procedural NYC Empire Gold license plate inside the rear pocket (0 extra textures/calls).
+        vec3 evalNycLicensePlate(vec2 uv) {
+          vec3 bg = vec3(0.76, 0.54, 0.08);       // classic Empire Gold
+          vec3 navy = vec3(0.03, 0.06, 0.16);     // deep navy border/text
+          float borderX = step(uv.x, 0.04) + step(0.96, uv.x);
+          float borderY = step(uv.y, 0.08) + step(0.92, uv.y);
+          float border = clamp(borderX + borderY, 0.0, 1.0);
+          // Navy top/bottom header bands ("NEW YORK" / "EMPIRE STATE")
+          float topBand = step(0.74, uv.y) * step(0.08, uv.x) * step(uv.x, 0.92);
+          float botBand = step(uv.y, 0.22) * step(0.18, uv.x) * step(uv.x, 0.82);
+          // Crisp stylized stamped plate characters: 3 + dash + 4 glyphs
+          float glyph = 0.0;
+          if (uv.y > 0.28 && uv.y < 0.68 && uv.x > 0.09 && uv.x < 0.91) {
+            float cellU = (uv.x - 0.09) / 0.82 * 8.0;
+            float idx = floor(cellU);
+            float f = fract(cellU);
+            float fy = (uv.y - 0.28) / 0.40;
+            if (idx > 2.9 && idx < 3.9) {
+              // Center state emblem dot / dash
+              glyph = step(0.32, f) * step(f, 0.68) * step(0.36, fy) * step(fy, 0.64);
+            } else {
+              float stroke = step(0.18, f) * step(f, 0.82);
+              float hBar = step(0.42, fy) * step(fy, 0.58);
+              float topBot = step(0.80, fy) + step(fy, 0.20);
+              float leftSide = step(0.18, f) * step(f, 0.34);
+              float rightSide = step(0.66, f) * step(f, 0.82);
+              float p = fract(idx * 0.618 + 0.13);
+              float mask = clamp(leftSide + rightSide * step(0.25, p) + topBot * step(0.40, p) + hBar * step(0.55, p), 0.0, 1.0);
+              glyph = stroke * mask;
+            }
+          }
+          vec3 col = mix(bg, navy, clamp(border * 0.85 + topBand * 0.9 + botBand * 0.72 + glyph * 0.92, 0.0, 1.0));
+          // Subtle stamped plate vignette/dirt so it never pops past bloom threshold.
+          float dirt = 0.84 + 0.16 * (1.0 - abs(uv.y - 0.5) * 1.4);
+          return col * dirt * 0.78;
+        }`,
       )
       .replace(
         '#include <color_fragment>',
@@ -931,29 +971,46 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           float carIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
           if ( carAlpha <= carIgn ) discard;
         }
-        if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
-          // Bright sky-tinted reflective glazing over dark interior silhouette (no black void).
-          diffuseColor.rgb = vec3( 0.09, 0.13, 0.18 );
+        if ( vCarPart < 0.5 ) {
+          // Rich metallic basecoat with subtle lower-rocker & panel-seam crevice darkening.
+          float rockerAo = mix( 0.72, 1.0, smoothstep( 0.20, 0.58, vCarLocalPos.y ) );
+          float archDx = min( abs( vCarLocalPos.z - 1.38 ), abs( vCarLocalPos.z + 1.38 ) );
+          float archCrease = 1.0 - 0.16 * ( 1.0 - smoothstep( 0.34, 0.52, length( vec2( archDx, vCarLocalPos.y - 0.34 ) ) ) );
+          float panelGap = 1.0 - 0.18 * ( 1.0 - smoothstep( 0.0, 0.012, min( abs( vCarLocalPos.z - 0.62 ), abs( vCarLocalPos.z + 0.62 ) ) ) ) * step( 0.34, vCarLocalPos.y ) * step( vCarLocalPos.y, 0.90 );
+          diffuseColor.rgb *= ( 0.66 * rockerAo * archCrease * panelGap );
+        } else if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
+          // Smoked reflective glazing for parked cars (hero GLB uses hero_car_glass).
+          diffuseColor.rgb = vec3( 0.04, 0.06, 0.09 );
         } else if ( vCarPart > 1.5 && vCarPart < 2.5 ) {
-          diffuseColor.rgb = vec3( 0.022, 0.024, 0.026 ) * vColor.rgb;
+          // Tire rubber & matte dark trim (darkened inner barrels & recesses).
+          diffuseColor.rgb = vec3( 0.019, 0.021, 0.024 ) * vColor.rgb;
+          if ( vCarLocalPos.z < -2.18 && vCarLocalNormal.z < -0.55 && abs( vCarLocalPos.x ) < 0.175 && vCarLocalPos.y > 0.555 && vCarLocalPos.y < 0.665 ) {
+            vec2 plateUv = vec2( ( -vCarLocalPos.x + 0.175 ) / 0.35, ( vCarLocalPos.y - 0.555 ) / 0.11 );
+            diffuseColor.rgb = evalNycLicensePlate( plateUv );
+          }
         } else if ( vCarPart > 2.5 && vCarPart < 3.5 ) {
-          diffuseColor.rgb = vec3( 0.78, 0.81, 0.85 );
+          // Realistic brushed silver/gunmetal alloy rims (<= 0.72 linear, darkened inner barrels).
+          float spokeAo = mix( 0.42, 1.0, clamp( ( vColor.r - 0.78 ) / 0.22, 0.0, 1.0 ) );
+          diffuseColor.rgb = vec3( 0.32, 0.34, 0.37 ) * spokeAo;
         } else if ( vCarPart > 3.5 && vCarPart < 4.5 ) {
           diffuseColor.rgb = vec3( 0.94, 0.98, 1.0 );
         } else if ( vCarPart > 4.5 && vCarPart < 5.5 ) {
           diffuseColor.rgb = vec3( 0.84, 0.04, 0.04 );
         } else if ( vCarPart > 5.5 && vCarPart < 6.5 ) {
-          diffuseColor.rgb = vec3( 0.78, 0.06, 0.05 );
+          // Anodized red brake caliper (restrained so it never glows inside wheel wells).
+          diffuseColor.rgb = vec3( 0.56, 0.045, 0.04 ) * vColor.rgb;
         } else if ( vCarPart > 6.5 && vCarPart < 7.5 ) {
-          diffuseColor.rgb = vec3( 0.055, 0.058, 0.064 ) * vColor.rgb;
+          diffuseColor.rgb = vec3( 0.045, 0.048, 0.054 ) * vColor.rgb;
         } else if ( vCarPart > 7.5 && vCarPart < 8.5 ) {
-          diffuseColor.rgb = vec3( 0.82, 0.90, 1.0 );
+          diffuseColor.rgb = vec3( 0.80, 0.88, 0.98 );
         } else if ( vCarPart > 8.5 && vCarPart < 9.5 ) {
-          diffuseColor.rgb = vec3( 0.88, 0.90, 0.94 ) * vColor.rgb;
+          // Metallic chrome trim & quad exhaust tips (no bloom blowout).
+          diffuseColor.rgb = vec3( 0.56, 0.59, 0.64 ) * vColor.rgb;
         } else if ( vCarPart > 9.5 && vCarPart < 10.5 ) {
-          diffuseColor.rgb = vec3( 0.42, 0.44, 0.46 ) * vColor.rgb;
+          // Brushed steel brake rotor (darkened recess).
+          diffuseColor.rgb = vec3( 0.26, 0.27, 0.29 ) * vColor.rgb;
         } else if ( vCarPart > 10.5 && vCarPart < 11.5 ) {
-          diffuseColor.rgb = vec3( 0.022, 0.024, 0.026 ) * vColor.rgb;
+          diffuseColor.rgb = vec3( 0.016, 0.018, 0.020 ) * vColor.rgb;
         } else if ( vCarPart > 11.5 && vCarPart < 13.5 ) {
           diffuseColor.rgb = vec3( 0.94, 0.98, 1.0 );
         } else if ( vCarPart > 13.5 && vCarPart < 15.5 ) {
@@ -964,17 +1021,19 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         if ( vCarPart < 0.5 ) {
-          roughnessFactor = mix( 0.28, 0.16, clamp( uCarMetallic, 0.0, 1.0 ) );
+          // Basecoat flake roughness (crisp clearcoat specular lobe added below).
+          roughnessFactor = mix( 0.34, 0.24, clamp( uCarMetallic, 0.0, 1.0 ) );
         } else if ( vCarPart < 1.5 ) {
           roughnessFactor = 0.04;
         } else if ( vCarPart < 2.5 ) {
           roughnessFactor = 0.88;
         } else if ( vCarPart < 3.5 ) {
-          roughnessFactor = 0.18;
+          // Brushed alloy satin roughness (~0.22-0.32) eliminates specular bloom fireflies.
+          roughnessFactor = 0.28;
         } else if ( vCarPart < 5.5 ) {
           roughnessFactor = 0.14;
         } else if ( vCarPart < 6.5 ) {
-          roughnessFactor = 0.32;
+          roughnessFactor = 0.34;
         } else if ( vCarPart < 7.5 ) {
           roughnessFactor = 0.92;
         } else if ( vCarPart < 8.5 ) {
@@ -982,9 +1041,9 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         } else if ( vCarPart < 9.5 ) {
           roughnessFactor = 0.14;
         } else if ( vCarPart < 10.5 ) {
-          roughnessFactor = 0.34;
+          roughnessFactor = 0.38;
         } else if ( vCarPart < 11.5 ) {
-          roughnessFactor = 0.90;
+          roughnessFactor = 0.92;
         } else if ( vCarPart < 13.5 ) {
           roughnessFactor = 0.10;
         } else if ( vCarPart < 15.5 ) {
@@ -997,27 +1056,29 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
         if ( vCarPart < 0.5 ) {
-          metalnessFactor = clamp( uCarMetallic * 0.78, 0.0, 0.82 );
+          // Dual-lobe metallic basecoat (~0.40-0.55).
+          metalnessFactor = clamp( 0.40 + uCarMetallic * 0.18, 0.38, 0.56 );
         } else if ( vCarPart < 1.5 ) {
-          metalnessFactor = 0.94;
+          metalnessFactor = 0.88;
         } else if ( vCarPart < 2.5 ) {
-          metalnessFactor = 0.05;
+          metalnessFactor = 0.04;
         } else if ( vCarPart < 3.5 ) {
-          metalnessFactor = 0.95;
+          // Brushed alloy rim metalness (~0.85-0.92).
+          metalnessFactor = 0.88;
         } else if ( vCarPart < 5.5 ) {
           metalnessFactor = 0.15;
         } else if ( vCarPart < 6.5 ) {
-          metalnessFactor = 0.45;
+          metalnessFactor = 0.36;
         } else if ( vCarPart < 7.5 ) {
           metalnessFactor = 0.04;
         } else if ( vCarPart < 8.5 ) {
           metalnessFactor = 0.15;
         } else if ( vCarPart < 9.5 ) {
-          metalnessFactor = 0.94;
+          metalnessFactor = 0.92;
         } else if ( vCarPart < 10.5 ) {
-          metalnessFactor = 0.88;
+          metalnessFactor = 0.82;
         } else if ( vCarPart < 11.5 ) {
-          metalnessFactor = 0.05;
+          metalnessFactor = 0.04;
         } else if ( vCarPart < 13.5 ) {
           metalnessFactor = 0.10;
         } else if ( vCarPart < 15.5 ) {
@@ -1032,18 +1093,17 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         {
           vec3 cV = normalize( cameraPosition - vAnalyticWorldPos );
           vec3 cN = normalize( vAnalyticWorldNormal );
-          float cFresnel = pow( clamp( 1.0 - max( dot( cN, cV ), 0.0 ), 0.0, 1.0 ), 3.5 );
+          float cNdotV = clamp( dot( cN, cV ), 0.0, 1.0 );
+          float cFresnel = pow( 1.0 - cNdotV, 4.0 );
           if ( vCarPart < 0.5 ) {
-            // Subtle clearcoat sky Fresnel rim so body creases read vividly in shaded canyons.
-            totalEmissiveRadiance += mix( uAnFogColor, vec3( 0.82, 0.90, 1.0 ), 0.45 ) * ( cFresnel * 0.16 * ( 1.0 - uNightFactor * 0.65 ) );
             // Subtle glowing roof medallion cue on NYC yellow cabs (0 extra draw calls / geometry).
-            float isTaxiYellow = step( 0.72, diffuseColor.r ) * step( 0.32, diffuseColor.g ) * ( 1.0 - step( 0.12, diffuseColor.b ) );
+            float isTaxiYellow = step( 0.60, diffuseColor.r ) * step( 0.28, diffuseColor.g ) * ( 1.0 - step( 0.12, diffuseColor.b ) );
             if ( isTaxiYellow > 0.5 && vCarLocalPos.y > 1.28 && abs( vCarLocalPos.x ) < 0.24 && abs( vCarLocalPos.z ) < 0.14 ) {
               totalEmissiveRadiance += vec3( 1.0, 0.78, 0.28 ) * mix( 0.35, 1.55, uNightFactor );
             }
           } else if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
-            // Bright Fresnel sky reflection on greenhouse glass (eliminates pitch-black void).
-            totalEmissiveRadiance += mix( uAnFogColor, vec3( 0.78, 0.88, 1.0 ), 0.55 ) * ( ( 0.09 + cFresnel * 0.52 ) * ( 1.0 - uNightFactor * 0.55 ) );
+            // Smoked Fresnel sky reflection on parked-car glazing.
+            totalEmissiveRadiance += mix( uAnFogColor, vec3( 0.74, 0.84, 0.98 ), 0.55 ) * ( ( 0.05 + cFresnel * 0.42 ) * ( 1.0 - uNightFactor * 0.45 ) );
           } else if ( vCarPart > 3.5 && vCarPart < 4.5 ) {
             float carGlow = clamp( 0.35 + uNightFactor * 1.15 + smoothstep( 0.15, 0.8, uCanyonBounceColor.r - uCanyonBounceColor.b * 0.5 ) * 0.45, 0.0, 1.5 );
             totalEmissiveRadiance += vec3( 0.94, 0.98, 1.0 ) * ( uCarNightLights * 1.65 * carGlow );
@@ -1064,13 +1124,56 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
             totalEmissiveRadiance += tailTint * ( ( uCarNightLights * 1.45 * carGlow ) + brake * 4.5 ) * intact;
           }
         }`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          vec3 ccV = normalize( cameraPosition - vAnalyticWorldPos );
+          vec3 ccN = normalize( vAnalyticWorldNormal );
+          vec3 ccR = reflect( -ccV, ccN );
+          float ccNdotV = clamp( dot( ccN, ccV ), 0.0, 1.0 );
+          float ccFresnel = 0.04 + 0.96 * pow( 1.0 - ccNdotV, 5.0 );
+          if ( vCarPart < 0.5 ) {
+            // Dual-lobe clearcoat reflection band (sky -> dark Manhattan horizon -> warm street bounce).
+            float horizonBand = smoothstep( -0.18, 0.12, ccR.y );
+            float upperSky = smoothstep( 0.06, 0.68, ccR.y );
+            vec3 cityMid = mix( vec3( 0.025, 0.032, 0.045 ), uCanyonBounceColor * 0.35 + vec3( 0.04, 0.035, 0.03 ), 0.45 );
+            vec3 skyHigh = mix( vec3( 0.42, 0.56, 0.78 ), vec3( 0.12, 0.20, 0.38 ), uNightFactor );
+            vec3 envBand = mix( cityMid, skyHigh * 0.85, horizonBand );
+            // Sharp crisp horizon ribbon + subtle skyscraper-canyon modulation across curved panels.
+            float ribbon = exp( -pow( ( ccR.y - 0.10 ) / 0.11, 2.0 ) );
+            float canyonMod = 0.78 + 0.22 * sin( ccR.x * 5.0 + ccR.z * 4.0 );
+            vec3 coatCol = ( envBand * canyonMod + mix( uAnFogColor, vec3( 0.72, 0.82, 0.98 ), 0.5 ) * ribbon * 0.42 );
+            float coatStrength = ccFresnel * mix( 0.52, 0.38, uNightFactor ) * ( 0.75 + 0.25 * upperSky );
+            // Compress diffuse base slightly at grazing angles (energy-conserving clearcoat) & add sharp lobe.
+            outgoingLight = outgoingLight * ( 1.0 - coatStrength * 0.42 ) + coatCol * coatStrength;
+          }
+          // Non-lamp bloom-firefly shoulder: keeps rims, chrome, and clearcoat strictly below bloom threshold (0.94)
+          // while letting headlights/taillights/brake lamps retain full HDR selective bloom.
+          bool isEmitter = ( vCarPart > 3.5 && vCarPart < 5.5 ) || ( vCarPart > 11.5 && vCarPart < 15.5 );
+          if ( !isEmitter ) {
+            float lumPeak = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
+            if ( vCarPart > 2.5 && vCarPart < 3.5 ) {
+              // Alloy rims: hard-shoulder rolloff so machined gunmetal never forms white bloom halos.
+              float target = min( lumPeak, 0.36 + 0.16 * ( lumPeak / ( lumPeak + 0.55 ) ) );
+              outgoingLight *= ( lumPeak > 1e-4 ? target / lumPeak : 1.0 );
+            } else if ( vCarPart > 8.5 && vCarPart < 9.5 ) {
+              float target = min( lumPeak, 0.68 + 0.16 * ( lumPeak / ( lumPeak + 0.55 ) ) );
+              outgoingLight *= ( lumPeak > 1e-4 ? target / lumPeak : 1.0 );
+            } else {
+              float target = min( lumPeak, 0.72 + 0.18 * ( lumPeak / ( lumPeak + 0.65 ) ) );
+              outgoingLight *= ( lumPeak > 1e-4 ? target / lumPeak : 1.0 );
+            }
+          }
+        }
+        #include <opaque_fragment>`,
       );
   };
 
   mat.customProgramCacheKey = () => 'sport-coupe-v3';
   mat.userData.analyticNightOptions = {
-    streetScale: 1.12,
-    storefrontScale: 1.0,
+    streetScale: 0.72,
+    storefrontScale: 0.65,
     distanceFade: false,
     distanceShrink: false,
   };
@@ -1082,24 +1185,78 @@ export function getSportCoupeLightUniforms(material: THREE.Material): SportCoupe
 }
 
 /**
- * Shared transparent PBR glass for the player hero GLB only (parked cars keep the opaque
- * shared sport-coupe material). Vertex alpha carries the GLB tinted/clear lens split.
+ * Shared transparent Fresnel automotive glass for the player hero GLB only (parked cars keep
+ * the opaque shared sport-coupe material). Vertex alpha carries the GLB tinted/clear lens split.
+ * View-angle Schlick Fresnel ramps opacity from ~0.42 head-on (cabin/wheel readable) to ~0.90
+ * at grazing angles with a crisp sky/avenue reflection lobe.
  */
 export function createHeroCarGlassMaterial(): HeroCarGlassMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.05,
-    metalness: 0.16,
+    roughness: 0.04,
+    metalness: 0.14,
     vertexColors: true,
     transparent: true,
     opacity: 1,
     depthWrite: false,
     side: THREE.DoubleSide,
-    envMapIntensity: 1.85,
+    envMapIntensity: 1.55,
   }) as HeroCarGlassMaterial;
   mat.name = 'hero_car_glass';
   // Single forward/back pass keeps the shared transparent glass shader to one program.
   mat.forceSinglePass = true;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
+    shader.uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGlassWorldPos;
+        varying vec3 vGlassWorldNormal;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vGlassWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        vGlassWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uNightFactor;
+        uniform vec3 uAnFogColor;
+        varying vec3 vGlassWorldPos;
+        varying vec3 vGlassWorldNormal;`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          vec3 gV = normalize( cameraPosition - vGlassWorldPos );
+          vec3 gN = normalize( gl_FrontFacing ? vGlassWorldNormal : -vGlassWorldNormal );
+          float gNdotV = clamp( dot( gN, gV ), 0.0, 1.0 );
+          float gFresnel = pow( 1.0 - gNdotV, 3.2 );
+          // Distinguish smoked cabin panes (vColor.a >= 0.22) from clear headlight/taillight lenses.
+          float isClearLens = 1.0 - smoothstep( 0.18, 0.24, diffuseColor.a );
+          vec3 gR = reflect( -gV, gN );
+          float gSky = smoothstep( -0.10, 0.55, gR.y );
+          vec3 gSkyCol = mix( uAnFogColor * 0.65, mix( vec3( 0.45, 0.60, 0.84 ), vec3( 0.14, 0.24, 0.44 ), uNightFactor ), gSky );
+          float gBand = exp( -pow( ( gR.y - 0.12 ) / 0.14, 2.0 ) );
+          vec3 gReflect = gSkyCol * ( 0.35 + gFresnel * 0.65 ) + mix( uAnFogColor, vec3( 0.78, 0.86, 1.0 ), 0.5 ) * gBand * 0.28;
+          vec3 smokedTint = vec3( 0.028, 0.038, 0.052 );
+          float paneAlpha = mix( 0.42, 0.90, gFresnel );
+          float lensAlpha = mix( 0.16, 0.38, gFresnel );
+          diffuseColor.a = mix( paneAlpha, lensAlpha, isClearLens );
+          // Blend reflection smoothly over dark smoked tint; keep peak under bloom threshold.
+          vec3 glassCol = mix( smokedTint + outgoingLight * 0.45, gReflect, mix( 0.28 + gFresnel * 0.58, 0.35, isClearLens ) );
+          float gPeak = max( glassCol.r, max( glassCol.g, glassCol.b ) );
+          float gTarget = min( gPeak, 0.78 );
+          outgoingLight = glassCol * ( gPeak > 1e-4 ? gTarget / gPeak : 1.0 );
+        }
+        #include <opaque_fragment>`,
+      );
+  };
   mat.customProgramCacheKey = () => 'hero-car-glass-v1';
   mat.userData.heroCarGlass = true;
   return mat;
