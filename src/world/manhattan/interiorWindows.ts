@@ -772,8 +772,11 @@ export function computeWindowLightState(
 }
 
 /**
- * Generates a shared procedural ground-floor retail storefront interior atlas
- * featuring warm pendant lamps, display shelves, cafe counters/tables, and warm amber depth.
+ * Generates a shared 4x1 horizontal procedural ground-floor retail storefront interior atlas:
+ *   Tile 0: Cool 6000K fluorescent bodega / pharmacy
+ *   Tile 1: Warm 2700K diner / cafe
+ *   Tile 2: Dim steel-blue bank / office lobby
+ *   Tile 3: Darkened closed storefront with subtle rolled security-gate ribbing
  */
 export function createStorefrontInteriorTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
@@ -791,82 +794,123 @@ export function createStorefrontInteriorTexture(): THREE.Texture {
     });
   }
 
-  const size = 256;
+  const tile = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = tile * 4;
+  canvas.height = tile;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Warm retail interior walls
-    ctx.fillStyle = '#8b6848';
-    ctx.fillRect(0, 0, size, size);
+    const drawRoomShell = (
+      ox: number,
+      wall: string,
+      ceiling: string,
+      floor: string,
+    ) => {
+      ctx.fillStyle = wall;
+      ctx.fillRect(ox, 0, tile, tile);
+      ctx.fillStyle = ceiling;
+      ctx.beginPath();
+      ctx.moveTo(ox, 0);
+      ctx.lineTo(ox + tile, 0);
+      ctx.lineTo(ox + tile * 0.75, tile * 0.25);
+      ctx.lineTo(ox + tile * 0.25, tile * 0.25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = floor;
+      ctx.beginPath();
+      ctx.moveTo(ox, tile);
+      ctx.lineTo(ox + tile, tile);
+      ctx.lineTo(ox + tile * 0.75, tile * 0.75);
+      ctx.lineTo(ox + tile * 0.25, tile * 0.75);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.beginPath();
+      ctx.moveTo(ox, 0);
+      ctx.lineTo(ox + tile * 0.25, tile * 0.25);
+      ctx.lineTo(ox + tile * 0.25, tile * 0.75);
+      ctx.lineTo(ox, tile);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(ox + tile, 0);
+      ctx.lineTo(ox + tile * 0.75, tile * 0.25);
+      ctx.lineTo(ox + tile * 0.75, tile * 0.75);
+      ctx.lineTo(ox + tile, tile);
+      ctx.closePath();
+      ctx.fill();
+    };
 
-    // Ceiling (warm lit plaster)
-    ctx.fillStyle = '#cfa97a';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(size, 0);
-    ctx.lineTo(size * 0.75, size * 0.25);
-    ctx.lineTo(size * 0.25, size * 0.25);
-    ctx.closePath();
-    ctx.fill();
+    // Tile 0: Cool 6000K fluorescent bodega / pharmacy
+    drawRoomShell(0, '#c8d6df', '#eef7ff', '#6a747c');
+    ctx.fillStyle = '#f2fbff';
+    ctx.fillRect(tile * 0.28, tile * 0.08, tile * 0.44, tile * 0.06);
+    ctx.fillRect(tile * 0.30, tile * 0.17, tile * 0.40, tile * 0.04);
+    for (let row = 0; row < 4; row++) {
+      const ry = tile * (0.34 + row * 0.09);
+      ctx.fillStyle = '#9aa8b4';
+      ctx.fillRect(tile * 0.26, ry, tile * 0.48, 3);
+      for (let col = 0; col < 6; col++) {
+        ctx.fillStyle = col % 3 === 0 ? '#4f90c4' : col % 3 === 1 ? '#d85548' : '#e6ebe9';
+        ctx.fillRect(tile * (0.28 + col * 0.072), ry - 11, 11, 10);
+      }
+    }
+    ctx.fillStyle = '#dce4ea';
+    ctx.fillRect(tile * 0.25, tile * 0.68, tile * 0.5, tile * 0.10);
 
-    // Floor (dark wood/terrazzo)
-    ctx.fillStyle = '#3b2e23';
-    ctx.beginPath();
-    ctx.moveTo(0, size);
-    ctx.lineTo(size, size);
-    ctx.lineTo(size * 0.75, size * 0.75);
-    ctx.lineTo(size * 0.25, size * 0.75);
-    ctx.closePath();
-    ctx.fill();
-
-    // Side wall shadows
-    ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(size * 0.25, size * 0.25);
-    ctx.lineTo(size * 0.25, size * 0.75);
-    ctx.lineTo(0, size);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(size, 0);
-    ctx.lineTo(size * 0.75, size * 0.25);
-    ctx.lineTo(size * 0.75, size * 0.75);
-    ctx.lineTo(size, size);
-    ctx.closePath();
-    ctx.fill();
-
-    // Warm hanging pendant lamps on ceiling
+    // Tile 1: Warm 2700K diner / cafe
+    const ox1 = tile;
+    drawRoomShell(ox1, '#8b6848', '#cfa97a', '#3b2e23');
     for (const px of [0.36, 0.5, 0.64]) {
       ctx.fillStyle = '#3a2c20';
-      ctx.fillRect(size * px - 1, 0, 2, size * 0.14);
+      ctx.fillRect(ox1 + tile * px - 1, 0, 2, tile * 0.14);
       ctx.fillStyle = '#ffe5aa';
       ctx.beginPath();
-      ctx.arc(size * px, size * 0.15, size * 0.04, 0, Math.PI * 2);
+      ctx.arc(ox1 + tile * px, tile * 0.15, tile * 0.04, 0, Math.PI * 2);
       ctx.fill();
     }
-
-    // Back wall display shelving silhouette
     ctx.fillStyle = '#4f3825';
-    ctx.fillRect(size * 0.28, size * 0.34, size * 0.44, size * 0.26);
-    ctx.fillStyle = '#d4aa72';
+    ctx.fillRect(ox1 + tile * 0.28, tile * 0.34, tile * 0.44, tile * 0.26);
     for (let row = 0; row < 3; row++) {
-      const ry = size * (0.37 + row * 0.08);
-      ctx.fillRect(size * 0.3, ry, size * 0.4, 3);
+      const ry = tile * (0.37 + row * 0.08);
+      ctx.fillStyle = '#d4aa72';
+      ctx.fillRect(ox1 + tile * 0.3, ry, tile * 0.4, 3);
       for (let col = 0; col < 5; col++) {
         ctx.fillStyle = col % 2 === 0 ? '#c4965a' : '#8e3d35';
-        ctx.fillRect(size * (0.32 + col * 0.075), ry - 11, 10, 10);
+        ctx.fillRect(ox1 + tile * (0.32 + col * 0.075), ry - 11, 10, 10);
       }
-      ctx.fillStyle = '#d4aa72';
     }
-
-    // Foreground cafe / shop counter
     ctx.fillStyle = '#2d2017';
-    ctx.fillRect(size * 0.25, size * 0.64, size * 0.5, size * 0.12);
+    ctx.fillRect(ox1 + tile * 0.25, tile * 0.64, tile * 0.5, tile * 0.12);
     ctx.fillStyle = '#c8a97e';
-    ctx.fillRect(size * 0.25, size * 0.635, size * 0.5, 4);
+    ctx.fillRect(ox1 + tile * 0.25, tile * 0.635, tile * 0.5, 4);
+
+    // Tile 2: Dim steel-blue bank / office lobby
+    const ox2 = tile * 2;
+    drawRoomShell(ox2, '#495868', '#68798a', '#2c343d');
+    ctx.fillStyle = '#8fa9c4';
+    ctx.fillRect(ox2 + tile * 0.33, tile * 0.09, tile * 0.34, tile * 0.045);
+    // Vertical architectural lobby columns & glass desk
+    ctx.fillStyle = '#36414d';
+    ctx.fillRect(ox2 + tile * 0.29, tile * 0.25, tile * 0.06, tile * 0.50);
+    ctx.fillRect(ox2 + tile * 0.65, tile * 0.25, tile * 0.06, tile * 0.50);
+    ctx.fillStyle = '#5c7185';
+    ctx.fillRect(ox2 + tile * 0.38, tile * 0.56, tile * 0.24, tile * 0.18);
+    ctx.fillStyle = '#b4c8dc';
+    ctx.fillRect(ox2 + tile * 0.42, tile * 0.36, tile * 0.16, tile * 0.10);
+
+    // Tile 3: Darkened closed storefront with subtle rolled security-gate ribbing
+    const ox3 = tile * 3;
+    drawRoomShell(ox3, '#2d3136', '#353a40', '#23262a');
+    for (let y = 0; y < tile; y += 8) {
+      ctx.fillStyle = y % 16 === 0 ? '#3a3f46' : '#262a2e';
+      ctx.fillRect(ox3, y, tile, 5);
+      ctx.fillStyle = '#1b1d21';
+      ctx.fillRect(ox3, y + 5, tile, 3);
+    }
+    ctx.fillStyle = '#202428';
+    ctx.fillRect(ox3 + 6, 0, 8, tile);
+    ctx.fillRect(ox3 + tile - 14, 0, 8, tile);
   }
 
   const texture = new THREE.CanvasTexture(canvas);

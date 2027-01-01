@@ -1182,7 +1182,7 @@ export class HorizonImpostorManager {
             }
             float upperMask = smoothstep(8.0, 22.0, vImpWorldPos.y);
             float skyFacing = 0.55 + 0.45 * max(impN.y, 0.0);
-            vec3 twilightFill = vec3(0.075, 0.135, 0.195) * diffuseColor.rgb * skyFacing;
+            vec3 twilightFill = vec3(0.095, 0.125, 0.155) * diffuseColor.rgb * skyFacing;
             float upperLift = max(0.0, uUpperFacadeBrightness - 0.30) * 0.95;
             outgoingLight += twilightFill * (upperMask * upperLift * uNightFactor);
             outgoingLight += diffuseColor.rgb * vec3(1.0, 0.84, 0.58) *

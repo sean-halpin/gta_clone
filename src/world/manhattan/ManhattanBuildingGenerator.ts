@@ -472,6 +472,53 @@ function createShadedShaftCoreGeometry(): THREE.BufferGeometry {
   return stripHiddenTopFaces(createShadedCoreBoxGeometry());
 }
 
+const FASCIA_SIGN_LABELS = ['DELI', 'COFFEE', 'PHARMACY', 'PIZZA', 'LAUNDRY', 'BAKERY'] as const;
+
+const FASCIA_SIGN_TINTS = [
+  0xfff1cc, // warm bodega cream
+  0xffe0b2, // diner amber
+  0xdcf7e8, // pharmacy mint
+  0xffd6d2, // pizza red-tint
+  0xdceeff, // laundry cool white
+  0xfae7c3, // bakery gold
+] as const;
+
+function createFasciaSignAtlasTexture(): THREE.Texture {
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array([255, 240, 200, 255]);
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    tex.needsUpdate = true;
+    return tex;
+  }
+  const w = 512;
+  const h = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Classic backlit NYC storefront fascia signbox (dark border, warm luminous panel, bold typography).
+    ctx.fillStyle = '#1b1d22';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#fff5dc';
+    ctx.fillRect(6, 6, w - 12, h - 12);
+    ctx.strokeStyle = '#9c2c24';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.fillStyle = '#1e2228';
+    ctx.font = 'bold 42px "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(FASCIA_SIGN_LABELS.slice(0, 3).join('  •  '), w / 2, h / 2 + 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
@@ -498,6 +545,9 @@ export class ManhattanBuildingGenerator {
     }),
     { streetScale: 0.55, storefrontScale: 0.45, distanceFade: true },
   );
+  private readonly fasciaSignAtlasTexture: THREE.Texture;
+  private readonly fasciaSignGeometry: THREE.BufferGeometry;
+  private readonly fasciaSignMaterial: THREE.MeshStandardMaterial;
   private readonly dummy = new THREE.Object3D();
 
   constructor(materials?: ManhattanMaterialLibrary) {
@@ -552,6 +602,20 @@ export class ManhattanBuildingGenerator {
     awningExtrude.rotateY(-Math.PI / 2);
     awningExtrude.translate(0, METRIC.baseFloorHeight - 1.25, 0.42);
     this.awningGeometry = ensureVertexColors(ensureSequentialIndex(awningExtrude));
+
+    this.fasciaSignAtlasTexture = createFasciaSignAtlasTexture();
+    const signBox = new THREE.BoxGeometry(METRIC.bayWidth - 0.72, 0.40, 0.14);
+    signBox.translate(0, METRIC.baseFloorHeight - 0.62, 0.56);
+    this.fasciaSignGeometry = ensureVertexColors(ensureSequentialIndex(signBox));
+    this.fasciaSignMaterial = new THREE.MeshStandardMaterial({
+      map: this.fasciaSignAtlasTexture,
+      emissiveMap: this.fasciaSignAtlasTexture,
+      emissive: 0xffe4b3,
+      emissiveIntensity: 0.78,
+      roughness: 0.35,
+      metalness: 0.05,
+      vertexColors: false,
+    });
 
     for (const style of ARCHITECTURAL_STYLES) {
       this.cache.set(style, {
@@ -611,6 +675,8 @@ export class ManhattanBuildingGenerator {
     const storefrontRoomKeys: number[] = [];
     const awningMatrices: THREE.Matrix4[] = [];
     const awningColors: THREE.Color[] = [];
+    const fasciaSignMatrices: THREE.Matrix4[] = [];
+    const fasciaSignColors: THREE.Color[] = [];
     const rusticatedMatrices: THREE.Matrix4[] = [];
     const beltMatrices: THREE.Matrix4[] = [];
     const beltCornerMatrices: THREE.Matrix4[] = [];
@@ -722,6 +788,12 @@ export class ManhattanBuildingGenerator {
           awningMatrices.push(makeMatrix(x, 0, z, rotY));
           const hex = AWNING_PALETTE[Math.floor(rand() * AWNING_PALETTE.length)];
           awningColors.push(new THREE.Color(hex));
+        }
+        // Backlit NYC storefront fascia signbox above ~45% of non-international shop bays.
+        if (style !== 'international' && rand() < 0.45) {
+          fasciaSignMatrices.push(makeMatrix(x, 0, z, rotY));
+          const tint = FASCIA_SIGN_TINTS[Math.floor(rand() * FASCIA_SIGN_TINTS.length)];
+          fasciaSignColors.push(new THREE.Color(tint));
         }
       }
     });
@@ -949,6 +1021,26 @@ export class ManhattanBuildingGenerator {
       awningMesh.computeBoundingSphere();
       awningMesh.frustumCulled = true;
       group.add(awningMesh);
+    }
+
+    if (fasciaSignMatrices.length > 0) {
+      const signMesh = new THREE.InstancedMesh(
+        this.fasciaSignGeometry,
+        this.fasciaSignMaterial,
+        fasciaSignMatrices.length,
+      );
+      signMesh.name = 'storefront-fascia-signs';
+      signMesh.castShadow = false;
+      signMesh.receiveShadow = true;
+      for (let i = 0; i < fasciaSignMatrices.length; i++) {
+        signMesh.setMatrixAt(i, fasciaSignMatrices[i]);
+        signMesh.setColorAt(i, fasciaSignColors[i]);
+      }
+      signMesh.instanceMatrix.needsUpdate = true;
+      if (signMesh.instanceColor) signMesh.instanceColor.needsUpdate = true;
+      signMesh.computeBoundingSphere();
+      signMesh.frustumCulled = true;
+      group.add(signMesh);
     }
 
     if (outWindows) {
@@ -1240,6 +1332,9 @@ export class ManhattanBuildingGenerator {
     this.faaBeaconMaterial.dispose();
     this.awningGeometry.dispose();
     this.awningMaterial.dispose();
+    this.fasciaSignGeometry.dispose();
+    this.fasciaSignMaterial.dispose();
+    this.fasciaSignAtlasTexture.dispose();
     for (const assets of this.cache.values()) {
       disposeModuleSet(assets.windowBay);
       disposeModuleSet(assets.spandrelColumn);

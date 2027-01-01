@@ -144,12 +144,33 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     return clamp((fb - fa) / safeW, 0.0, 1.0);
   }
 
+  // Lightweight deterministic 2D hash returning [0, 1) for procedural asphalt/concrete noise.
+  float gHash21(vec2 p) {
+    vec2 q = fract(p * vec2(123.34, 456.21));
+    q += dot(q, q + 45.32);
+    return fract(q.x * q.y);
+  }
+
+  float gNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(gHash21(i), gHash21(i + vec2(1.0, 0.0)), u.x),
+      mix(gHash21(i + vec2(0.0, 1.0)), gHash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
   void main() {
     float halfPitch = uBlockPitch * 0.5;
     vec2 cell = floor((vWorldPos.xz + halfPitch) / uBlockPitch);
     vec2 local = vWorldPos.xz - cell * uBlockPitch;
     vec2 absL = abs(local);
     vec2 fw = max(fwidth(vWorldPos.xz), vec2(1e-4));
+    float pxScale = max(fw.x, fw.y);
+    float nearDetailFade = 1.0 - smoothstep(45.0, 160.0, vFogDepth);
+    float microDetailFade = (1.0 - smoothstep(0.08, 0.45, pxScale)) * nearDetailFade;
 
     // Sidewalk block pad (absL.x < uSidewalkHalf && absL.y < uSidewalkHalf) vs. roadbed corridor.
     float inPadX = filteredBox(absL.x, fw.x, -uSidewalkHalf, uSidewalkHalf);
@@ -157,8 +178,8 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float isSidewalk = inPadX * inPadZ;
 
     // Linear-space weathered charcoal-slate asphalt (#44484d) matching LOD0 streetscape.ts roadMaterial.
-    vec3 asphaltCol = vec3(0.058, 0.064, 0.074) * uAsphaltAlbedoScale;
-    vec3 sidewalkCol = vec3(0.205, 0.218, 0.236) * uSidewalkAlbedoScale;
+    vec3 asphaltCol = vec3(0.058, 0.063, 0.070) * uAsphaltAlbedoScale;
+    vec3 sidewalkCol = vec3(0.205, 0.214, 0.224) * uSidewalkAlbedoScale;
     float isPark = gIsPark(cell);
     float lawnHalf = uSidewalkHalf - 2.6;
     float inLawn = filteredBox(absL.x, fw.x, -lawnHalf, lawnHalf)
@@ -172,9 +193,23 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     // Subtle dappled canopy-shadow AO on park lawns so distant parks read with organic depth.
     float dappled = 0.72 + 0.28 * sin(vWorldPos.x * 0.42 + vWorldPos.z * 0.37) * cos(vWorldPos.x * 0.29 - vWorldPos.z * 0.47);
     vec3 parkLawn = mix(vec3(0.085, 0.165, 0.068), vec3(0.125, 0.215, 0.088), 0.5 + 0.5 * sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.19)) * dappled;
-    vec3 parkPath = vec3(0.215, 0.220, 0.228) * uSidewalkAlbedoScale;
+    vec3 parkPath = vec3(0.215, 0.218, 0.222) * uSidewalkAlbedoScale;
     vec3 padCol = mix(sidewalkCol, parkPath, inLawn * isPath);
     padCol = mix(padCol, parkLawn, lawnQuad);
+
+    // NYC Sidewalk concrete speckle noise, subtle slab tinting, and 2.0m expansion joints.
+    if (isSidewalk > 0.01 && lawnQuad < 0.99 && nearDetailFade > 0.005) {
+      vec2 slabId = floor(vWorldPos.xz * 0.5);
+      float slabVar = (gHash21(slabId * 1.37) - 0.5) * 0.075 * nearDetailFade;
+      float fineSpeck = (gHash21(floor(vWorldPos.xz * 14.0)) - 0.5) * 0.055 * microDetailFade;
+      float jointX = filteredPulseWave(vWorldPos.x * 0.5, fw.x * 0.5, 0.0, 0.025);
+      float jointZ = filteredPulseWave(vWorldPos.z * 0.5, fw.y * 0.5, 0.0, 0.025);
+      float jointMask = max(jointX, jointZ) * microDetailFade;
+      padCol *= (1.0 + slabVar + fineSpeck) * (1.0 - jointMask * 0.24);
+      // Warm-grey mineral bias on sidewalks (avoids sterile bluish concrete).
+      padCol *= vec3(1.015, 1.0, 0.975);
+    }
+
     vec3 albedo = mix(asphaltCol, padCol, isSidewalk);
 
     // Subtle world-space road tire-wear & grime breakup matching analyticNightLighting.ts.
@@ -182,13 +217,62 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float roadSt = abs(absL.y - halfPitch);
     float t1 = (roadAve - 3.0) / 1.4;
     float t2 = (roadSt - 3.0) / 1.4;
-    float grime = 1.0 + clamp((exp(-(t1 * t1)) + exp(-(t2 * t2))) * 0.09 - smoothstep(4.8, 7.0, min(roadAve, roadSt)) * 0.08, -0.14, 0.14);
+    float tireTrack = clamp(exp(-(t1 * t1)) + exp(-(t2 * t2)), 0.0, 1.4);
+    float grime = 1.0 + clamp(tireTrack * 0.09 - smoothstep(4.8, 7.0, min(roadAve, roadSt)) * 0.08, -0.14, 0.14);
+    float asphaltRoughShift = 0.0;
+
+    // Gritty NYC asphalt aggregate grain, rectangular utility-cut tar patches, and sealed crack seams.
+    if (isSidewalk < 0.99 && nearDetailFade > 0.005) {
+      float aggNoise = (gHash21(floor(vWorldPos.xz * 18.0)) - 0.5) * 0.11 * microDetailFade;
+      float macroMottle = (gNoise2(vWorldPos.xz * 0.45) - 0.5) * 0.12 * nearDetailFade;
+      // Occasional rectangular utility-cut tar patches along road corridors.
+      vec2 patchGrid = floor(vWorldPos.xz / 7.5);
+      vec2 patchLocal = fract(vWorldPos.xz / 7.5);
+      float patchChance = gHash21(patchGrid * 3.17 + vec2(11.3, 5.7));
+      float inPatchBox = step(0.80, patchChance)
+        * filteredBox(patchLocal.x, fw.x / 7.5, 0.18, 0.56 + 0.18 * gHash21(patchGrid + 1.9))
+        * filteredBox(patchLocal.y, fw.y / 7.5, 0.20, 0.62 + 0.18 * gHash21(patchGrid + 7.3));
+      float patchTone = 0.72 + 0.18 * gHash21(patchGrid + 13.1);
+      // Faint meandering tar-sealed crack seams.
+      float crackField = gNoise2(vWorldPos.xz * 0.92 + vec2(gNoise2(vWorldPos.xz * 0.35) * 2.2));
+      float crackLine = (1.0 - smoothstep(0.0, 0.045, abs(crackField - 0.5))) * microDetailFade * 0.48;
+      // Darken patches & crack seams and nudge patch roughness slightly smoother (tar).
+      float patchMix = inPatchBox * (1.0 - isSidewalk) * nearDetailFade;
+      grime *= (1.0 + aggNoise + macroMottle);
+      grime = mix(grime, grime * patchTone, patchMix);
+      grime *= (1.0 - crackLine * 0.35);
+      asphaltRoughShift -= patchMix * 0.18 + crackLine * 0.20;
+    }
+
     albedo = mix(albedo * grime, albedo, isSidewalk);
 
     // Distance fade of high-frequency road markings over 150-320m so distant blocks stay calm.
     float markingFade = 1.0 - smoothstep(150.0, 320.0, vFogDepth);
     float dashFade = 1.0 - smoothstep(120.0, 260.0, vFogDepth);
     float yellowFade = 1.0 - smoothstep(180.0, 360.0, vFogDepth);
+
+    // Deterministic iron manhole covers near intersection centers & curb-side storm grates along avenues.
+    if (isSidewalk < 0.99 && markingFade > 0.005) {
+      float intDx = absL.x - halfPitch;
+      float intDz = absL.y - halfPitch;
+      float mhDist = length(vec2(intDx, intDz) - vec2(1.4, -1.6));
+      float mhDist2 = length(vec2(intDx, intDz) - vec2(-2.1, 2.2));
+      float manholeMask = max(
+        1.0 - smoothstep(0.36 - pxScale * 0.5, 0.36 + pxScale * 0.5, mhDist),
+        1.0 - smoothstep(0.32 - pxScale * 0.5, 0.32 + pxScale * 0.5, mhDist2)
+      ) * (1.0 - isSidewalk) * markingFade;
+      float grateDistX = abs(absL.x - (uSidewalkHalf + 0.42));
+      float grateDistZ = abs(absL.y - (uSidewalkHalf + 0.42));
+      float grateA = filteredBox(grateDistX, fw.x, -0.26, 0.26)
+                   * filteredBox(abs(absL.y - 5.5), fw.y, -0.55, 0.55);
+      float grateB = filteredBox(grateDistZ, fw.y, -0.26, 0.26)
+                   * filteredBox(abs(absL.x - 5.5), fw.x, -0.55, 0.55);
+      float grateMask = max(grateA, grateB) * (1.0 - isSidewalk) * markingFade;
+      vec3 ironCol = vec3(0.036, 0.039, 0.044);
+      float hardwareMask = clamp(max(manholeMask, grateMask), 0.0, 1.0);
+      albedo = mix(albedo, ironCol, hardwareMask * 0.85);
+      asphaltRoughShift -= hardwareMask * 0.22;
+    }
 
     // Analytical box-filtered double-yellow centerlines (stop cleanly before crosswalks/intersections).
     float distCenterX = abs(absL.x - halfPitch);
@@ -220,7 +304,8 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
                   * dashWaveX;
     float dashedMask = max(dashedX, dashedZ) * (1.0 - isSidewalk) * dashFade;
 
-    // Analytical box-filtered intersection zebra crosswalks (1.0m period, 40% bar duty cycle).
+    // Analytical box-filtered intersection zebra crosswalks (1.0m period, 40% bar duty cycle)
+    // with eroded tire-track wear along vehicle paths so bars read as weathered NYC thermoplastic.
     float stripeWaveX = filteredPulseWave(vWorldPos.x, fw.x, 0.30, 0.70);
     float stripeWaveZ = filteredPulseWave(vWorldPos.z, fw.y, 0.30, 0.70);
     float crossBandX = filteredBox(absL.y, fw.y, uSidewalkHalf - 3.1, uSidewalkHalf - 0.1)
@@ -229,29 +314,47 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float crossBandZ = filteredBox(absL.x, fw.x, uSidewalkHalf - 3.1, uSidewalkHalf - 0.1)
                      * filteredBox(absL.y, fw.y, uSidewalkHalf, halfPitch + 0.5)
                      * stripeWaveZ;
-    float crosswalkMask = max(crossBandX, crossBandZ) * (1.0 - isSidewalk) * markingFade;
+    float crosswalkWear = 1.0 - clamp(tireTrack * 0.42 + (gNoise2(vWorldPos.xz * 2.4) - 0.3) * 0.25 * nearDetailFade, 0.0, 0.62);
+    float crosswalkMask = max(crossBandX, crossBandZ) * (1.0 - isSidewalk) * markingFade * crosswalkWear;
     float whiteMask = clamp(max(crosswalkMask, max(stopBarMask, dashedMask)), 0.0, 1.0);
 
-    // Subtle sidewalk curb highlight line (area-integrated with fwidth, faded with distance).
-    float curbEdgeX = filteredBox(abs(absL.x - uSidewalkHalf), fw.x, -0.14, 0.14)
-                    * filteredBox(absL.y, fw.y, -uSidewalkHalf, uSidewalkHalf);
-    float curbEdgeZ = filteredBox(abs(absL.y - uSidewalkHalf), fw.y, -0.14, 0.14)
-                    * filteredBox(absL.x, fw.x, -uSidewalkHalf, uSidewalkHalf);
-    float curbMask = max(curbEdgeX, curbEdgeZ) * markingFade;
-    albedo = mix(albedo, asphaltCol * 0.78, curbMask * 0.45);
+    // Bright yellow tactile ADA curb-ramp bump pads at every crosswalk corner.
+    if (isSidewalk > 0.01 && markingFade > 0.005) {
+      float adaA = filteredBox(absL.x, fw.x, uSidewalkHalf - 1.05, uSidewalkHalf - 0.25)
+                 * filteredBox(absL.y, fw.y, uSidewalkHalf - 2.9, uSidewalkHalf - 1.4);
+      float adaB = filteredBox(absL.y, fw.y, uSidewalkHalf - 1.05, uSidewalkHalf - 0.25)
+                 * filteredBox(absL.x, fw.x, uSidewalkHalf - 2.9, uSidewalkHalf - 1.4);
+      float adaMask = max(adaA, adaB) * isSidewalk * markingFade;
+      if (adaMask > 0.005) {
+        float bumpDot = 0.88 + 0.12 * sin(vWorldPos.x * 48.0) * sin(vWorldPos.z * 48.0) * microDetailFade;
+        vec3 adaYellow = vec3(0.68, 0.48, 0.035) * bumpDot;
+        albedo = mix(albedo, adaYellow, adaMask * 0.90);
+      }
+    }
 
-    albedo = mix(albedo, vec3(0.55, 0.36, 0.04), yellowMask * 0.85);
-    albedo = mix(albedo, vec3(0.45, 0.48, 0.52), whiteMask * 0.72);
+    // Curb-gutter soot & AO strip (~0.35m wide) along every curb edge to ground raised sidewalks.
+    float curbEdgeX = filteredBox(absL.x - uSidewalkHalf, fw.x, 0.0, 0.38)
+                    * filteredBox(absL.y, fw.y, -uSidewalkHalf - 0.38, uSidewalkHalf + 0.38);
+    float curbEdgeZ = filteredBox(absL.y - uSidewalkHalf, fw.y, 0.0, 0.38)
+                    * filteredBox(absL.x, fw.x, -uSidewalkHalf - 0.38, uSidewalkHalf + 0.38);
+    float curbMask = max(curbEdgeX, curbEdgeZ) * (1.0 - isSidewalk) * markingFade;
+    albedo = mix(albedo, asphaltCol * 0.56, curbMask * 0.65);
+    asphaltRoughShift -= curbMask * 0.16;
 
-    // Grazing-angle roughness widening & glare suppression over 100-350m.
+    // Warmer worn off-white thermoplastic paint (slightly weathered yellow & cream-white).
+    albedo = mix(albedo, vec3(0.52, 0.35, 0.045), yellowMask * 0.80);
+    albedo = mix(albedo, vec3(0.46, 0.45, 0.42), whiteMask * 0.68);
+
+    // Grazing-angle roughness widening & broken asphalt roughness (tire ruts/gutters smoother).
     vec3 toCam = cameraPosition - vWorldPos;
     float camDist = max(length(toCam), 1e-3);
     float ndv = clamp(abs(toCam.y) / camDist, 0.0, 1.0);
     float grazeDistFade = 1.0 - smoothstep(100.0, 350.0, vFogDepth);
-    float distantRoughness = mix(0.95, 0.72, grazeDistFade);
+    float baseAsphaltRough = clamp(0.88 - tireTrack * 0.12 + asphaltRoughShift, 0.52, 0.94);
+    float distantRoughness = mix(0.95, baseAsphaltRough, grazeDistFade);
     float grazingSuppress = mix(0.22, 1.0, grazeDistFade) * smoothstep(0.02, 0.28, ndv);
 
-    // Day/twilight lighting + deterministic R16F heightmap shadow + per-frame hero vehicle shadow + cool PMREM sky sheen.
+    // Day/twilight lighting + deterministic R16F heightmap shadow + per-frame hero vehicle shadow + cool-neutral slate sky sheen.
     float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
     float heroCarShadow = sampleHeroVehicleShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
     float combinedGroundShadow = min(macroShadow, heroCarShadow);
@@ -259,9 +362,10 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     vec3 dayLight = uDayHemiLight + uDaySunLight * (combinedGroundShadow * cityCloudLight(vWorldPos) * distantSunGuard);
     vec3 lit = albedo * mix(dayLight, uNightBaseLight, uNightFactor);
     if (isSidewalk < 0.5) {
-      // Cool blue-slate sky Fresnel sheen matching LOD0 roadMaterial, clamped at grazing angles.
-      float skySheen = mix(0.032, 0.008, uNightFactor) * grazingSuppress * (1.0 - distantRoughness * 0.4);
-      lit += uSkyTint * skySheen;
+      // Desaturated cool-neutral slate sky Fresnel sheen broken up by tire ruts & utility patches.
+      vec3 neutralSheenTint = mix(uSkyTint, vec3(dot(uSkyTint, vec3(0.299, 0.587, 0.114))), 0.45);
+      float skySheen = mix(0.030, 0.008, uNightFactor) * grazingSuppress * (1.0 - distantRoughness * 0.52);
+      lit += neutralSheenTint * skySheen;
     }
     if (uCanyonBounceIntensity > 0.001) {
       lit += albedo * uCanyonBounceColor * (uCanyonBounceIntensity * 0.42);

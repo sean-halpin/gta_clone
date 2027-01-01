@@ -794,7 +794,7 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
     if ( uAnalyticIsBuilding > 0.5 ) {
       float upperMask = smoothstep( 8.0, 22.0, vAnalyticWorldPos.y );
       float skyFacing = 0.55 + 0.45 * max( anN.y, 0.0 );
-      vec3 twilightFill = vec3( 0.075, 0.135, 0.195 ) * diffuseColor.rgb * skyFacing;
+      vec3 twilightFill = vec3( 0.095, 0.125, 0.155 ) * diffuseColor.rgb * skyFacing;
       float upperLift = max( 0.0, uUpperFacadeBrightness - 0.30 ) * 0.95;
       outgoingLight += twilightFill * upperMask * upperLift * uNightFactor;
     }
@@ -824,6 +824,17 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
     }
     if ( uAmbientShadowFloor > 0.001 ) {
       outgoingLight = max( outgoingLight, diffuseColor.rgb * ( uAmbientShadowFloor * anCanyonMask ) );
+    }
+    // Lift crushed-black ground-floor cast-iron/metal piers (>= 0.05 linear floor) with subtle edge rim.
+    if ( uAnalyticIsBuilding > 0.5 && vAnalyticWorldPos.y < 6.0 ) {
+      float anBaseMask = 1.0 - smoothstep( 4.0, 6.0, vAnalyticWorldPos.y );
+      vec3 anBaseV = normalize( cameraPosition - vAnalyticWorldPos );
+      vec3 anBaseN = normalize( vAnalyticWorldNormal );
+      float anBaseFres = pow( 1.0 - max( dot( anBaseN, anBaseV ), 0.0 ), 3.0 );
+      vec3 anBaseMinAlbedo = max( diffuseColor.rgb, vec3( 0.05 ) );
+      vec3 anBaseFloor = anBaseMinAlbedo * max( uAmbientShadowFloor * 1.15, 0.05 ) * anBaseMask;
+      outgoingLight = max( outgoingLight, anBaseFloor );
+      outgoingLight += mix( uCanyonBounceColor, vec3( 0.62, 0.66, 0.72 ), 0.55 ) * ( anBaseFres * 0.08 * anBaseMask );
     }
     // Distance-clamped warm storefront sidewalk spill active at Golden Hour & Dusk (zero dynamic point lights).
     if ( uStorefrontSidewalkSpill > 0.01 && vAnalyticWorldPos.y < 5.2 ) {

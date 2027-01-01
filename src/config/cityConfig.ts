@@ -805,10 +805,10 @@ export const NIGHT_PRESET = {
     sunAzimuth: 35,
     sunElevation: 38,
     hemiIntensity: 1.05,
-    hemiSkyColor: '#4d88ad',
+    hemiSkyColor: '#5b758a',
     hemiGroundColor: '#7a4b22',
     ambientIntensity: 0.55,
-    ambientColor: '#243b52',
+    ambientColor: '#2e3a47',
     upperFacadeBrightness: 0.95,
     envMapIntensity: 0.95,
     exposure: 1.06,
@@ -874,10 +874,10 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.lighting.sunElevation = 28;
       c.lighting.sunIntensity = 3.6;
       c.lighting.hemiIntensity = 0.44;
-      c.lighting.hemiSkyColor = '#6fa4d8';
+      c.lighting.hemiSkyColor = '#8ea4b8';
       c.lighting.hemiGroundColor = '#23201e';
       c.lighting.ambientIntensity = 0.03;
-      c.lighting.ambientColor = '#dce8f5';
+      c.lighting.ambientColor = '#dfe5eb';
       c.lighting.envMapIntensity = 0.58;
       c.lighting.exposure = 1.02;
       c.skyDome.zenithColor = '#4a7fb5';
@@ -899,7 +899,7 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.interiors.unlitWindowBrightness = 0.04;
       c.streetscape.lightPoolIntensity = 0.65;
       c.streetscape.canyonBounceIntensity = 0.42;
-      c.streetscape.canyonBounceColor = '#8fb6d9';
+      c.streetscape.canyonBounceColor = '#a2b0bd';
       c.streetscape.ambientShadowFloor = 0.11;
       c.streetscape.storefrontSidewalkSpill = 0.12;
       c.ultraRealism.asphaltWetness = 0.45;
@@ -921,10 +921,10 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.lighting.sunElevation = 22;
       c.lighting.sunIntensity = 4.6;
       c.lighting.hemiIntensity = 0.78;
-      c.lighting.hemiSkyColor = '#6a82ad';
+      c.lighting.hemiSkyColor = '#8692a1';
       c.lighting.hemiGroundColor = '#241b16';
       c.lighting.ambientIntensity = 0.06;
-      c.lighting.ambientColor = '#d8dce8';
+      c.lighting.ambientColor = '#dcdfe6';
       c.lighting.envMapIntensity = 0.78;
       c.lighting.exposure = 1.24;
       c.skyDome.zenithColor = '#3f5f8c';

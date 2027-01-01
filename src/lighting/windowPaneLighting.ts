@@ -112,13 +112,30 @@ vec3 sharedWindowPaneRoom(
       float u = 0.5 + hit.x * span;
       atlasUv = hit.y < 0.0 ? vec2(u, depthFrac * 0.25) : vec2(u, 1.0 - depthFrac * 0.25);
     }
-    vec3 texColor = texture2D(roomAtlas, clamp(atlasUv, 0.004, 0.996)).rgb;
+    vec2 clampedAtlasUv = clamp(atlasUv, 0.004, 0.996);
+    float closedGateMask = 0.0;
+    if (styleId > 2.5) {
+      // 4 deterministic storefront interior archetypes packed into a 4x1 horizontal strip atlas:
+      // 0 = 6000K fluorescent bodega/pharmacy, 1 = 2700K diner/cafe,
+      // 2 = dim steel-blue bank/office lobby, 3 = closed storefront with rolled security gate.
+      float shopTile = floor(fract(windowSeed * 7.31 + 0.13) * 4.0);
+      clampedAtlasUv.x = (shopTile + clampedAtlasUv.x) * 0.25;
+      closedGateMask = step(2.5, shopTile);
+    }
+    vec3 texColor = texture2D(roomAtlas, clampedAtlasUv).rgb;
     float ao = mix(1.0, 0.52, depthFrac);
     vec3 dayDimRoom = texColor * ambientColor * max(unlitBrightness * 5.0, 0.0) * ao;
-    vec3 nightDarkGlass = vec3(0.005, 0.012, 0.022) + envReflection * 0.35;
+    vec3 nightDarkGlass = vec3(0.012, 0.016, 0.022) + envReflection * 0.35;
     vec3 dimRoom = mix(dayDimRoom, nightDarkGlass, nightFactor);
-    vec3 litRoom = facadeRoomEmission(windowSeed, styleId, texColor * ao);
-    behindGlassColor = mix(dimRoom, litRoom, lightState);
+    if (closedGateMask > 0.5) {
+      float gateRib = 0.80 + 0.20 * sin(paneUv.y * 110.0);
+      vec3 gateTint = vec3(0.11, 0.12, 0.13) * gateRib;
+      dimRoom = mix(gateTint * mix(0.55, 0.26, nightFactor), dimRoom, 0.22);
+      behindGlassColor = mix(dimRoom, gateTint * mix(0.65, 0.32, nightFactor), 0.72);
+    } else {
+      vec3 litRoom = facadeRoomEmission(windowSeed, styleId, texColor * ao);
+      behindGlassColor = mix(dimRoom, litRoom, lightState);
+    }
   }
   return behindGlassColor;
 }
