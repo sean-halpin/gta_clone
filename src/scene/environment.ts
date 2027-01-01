@@ -78,7 +78,7 @@ export function getShadowModeMetrics(mode: ShadowMode, maxTextureSize = 4096): S
     snapMeters: Math.max(1, Math.round(28 / texelSizeMeters)) * texelSizeMeters, // ~28 m texel-exact
     fadeStart: 155,
     fadeEnd: 215,
-    freeFlyLeadMeters: 85,
+    freeFlyLeadMeters: 45,
     bias: -0.0004,
     normalBias: 0.025,
   };
@@ -88,7 +88,9 @@ const horizonColScratch = new THREE.Color();
 
 const SUN_AZIMUTH_RAD = THREE.MathUtils.degToRad(35);
 const SUN_ELEVATION_RAD = THREE.MathUtils.degToRad(32);
-const SUN_DISTANCE = 220;
+// Placed far enough along the sun ray that 180 m towers 100 m behind the camera
+// never clip shadow.camera.near at steep elevations while keeping ample far margin.
+const SUN_DISTANCE = 360;
 
 export function setupEnvironment(
   scene: THREE.Scene,
@@ -130,8 +132,8 @@ export function setupEnvironment(
   sunLight.position.copy(sunOffset);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(activeMetrics.mapSize, activeMetrics.mapSize);
-  sunLight.shadow.camera.near = 25;
-  sunLight.shadow.camera.far = 560;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = activeShadowMode === 'aaa-extended' ? 760 : 680;
   sunLight.shadow.camera.left = -activeMetrics.halfExtent;
   sunLight.shadow.camera.right = activeMetrics.halfExtent;
   sunLight.shadow.camera.top = activeMetrics.halfExtent;
@@ -166,7 +168,8 @@ export function setupEnvironment(
     sunLight.shadow.camera.right = next.halfExtent;
     sunLight.shadow.camera.top = next.halfExtent;
     sunLight.shadow.camera.bottom = -next.halfExtent;
-    sunLight.shadow.camera.far = mode === 'aaa-extended' ? 560 : 480;
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = mode === 'aaa-extended' ? 760 : 680;
     sunLight.shadow.camera.updateProjectionMatrix();
     sunLight.shadow.bias = next.bias;
     sunLight.shadow.normalBias = next.normalBias;

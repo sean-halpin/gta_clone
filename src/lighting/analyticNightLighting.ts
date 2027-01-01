@@ -102,6 +102,53 @@ export function resetAllChunkSlotVisibility(visible = true): void {
   arr[0].x = 1.0;
 }
 
+const DEPTH_VERTEX_PARS = /* glsl */ `
+  attribute float aChunkSlot;
+  uniform vec4 uChunkSlotVisible[${CHUNK_SLOT_VEC4_COUNT}];
+`;
+
+const DEPTH_VERTEX_BODY = /* glsl */ `
+  {
+    int anSlot = int( aChunkSlot + 0.5 );
+    if ( anSlot > 0 && anSlot < ${MAX_CHUNK_SLOTS} ) {
+      int anVecIdx = anSlot / 4;
+      int anComp = anSlot - anVecIdx * 4;
+      vec4 anVisVec = uChunkSlotVisible[anVecIdx];
+      float anVis = anComp == 0 ? anVisVec.x : ( anComp == 1 ? anVisVec.y : ( anComp == 2 ? anVisVec.z : anVisVec.w ) );
+      if ( anVis < 0.5 ) {
+        gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+        return;
+      }
+    }
+  }
+  #include <project_vertex>
+`;
+
+let sharedChunkVisibilityDepthMaterial: THREE.MeshDepthMaterial | null = null;
+
+/**
+ * Shared shadow-pass depth material for pooled city shadow casters.
+ * Strictly gates on `uChunkSlotVisible` (upload/commit state) and NEVER reads
+ * `uChunkSlotFrustumVisible` so behind-camera buildings always cast shadows.
+ */
+export function getChunkVisibilityDepthMaterial(): THREE.MeshDepthMaterial {
+  if (sharedChunkVisibilityDepthMaterial) return sharedChunkVisibilityDepthMaterial;
+  const mat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+  });
+  mat.name = 'chunk-visibility-depth';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uChunkSlotVisible = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${DEPTH_VERTEX_PARS}`)
+      .replace('#include <project_vertex>', DEPTH_VERTEX_BODY);
+  };
+  mat.customProgramCacheKey = () => 'chunk-visibility-depth-v1';
+  mat.userData.chunkDepthSource = `${DEPTH_VERTEX_PARS}\n${DEPTH_VERTEX_BODY}`;
+  sharedChunkVisibilityDepthMaterial = mat;
+  return mat;
+}
+
 /**
  * Shared live uniform block for zero-cost C1-continuous analytic Manhattan Blue-Hour lighting
  * and smooth alpha distance dissolve for facade/street attachments.

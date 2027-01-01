@@ -2,16 +2,16 @@
 
 ## Current Snapshot (Authoritative)
 
-- **Last updated:** 2027-01-01 (P0 `cityBatchPool` quarantine-starvation/leak fix + shader-program stability guard)
-- **Active Architecture:** See [ARCHITECTURE.md](ARCHITECTURE.md) for the verified live pipeline (`38 m` grid, `LOD0` `0–200 m` / `LOD1` `200–420 m` / `LOD2` `420–2500 m`, default `shadowMode: 'aaa-extended'` `4096² PCF` + `512² R16F` worker heightmap raymarch, default `lodFadeMode: 'aaa-rigid'`, `28 B/v` packed `MergedPool`, `8`-sector horizon ring with `256` sub-AABBs, `SceneMsaaRenderPass` 4× MSAA → collapsed `UnrealBloomPass` → merged ACES/sRGB/`32³` LUT `ColorGradingPass`, `2.5M px` cap).
+- **Last updated:** 2027-01-01 (Behind-camera shadow decoupling + `customDepthMaterial` upload-only visibility + P0 `cityBatchPool` leak fix)
+- **Active Architecture:** See [ARCHITECTURE.md](ARCHITECTURE.md) for the verified live pipeline (`38 m` grid, `LOD0` `0–200 m` / `LOD1` `200–420 m` / `LOD2` `420–2500 m`, default `shadowMode: 'aaa-extended'` `4096² PCF` with `SUN_DISTANCE=360 m` / `near=10 m` / `far=760 m` / `45 m` free-fly lead + `customDepthMaterial` gating on `uChunkSlotVisible` only + `512² R16F` worker heightmap raymarch, default `lodFadeMode: 'aaa-rigid'`, `28 B/v` packed `MergedPool`, `8`-sector horizon ring with `256` sub-AABBs, `SceneMsaaRenderPass` 4× MSAA → collapsed `UnrealBloomPass` → merged ACES/sRGB/`32³` LUT `ColorGradingPass`, `2.5M px` cap).
 - **Most Recent Verified Motion, Soak & Visual Captures** (`1280×720`, logged 2027-01-01):
   | Metric | Value | Budget / Gate | Status |
   | --- | --- | --- | --- |
   | 60s Cruise-on-Rails soak (`200 km/h`, `3.23 km`) | `863,856` tris at `t=60s` (peak `1,078,404`), `130` calls, `0` reallocations, `0–49` quarantined slices, flat `137/56` geo/tex from `t=30–60s` | `<= 1.0M` steady-state, no linear growth, `0` crashes | Pass (down from `6.30M` leak) |
   | Main submitted triangles (street / rooftop motion audit) | `1,130,855` / `1,241,045` | `<= 1.0M` | Open (offscreen vertex masking does not lower `renderer.info.triangles`; merged-pool groups omit `125,500` / `162,802` tris) |
   | Active horizon ring triangles | `413,516` (`6` or `8` tris/box by sector) | — | Active |
-  | Peak draw calls (street / rooftop / visual) | `105` / `110` / `106` | `<= 150` | Pass |
-  | Compiled shader programs | `43–49` (boot / presets / `L` / `K` / 60s cruise) | `<= 53` | Pass (program-stability test guards fog/shadow/light state) |
+  | Peak draw calls (street / rooftop / behind-cam shadow sweep) | `107` / `110` / `110` | `<= 112` | Pass |
+  | Compiled shader programs (motion / behind-cam shadow sweep) | `43–44` (previous `43–49` across presets/`L`/`K`/cruise) | `<= 53` | Pass (program-stability test guards fog/shadow/light state) |
   | Peak single-frame upload | `276,152 B` | `<= 315 KiB` (`322,560 B`) | Pass |
   | Idle city upload | `0 B` | `0 B` | Pass |
   | Visual audit (`nvidia-flip`) | `0` Grade F, `1.58%` silhouette mismatch, `98.5%` min handoff coverage | `0` F, `<= 2%` | Pass |

@@ -2390,7 +2390,7 @@ function animate(now: number): void {
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
   const shadowForwardOffsetM = CITY_CONFIG.lighting.shadowMode === 'aaa-extended'
-    ? (drivingActive ? Math.max(85, Math.min(110, streamSpeedMps * 1.4)) : 85)
+    ? (drivingActive ? Math.max(45, Math.min(110, streamSpeedMps * 1.4)) : 45)
     : (drivingActive ? Math.min(65, streamSpeedMps * (65 / (200 / 3.6))) : 0);
   const sunMoved = !seamFrozen && environment.updateShadowTarget(
     focusPos.x,

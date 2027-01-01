@@ -36,12 +36,15 @@ For current metrics and historical notes see [STATUS.md](STATUS.md). For workflo
 - **Snapped On-Demand PCF Shadow Map (`renderer.shadowMap.autoUpdate = false`):** Re-baked only on initial load, chunk changes, preset/sun edits, or texel-snapped target movement.
   | Mode (`lighting.shadowMode`) | Map Size | Half-Extent / Span | Snap Step | Fade Band | Forward Lead |
   | --- | --- | --- | --- | --- | --- |
-  | `aaa-extended` *(default)* | `4096×4096` (capped by hardware) | `±165 m` (`330 m` span) | `~28 m` texel-exact | `155–215 m` | `85 m` free-fly (`85–110 m` driving) |
+  | `aaa-extended` *(default)* | `4096×4096` (capped by hardware) | `±165 m` (`330 m` span) | `~28 m` texel-exact | `155–215 m` | `45 m` free-fly (`45–110 m` driving) |
   | `legacy` *(URL `?shadowMode=legacy` / `K`)* | `2048×2048` | `±110 m` (`220 m` span) | `223` texels (`~23.97 m`) | `60–90 m` | `0 m` free-fly (`0–65 m` driving) |
 - **Skyline Heightmap Raymarch (`src/lighting/horizonShadow.ts`, `src/world/horizonShadow.worker.ts`):** Centered `2 km × 2 km` `R16F` heightmap (`512×512` default = `4 m/texel`, optional `256×256` = `8 m/texel`) rasterized off-thread and shared across real building receivers, horizon impostors, and `infiniteGround.ts`.
   - `aaa-extended` uses **9 exponential steps** (`[10, 20, 34, 54, 86, 134, 208, 324, 512] m`).
   - `legacy` uses **8 uniform steps** (`64 m` spacing to `512 m`).
 - **Caster / Receiver Split:** Only primary massing shells cast shadows (`castShadow = true`); trim, piers, mullions, windows, water-tower legs, props, and thin slabs stay `castShadow = false, receiveShadow = true`.
+- **Behind-Camera Shadow Decoupling (`src/lighting/analyticNightLighting.ts`, `src/world/cityBatchPool.ts`, `src/scene/environment.ts`):**
+  - All pooled shadow casters (`castShadow === true`) keep `mesh.frustumCulled = false`, stay on a **single contiguous active index range** (zero main-camera frustum or interior-hole splits in `MergedPool`), and attach a shared `customDepthMaterial` (`getChunkVisibilityDepthMaterial()`) that checks **only** `uChunkSlotVisible` (upload/commit state) and **never** `uChunkSlotFrustumVisible`.
+  - Sun camera distance is `360 m` with `near = 10 m` / `far = 760 m` (`680 m` in `legacy`), keeping `180 m` tall towers `40–100 m` behind the camera inside `[near, far]` and the ortho frustum across all sun elevations (`15°–85°`). Stationary/free-fly `aaa-extended` forward lead is `45 m` (leaving `96–120 m` of rear shadow margin including snap hysteresis) and ramps smoothly to `110 m` while driving.
 
 ### Materials, Textures & Shaders
 - **Procedural Style Surface Maps (`src/world/manhattan/surfaceMaps.ts`):** Globally cached once-per-style tileable albedo, tangent-space normal, and roughness maps with metric UVs (`1 repeat = 2.0 m`).
@@ -97,7 +100,7 @@ Exact `EffectComposer` pass order (`src/main.ts`):
 
 ### Spatial & Frustum Culling
 - **8-Sector Horizon Ring (`src/world/horizonImpostors.ts`):** `HORIZON_SECTOR_COUNT = 8`, subdivided into `4` angular × `8` radial divisions (`256` sub-AABBs per ring) with vertex-shader early-out and inward-facing wall face selection (`6` or `8` tris per box by sector).
-- **`MergedPool` Index Draw Groups & `aChunkSlot` Mask:** `MAX_CHUNK_SLOTS = 256` packed into `uniform vec4 uChunkSlotVisible[64]` and `uChunkSlotFrustumVisible[64]` for atomic lifecycle visibility and chunk frustum culling without rebuilding vertex buffers; merged pool draw groups omit off-frustum spans and allocator holes.
+- **`MergedPool` Index Draw Groups & `aChunkSlot` Mask:** `MAX_CHUNK_SLOTS = 256` packed into `uniform vec4 uChunkSlotVisible[64]` and `uChunkSlotFrustumVisible[64]` for atomic lifecycle visibility and chunk frustum culling without rebuilding vertex buffers; non-casting merged pool draw groups omit off-frustum spans and allocator holes, while shadow-casting pools remain on one contiguous active range.
 
 ### Streaming, Workers & Upload Hygiene
 - **Velocity / Look-Lead Priority Streaming (`src/world/cityStreamer.ts`):** Two-phase `EMPTY → STAGING → READY → COMMITTED` lifecycle (`CORE_SHELL` commits independently of `DETAIL` upload tails), speed-scaled look-ahead lead (`38–60 m`), forward-cone priority, and `18 m` hysteresis.

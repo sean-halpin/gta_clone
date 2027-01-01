@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ensureDistanceFadeMaterial } from '../lighting/analyticNightLighting';
+import { ensureDistanceFadeMaterial, getChunkVisibilityDepthMaterial } from '../lighting/analyticNightLighting';
 import { RENDER_ORDER } from '../rendering/renderOrder';
 import { ChunkSlotPool, markDirtyUpdateRange } from './chunkSlotPool';
 import type { ChunkFadeBufferRange, PropSlotRef } from './cityBatcher';
@@ -696,6 +696,9 @@ class InstancedPool implements PoolEntryBase {
     mesh.name = this.name;
     mesh.castShadow = this.castShadow;
     mesh.receiveShadow = this.receiveShadow;
+    if (this.castShadow) {
+      mesh.customDepthMaterial = getChunkVisibilityDepthMaterial();
+    }
     mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
@@ -1145,6 +1148,9 @@ class MergedPool implements PoolEntryBase {
     this.mesh.visible = false;
     this.mesh.castShadow = castShadow;
     this.mesh.receiveShadow = receiveShadow;
+    if (castShadow) {
+      this.mesh.customDepthMaterial = getChunkVisibilityDepthMaterial();
+    }
     this.mesh.renderOrder = RENDER_ORDER.CITY_OPAQUE;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.updateMatrix();
@@ -1198,6 +1204,18 @@ class MergedPool implements PoolEntryBase {
     const first = groups[0];
     const last = groups[groups.length - 1];
     const spanCount = last.start + last.count - first.start;
+    // Shadow-casting pools MUST remain on a single contiguous active range
+    // [first.start, last.start + last.count) with zero main-camera frustum or
+    // hole-based splits so behind-camera casters stay intact in the shadow pass.
+    if (this.castShadow) {
+      const trianglesSaved = Math.floor((this.indexPool.highWaterMark - spanCount) / 3);
+      if (trianglesSaved === 0) return null;
+      return {
+        trianglesSaved,
+        groups: [{ start: first.start, count: spanCount }],
+        splits: [],
+      };
+    }
     // One draw group is free: it excludes unused leading/trailing pool ranges.
     // Each extra group can additionally omit one interior gap between visible
     // spans. The caller budgets those gaps globally by saved triangles per call.

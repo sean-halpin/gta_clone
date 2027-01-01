@@ -84,24 +84,24 @@ describe('aaa-extended shadowMode raymarch & PCF hysteresis', () => {
     expect(aaa.texelSizeMeters).toBeLessThan(legacy.texelSizeMeters);
     expect(aaa.fadeStart).toBe(155);
     expect(aaa.fadeEnd).toBe(215);
-    expect(aaa.freeFlyLeadMeters).toBe(85);
+    expect(aaa.freeFlyLeadMeters).toBe(45);
     // Snap stride is an exact integer multiple of shadow-map texels.
     const texelMultiple = aaa.snapMeters / aaa.texelSizeMeters;
     expect(Math.abs(texelMultiple - Math.round(texelMultiple))).toBeLessThan(1e-6);
 
     const scene = new THREE.Scene();
     const env = setupEnvironment(scene, DEFAULT_CITY_CONFIG);
-    // Initial move anchors to (0, 85).
-    env.updateShadowTarget(0, 0, 0, 1, 85);
+    // Initial move anchors to (0, 45).
+    env.updateShadowTarget(0, 0, 0, 1, 45);
     // Stationary hovering -> 0 rebakes.
-    expect(env.updateShadowTarget(0, 0, 0, 1, 85)).toBe(false);
-    // Small mouse-look rotations (< 15°) with 85m lead -> 0 rebakes.
-    const angle10 = THREE.MathUtils.degToRad(10);
-    expect(env.updateShadowTarget(0, 0, Math.sin(angle10), Math.cos(angle10), 85)).toBe(false);
-    const angleNeg12 = THREE.MathUtils.degToRad(-12);
-    expect(env.updateShadowTarget(0, 0, Math.sin(angleNeg12), Math.cos(angleNeg12), 85)).toBe(false);
+    expect(env.updateShadowTarget(0, 0, 0, 1, 45)).toBe(false);
+    // Small mouse-look rotations (±20°) with 45m lead -> 0 rebakes.
+    const angle20 = THREE.MathUtils.degToRad(20);
+    expect(env.updateShadowTarget(0, 0, Math.sin(angle20), Math.cos(angle20), 45)).toBe(false);
+    const angleNeg20 = THREE.MathUtils.degToRad(-20);
+    expect(env.updateShadowTarget(0, 0, Math.sin(angleNeg20), Math.cos(angleNeg20), 45)).toBe(false);
     // Large displacement (>= 35m) triggers exactly 1 texel-snapped update.
-    expect(env.updateShadowTarget(0, 40, 0, 1, 85)).toBe(true);
+    expect(env.updateShadowTarget(0, 40, 0, 1, 45)).toBe(true);
     env.dispose();
   });
 });
