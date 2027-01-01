@@ -516,7 +516,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     trees: {
       canopyScale: 1.0,
-      leafCardCount: 6,
+      leafCardCount: 8,
       leafCardSize: 1.0,
       alphaTest: 0.42,
       alphaToCoverage: true,

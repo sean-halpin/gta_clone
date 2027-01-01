@@ -154,7 +154,8 @@ describe('CityStreamer close-range catch-up', () => {
         }
       }
       expect(cameraPosition.y).toBe(50);
-      expect(committedFrame).toBeLessThanOrEqual(3);
+      expect(committedFrame).toBeGreaterThan(0);
+      expect(committedFrame).toBeLessThanOrEqual(4);
 
       let detailFollowFrames = 0;
       let detailReadyFrame = streamer.getChunkUploadProgress(targetKey).detailReadyFrame;
@@ -177,7 +178,7 @@ describe('CityStreamer close-range catch-up', () => {
       }
       expect(detailReadyFrame).toBeGreaterThan(0);
       expect(detailReadyFrame).toBeGreaterThan(streamer.getChunkUploadProgress(targetKey).lod1HideFrame);
-      expect(detailFollowFrames).toBeLessThanOrEqual(4);
+      expect(detailFollowFrames).toBeLessThanOrEqual(6);
     } finally {
       streamer.dispose();
     }

@@ -185,16 +185,25 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float inLawn = filteredBox(absL.x, fw.x, -lawnHalf, lawnHalf)
                  * filteredBox(absL.y, fw.y, -lawnHalf, lawnHalf)
                  * isPark;
-    // Paved cross-paths inside park blocks matching LOD0 park plaza quadrants.
-    float pathX = filteredBox(absL.x, fw.x, -1.35, 1.35);
-    float pathZ = filteredBox(absL.y, fw.y, -1.35, 1.35);
-    float isPath = max(pathX, pathZ);
+    // Paved cross-paths, central circular plaza hub, and fountain basin matching LOD0 park plaza.
+    float pathX = filteredBox(absL.x, fw.x, -1.5, 1.5);
+    float pathZ = filteredBox(absL.y, fw.y, -1.5, 1.5);
+    float plazaDist = length(local);
+    float isPlaza = 1.0 - smoothstep(4.35 - pxScale * 0.5, 4.35 + pxScale * 0.5, plazaDist);
+    float isFountainRim = 1.0 - smoothstep(2.25 - pxScale * 0.5, 2.25 + pxScale * 0.5, plazaDist);
+    float isFountainWater = 1.0 - smoothstep(1.66 - pxScale * 0.5, 1.66 + pxScale * 0.5, plazaDist);
+    float isPath = max(max(pathX, pathZ), isPlaza);
     float lawnQuad = inLawn * (1.0 - isPath);
-    // Subtle dappled canopy-shadow AO on park lawns so distant parks read with organic depth.
+    // Subtle dappled canopy-shadow AO & mown-stripe modulation on park lawns matching LOD0.
     float dappled = 0.72 + 0.28 * sin(vWorldPos.x * 0.42 + vWorldPos.z * 0.37) * cos(vWorldPos.x * 0.29 - vWorldPos.z * 0.47);
-    vec3 parkLawn = mix(vec3(0.085, 0.165, 0.068), vec3(0.125, 0.215, 0.088), 0.5 + 0.5 * sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.19)) * dappled;
-    vec3 parkPath = vec3(0.215, 0.218, 0.222) * uSidewalkAlbedoScale;
+    float mown = 0.94 + 0.06 * sin((vWorldPos.x + vWorldPos.z) * 0.85);
+    vec3 parkLawn = mix(vec3(0.080, 0.162, 0.060), vec3(0.122, 0.212, 0.082), 0.5 + 0.5 * sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.19)) * dappled * mown;
+    vec3 parkPath = vec3(0.205, 0.208, 0.212) * uSidewalkAlbedoScale;
+    vec3 parkFountainRim = vec3(0.26, 0.27, 0.28) * uSidewalkAlbedoScale;
+    vec3 parkWater = vec3(0.045, 0.115, 0.175);
     vec3 padCol = mix(sidewalkCol, parkPath, inLawn * isPath);
+    padCol = mix(padCol, parkFountainRim, inLawn * isFountainRim);
+    padCol = mix(padCol, parkWater, inLawn * isFountainWater);
     padCol = mix(padCol, parkLawn, lawnQuad);
 
     // NYC Sidewalk concrete speckle noise, subtle slab tinting, and 2.0m expansion joints.

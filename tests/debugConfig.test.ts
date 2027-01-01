@@ -31,7 +31,7 @@ describe('CITY_CONFIG', () => {
     expect(defaults.materials.anisotropyCap).toBe('4');
     expect(defaults.bloom.halfResolution).toBe(true);
     expect(defaults.trees.canopyScale).toBe(1.0);
-    expect(defaults.trees.leafCardCount).toBe(6);
+    expect(defaults.trees.leafCardCount).toBe(8);
     expect(defaults.trees.leafCardSize).toBe(1.0);
     expect(defaults.trees.alphaTest).toBe(0.42);
     expect(defaults.trees.alphaToCoverage).toBe(true);

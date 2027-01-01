@@ -54,18 +54,19 @@ export const TREE_ATLAS_REGIONS: TreeAtlasRegions = {
 };
 
 const LEAF_PALETTE = [
-  '#223a1b',
-  '#2c4c22',
-  '#365d28',
-  '#426d2f',
-  '#4f7c35',
-  '#5d8b3c',
-  '#6e9a45',
-  '#82aa50',
-  '#96b75d',
+  '#1b3015',
+  '#24401c',
+  '#2f5223',
+  '#3b632a',
+  '#487330',
+  '#568236',
+  '#66913e',
+  '#79a148',
+  '#8eb054',
+  '#a1be62',
 ];
 
-const TREE_BARK_HEX = '#5a4533';
+const TREE_BARK_HEX = '#534131';
 
 function drawLeaf(
   ctx: CanvasRenderingContext2D,
@@ -110,61 +111,54 @@ function drawLeafClusterTile(
   const rand = createSeededRandom(seed);
   const cx = originX + size * 0.5;
   const cy = originY + size * 0.5;
-  const radiusX = size * 0.36 * aspectX;
-  const radiusY = size * 0.36 * aspectY;
+  const radiusX = size * 0.40 * aspectX;
+  const radiusY = size * 0.38 * aspectY;
 
-  // Subtle dark branchlets fanning out from inside the lower leaf cluster (kept clear of UV borders).
+  // Darker internal twig fan emerging from the lower leaf cluster (kept clear of UV borders).
   ctx.save();
-  ctx.strokeStyle = '#3f3124';
+  ctx.strokeStyle = '#382b20';
   ctx.lineCap = 'round';
-  for (let i = 0; i < 5; i++) {
-    const spread = (i - 2) * 0.28 + (rand() - 0.5) * 0.1;
-    ctx.lineWidth = Math.max(2, size * 0.012 * (1 - Math.abs(i - 2) * 0.15));
+  for (let i = 0; i < 6; i++) {
+    const spread = (i - 2.5) * 0.25 + (rand() - 0.5) * 0.08;
+    ctx.lineWidth = Math.max(2.2, size * 0.013 * (1 - Math.abs(i - 2.5) * 0.14));
     ctx.beginPath();
-    ctx.moveTo(cx, originY + size * 0.84);
-    ctx.quadraticCurveTo(cx + Math.sin(spread) * size * 0.14, cy + radiusY * 0.3, cx + Math.sin(spread) * size * 0.26, cy - radiusY * 0.12);
+    ctx.moveTo(cx, originY + size * 0.86);
+    ctx.quadraticCurveTo(cx + Math.sin(spread) * size * 0.15, cy + radiusY * 0.28, cx + Math.sin(spread) * size * 0.29, cy - radiusY * 0.16);
     ctx.stroke();
   }
   ctx.restore();
 
-  const leafCount = 250;
-  // Back layer: slightly darker leaves, then front sunlit layer.
-  for (let layer = 0; layer < 2; layer++) {
-    const layerCount = layer === 0 ? Math.round(leafCount * 0.48) : Math.round(leafCount * 0.52);
+  // Three depth layers: deep shaded interior -> mid-tone volume -> sunlit outer tips.
+  const leafCount = 340;
+  for (let layer = 0; layer < 3; layer++) {
+    const layerCount = Math.round(leafCount * (layer === 0 ? 0.34 : layer === 1 ? 0.36 : 0.30));
     for (let i = 0; i < layerCount; i++) {
       const theta = rand() * Math.PI * 2;
-      const radial = Math.sqrt(rand());
-      const px = cx + Math.cos(theta) * radiusX * radial;
-      const py = cy + Math.sin(theta) * radiusY * radial;
+      const radialBase = layer === 0 ? rand() * 0.82 : layer === 1 ? Math.sqrt(rand()) * 0.96 : 0.22 + Math.sqrt(rand()) * 0.78;
+      const px = cx + Math.cos(theta) * radiusX * radialBase;
+      const py = cy + Math.sin(theta) * radiusY * radialBase;
       const normY = (py - (cy - radiusY)) / (radiusY * 2);
       const normX = (px - (cx - radiusX)) / (radiusX * 2);
-      // Brighter top-left leaves, darker underside/right.
-      const light = Math.max(0, Math.min(1, 1 - normY * 0.72 - normX * 0.16 + (rand() - 0.5) * 0.28));
+      // Brighter top-left sunlit leaves, richer dark green interior/underside.
+      const light = Math.max(0, Math.min(1, 1 - normY * 0.74 - normX * 0.16 + (rand() - 0.5) * 0.24));
+      let idx: number;
       if (layer === 0) {
-        const idx = Math.min(4, Math.floor(light * 4 + rand() * 1.4));
-        const color = LEAF_PALETTE[Math.max(0, idx)];
-        drawLeaf(
-          ctx,
-          px,
-          py,
-          size * (0.05 + rand() * 0.034),
-          size * (0.024 + rand() * 0.018),
-          theta + Math.PI * 0.5 + (rand() - 0.5) * 1.5,
-          color,
-        );
+        idx = Math.min(3, Math.floor(light * 3.2 + rand() * 1.1));
+      } else if (layer === 1) {
+        idx = Math.min(7, 2 + Math.floor(light * 5.0 + rand() * 0.9));
       } else {
-        const idx = Math.min(LEAF_PALETTE.length - 1, 2 + Math.floor(light * 6.4 + rand() * 0.8));
-        const color = LEAF_PALETTE[Math.max(0, idx)];
-        drawLeaf(
-          ctx,
-          px,
-          py,
-          size * (0.045 + rand() * 0.032),
-          size * (0.022 + rand() * 0.016),
-          theta + Math.PI * 0.5 + (rand() - 0.5) * 1.7,
-          color,
-        );
+        idx = Math.min(LEAF_PALETTE.length - 1, 3 + Math.floor(light * 6.5 + rand() * 0.7));
       }
+      const sizeScale = layer === 0 ? 1.18 : layer === 1 ? 1.02 : 0.88;
+      drawLeaf(
+        ctx,
+        px,
+        py,
+        size * (0.048 + rand() * 0.032) * sizeScale,
+        size * (0.024 + rand() * 0.017) * sizeScale,
+        theta + Math.PI * 0.5 + (rand() - 0.5) * 1.6,
+        LEAF_PALETTE[Math.max(0, idx)],
+      );
     }
   }
 }
@@ -213,20 +207,21 @@ function drawImpostorTreeTile(
     ctx.stroke();
   }
 
-  // Organic multi-lobe canopy painted as hundreds of individual leaves so the
-  // distant silhouette reads as a broadleaf street tree rather than a blob.
+  // Organic broad multi-lobe crown (London plane / NYC street tree silhouette).
   const clusterCenters: Array<[number, number, number]> = [
-    [0.5, 0.28, 0.22],
-    [0.3, 0.4, 0.2],
-    [0.7, 0.39, 0.21],
-    [0.42, 0.52, 0.2],
-    [0.62, 0.54, 0.19],
-    [0.5, 0.17, 0.16],
-    [0.23, 0.58, 0.15],
-    [0.78, 0.58, 0.15],
+    [0.5, 0.26, 0.23],
+    [0.28, 0.39, 0.22],
+    [0.72, 0.38, 0.22],
+    [0.41, 0.52, 0.21],
+    [0.61, 0.53, 0.20],
+    [0.48, 0.15, 0.17],
+    [0.20, 0.56, 0.16],
+    [0.80, 0.56, 0.16],
+    [0.34, 0.23, 0.16],
+    [0.67, 0.24, 0.16],
   ];
 
-  const totalLeaves = 780;
+  const totalLeaves = 980;
   const leavesPerCluster = Math.floor(totalLeaves / clusterCenters.length);
   for (let layer = 0; layer < 2; layer++) {
     for (const [cxNorm, cyNorm, rNorm] of clusterCenters) {
@@ -239,20 +234,20 @@ function drawImpostorTreeTile(
         const radial = Math.sqrt(rand());
         const px = cx + Math.cos(theta) * radius * radial;
         const py = cy + Math.sin(theta) * radius * radial;
-        const pyClamped = Math.max(originY + size * 0.035, Math.min(originY + size * 0.76, py));
+        const pyClamped = Math.max(originY + size * 0.032, Math.min(originY + size * 0.77, py));
         const normY = (pyClamped - originY - size * 0.03) / (size * 0.7);
         const normX = (px - originX) / size;
-        const light = Math.max(0, Math.min(1, 1 - normY * 0.76 - normX * 0.14 + (rand() - 0.5) * 0.3));
+        const light = Math.max(0, Math.min(1, 1 - normY * 0.76 - normX * 0.14 + (rand() - 0.5) * 0.28));
         const paletteIdx =
           layer === 0
-            ? Math.max(0, Math.min(4, Math.floor(light * 4 + rand() * 1.2)))
-            : Math.max(1, Math.min(LEAF_PALETTE.length - 1, 2 + Math.floor(light * 6.1 + rand() * 0.7)));
+            ? Math.max(0, Math.min(4, Math.floor(light * 4 + rand() * 1.1)))
+            : Math.max(1, Math.min(LEAF_PALETTE.length - 1, 2 + Math.floor(light * 7.0 + rand() * 0.7)));
         drawLeaf(
           ctx,
           px,
           pyClamped,
-          size * (0.022 + rand() * 0.015) * (layer === 0 ? 1.12 : 1),
-          size * (0.011 + rand() * 0.008),
+          size * (0.023 + rand() * 0.016) * (layer === 0 ? 1.16 : 1),
+          size * (0.012 + rand() * 0.008),
           theta + Math.PI * 0.5 + (rand() - 0.5) * 1.7,
           LEAF_PALETTE[paletteIdx],
         );
@@ -530,16 +525,16 @@ function mergeTreeParts(parts: TreePart[]): THREE.BufferGeometry {
  * The vertex shader flags `aTreeImpostor` so the material collapsible/cross-dissolves by camera distance.
  */
 export function createStreetTreeGeometry(options: StreetTreeGeometryOptions): THREE.BufferGeometry {
-  const cardCount = Math.max(3, Math.min(8, Math.round(options.leafCardCount)));
+  const cardCount = Math.max(3, Math.min(12, Math.round(options.leafCardCount)));
   const cardSize = Math.max(0.5, Math.min(1.6, options.leafCardSize));
   const parts: TreePart[] = [];
 
-  // Tapered trunk (base at y = 0, reaches canopy underside at ~2.9m).
+  // Flared root collar grounding the trunk smoothly into the soil/iron tree pit.
   parts.push(
     makeBarkTubePart(
-      0.105,
-      0.225,
-      2.95,
+      0.205,
+      0.305,
+      0.46,
       7,
       false,
       TREE_ATLAS_REGIONS.bark,
@@ -548,22 +543,43 @@ export function createStreetTreeGeometry(options: StreetTreeGeometryOptions): TH
       0,
       0,
       0,
-      0.7,
-      1.0,
+      0.52,
+      0.72,
     ),
   );
 
-  // Three supporting limbs angled up into the leaf cards.
-  const limbSpecs: Array<{ yaw: number; tilt: number; length: number; baseY: number }> = [
-    { yaw: 0.35, tilt: 0.62, length: 1.75, baseY: 1.85 },
-    { yaw: 2.45, tilt: -0.58, length: 1.55, baseY: 1.95 },
-    { yaw: 4.25, tilt: 0.7, length: 1.45, baseY: 1.75 },
+  // Tapered main trunk rising into the lower crown.
+  parts.push(
+    makeBarkTubePart(
+      0.11,
+      0.205,
+      2.65,
+      7,
+      false,
+      TREE_ATLAS_REGIONS.bark,
+      0,
+      0.40,
+      0,
+      0.15,
+      0,
+      0.70,
+      0.98,
+    ),
+  );
+
+  // Five gracefully spreading limbs giving rich upward canopy structure.
+  const limbSpecs: Array<{ yaw: number; tilt: number; length: number; baseY: number; rBot: number; rTop: number }> = [
+    { yaw: 0.25, tilt: 0.58, length: 1.95, baseY: 1.95, rBot: 0.09, rTop: 0.032 },
+    { yaw: 1.55, tilt: -0.52, length: 1.75, baseY: 2.15, rBot: 0.082, rTop: 0.03 },
+    { yaw: 2.85, tilt: 0.64, length: 1.85, baseY: 1.88, rBot: 0.086, rTop: 0.03 },
+    { yaw: 4.15, tilt: -0.60, length: 1.70, baseY: 2.08, rBot: 0.078, rTop: 0.028 },
+    { yaw: 5.35, tilt: 0.44, length: 1.65, baseY: 2.35, rBot: 0.072, rTop: 0.026 },
   ];
   for (const limb of limbSpecs) {
     parts.push(
       makeBarkTubePart(
-        0.032,
-        0.085,
+        limb.rTop,
+        limb.rBot,
         limb.length,
         5,
         true,
@@ -573,23 +589,23 @@ export function createStreetTreeGeometry(options: StreetTreeGeometryOptions): TH
         0,
         limb.yaw,
         limb.tilt,
-        0.72,
+        0.68,
         0.92,
       ),
     );
   }
 
-  // Radial leaf cards (planes distributed across 180° because material is DoubleSide).
+  // Layer 1: Outer radial skirt cards forming a broader, fuller NYC broadleaf silhouette.
   for (let i = 0; i < cardCount; i++) {
-    const yaw = (i / cardCount) * Math.PI + 0.18;
+    const yaw = (i / cardCount) * Math.PI + 0.14;
     const polarity = i % 2 === 0 ? 1 : -1;
-    const tiltX = polarity * (0.1 + 0.1 * ((i * 5) % 3));
-    const tiltZ = (((i * 7) % 3) - 1) * 0.07;
-    const centerY = 4.12 + (((i * 3) % 5) - 2) * 0.07;
-    const cardW = 4.05 * cardSize * (0.94 + ((i * 5) % 4) * 0.03);
-    const cardH = 3.3 * cardSize;
-    const offsetX = Math.sin(yaw + 0.7) * 0.2 * cardSize;
-    const offsetZ = Math.cos(yaw + 0.7) * 0.2 * cardSize;
+    const tiltX = polarity * (0.14 + 0.10 * ((i * 5) % 3));
+    const tiltZ = (((i * 7) % 3) - 1) * 0.09;
+    const centerY = 3.95 + (((i * 3) % 5) - 2) * 0.14;
+    const cardW = 3.95 * cardSize * (0.94 + ((i * 5) % 4) * 0.035);
+    const cardH = 3.25 * cardSize * (0.95 + ((i * 3) % 3) * 0.04);
+    const offsetX = Math.sin(yaw + 0.65) * 0.28 * cardSize;
+    const offsetZ = Math.cos(yaw + 0.65) * 0.28 * cardSize;
     parts.push(
       makeLeafCardPart(
         cardW,
@@ -601,26 +617,65 @@ export function createStreetTreeGeometry(options: StreetTreeGeometryOptions): TH
         offsetX,
         offsetZ,
         i % 2 === 0 ? TREE_ATLAS_REGIONS.leafA : TREE_ATLAS_REGIONS.leafB,
-        0.72,
-        1.0,
+        0.64,
+        0.98,
       ),
     );
   }
 
-  // Tilted top cap card gives canopy volume from elevated / drone views.
+  // Layer 2: Upper inner dome cards to eliminate flat cross-plane gaps and add rounded height.
+  for (let i = 0; i < 4; i++) {
+    const yaw = (i / 4) * Math.PI + 0.39;
+    const tiltX = (i % 2 === 0 ? 1 : -1) * 0.42;
+    const centerY = 4.78 + (i % 2) * 0.16;
+    const offsetX = Math.cos(yaw) * 0.26 * cardSize;
+    const offsetZ = Math.sin(yaw) * 0.26 * cardSize;
+    parts.push(
+      makeLeafCardPart(
+        3.05 * cardSize,
+        2.35 * cardSize,
+        centerY,
+        yaw,
+        tiltX,
+        0.08 * (i % 2 === 0 ? 1 : -1),
+        offsetX,
+        offsetZ,
+        i % 2 === 0 ? TREE_ATLAS_REGIONS.leafB : TREE_ATLAS_REGIONS.leafA,
+        0.74,
+        1.04,
+      ),
+    );
+  }
+
+  // Two crossed angled top cap cards give lush multi-lobed canopy volume from elevated views.
   parts.push(
     makeLeafCardPart(
-      3.05 * cardSize,
-      2.75 * cardSize,
-      4.45 * cardSize,
-      0.55,
-      -0.92,
+      3.1 * cardSize,
+      2.65 * cardSize,
+      4.92 * Math.min(1.08, cardSize),
+      0.45,
+      -0.96,
       0.12,
       0,
-      -0.08 * cardSize,
+      -0.1 * cardSize,
       TREE_ATLAS_REGIONS.leafA,
-      0.78,
-      1.0,
+      0.80,
+      1.04,
+    ),
+  );
+  parts.push(
+    makeLeafCardPart(
+      2.85 * cardSize,
+      2.45 * cardSize,
+      5.08 * Math.min(1.08, cardSize),
+      2.02,
+      -0.92,
+      -0.14,
+      0.08 * cardSize,
+      0.06 * cardSize,
+      TREE_ATLAS_REGIONS.leafB,
+      0.82,
+      1.06,
     ),
   );
 
@@ -628,9 +683,9 @@ export function createStreetTreeGeometry(options: StreetTreeGeometryOptions): TH
   for (let i = 0; i < 3; i++) {
     parts.push(
       makeImpostorPlanePart(
-        4.85,
-        5.75,
-        2.875,
+        5.05,
+        5.95,
+        2.975,
         (i / 3) * Math.PI,
         TREE_ATLAS_REGIONS.impostor,
       ),

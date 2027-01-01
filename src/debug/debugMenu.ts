@@ -388,7 +388,7 @@ const SECTIONS: SectionDef[] = [
     title: 'Street Trees & Impostors',
     controls: [
       { kind: 'range', key: 'canopyScale', label: 'Canopy Scale', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true, tooltip: 'Overall scale multiplier for street and park tree crowns. Requires cache rebuild.' },
-      { kind: 'range', key: 'leafCardCount', label: 'Leaf Card Count', min: 3, max: 8, step: 1, requiresRebuild: true, tooltip: 'Number of alpha-tested foliage cards per tree crown (higher looks fuller but increases overdraw). Requires cache rebuild.' },
+      { kind: 'range', key: 'leafCardCount', label: 'Leaf Card Count', min: 3, max: 12, step: 1, requiresRebuild: true, tooltip: 'Number of alpha-tested foliage cards per tree crown (higher looks fuller but increases overdraw). Requires cache rebuild.' },
       { kind: 'range', key: 'leafCardSize', label: 'Leaf Card Size', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true, tooltip: 'Size multiplier of individual foliage cards within each tree crown. Requires cache rebuild.' },
       { kind: 'range', key: 'alphaTest', label: 'Leaf Alpha Test', min: 0.1, max: 0.8, step: 0.01, tooltip: 'Alpha cutoff threshold for crisp foliage card edges (default 0.42). Higher thins leaves; lower can introduce blocky fringes.' },
       { kind: 'bool', key: 'alphaToCoverage', label: 'Alpha-to-Coverage', tooltip: 'Uses 4× MSAA alpha-to-coverage for smooth anti-aliased leaf silhouettes without sorting overhead. Requires WebGL2 MSAA scene pass.' },

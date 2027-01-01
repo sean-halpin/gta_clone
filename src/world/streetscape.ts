@@ -382,45 +382,82 @@ function createStreetSignTexture(label: string): THREE.Texture {
   return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
-/** Procedural cast-iron tree-pit grate with dark soil and concentric radial rings/spokes. */
+/** Procedural cast-iron tree-pit grate with dark mulch soil, granite curb rim, corner bolts, and concentric rings. */
 function createTreeGrateTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
     return makeFallbackTexture(32, [44, 36, 29, 255], true, 'minor');
   }
 
-  const size = 128;
+  const size = 256;
+  const rand = createSeededRandom(913);
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Dark organic soil base
-    ctx.fillStyle = '#2b221a';
+    // Rich dark organic mulch / soil base with subtle grit speckle
+    ctx.fillStyle = '#291f17';
     ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 650; i++) {
+      const gx = rand() * size;
+      const gy = rand() * size;
+      const shade = 26 + Math.floor(rand() * 34);
+      ctx.fillStyle = `rgb(${shade + 14}, ${shade + 5}, ${shade - 4})`;
+      ctx.fillRect(gx, gy, 2 + rand() * 3, 1.5 + rand() * 2.5);
+    }
 
-    // Cast-iron frame border
-    ctx.strokeStyle = '#3b4046';
+    // Outer granite curb frame border
+    ctx.strokeStyle = '#686d73';
+    ctx.lineWidth = 18;
+    ctx.strokeRect(9, 9, size - 18, size - 18);
+
+    // Dark cast-iron inner grate frame & cross seams
+    ctx.strokeStyle = '#2b3036';
     ctx.lineWidth = 10;
-    ctx.strokeRect(5, 5, size - 10, size - 10);
-
-    // Concentric radial grate rings
-    const c = size / 2;
-    ctx.strokeStyle = '#434950';
+    ctx.strokeRect(22, 22, size - 44, size - 44);
     ctx.lineWidth = 4;
-    for (const r of [24, 38, 52]) {
+    ctx.beginPath();
+    ctx.moveTo(size / 2, 18);
+    ctx.lineTo(size / 2, size - 18);
+    ctx.moveTo(18, size / 2);
+    ctx.lineTo(size - 18, size / 2);
+    ctx.stroke();
+
+    // Concentric radial cast-iron grate rings & spokes
+    const c = size / 2;
+    ctx.strokeStyle = '#383e45';
+    ctx.lineWidth = 7;
+    for (const r of [46, 70, 94]) {
       ctx.beginPath();
       ctx.arc(c, c, r, 0, Math.PI * 2);
       ctx.stroke();
     }
-
-    // Radial spokes
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
+    ctx.lineWidth = 5;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
       ctx.beginPath();
-      ctx.moveTo(c + Math.cos(a) * 14, c + Math.sin(a) * 14);
-      ctx.lineTo(c + Math.cos(a) * 58, c + Math.sin(a) * 58);
+      ctx.moveTo(c + Math.cos(a) * 32, c + Math.sin(a) * 32);
+      ctx.lineTo(c + Math.cos(a) * 112, c + Math.sin(a) * 112);
       ctx.stroke();
+    }
+
+    // Dark soil center collar around trunk root flare
+    ctx.fillStyle = '#211811';
+    ctx.beginPath();
+    ctx.arc(c, c, 34, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Corner iron anchor bolts
+    ctx.fillStyle = '#4e555e';
+    for (const [bx, by] of [
+      [30, 30],
+      [size - 30, 30],
+      [30, size - 30],
+      [size - 30, size - 30],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 4, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -1023,55 +1060,112 @@ export class StreetscapeLibrary {
     ]);
     this.hydrantCapGeometry = createBoxPart(0.01, 0.01, 0.01, 0, 0, 0);
 
-    // NYC Traffic signal pole (dark iron) + school-bus yellow hooded 3-lens housing + pedestrian countdown box.
+    // NYC Traffic signal pole (dark iron with flanged base, gusset brace, mounting collars,
+    // louvered black backplate, compact yellow housing, recessed bezels, and deep U-shaped tunnel visors).
+    const poleIron = 0x23282e;
+    const visorDark = 0x15181d;
+    const housingYellow = 0xdca118;
+    const lensRedY = 5.05;
+    const lensAmberY = 4.78;
+    const lensGreenY = 4.51;
+    const makeBrace = () => {
+      const g = new THREE.BoxGeometry(0.055, 0.055, 0.62);
+      g.rotateX(-0.62);
+      g.translate(0, 5.14, 0.30);
+      return paintColor(g, poleIron);
+    };
+    const makeVisor = (ly: number, dimHex: number) => {
+      const dimLens = new THREE.CylinderGeometry(0.078, 0.078, 0.014, 6);
+      dimLens.rotateX(Math.PI / 2);
+      dimLens.translate(0, ly, 2.286);
+      return [
+        // Recessed dark bezel pocket
+        paintColor(createBoxPart(0.22, 0.21, 0.02, 0, ly, 2.278), 0x101317),
+        // Subtle unlit tinted glass lens dome (covered cleanly when that state is lit)
+        paintColor(dimLens, dimHex),
+        // Top tunnel visor hood
+        paintColor(createBoxPart(0.22, 0.028, 0.19, 0, ly + 0.095, 2.365), visorDark),
+        // Left & right tunnel visor cheek shields
+        paintColor(createBoxPart(0.024, 0.16, 0.14, -0.10, ly + 0.02, 2.34), visorDark),
+        paintColor(createBoxPart(0.024, 0.16, 0.14, 0.10, ly + 0.02, 2.34), visorDark),
+      ];
+    };
     this.signalPoleGeometry = mergeBufferGeometries([
-      paintColor(createCylinderPart(0.08, 0.11, 5.6, 8, 0, 2.8, 0), 0x262c32),
-      paintColor(createBoxPart(0.09, 0.09, 2.4, 0, 5.35, 1.15), 0x262c32),
-      // School-bus yellow 3-lens traffic signal housing
-      paintColor(createBoxPart(0.32, 0.94, 0.28, 0, 4.92, 2.15), 0xe6a817),
-      // Dark recessed lens visors / hoods
-      paintColor(createBoxPart(0.24, 0.06, 0.14, 0, 5.29, 2.34), 0x1a1e24),
-      paintColor(createBoxPart(0.24, 0.06, 0.14, 0, 5.03, 2.34), 0x1a1e24),
-      paintColor(createBoxPart(0.24, 0.06, 0.14, 0, 4.77, 2.34), 0x1a1e24),
-      // Pedestrian countdown signal box mounted on the pole facing the crosswalk
-      paintColor(createBoxPart(0.28, 0.34, 0.20, 0, 2.72, 0.18), 0x1e2228),
+      // Flanged pedestal base collar & decorative ring
+      paintColor(createCylinderPart(0.16, 0.18, 0.12, 6, 0, 0.06, 0), poleIron),
+      paintColor(createCylinderPart(0.115, 0.15, 0.34, 6, 0, 0.29, 0), poleIron),
+      paintColor(createCylinderPart(0.125, 0.125, 0.04, 6, 0, 0.46, 0), 0x2e343b),
+      // Main vertical pole shaft + finial cap
+      paintColor(createCylinderPart(0.075, 0.105, 5.55, 6, 0, 2.775, 0), poleIron),
+      paintColor(createCylinderPart(0.04, 0.09, 0.09, 6, 0, 5.59, 0), poleIron),
+      // Mast-arm pole clamp collar + horizontal arm + diagonal gusset brace
+      paintColor(createCylinderPart(0.105, 0.105, 0.18, 6, 0, 5.36, 0), 0x2d333a),
+      paintColor(createBoxPart(0.08, 0.08, 2.38, 0, 5.36, 1.18), poleIron),
+      makeBrace(),
+      // Mast-arm hanger clamp & drop bracket supporting the signal head cleanly
+      paintColor(createBoxPart(0.11, 0.11, 0.12, 0, 5.36, 2.15), 0x2d333a),
+      paintColor(createBoxPart(0.055, 0.24, 0.07, 0, 5.26, 2.15), poleIron),
+      paintColor(createBoxPart(0.14, 0.06, 0.16, 0, 5.23, 2.15), poleIron),
+      // Dark matte-black louvered backplate for sharp sky/facade silhouette readability
+      paintColor(createBoxPart(0.44, 1.06, 0.036, 0, 4.78, 2.04), visorDark),
+      // Compact NYC school-bus yellow 3-lens die-cast housing
+      paintColor(createBoxPart(0.30, 0.90, 0.22, 0, 4.78, 2.16), housingYellow),
+      // Dark recessed front face plate
+      paintColor(createBoxPart(0.26, 0.84, 0.024, 0, 4.78, 2.266), 0x171b21),
+      ...makeVisor(lensRedY, 0x3b1514),
+      ...makeVisor(lensAmberY, 0x3a2b0d),
+      ...makeVisor(lensGreenY, 0x12321b),
+      // Street-sign mounting clamp collars on the pole (blades clear the pole shaft!)
+      paintColor(createCylinderPart(0.102, 0.102, 0.11, 6, 0, 4.08, 0), 0x333940),
+      paintColor(createBoxPart(0.18, 0.07, 0.07, 0.11, 4.08, 0), 0x333940),
+      paintColor(createCylinderPart(0.10, 0.10, 0.11, 6, 0, 4.54, 0), 0x333940),
+      paintColor(createBoxPart(0.07, 0.07, 0.18, 0, 4.54, 0.11), 0x333940),
+      // Pedestrian countdown signal box with pole clamp, rear mounting arm, and top hood visor
+      paintColor(createCylinderPart(0.115, 0.115, 0.14, 6, 0, 2.72, 0), 0x2d333a),
+      paintColor(createBoxPart(0.06, 0.08, 0.16, 0, 2.72, 0.10), poleIron),
+      paintColor(createBoxPart(0.28, 0.34, 0.18, 0, 2.72, 0.20), 0x1e2228),
+      paintColor(createBoxPart(0.26, 0.03, 0.10, 0, 2.885, 0.30), visorDark),
+      paintColor(createBoxPart(0.24, 0.28, 0.016, 0, 2.72, 0.286), 0x0f1216),
     ]);
-    // Readable NYC DOT dark-green street name blades + ONE WAY plaques offset CLEAR of the pole centerline.
-    const aveSignBox = new THREE.BoxGeometry(1.12, 0.44, 0.05);
-    aveSignBox.translate(0.64, 4.08, 0.0);
+    // Readable NYC DOT dark-green street name blades + ONE WAY plaques offset CLEAR of the pole shaft.
+    const aveSignBox = new THREE.BoxGeometry(1.12, 0.44, 0.045);
+    aveSignBox.translate(0.72, 4.08, 0.0);
     this.streetSignAveGeom = ensureSequentialIndex(aveSignBox);
-    const crossSignBox = new THREE.BoxGeometry(0.05, 0.44, 1.12);
-    crossSignBox.translate(0.0, 4.54, 0.64);
+    const crossSignBox = new THREE.BoxGeometry(0.045, 0.44, 1.12);
+    crossSignBox.translate(0.0, 4.54, 0.72);
     this.streetSignCrossGeom = ensureSequentialIndex(crossSignBox);
 
-    // Traffic lenses + crisp 3D pedestrian icons (orange raised hand / white walker silhouette, 0 extra draw calls).
-    const redLens = new THREE.SphereGeometry(0.08, 6, 6);
-    redLens.translate(0, 5.18, 2.29);
-    const handPalm = createBoxPart(0.095, 0.085, 0.022, 0, 2.69, 0.286);
-    const handFingers = createBoxPart(0.095, 0.055, 0.022, 0, 2.755, 0.286);
+    // Flattened convex traffic lenses recessed inside the dark bezels + crisp 3D pedestrian icons.
+    const redLens = new THREE.SphereGeometry(0.084, 8, 4);
+    redLens.scale(1, 1, 0.52);
+    redLens.translate(0, lensRedY, 2.292);
+    const handPalm = createBoxPart(0.095, 0.085, 0.022, 0, 2.69, 0.296);
+    const handFingers = createBoxPart(0.095, 0.055, 0.022, 0, 2.755, 0.296);
     const handThumb = new THREE.BoxGeometry(0.026, 0.05, 0.022);
     handThumb.rotateZ(0.45);
-    handThumb.translate(-0.058, 2.705, 0.286);
+    handThumb.translate(-0.058, 2.705, 0.296);
     this.signalRedGeom = mergeBufferGeometries([redLens, handPalm, handFingers, handThumb]) as unknown as THREE.SphereGeometry;
 
-    this.signalAmberGeom = new THREE.SphereGeometry(0.08, 6, 6);
-    this.signalAmberGeom.translate(0, 4.92, 2.29);
+    this.signalAmberGeom = new THREE.SphereGeometry(0.084, 8, 4);
+    this.signalAmberGeom.scale(1, 1, 0.52);
+    this.signalAmberGeom.translate(0, lensAmberY, 2.292);
 
-    const greenLens = new THREE.SphereGeometry(0.08, 6, 6);
-    greenLens.translate(0, 4.66, 2.29);
-    const walkHead = createBoxPart(0.042, 0.042, 0.022, 0.004, 2.79, 0.286);
-    const walkTorso = createBoxPart(0.052, 0.082, 0.022, 0, 2.725, 0.286);
+    const greenLens = new THREE.SphereGeometry(0.084, 8, 4);
+    greenLens.scale(1, 1, 0.52);
+    greenLens.translate(0, lensGreenY, 2.292);
+    const walkHead = createBoxPart(0.042, 0.042, 0.022, 0.004, 2.79, 0.296);
+    const walkTorso = createBoxPart(0.052, 0.082, 0.022, 0, 2.725, 0.296);
     const walkLegL = new THREE.BoxGeometry(0.024, 0.075, 0.022);
     walkLegL.rotateZ(0.35);
-    walkLegL.translate(-0.022, 2.652, 0.286);
+    walkLegL.translate(-0.022, 2.652, 0.296);
     const walkLegR = new THREE.BoxGeometry(0.024, 0.075, 0.022);
     walkLegR.rotateZ(-0.35);
-    walkLegR.translate(0.024, 2.652, 0.286);
+    walkLegR.translate(0.024, 2.652, 0.296);
     this.signalGreenGeom = mergeBufferGeometries([greenLens, walkHead, walkTorso, walkLegL, walkLegR]) as unknown as THREE.SphereGeometry;
 
     // Alpha-card street trees + crossed-plane distant impostor in one shared geometry/batch.
-    this.treePitGeometry = new THREE.BoxGeometry(1.2, 0.03, 1.2);
-    this.treePitGeometry.translate(0, 0.015, 0);
+    this.treePitGeometry = new THREE.BoxGeometry(1.45, 0.055, 1.45);
+    this.treePitGeometry.translate(0, 0.0275, 0);
     this.treeCanopyGeometry = ensureSequentialIndex(
       createStreetTreeGeometry({
         leafCardCount: CITY_CONFIG.trees.leafCardCount,
@@ -1221,6 +1315,8 @@ export class StreetscapeLibrary {
     const streetSignMats: THREE.Matrix4[] = [];
     const treePitMats: THREE.Matrix4[] = [];
     const treeCanopyMats: THREE.Matrix4[] = [];
+    const treeCanopyColors: THREE.Color[] = [];
+    const TREE_TINTS = [0xf2f7e8, 0xdcebd0, 0xe8f0d4, 0xd2e3c2, 0xf4f2da];
     const manholeMats: THREE.Matrix4[] = [];
     const grateMats: THREE.Matrix4[] = [];
     const trashMats: THREE.Matrix4[] = [];
@@ -1278,9 +1374,17 @@ export class StreetscapeLibrary {
     grateMats.push(makeMat(curb - 4.0, 0.012, curb + 0.3, 0));
     grateMats.push(makeMat(-curb + 4.0, 0.012, -curb - 0.3, 0));
 
-    for (const t of props.trees) {
+    for (let i = 0; i < props.trees.length; i++) {
+      const t = props.trees[i];
       treePitMats.push(makeMat(t.x, sy, t.z, 0, 1));
-      treeCanopyMats.push(makeMat(t.x, sy, t.z, t.rotY, t.scale));
+      const hVar = 0.94 + (((seed + i * 37) & 15) / 15) * 0.14;
+      const wVar = 0.92 + (((seed + i * 53) & 15) / 15) * 0.16;
+      this.dummy.position.set(t.x, sy, t.z);
+      this.dummy.rotation.set(0, t.rotY, 0);
+      this.dummy.scale.set(t.scale * wVar, t.scale * hVar, t.scale * wVar);
+      this.dummy.updateMatrix();
+      treeCanopyMats.push(this.dummy.matrix.clone());
+      treeCanopyColors.push(new THREE.Color(TREE_TINTS[(seed + i * 7) % TREE_TINTS.length]));
     }
 
     const carUids: string[] = [];
@@ -1342,7 +1446,7 @@ export class StreetscapeLibrary {
     addInst('prop-street-sign-ave', this.streetSignAveGeom, this.streetSignAveMaterial, streetSignMats);
     addInst('prop-street-sign-cross', this.streetSignCrossGeom, this.streetSignCrossMaterial, streetSignMats);
     addInst('prop-tree-pit', this.treePitGeometry, this.treePitMaterial, treePitMats);
-    addInst('prop-tree-canopy', this.treeCanopyGeometry, this.foliageMaterial, treeCanopyMats);
+    addInst('prop-tree-canopy', this.treeCanopyGeometry, this.foliageMaterial, treeCanopyMats, treeCanopyColors);
 
     addInst('prop-manhole', this.manholeGeometry, this.ironMaterial, manholeMats);
     addInst('prop-storm-grate', this.stormGrateGeometry, this.ironMaterial, grateMats);

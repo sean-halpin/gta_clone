@@ -17,8 +17,173 @@ import {
 import { ARCHITECTURAL_STYLES, type ArchitecturalStyle } from './manhattan/types';
 
 import {
+  createBoxPart,
+  createCylinderPart,
+  mergeBufferGeometries,
+} from './manhattan/geometryUtils';
+import { createSeededRandom } from './manhattan/types';
+import { registerAnisotropyTexture } from './textureQuality';
+import {
   StreetscapeLibrary,
 } from './streetscape';
+
+function paintVertexColor(g: THREE.BufferGeometry, hex: number, bottomAo = 1.0, topAo = 1.0): THREE.BufferGeometry {
+  const pos = g.getAttribute('position');
+  g.computeBoundingBox();
+  const minY = g.boundingBox ? g.boundingBox.min.y : 0;
+  const maxY = g.boundingBox ? g.boundingBox.max.y : 1;
+  const span = Math.max(1e-4, maxY - minY);
+  const col = new THREE.Color(hex);
+  const arr = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, (pos.getY(i) - minY) / span));
+    const ao = bottomAo + (topAo - bottomAo) * t;
+    arr[i * 3] = col.r * ao;
+    arr[i * 3 + 1] = col.g * ao;
+    arr[i * 3 + 2] = col.b * ao;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+
+function createParkLawnTexture(): THREE.Texture {
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array([70, 104, 54, 255]);
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return registerAnisotropyTexture(tex, 'hero');
+  }
+  const size = 256;
+  const rand = createSeededRandom(3141);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    for (let y = 0; y < size; y++) {
+      // Subtle diagonal mown-lawn striping + organic moss/clover mottling
+      for (let x = 0; x < size; x++) {
+        const stripe = Math.sin((x + y) * 0.11) * 5.0;
+        const mottle = Math.sin(x * 0.045) * Math.cos(y * 0.052) * 7.5;
+        const grain = (rand() - 0.5) * 18.0;
+        const r = Math.max(36, Math.min(110, Math.round(64 + stripe * 0.7 + mottle * 0.7 + grain * 0.8)));
+        const g = Math.max(58, Math.min(148, Math.round(101 + stripe + mottle + grain)));
+        const b = Math.max(28, Math.min(82, Math.round(48 + stripe * 0.4 + mottle * 0.4 + grain * 0.6)));
+        const idx = (y * size + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.needsUpdate = true;
+  return registerAnisotropyTexture(tex, 'hero');
+}
+
+function createParkPaverTexture(): THREE.Texture {
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array([130, 132, 136, 255]);
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return registerAnisotropyTexture(tex, 'hero');
+  }
+  const size = 256;
+  const rand = createSeededRandom(2718);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Staggered NYC bluestone / granite park pavers with mortar joints and subtle warm/cool shifts
+    ctx.fillStyle = '#5c5f63';
+    ctx.fillRect(0, 0, size, size);
+    const rows = 8;
+    const cols = 4;
+    const rh = size / rows;
+    const cw = size / cols;
+    for (let r = 0; r < rows; r++) {
+      const offsetX = r % 2 === 0 ? 0 : cw * 0.5;
+      for (let c = -1; c <= cols; c++) {
+        const px = c * cw + offsetX + 2;
+        const py = r * rh + 2;
+        const tone = 114 + Math.round((rand() - 0.5) * 26);
+        const warm = Math.round((rand() - 0.4) * 8);
+        ctx.fillStyle = `rgb(${tone + warm}, ${tone}, ${tone - warm * 0.5 + 3})`;
+        ctx.fillRect(px, py, cw - 4, rh - 4);
+      }
+    }
+    // Fine mineral speckle
+    for (let i = 0; i < 1200; i++) {
+      const sx = rand() * size;
+      const sy = rand() * size;
+      const v = 90 + Math.floor(rand() * 65);
+      ctx.fillStyle = `rgba(${v}, ${v}, ${v}, 0.20)`;
+      ctx.fillRect(sx, sy, 1.5, 1.5);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.needsUpdate = true;
+  return registerAnisotropyTexture(tex, 'hero');
+}
+
+function makeBenchParts(x: number, y: number, z: number, rotY: number): THREE.BufferGeometry[] {
+  const parts: THREE.BufferGeometry[] = [];
+  const xform = (g: THREE.BufferGeometry, hex: number, bAo = 0.8, tAo = 1.0) => {
+    paintVertexColor(g, hex, bAo, tAo);
+    g.rotateY(rotY);
+    g.translate(x, y, z);
+    return g;
+  };
+  const iron = 0x20252a;
+  const wood = 0x7c5432;
+  const woodHi = 0x8f623c;
+  // Two cast-iron leg frames + armrests
+  for (const sx of [-0.72, 0.72]) {
+    parts.push(xform(createBoxPart(0.06, 0.42, 0.48, sx, 0.21, 0), iron, 0.7, 1.0));
+    parts.push(xform(createBoxPart(0.06, 0.50, 0.08, sx, 0.62, -0.20), iron, 0.85, 1.0));
+    parts.push(xform(createBoxPart(0.07, 0.04, 0.44, sx, 0.62, 0.02), iron, 0.9, 1.0));
+  }
+  // Slatted wood seat (3 slats) + backrest (3 slats)
+  for (let i = 0; i < 3; i++) {
+    parts.push(xform(createBoxPart(1.62, 0.045, 0.13, 0, 0.44, -0.11 + i * 0.145), i === 1 ? woodHi : wood, 0.85, 1.0));
+    const backSlat = createBoxPart(1.62, 0.11, 0.04, 0, 0.60 + i * 0.125, -0.20);
+    backSlat.rotateX(-0.18);
+    parts.push(xform(backSlat, i === 2 ? woodHi : wood, 0.85, 1.0));
+  }
+  return parts;
+}
+
+function makeParkLampPostParts(x: number, y: number, z: number): { metal: THREE.BufferGeometry[]; globe: THREE.BufferGeometry } {
+  const metalHex = 0x1e2429;
+  const metal = [
+    paintVertexColor(createCylinderPart(0.11, 0.15, 0.48, 8, x, y + 0.24, z), metalHex, 0.65, 0.95),
+    paintVertexColor(createCylinderPart(0.05, 0.08, 2.45, 8, x, y + 1.68, z), metalHex, 0.8, 1.0),
+    paintVertexColor(createCylinderPart(0.12, 0.07, 0.08, 8, x, y + 2.92, z), metalHex, 0.85, 1.0),
+    paintVertexColor(createCylinderPart(0.05, 0.12, 0.09, 8, x, y + 3.28, z), metalHex, 0.85, 1.0),
+  ];
+  const globe = new THREE.SphereGeometry(0.155, 8, 6);
+  globe.translate(x, y + 3.10, z);
+  return { metal, globe };
+}
 
 /**
  * Owns shared streetscape geometry/materials, shared per-style window shader/atlas assets,
@@ -35,16 +200,15 @@ export class CityCellBuilder {
   private readonly parkDummy = new THREE.Object3D();
   private readonly parkGeoms: {
     lawn: THREE.BoxGeometry;
-    pathX: THREE.BoxGeometry;
-    pathZ: THREE.BoxGeometry;
-    wallH: THREE.BoxGeometry;
-    wallV: THREE.BoxGeometry;
+    paver: THREE.BufferGeometry;
+    detail: THREE.BufferGeometry;
   };
   private readonly parkMats: {
     lawn: THREE.MeshStandardMaterial;
-    path: THREE.MeshStandardMaterial;
-    wall: THREE.MeshStandardMaterial;
+    paver: THREE.MeshStandardMaterial;
+    detail: THREE.MeshStandardMaterial;
   };
+  private readonly parkTextures: THREE.Texture[] = [];
 
   constructor(config: CityConfig) {
     this.streetscape = new StreetscapeLibrary(config);
@@ -55,22 +219,169 @@ export class CityCellBuilder {
     }
 
     const pad = Math.max(12, config.buildingSize - 1.2);
+    const half = pad * 0.5;
+    const lawnTex = createParkLawnTexture();
+    const paverTex = createParkPaverTexture();
+    this.parkTextures.push(lawnTex, paverTex);
+
+    // 1. Pavers: cross-walkways + central circular plaza hub (sits cleanly at top y = 0.14m above lawn y = 0.11m).
+    const paverParts: THREE.BufferGeometry[] = [
+      createBoxPart(pad, 0.14, 3.0, 0, 0.07, 0),
+      createBoxPart(3.0, 0.14, pad, 0, 0.07, 0),
+      createCylinderPart(4.35, 4.35, 0.142, 20, 0, 0.071, 0),
+    ];
+
+    // 2. Stone: path curbing, perimeter seat-walls w/ coping caps, entrance piers, and central pocket-park fountain.
+    const stoneParts: THREE.BufferGeometry[] = [];
+    const curbHex = 0x868a90;
+    const wallHex = 0x6f7277;
+    const capHex = 0x93979c;
+    const pierHex = 0x8e9195;
+    const pathHalfW = 1.5;
+    const curbW = 0.22;
+    const curbH = 0.19;
+    // Raised granite curbing flanking all 4 walkway quadrants
+    const curbStart = 4.15;
+    const curbLen = Math.max(1.5, half - curbStart - 0.1);
+    const curbMid = curbStart + curbLen * 0.5;
+    for (const s of [-1, 1] as const) {
+      for (const side of [-1, 1] as const) {
+        stoneParts.push(paintVertexColor(createBoxPart(curbLen, curbH, curbW, s * curbMid, curbH * 0.5, side * (pathHalfW + curbW * 0.5)), curbHex, 0.72, 1.0));
+        stoneParts.push(paintVertexColor(createBoxPart(curbW, curbH, curbLen, side * (pathHalfW + curbW * 0.5), curbH * 0.5, s * curbMid), curbHex, 0.72, 1.0));
+      }
+    }
+    // Perimeter low stone seat-walls with overhanging coping caps + entrance piers
+    const wallLen = pad * 0.36;
+    const wallOffset = half - wallLen * 0.5 - 0.2;
+    const pierOff = pathHalfW + 0.42;
+    for (const side of [-1, 1] as const) {
+      for (const s of [-1, 1] as const) {
+        // Horizontal N/S walls + coping
+        stoneParts.push(paintVertexColor(createBoxPart(wallLen, 0.50, 0.44, s * wallOffset, 0.25, side * (half - 0.24)), wallHex, 0.70, 0.98));
+        stoneParts.push(paintVertexColor(createBoxPart(wallLen + 0.12, 0.08, 0.56, s * wallOffset, 0.54, side * (half - 0.24)), capHex, 0.85, 1.0));
+        // Vertical E/W walls + coping
+        stoneParts.push(paintVertexColor(createBoxPart(0.44, 0.50, wallLen, side * (half - 0.24), 0.25, s * wallOffset), wallHex, 0.70, 0.98));
+        stoneParts.push(paintVertexColor(createBoxPart(0.56, 0.08, wallLen + 0.12, side * (half - 0.24), 0.54, s * wallOffset), capHex, 0.85, 1.0));
+        // Entrance piers flanking walkways
+        stoneParts.push(paintVertexColor(createBoxPart(0.68, 1.02, 0.68, s * pierOff, 0.51, side * (half - 0.28)), pierHex, 0.70, 1.0));
+        stoneParts.push(paintVertexColor(createBoxPart(0.80, 0.10, 0.80, s * pierOff, 1.06, side * (half - 0.28)), capHex, 0.88, 1.0));
+        stoneParts.push(paintVertexColor(createBoxPart(0.68, 1.02, 0.68, side * (half - 0.28), 0.51, s * pierOff), pierHex, 0.70, 1.0));
+        stoneParts.push(paintVertexColor(createBoxPart(0.80, 0.10, 0.80, side * (half - 0.28), 1.06, s * pierOff), capHex, 0.88, 1.0));
+      }
+    }
+    // Central pocket-park circular fountain basin (stepped coping, dark wet slate floor, calm cool-blue water, bronze nozzle pedestal)
+    stoneParts.push(paintVertexColor(createCylinderPart(2.25, 2.38, 0.22, 16, 0, 0.11, 0), capHex, 0.74, 1.0));
+    stoneParts.push(paintVertexColor(createCylinderPart(1.98, 2.04, 0.44, 16, 0, 0.34, 0), wallHex, 0.72, 1.0));
+    stoneParts.push(paintVertexColor(createCylinderPart(1.66, 1.66, 0.08, 16, 0, 0.44, 0), 0x2f5b72, 0.92, 1.05));
+    stoneParts.push(paintVertexColor(createCylinderPart(0.28, 0.44, 0.46, 10, 0, 0.62, 0), 0x62676d, 0.75, 1.0));
+    stoneParts.push(paintVertexColor(createCylinderPart(0.56, 0.26, 0.12, 12, 0, 0.88, 0), 0x767b80, 0.82, 1.0));
+    stoneParts.push(paintVertexColor(createCylinderPart(0.10, 0.16, 0.30, 8, 0, 1.05, 0), 0x4b534c, 0.8, 1.0));
+
+    // 3. Layered planting: dark mulch beds, manicured boxwood hedges, organic shrubs, and muted flower tufts.
+    const plantParts: THREE.BufferGeometry[] = [];
+    const mulchHex = 0x3b2c20;
+    const hedgeDark = 0x2f4d27;
+    const hedgeMid = 0x3c6231;
+    const shrubLight = 0x4b743a;
+    const flowerColors = [0x816f9e, 0xd8d0b0, 0xbc7468];
+    const pRng = createSeededRandom(5519);
+    const q = half * 0.56;
+    for (const sx of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        // Dark mulch bed framing the corner quadrant tree & shrub cluster
+        plantParts.push(paintVertexColor(createBoxPart(4.2, 0.126, 4.2, sx * (q + 0.8), 0.063, sz * (q + 0.8)), mulchHex, 0.8, 1.0));
+        // L-shaped hedge strip along outer perimeter wall
+        plantParts.push(paintVertexColor(createBoxPart(wallLen * 0.78, 0.128, 1.35, sx * wallOffset, 0.064, sz * (half - 1.15)), mulchHex, 0.8, 1.0));
+        plantParts.push(paintVertexColor(createBoxPart(wallLen * 0.72, 0.62, 0.82, sx * wallOffset, 0.42, sz * (half - 1.12)), hedgeDark, 0.68, 1.02));
+        plantParts.push(paintVertexColor(createBoxPart(wallLen * 0.66, 0.24, 0.64, sx * wallOffset, 0.76, sz * (half - 1.12)), hedgeMid, 0.82, 1.05));
+
+        plantParts.push(paintVertexColor(createBoxPart(1.35, 0.128, wallLen * 0.78, sx * (half - 1.15), 0.064, sz * wallOffset), mulchHex, 0.8, 1.0));
+        plantParts.push(paintVertexColor(createBoxPart(0.82, 0.62, wallLen * 0.72, sx * (half - 1.12), 0.42, sz * wallOffset), hedgeDark, 0.68, 1.02));
+        plantParts.push(paintVertexColor(createBoxPart(0.64, 0.24, wallLen * 0.66, sx * (half - 1.12), 0.76, sz * wallOffset), hedgeMid, 0.82, 1.05));
+
+        // Layered rounded shrubs near walkway intersections & quadrant corners
+        const shrubSpots: Array<[number, number, number]> = [
+          [sx * 2.55, sz * (half - 2.3), 0.62],
+          [sx * (half - 2.3), sz * 2.55, 0.62],
+          [sx * 3.85, sz * 3.85, 0.48],
+          [sx * (q - 0.5), sz * (q + 1.4), 0.56],
+          [sx * (q + 1.4), sz * (q - 0.5), 0.52],
+        ];
+        shrubSpots.forEach(([bx, bz, r], idx) => {
+          const g = new THREE.DodecahedronGeometry(r, 0);
+          g.scale(1.15, 0.72, 1.1);
+          g.translate(bx, 0.12 + r * 0.48, bz);
+          plantParts.push(paintVertexColor(g, idx % 2 === 0 ? hedgeMid : shrubLight, 0.62, 1.06));
+        });
+
+        // Subtle muted flower tufts along bed corners
+        for (let f = 0; f < 3; f++) {
+          const fg = new THREE.DodecahedronGeometry(0.19, 0);
+          fg.scale(1.2, 0.68, 1.2);
+          fg.translate(
+            sx * (2.6 + pRng() * 1.4),
+            0.22,
+            sz * (half - 1.85 - f * 0.55),
+          );
+          plantParts.push(paintVertexColor(fg, flowerColors[(f + (sx > 0 ? 1 : 0)) % flowerColors.length], 0.75, 1.08));
+        }
+      }
+    }
+
+    // 4. Furnishings: 4 NYC benches facing the fountain, 4 park globe lamp posts, wrought-iron perimeter fence rails, 2 trash bins.
+    const furnishParts: THREE.BufferGeometry[] = [];
+    const globeParts: THREE.BufferGeometry[] = [];
+    const benchAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.75, -Math.PI * 0.25];
+    for (const a of benchAngles) {
+      const r = 3.55;
+      furnishParts.push(...makeBenchParts(Math.sin(a) * r, 0.142, Math.cos(a) * r, a + Math.PI));
+    }
+    // Perimeter wrought-iron low fence rail topping the stone seat-walls
+    const ironHex = 0x1f252a;
+    for (const side of [-1, 1] as const) {
+      for (const s of [-1, 1] as const) {
+        furnishParts.push(paintVertexColor(createBoxPart(wallLen, 0.04, 0.04, s * wallOffset, 0.90, side * (half - 0.24)), ironHex, 0.85, 1.0));
+        furnishParts.push(paintVertexColor(createBoxPart(0.04, 0.04, wallLen, side * (half - 0.24), 0.90, s * wallOffset), ironHex, 0.85, 1.0));
+        // Vertical fence posts
+        for (let p = -2; p <= 2; p++) {
+          const t = p * (wallLen * 0.21);
+          furnishParts.push(paintVertexColor(createBoxPart(0.035, 0.34, 0.035, s * wallOffset + t, 0.74, side * (half - 0.24)), ironHex, 0.78, 1.0));
+          furnishParts.push(paintVertexColor(createBoxPart(0.035, 0.34, 0.035, side * (half - 0.24), 0.74, s * wallOffset + t), ironHex, 0.78, 1.0));
+        }
+      }
+    }
+    // 4 park globe lamp posts beside the axial walkway hubs
+    const lampSpots: Array<[number, number]> = [
+      [2.15, 5.2],
+      [-2.15, -5.2],
+      [5.2, -2.15],
+      [-5.2, 2.15],
+    ];
+    for (const [lx, lz] of lampSpots) {
+      const lp = makeParkLampPostParts(lx, 0.14, lz);
+      furnishParts.push(...lp.metal);
+      globeParts.push(paintVertexColor(lp.globe, 0xfff0cc, 0.95, 1.0));
+    }
+    // 2 classic dark-iron park trash receptacles near opposite walkway entrances
+    for (const [tx, tz] of [[2.15, half - 1.2], [-2.15, -half + 1.2]]) {
+      furnishParts.push(paintVertexColor(createCylinderPart(0.27, 0.23, 0.86, 10, tx, 0.14 + 0.43, tz), 0x22272c, 0.70, 1.0));
+      furnishParts.push(paintVertexColor(createCylinderPart(0.29, 0.29, 0.06, 10, tx, 0.14 + 0.86, tz), 0x2d3339, 0.85, 1.0));
+    }
+
     this.parkGeoms = {
-      lawn: new THREE.BoxGeometry(pad, 0.14, pad),
-      pathX: new THREE.BoxGeometry(pad, 0.18, 3.0),
-      pathZ: new THREE.BoxGeometry(3.0, 0.18, pad),
-      wallH: new THREE.BoxGeometry(pad * 0.42, 0.55, 0.45),
-      wallV: new THREE.BoxGeometry(0.45, 0.55, pad * 0.42),
+      lawn: new THREE.BoxGeometry(pad, 0.11, pad),
+      paver: mergeBufferGeometries(paverParts),
+      detail: mergeBufferGeometries([...stoneParts, ...plantParts, ...furnishParts, ...globeParts]),
     };
     this.parkMats = {
       lawn: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
-        color: 0x456639, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.45,
+        map: lawnTex, color: 0xffffff, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.35,
       }), { streetScale: 0.45, storefrontScale: 0.0 }),
-      path: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
-        color: 0x808388, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.45,
-      }), { streetScale: 0.5, storefrontScale: 0.0 }),
-      wall: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
-        color: 0x6c6e72, roughness: 0.88, metalness: 0.04, envMapIntensity: 0.5,
+      paver: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
+        map: paverTex, color: 0xffffff, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.42,
+      }), { streetScale: 0.55, storefrontScale: 0.0 }),
+      detail: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
+        color: 0xffffff, vertexColors: true, roughness: 0.86, metalness: 0.12, envMapIntensity: 0.46,
       }), { streetScale: 0.55, storefrontScale: 0.0 }),
     };
   }
@@ -94,47 +405,12 @@ export class CityCellBuilder {
     };
 
     const half = Math.max(6, (buildingSize - 1.2) * 0.5);
-    addSingle('park-lawn', this.parkGeoms.lawn, this.parkMats.lawn, 0, 0.07, 0);
-    addSingle('park-path-x', this.parkGeoms.pathX, this.parkMats.path, 0, 0.09, 0);
-    addSingle('park-path-z', this.parkGeoms.pathZ, this.parkMats.path, 0, 0.09, 0);
+    addSingle('park-lawn', this.parkGeoms.lawn, this.parkMats.lawn, 0, 0.055, 0);
+    addSingle('park-paver', this.parkGeoms.paver, this.parkMats.paver, 0, 0, 0);
+    addSingle('park-detail', this.parkGeoms.detail, this.parkMats.detail, 0, 0, 0);
 
-    // Low perimeter stone planter walls leaving open walkway entrances at the center.
-    const wallMesh = new THREE.InstancedMesh(this.parkGeoms.wallH, this.parkMats.wall, 4);
-    wallMesh.name = 'park-wall-h';
-    wallMesh.castShadow = false;
-    wallMesh.receiveShadow = true;
-    const wallOffset = half * 0.58;
-    [
-      [-wallOffset, -half + 0.25], [wallOffset, -half + 0.25],
-      [-wallOffset, half - 0.25], [wallOffset, half - 0.25],
-    ].forEach(([wx, wz], i) => {
-      d.position.set(wx, 0.275, wz);
-      d.rotation.set(0, 0, 0);
-      d.scale.set(1, 1, 1);
-      d.updateMatrix();
-      wallMesh.setMatrixAt(i, d.matrix);
-    });
-    wallMesh.computeBoundingSphere();
-    park.add(wallMesh);
-
-    const wallVMesh = new THREE.InstancedMesh(this.parkGeoms.wallV, this.parkMats.wall, 4);
-    wallVMesh.name = 'park-wall-v';
-    wallVMesh.castShadow = false;
-    wallVMesh.receiveShadow = true;
-    [
-      [-half + 0.25, -wallOffset], [-half + 0.25, wallOffset],
-      [half - 0.25, -wallOffset], [half - 0.25, wallOffset],
-    ].forEach(([wx, wz], i) => {
-      d.position.set(wx, 0.275, wz);
-      d.rotation.set(0, 0, 0);
-      d.scale.set(1, 1, 1);
-      d.updateMatrix();
-      wallVMesh.setMatrixAt(i, d.matrix);
-    });
-    wallVMesh.computeBoundingSphere();
-    park.add(wallVMesh);
-
-    // Four quadrant park trees sharing the alpha-card street-tree asset + impostor batch.
+    // Four quadrant park trees sharing the alpha-card street-tree asset + impostor batch,
+    // with gentle per-instance tint & silhouette variety.
     const rng = createWindowRng(seed ^ 0x4f1bbcdc);
     const treeAssets = this.streetscape.getStreetTreeAssets();
     const canopyMesh = new THREE.InstancedMesh(treeAssets.geometry, treeAssets.material, 4);
@@ -144,16 +420,22 @@ export class CityCellBuilder {
     const canopyScale = Math.max(0.6, Math.min(1.6, CITY_CONFIG.trees.canopyScale));
     const q = half * 0.56;
     const spots: [number, number][] = [[-q, -q], [q, -q], [-q, q], [q, q]];
+    const PARK_TREE_TINTS = [0xf2f7e8, 0xdcebd0, 0xe8f0d4, 0xd2e3c2];
     spots.forEach(([sx, sz], i) => {
-      const tx = sx + (rng() - 0.5) * 1.4;
-      const tz = sz + (rng() - 0.5) * 1.4;
-      const s = (0.95 + rng() * 0.35) * canopyScale;
-      d.position.set(tx, 0.14, tz);
+      const tx = sx + (rng() - 0.5) * 1.1 + Math.sign(sx) * 0.5;
+      const tz = sz + (rng() - 0.5) * 1.1 + Math.sign(sz) * 0.5;
+      const s = (1.0 + rng() * 0.32) * canopyScale;
+      const wScale = s * (0.94 + rng() * 0.14);
+      const hScale = s * (0.94 + rng() * 0.14);
+      d.position.set(tx, 0.11, tz);
       d.rotation.set(0, rng() * Math.PI * 2, 0);
-      d.scale.set(s, s, s);
+      d.scale.set(wScale, hScale, wScale);
       d.updateMatrix();
       canopyMesh.setMatrixAt(i, d.matrix);
+      canopyMesh.setColorAt(i, new THREE.Color(PARK_TREE_TINTS[(seed + i * 3) % PARK_TREE_TINTS.length]));
     });
+    canopyMesh.instanceMatrix.needsUpdate = true;
+    if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
     canopyMesh.computeBoundingSphere();
     park.add(canopyMesh);
 
@@ -276,5 +558,7 @@ export class CityCellBuilder {
     this.windowAssets.clear();
     for (const geom of Object.values(this.parkGeoms)) geom.dispose();
     for (const mat of Object.values(this.parkMats)) mat.dispose();
+    for (const tex of this.parkTextures) tex.dispose();
+    this.parkTextures.length = 0;
   }
 }
