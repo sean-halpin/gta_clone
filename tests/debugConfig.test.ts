@@ -84,10 +84,10 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.lighting.sunIntensity).toBe(0.65);
     expect(CITY_CONFIG.lighting.sunElevation).toBe(38);
     expect(CITY_CONFIG.lighting.hemiIntensity).toBe(1.05);
-    expect(CITY_CONFIG.lighting.hemiSkyColor).toBe('#4d88ad');
+    expect(CITY_CONFIG.lighting.hemiSkyColor).toBe('#5b758a');
     expect(CITY_CONFIG.lighting.hemiGroundColor).toBe('#7a4b22');
     expect(CITY_CONFIG.lighting.ambientIntensity).toBe(0.55);
-    expect(CITY_CONFIG.lighting.ambientColor).toBe('#243b52');
+    expect(CITY_CONFIG.lighting.ambientColor).toBe('#2e3a47');
     expect(CITY_CONFIG.lighting.upperFacadeBrightness).toBe(0.95);
     expect(CITY_CONFIG.lighting.envMapIntensity).toBe(0.95);
     expect(CITY_CONFIG.lighting.exposure).toBe(1.06);

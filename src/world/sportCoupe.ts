@@ -3,6 +3,9 @@ import { CITY_CONFIG } from '../config/cityConfig';
 import { ANALYTIC_NIGHT_UNIFORMS, injectAnalyticNightLighting } from '../lighting/analyticNightLighting';
 import { ensureSequentialIndex, stripHiddenBottomFaces } from './manhattan/geometryUtils';
 
+/** Iconic NYC taxi yellow paint color (#F7B731). */
+export const NYC_TAXI_YELLOW = 0xf7b731;
+
 /** Curated bright sporty BMW-inspired metallic paint palette (avoids near-black in shaded canyons). */
 export const SPORT_COUPE_PALETTE = [
   0xf2f4f7, // Alpine White
@@ -883,12 +886,14 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         attribute float aCarPart;
         uniform float uCarFadeDistance;
         varying float vCarPart;
-        varying float vCarOriginDist;`,
+        varying float vCarOriginDist;
+        varying vec3 vCarLocalPos;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vCarPart = aCarPart;
+        vCarLocalPos = position;
         {
           vec3 carOrigin;
           #ifdef USE_INSTANCING
@@ -915,7 +920,8 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         uniform vec4 uCarLightIntact;
         uniform float uCarBrake;
         varying float vCarPart;
-        varying float vCarOriginDist;`,
+        varying float vCarOriginDist;
+        varying vec3 vCarLocalPos;`,
       )
       .replace(
         '#include <color_fragment>',
@@ -1030,6 +1036,11 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           if ( vCarPart < 0.5 ) {
             // Subtle clearcoat sky Fresnel rim so body creases read vividly in shaded canyons.
             totalEmissiveRadiance += mix( uAnFogColor, vec3( 0.82, 0.90, 1.0 ), 0.45 ) * ( cFresnel * 0.16 * ( 1.0 - uNightFactor * 0.65 ) );
+            // Subtle glowing roof medallion cue on NYC yellow cabs (0 extra draw calls / geometry).
+            float isTaxiYellow = step( 0.72, diffuseColor.r ) * step( 0.32, diffuseColor.g ) * ( 1.0 - step( 0.12, diffuseColor.b ) );
+            if ( isTaxiYellow > 0.5 && vCarLocalPos.y > 1.28 && abs( vCarLocalPos.x ) < 0.24 && abs( vCarLocalPos.z ) < 0.14 ) {
+              totalEmissiveRadiance += vec3( 1.0, 0.78, 0.28 ) * mix( 0.35, 1.55, uNightFactor );
+            }
           } else if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
             // Bright Fresnel sky reflection on greenhouse glass (eliminates pitch-black void).
             totalEmissiveRadiance += mix( uAnFogColor, vec3( 0.78, 0.88, 1.0 ), 0.55 ) * ( ( 0.09 + cFresnel * 0.52 ) * ( 1.0 - uNightFactor * 0.55 ) );

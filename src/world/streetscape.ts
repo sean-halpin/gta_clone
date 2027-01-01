@@ -17,6 +17,7 @@ import { heightCanvasToNormalTexture } from './manhattan/surfaceMaps';
 import { createSeededRandom } from './manhattan/types';
 import { createStreetTreeGeometry, createTreeAtlasTexture } from './trees';
 import {
+  NYC_TAXI_YELLOW,
   SPORT_COUPE_PALETTE,
   createSportCoupeGeometry,
   createSportCoupeMaterial,
@@ -269,31 +270,56 @@ function createSidewalkTexture(): THREE.Texture {
   return tex;
 }
 
-/** Procedural NYC green street name blade CanvasTexture (256x64, crisp white border & text). */
+/** Procedural NYC DOT dark-green street name blade + black-and-white ONE WAY arrow plaque (256x112). */
 function createStreetSignTexture(label: string): THREE.Texture {
   if (typeof document === 'undefined') {
-    return makeFallbackTexture(32, [20, 82, 48, 255], true, 'minor');
+    return makeFallbackTexture(32, [15, 77, 46, 255], true, 'minor');
   }
 
   const w = 256;
-  const h = 64;
+  const h = 112;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#145230';
-    ctx.fillRect(0, 0, w, h);
+    // Upper 60%: authentic NYC DOT dark-green street blade (#0f4d2e)
+    const bladeH = 66;
+    ctx.fillStyle = '#0f4d2e';
+    ctx.fillRect(0, 0, w, bladeH);
 
     ctx.strokeStyle = '#f1f5f9';
     ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, w - 8, h - 8);
+    ctx.strokeRect(4, 4, w - 8, bladeH - 8);
 
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 34px "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, w / 2, h / 2 + 2);
+    ctx.fillText(label, w / 2, bladeH / 2 + 2);
+
+    // Lower 40%: crisp black-and-white ONE WAY arrow plaque
+    const plaqueY = bladeH + 4;
+    const plaqueH = h - plaqueY - 2;
+    ctx.fillStyle = '#14171c';
+    ctx.fillRect(14, plaqueY, w - 28, plaqueH);
+    ctx.fillStyle = '#f4f6f8';
+    ctx.beginPath();
+    ctx.moveTo(22, plaqueY + 6);
+    ctx.lineTo(w - 58, plaqueY + 6);
+    ctx.lineTo(w - 58, plaqueY + 1);
+    ctx.lineTo(w - 22, plaqueY + plaqueH / 2);
+    ctx.lineTo(w - 58, plaqueY + plaqueH - 1);
+    ctx.lineTo(w - 58, plaqueY + plaqueH - 6);
+    ctx.lineTo(22, plaqueY + plaqueH - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#111418';
+    ctx.font = 'bold 21px "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ONE WAY', w / 2 - 12, plaqueY + plaqueH / 2 + 1);
   }
 
   return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
@@ -602,7 +628,11 @@ export function computeCellStreetProps(
   ) {
     const slot = Math.floor(rand() * carCandidates.length);
     const [cx, cz, rotY] = carCandidates[slot];
-    const colorHex = SPORT_COUPE_PALETTE[Math.floor(rand() * SPORT_COUPE_PALETTE.length)];
+    // ~24% of parked NYC vehicles are iconic yellow cabs (#F7B731).
+    const isTaxi = rand() < 0.24;
+    const colorHex = isTaxi
+      ? NYC_TAXI_YELLOW
+      : SPORT_COUPE_PALETTE[Math.floor(rand() * SPORT_COUPE_PALETTE.length)];
     parkedCars.push({ x: cx, z: cz, rotY, colorHex });
   }
 
@@ -660,6 +690,7 @@ export class StreetscapeLibrary {
 
   // Shared prop materials
   private readonly ironMaterial: THREE.MeshStandardMaterial;
+  private readonly signalPoleMaterial: THREE.MeshStandardMaterial;
   private readonly lampLensMaterial: THREE.MeshStandardMaterial;
   private readonly hydrantRedMaterial: THREE.MeshStandardMaterial;
   private readonly silverMaterial: THREE.MeshStandardMaterial;
@@ -685,7 +716,7 @@ export class StreetscapeLibrary {
     const markingsTex = createRoadMarkingsTexture(cellSize, this.sidewalkExtent);
     const lightPoolTex = createLightPoolTexture();
     const contactShadowTex = createContactShadowTexture();
-    const aveSignTex = createStreetSignTexture('5 AVE');
+    const aveSignTex = createStreetSignTexture('5TH AVE');
     const crossSignTex = createStreetSignTexture('W 42 ST');
     const treeGrateTex = createTreeGrateTexture();
     const treeAtlasTex = createTreeAtlasTexture();
@@ -900,21 +931,36 @@ export class StreetscapeLibrary {
     ]);
     this.hydrantCapGeometry = createBoxPart(0.01, 0.01, 0.01, 0, 0, 0);
 
-    // Traffic signal pole + overhanging arm + housing + street name blade sign (#1c5e3a)
+    // NYC Traffic signal pole (dark iron) + school-bus yellow hooded 3-lens housing + pedestrian countdown box.
     this.signalPoleGeometry = mergeBufferGeometries([
-      createCylinderPart(0.08, 0.11, 5.6, 8, 0, 2.8, 0),
-      createBoxPart(0.09, 0.09, 2.4, 0, 5.35, 1.15),
-      createBoxPart(0.28, 0.86, 0.24, 0, 4.92, 2.15),
+      paintColor(createCylinderPart(0.08, 0.11, 5.6, 8, 0, 2.8, 0), 0x262c32),
+      paintColor(createBoxPart(0.09, 0.09, 2.4, 0, 5.35, 1.15), 0x262c32),
+      // School-bus yellow 3-lens traffic signal housing
+      paintColor(createBoxPart(0.32, 0.94, 0.28, 0, 4.92, 2.15), 0xe6a817),
+      // Dark recessed lens visors / hoods
+      paintColor(createBoxPart(0.24, 0.06, 0.14, 0, 5.29, 2.34), 0x1a1e24),
+      paintColor(createBoxPart(0.24, 0.06, 0.14, 0, 5.03, 2.34), 0x1a1e24),
+      paintColor(createBoxPart(0.24, 0.06, 0.14, 0, 4.77, 2.34), 0x1a1e24),
+      // Pedestrian countdown signal box mounted on the pole facing the crosswalk
+      paintColor(createBoxPart(0.28, 0.34, 0.20, 0, 2.72, 0.18), 0x1e2228),
     ]);
-    // Readable NYC street name blade signs (#145230 green + crisp white text).
-    this.streetSignAveGeom = createBoxPart(0.95, 0.24, 0.04, 0, 4.16, 0.0);
-    this.streetSignCrossGeom = createBoxPart(0.04, 0.24, 0.95, 0, 4.42, 0.0);
-    this.signalRedGeom = new THREE.SphereGeometry(0.08, 6, 6);
-    this.signalRedGeom.translate(0, 5.18, 2.28);
+    // Readable NYC DOT dark-green street name blades + ONE WAY plaques (use BoxGeometry to keep [0,1] face UVs!).
+    const aveSignBox = new THREE.BoxGeometry(1.06, 0.44, 0.05);
+    aveSignBox.translate(0, 4.08, 0.0);
+    this.streetSignAveGeom = ensureSequentialIndex(aveSignBox);
+    const crossSignBox = new THREE.BoxGeometry(0.05, 0.44, 1.06);
+    crossSignBox.translate(0, 4.54, 0.0);
+    this.streetSignCrossGeom = ensureSequentialIndex(crossSignBox);
+    const redLens = new THREE.SphereGeometry(0.08, 6, 6);
+    redLens.translate(0, 5.18, 2.29);
+    const pedHand = createBoxPart(0.11, 0.13, 0.025, 0, 2.72, 0.285);
+    this.signalRedGeom = mergeBufferGeometries([redLens, pedHand]) as unknown as THREE.SphereGeometry;
     this.signalAmberGeom = new THREE.SphereGeometry(0.08, 6, 6);
-    this.signalAmberGeom.translate(0, 4.92, 2.28);
-    this.signalGreenGeom = new THREE.SphereGeometry(0.08, 6, 6);
-    this.signalGreenGeom.translate(0, 4.66, 2.28);
+    this.signalAmberGeom.translate(0, 4.92, 2.29);
+    const greenLens = new THREE.SphereGeometry(0.08, 6, 6);
+    greenLens.translate(0, 4.66, 2.29);
+    const pedWalk = createBoxPart(0.11, 0.13, 0.025, 0, 2.72, 0.285);
+    this.signalGreenGeom = mergeBufferGeometries([greenLens, pedWalk]) as unknown as THREE.SphereGeometry;
 
     // Alpha-card street trees + crossed-plane distant impostor in one shared geometry/batch.
     this.treePitGeometry = new THREE.BoxGeometry(1.2, 0.03, 1.2);
@@ -953,6 +999,11 @@ export class StreetscapeLibrary {
     // Shared prop materials use smooth alpha fades across detailFadeNear -> detailFadeFar.
     this.ironMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 }),
+      { distanceFade: true },
+    );
+    // Vertex-colored pole material reuses the existing distanceFade+vertexColors shader variant (0 extra programs).
+    this.signalPoleMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.48, metalness: 0.50 }),
       { distanceFade: true },
     );
     this.lampLensMaterial = injectAnalyticNightLighting(
@@ -1176,8 +1227,8 @@ export class StreetscapeLibrary {
 
     addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats, undefined, hydrantUids);
 
-    // Avenue & cross-street traffic signals share pole mesh (dim bulbs merged into housing to save 1 draw call).
-    addInst('prop-signal-pole', this.signalPoleGeometry, this.ironMaterial, [...signalAveMats, ...signalCrossMats]);
+    // Avenue & cross-street traffic signals share vertex-colored pole/yellow-housing mesh (0 extra draw calls).
+    addInst('prop-signal-pole', this.signalPoleGeometry, this.signalPoleMaterial, [...signalAveMats, ...signalCrossMats]);
     addInst('prop-signal-green-ave', this.signalGreenGeom, this.signalGreenLitMat, signalAveMats);
     addInst('prop-signal-red-cross', this.signalRedGeom, this.signalRedLitMat, signalCrossMats);
 
@@ -1298,6 +1349,7 @@ export class StreetscapeLibrary {
     this.carShadowMaterial.dispose();
 
     this.ironMaterial.dispose();
+    this.signalPoleMaterial.dispose();
     this.lampLensMaterial.dispose();
     this.hydrantRedMaterial.dispose();
     this.silverMaterial.dispose();
