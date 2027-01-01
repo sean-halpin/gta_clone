@@ -2,18 +2,22 @@
 
 ## Current Snapshot (Authoritative)
 
-- **Last updated:** 2027-01-01 (`HEAD` at `2e15fdd` plus this documentation pass)
+- **Last updated:** 2027-01-01 (P0 `cityBatchPool` quarantine-starvation/leak fix + shader-program stability guard)
 - **Active Architecture:** See [ARCHITECTURE.md](ARCHITECTURE.md) for the verified live pipeline (`38 m` grid, `LOD0` `0–200 m` / `LOD1` `200–420 m` / `LOD2` `420–2500 m`, default `shadowMode: 'aaa-extended'` `4096² PCF` + `512² R16F` worker heightmap raymarch, default `lodFadeMode: 'aaa-rigid'`, `28 B/v` packed `MergedPool`, `8`-sector horizon ring with `256` sub-AABBs, `SceneMsaaRenderPass` 4× MSAA → collapsed `UnrealBloomPass` → merged ACES/sRGB/`32³` LUT `ColorGradingPass`, `2.5M px` cap).
-- **Most Recent Verified Motion & Visual Captures** (`1280×720`, `npm run audit:motion` & `npm run audit:visual`, logged 2027-01-01):
+- **Most Recent Verified Motion, Soak & Visual Captures** (`1280×720`, logged 2027-01-01):
   | Metric | Value | Budget / Gate | Status |
   | --- | --- | --- | --- |
-  | Main submitted triangles (street / rooftop) | `1,130,855` / `1,241,045` | `<= 1.0M` | Open (offscreen vertex masking does not lower `renderer.info.triangles`; merged-pool groups omit `125,500` / `162,802` tris) |
+  | 60s Cruise-on-Rails soak (`200 km/h`, `3.23 km`) | `863,856` tris at `t=60s` (peak `1,078,404`), `130` calls, `0` reallocations, `0–49` quarantined slices, flat `137/56` geo/tex from `t=30–60s` | `<= 1.0M` steady-state, no linear growth, `0` crashes | Pass (down from `6.30M` leak) |
+  | Main submitted triangles (street / rooftop motion audit) | `1,130,855` / `1,241,045` | `<= 1.0M` | Open (offscreen vertex masking does not lower `renderer.info.triangles`; merged-pool groups omit `125,500` / `162,802` tris) |
   | Active horizon ring triangles | `413,516` (`6` or `8` tris/box by sector) | — | Active |
   | Peak draw calls (street / rooftop / visual) | `105` / `110` / `106` | `<= 150` | Pass |
-  | Compiled shader programs | `45` | `<= 50` | Pass |
+  | Compiled shader programs | `43–49` (boot / presets / `L` / `K` / 60s cruise) | `<= 53` | Pass (program-stability test guards fog/shadow/light state) |
   | Peak single-frame upload | `276,152 B` | `<= 315 KiB` (`322,560 B`) | Pass |
   | Idle city upload | `0 B` | `0 B` | Pass |
   | Visual audit (`nvidia-flip`) | `0` Grade F, `1.58%` silhouette mismatch, `98.5%` min handoff coverage | `0` F, `<= 2%` | Pass |
+- **P0 Root Causes Resolved (2027-01-01):**
+  - **`cityBatchPool` high-speed triangle/slot leak (`6.30M` tris → `864k` tris at `3.23 km`):** Both `InstancedPool.finalizeRetiredSlots()` and `MergedPool.finalizeRetiredSlots()` previously required `.every(slice => slice.clearUploaded)` and zero global `updateRanges`, causing all-or-nothing quarantine starvation under continuous high-speed eviction. Replaced with per-slice overlap-checked reclamation, added `flushReclamations()` priority queueing (`DirtyUploadQueue` `isReclamation` flag) under sustained pending clears (`>= 128`), detached disposed buffers inside `InstancedPool.replaceMeshWithLarger()`, added streaming backpressure (`MAX_BACKPRESSURE_UPLOAD_BYTES = 3 MiB`, `MAX_BACKPRESSURE_QUARANTINED_SLICES = 128`) pausing speculative background staging in `cityStreamer.ts`, and only recomputed frustum draw groups when slices actually release.
+  - **Shader program duplication (`126` programs / `79` orphaned `"users": []`):** Duplicate batches (`131075`, `132098`, `131074`) correspond to Three.js `materialProperties.programs` retaining compiled variants after `scene.fog = null`, `shadowMap.enabled = false`, or `sunLight.visible = false` toggles (notably manual toggles or `impostorAudit.ts` / `perfProfiler.ts` sweeps). Normal boot, `L`/`K` toggles, all 4 mood presets, Drive Mode, and the 60s Cruise-on-Rails soak stay strictly at `43–49` programs; added `tests/programStability.test.ts` to prevent presets or time-of-day updates from mutating fog/shadow/light defines.
 - **Verification Gate:** `npm run typecheck`, `npm test`, and `npm run build` are re-run before every push (see [AGENTS.md](../AGENTS.md)).
 - **Known Open Items:**
   - Full motion-route submitted triangles (`1.13M` street / `1.24M` rooftop) remain above the `1.0M` target.

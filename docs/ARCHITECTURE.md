@@ -101,7 +101,7 @@ Exact `EffectComposer` pass order (`src/main.ts`):
 
 ### Streaming, Workers & Upload Hygiene
 - **Velocity / Look-Lead Priority Streaming (`src/world/cityStreamer.ts`):** Two-phase `EMPTY → STAGING → READY → COMMITTED` lifecycle (`CORE_SHELL` commits independently of `DETAIL` upload tails), speed-scaled look-ahead lead (`38–60 m`), forward-cone priority, and `18 m` hysteresis.
-- **FIFO `DirtyUploadQueue` (`src/world/cityBatchPool.ts`):** Disjoint aligned ranges, **vertex-before-index** upload ordering, retired-slice quarantine until clear writes upload and render, `315 KiB/frame` combined cap, and `0 B` idle uploads.
+- **FIFO `DirtyUploadQueue` (`src/world/cityBatchPool.ts`):** Disjoint aligned ranges, **vertex-before-index** upload ordering, per-slice overlap-checked retired-slice quarantine (never all-or-nothing) with `flushReclamations()` priority queueing (`isReclamation` flag) under sustained pending clears (`>= 128`), disposed-buffer detachment on pool growth, streaming backpressure (`3 MiB` pending / `128` quarantined slices pausing speculative background staging), `315 KiB/frame` combined cap, and `0 B` idle uploads.
 - **Web Worker Usage:** `src/world/horizonShadow.worker.ts` rasterizes the `512×512 R16F` skyline heightmap off-thread using transferable `Uint16Array` buffers. City mesh generation, Jolt physics stepping, and batch packing run on the main thread.
 
 ### Physics & Frame-Loop Hygiene

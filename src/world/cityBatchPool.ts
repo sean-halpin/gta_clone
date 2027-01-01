@@ -63,7 +63,22 @@ interface QueuedRange {
   chunkKeys: string[];
   categories: number[];
   alignment: number;
+  isReclamation: boolean;
   onComplete: Array<() => void>;
+}
+
+function hasOverlappingUpdateRange(
+  updateRanges: ReadonlyArray<{ start: number; count: number }>,
+  start: number,
+  count: number,
+): boolean {
+  if (updateRanges.length === 0 || count <= 0) return false;
+  const end = start + count;
+  for (let i = 0; i < updateRanges.length; i++) {
+    const r = updateRanges[i];
+    if (start < r.start + r.count && end > r.start) return true;
+  }
+  return false;
 }
 
 /**
@@ -210,6 +225,7 @@ export class DirtyUploadQueue {
     alignment = 1,
     onComplete?: () => void,
     category = 0,
+    isReclamation = false,
   ): void {
     if (count <= 0) return;
     if (!Number.isInteger(alignment) || alignment < 1 || start % alignment !== 0 || count % alignment !== 0) {
@@ -230,6 +246,7 @@ export class DirtyUploadQueue {
       if (start <= rEnd && end >= r.start) {
         r.start = Math.min(r.start, start);
         r.count = Math.max(rEnd, end) - r.start;
+        r.isReclamation = r.isReclamation || isReclamation;
         if (chunkKey) {
           r.chunkKeys.push(chunkKey);
           r.categories.push(category);
@@ -241,7 +258,15 @@ export class DirtyUploadQueue {
     // Keep disjoint chunk slices disjoint. Collapsing after a fixed range count
     // bridged unrelated storefront vertex spans, so flushing one urgent chunk
     // could upload ~280KB from the shared VBO and still leave that chunk pending.
-    list.push({ start, count, chunkKeys: chunkKey ? [chunkKey] : [], categories: chunkKey ? [category] : [], alignment, onComplete: onComplete ? [onComplete] : [] });
+    list.push({
+      start,
+      count,
+      chunkKeys: chunkKey ? [chunkKey] : [],
+      categories: chunkKey ? [category] : [],
+      alignment,
+      isReclamation,
+      onComplete: onComplete ? [onComplete] : [],
+    });
   }
 
   removeBuffer(buf: UpdateableBuffer): void {
@@ -268,6 +293,61 @@ export class DirtyUploadQueue {
     let total = 0;
     for (const ranges of this.pending.values()) total += ranges.length;
     return total;
+  }
+
+  getPendingBytes(): number {
+    let total = 0;
+    for (const [buf, ranges] of this.pending) {
+      const bpe = buf.array.BYTES_PER_ELEMENT;
+      for (let i = 0; i < ranges.length; i++) total += ranges[i].count * bpe;
+    }
+    return total;
+  }
+
+  getPendingReclamationCount(): number {
+    let total = 0;
+    for (const ranges of this.pending.values()) {
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges[i].isReclamation) total += 1;
+      }
+    }
+    return total;
+  }
+
+  /**
+   * Priority pass for retired-slice clear/reclamation uploads so high-speed travel
+   * never starves slot recycling behind speculative new-chunk uploads.
+   */
+  flushReclamations(
+    maxBytes = Number.POSITIVE_INFINITY,
+    onChunkReady?: (chunkKey: string) => void,
+  ): number {
+    if (this.pending.size === 0 || maxBytes <= 0) return 0;
+    let uploadedBytes = 0;
+    for (const [buf, ranges] of Array.from(this.pending.entries())) {
+      for (let i = 0; i < ranges.length && uploadedBytes < maxBytes;) {
+        const r = ranges[i];
+        if (!r.isReclamation) { i += 1; continue; }
+        const byteSize = buf.array.BYTES_PER_ELEMENT;
+        const alignedBudget = Math.floor((maxBytes - uploadedBytes) / byteSize / r.alignment) * r.alignment;
+        const takeCount = Math.min(r.count, alignedBudget);
+        if (takeCount <= 0) break;
+        markDirtyUpdateRange(buf, r.start, takeCount, r.alignment);
+        const bytes = takeCount * byteSize;
+        uploadedBytes += bytes;
+        this.recordUpload(buf, bytes);
+        if (takeCount < r.count) {
+          r.start += takeCount;
+          r.count -= takeCount;
+          break;
+        }
+        ranges.splice(i, 1);
+        this.finishRange(r, onChunkReady);
+      }
+      if (ranges.length === 0) this.pending.delete(buf);
+      if (uploadedBytes >= maxBytes) break;
+    }
+    return uploadedBytes;
   }
 
   getPendingChunkCount(): number {
@@ -531,6 +611,7 @@ class InstancedPool implements PoolEntryBase {
   private capacity: number;
   private hasColorBuffer: boolean;
   private allocationSerial = 0;
+  private reallocationCount = 0;
   private readonly retiredSlices: InstancedSlice[] = [];
   private readonly activeAllocations = new Set<string>();
   private blindAttr: THREE.InstancedBufferAttribute | null = null;
@@ -633,10 +714,17 @@ class InstancedPool implements PoolEntryBase {
     parent: THREE.Group,
     propSlotMap: Map<string, PropSlotRef[]>,
     chunkFadeBuffers: Map<string, ChunkFadeBufferRange[]>,
+    uploads: DirtyUploadQueue,
   ): void {
     const oldMesh = this.mesh;
     const oldMatrices = oldMesh.instanceMatrix.array as Float32Array;
     const oldColors = oldMesh.instanceColor ? (oldMesh.instanceColor.array as Float32Array) : null;
+
+    // Detach superseded GPU buffers from the dirty upload queue before disposing
+    // so queued writes/clears can never linger on dead buffers or stall slot reclamation.
+    uploads.removeBuffer(oldMesh.instanceMatrix);
+    if (oldMesh.instanceColor) uploads.removeBuffer(oldMesh.instanceColor);
+    uploads.removeBuffer(this.slotAttr);
 
     const newMesh = this.createMesh(newCap);
     (newMesh.instanceMatrix.array as Float32Array).set(oldMatrices);
@@ -654,8 +742,15 @@ class InstancedPool implements PoolEntryBase {
     this.slotAttr = new THREE.InstancedBufferAttribute(nextSlotArr, 1).setUsage(THREE.DynamicDrawUsage);
     this.slotAttr.needsUpdate = true;
     this.geometry.setAttribute('aChunkSlot', this.slotAttr);
+    uploads.requireBefore(newMesh.instanceMatrix, this.slotAttr);
+    if (newMesh.instanceColor) uploads.requireBefore(newMesh.instanceMatrix, newMesh.instanceColor);
 
     if (this.isWindow && this.blindAttr && this.lightAttr && this.seedAttr && this.roomAttr && this.fadeAttr) {
+      uploads.removeBuffer(this.blindAttr);
+      uploads.removeBuffer(this.lightAttr);
+      uploads.removeBuffer(this.seedAttr);
+      uploads.removeBuffer(this.roomAttr);
+      uploads.removeBuffer(this.fadeAttr);
       const growAttr = (oldAttr: THREE.InstancedBufferAttribute, itemSize: number) => {
         const nextArr = new Float32Array(newCap * itemSize);
         nextArr.set(oldAttr.array as Float32Array);
@@ -695,6 +790,7 @@ class InstancedPool implements PoolEntryBase {
     parent.add(newMesh);
     this.mesh = newMesh;
     this.capacity = newCap;
+    this.reallocationCount += 1;
     this.slotPool = this.slotPool.cloneWithCapacity(newCap);
     console.warn(`[CityBatchPool] InstancedPool GROW ${this.name} ${oldMesh.instanceMatrix.count} -> ${newCap}`);
   }
@@ -724,7 +820,7 @@ class InstancedPool implements PoolEntryBase {
     let range = this.slotPool.allocate(allocationKey, count);
     if (!range) {
       const newCap = Math.max(this.capacity * 2, this.slotPool.highWaterMark + count + 64);
-      this.replaceMeshWithLarger(newCap, parent, propSlotMap, chunkFadeBuffers);
+      this.replaceMeshWithLarger(newCap, parent, propSlotMap, chunkFadeBuffers, uploads);
       range = this.slotPool.allocate(allocationKey, count)!;
     }
 
@@ -817,12 +913,13 @@ class InstancedPool implements PoolEntryBase {
       this.mesh.instanceMatrix, slice.start * 16, slice.count * 16, chunkKey, `${this.name}.instanceMatrix`, 16,
       () => { slice.clearUploaded = true; },
       slice.category,
+      true,
     );
     let uploadBytes = slice.count * 16 * 4;
 
     if (this.isWindow && this.fadeAttr) {
       (this.fadeAttr.array as Float32Array).fill(1.0, slice.start, slice.start + slice.count);
-      uploads.enqueue(this.fadeAttr, slice.start, slice.count, chunkKey, `${this.name}.aChunkFade`, 1, undefined, slice.category);
+      uploads.enqueue(this.fadeAttr, slice.start, slice.count, chunkKey, `${this.name}.aChunkFade`, 1, undefined, slice.category, true);
       uploadBytes += slice.count * 4;
     }
 
@@ -842,12 +939,48 @@ class InstancedPool implements PoolEntryBase {
     return uploadBytes;
   }
 
-  finalizeRetiredSlots(): void {
-    if (this.retiredSlices.length === 0 || !this.retiredSlices.every((slice) => slice.clearUploaded)) return;
-    if (this.mesh.instanceMatrix.updateRanges.length > 0) return;
-    for (let i = 0; i < this.retiredSlices.length; i++) this.slotPool.release(this.retiredSlices[i].allocationKey);
-    this.retiredSlices.length = 0;
-    this.mesh.count = this.slotPool.highWaterMark;
+  finalizeRetiredSlots(): boolean {
+    if (this.retiredSlices.length === 0) return false;
+    const matrixRanges = this.mesh.instanceMatrix.updateRanges;
+    const fadeRanges = this.isWindow && this.fadeAttr ? this.fadeAttr.updateRanges : null;
+    let releasedAny = false;
+    for (let i = this.retiredSlices.length - 1; i >= 0; i--) {
+      const slice = this.retiredSlices[i];
+      if (!slice.clearUploaded) continue;
+      if (hasOverlappingUpdateRange(matrixRanges, slice.start * 16, slice.count * 16)) continue;
+      if (fadeRanges && hasOverlappingUpdateRange(fadeRanges, slice.start, slice.count)) continue;
+      this.slotPool.release(slice.allocationKey);
+      this.retiredSlices.splice(i, 1);
+      releasedAny = true;
+    }
+    if (releasedAny) {
+      this.mesh.count = this.slotPool.highWaterMark;
+      if (this.activeAllocations.size === 0 && this.mesh.count === 0) {
+        this.mesh.visible = false;
+      }
+    }
+    return releasedAny;
+  }
+
+  getQuarantinedSliceCount(): number {
+    return this.retiredSlices.length;
+  }
+
+  getBufferCapacityBytes(): number {
+    let bytes = this.mesh.instanceMatrix.array.byteLength + this.slotAttr.array.byteLength;
+    if (this.mesh.instanceColor) bytes += this.mesh.instanceColor.array.byteLength;
+    if (this.isWindow) {
+      bytes += (this.blindAttr?.array.byteLength ?? 0) +
+        (this.lightAttr?.array.byteLength ?? 0) +
+        (this.seedAttr?.array.byteLength ?? 0) +
+        (this.roomAttr?.array.byteLength ?? 0) +
+        (this.fadeAttr?.array.byteLength ?? 0);
+    }
+    return bytes;
+  }
+
+  getReallocationCount(): number {
+    return this.reallocationCount;
   }
 
   getAllocatorAudit(): {
@@ -951,6 +1084,7 @@ class MergedPool implements PoolEntryBase {
   mesh: THREE.InstancedMesh;
   private vCapacity: number;
   private iCapacity: number;
+  private reallocationCount = 0;
   private vertexPool: ChunkSlotPool;
   private indexPool: ChunkSlotPool;
   private positionAttr: THREE.BufferAttribute;
@@ -1181,6 +1315,7 @@ class MergedPool implements PoolEntryBase {
       this.iCapacity = newICap;
       this.indexPool = this.indexPool.cloneWithCapacity(newICap);
     }
+    this.reallocationCount += 1;
     this.requireVertexBeforeIndex(uploads);
   }
 
@@ -1330,6 +1465,7 @@ class MergedPool implements PoolEntryBase {
       this.indexAttr, slice.iStart, slice.iCount, chunkKey, `${this.name}.index`, 3,
       () => { slice.clearUploaded = true; },
       slice.category,
+      true,
     );
     // Keep storage quarantined until the zeroed index update was consumed by a
     // render. Reusing these ranges while old GPU indices still reference them
@@ -1338,16 +1474,43 @@ class MergedPool implements PoolEntryBase {
     return slice.iCount * 4;
   }
 
-  finalizeRetiredSlots(): void {
-    if (this.retiredSlices.length === 0 || !this.retiredSlices.every((slice) => slice.clearUploaded)) return;
-    if (this.indexAttr.updateRanges.length > 0) return;
-    for (let i = 0; i < this.retiredSlices.length; i++) {
+  finalizeRetiredSlots(): boolean {
+    if (this.retiredSlices.length === 0) return false;
+    const indexRanges = this.indexAttr.updateRanges;
+    let releasedAny = false;
+    for (let i = this.retiredSlices.length - 1; i >= 0; i--) {
       const slice = this.retiredSlices[i];
+      if (!slice.clearUploaded) continue;
+      if (hasOverlappingUpdateRange(indexRanges, slice.iStart, slice.iCount)) continue;
       this.vertexPool.release(slice.allocationKey);
       this.indexPool.release(slice.allocationKey);
+      this.retiredSlices.splice(i, 1);
+      releasedAny = true;
     }
-    this.retiredSlices.length = 0;
-    this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
+    if (releasedAny) {
+      this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
+      if (this.activeAllocations.size === 0 && this.indexPool.highWaterMark === 0) {
+        this.mesh.visible = false;
+      }
+    }
+    return releasedAny;
+  }
+
+  getQuarantinedSliceCount(): number {
+    return this.retiredSlices.length;
+  }
+
+  getBufferCapacityBytes(): number {
+    return this.positionAttr.array.byteLength +
+      this.normalBuffer.array.byteLength +
+      this.uvAttr.array.byteLength +
+      this.colorBuffer.array.byteLength +
+      this.chunkSlotAttr.array.byteLength +
+      this.indexAttr.array.byteLength;
+  }
+
+  getReallocationCount(): number {
+    return this.reallocationCount;
   }
 
   getAllocatorAudit(): {
@@ -1771,12 +1934,28 @@ export class CityBatchPool {
     return this.uploads.flushForChunk(chunkKey, onChunkReady, maxBytes);
   }
 
+  /** Flushes priority retired-slice clear/reclamation uploads before speculative chunk loads. */
+  flushReclamations(
+    maxBytes = Number.POSITIVE_INFINITY,
+    onChunkReady?: (chunkKey: string) => void,
+  ): number {
+    return this.uploads.flushReclamations(maxBytes, onChunkReady);
+  }
+
   hasPendingUploads(): boolean {
     return this.uploads.hasPending();
   }
 
   getPendingUploadCount(): number {
     return this.uploads.getPendingCount();
+  }
+
+  getPendingUploadBytes(): number {
+    return this.uploads.getPendingBytes();
+  }
+
+  getPendingReclamationCount(): number {
+    return this.uploads.getPendingReclamationCount();
   }
 
   getPendingUploadChunkCount(): number {
@@ -1787,11 +1966,66 @@ export class CityBatchPool {
     return this.uploads.getChunkStats(key).pending > 0;
   }
 
+  getQuarantinedSliceCount(): number {
+    let total = 0;
+    for (const pool of this.instancedPools.values()) total += pool.getQuarantinedSliceCount();
+    for (const pool of this.mergedPools.values()) total += pool.getQuarantinedSliceCount();
+    return total;
+  }
+
   /** Recycles quarantined slices only after their clear range was rendered. */
   finalizeRetiredSlots(): void {
-    for (const pool of this.instancedPools.values()) pool.finalizeRetiredSlots();
-    for (const pool of this.mergedPools.values()) pool.finalizeRetiredSlots();
-    this.applyFrustumGroupBudget();
+    let changed = false;
+    for (const pool of this.instancedPools.values()) changed = pool.finalizeRetiredSlots() || changed;
+    for (const pool of this.mergedPools.values()) changed = pool.finalizeRetiredSlots() || changed;
+    if (changed) this.applyFrustumGroupBudget();
+  }
+
+  /** Lightweight summary for Cruise-on-Rails soak telemetry. */
+  getPoolHealthSnapshot(): {
+    activeSlices: number;
+    freeSlices: number;
+    quarantinedSlices: number;
+    highWaterTotal: number;
+    bufferCapacityBytes: number;
+    reallocationCount: number;
+    pendingUploadBytes: number;
+    pendingUploadItems: number;
+  } {
+    let activeSlices = 0;
+    let freeSlices = 0;
+    let quarantinedSlices = 0;
+    let highWaterTotal = 0;
+    let bufferCapacityBytes = 0;
+    let reallocationCount = 0;
+    for (const pool of this.instancedPools.values()) {
+      const a = pool.getAllocatorAudit();
+      activeSlices += a.activeAllocations;
+      freeSlices += a.slots.freeRangeCount;
+      quarantinedSlices += a.retiredSlices;
+      highWaterTotal += a.slots.highWater;
+      bufferCapacityBytes += pool.getBufferCapacityBytes();
+      reallocationCount += pool.getReallocationCount();
+    }
+    for (const pool of this.mergedPools.values()) {
+      const a = pool.getAllocatorAudit();
+      activeSlices += a.activeAllocations;
+      freeSlices += a.indices.freeRangeCount;
+      quarantinedSlices += a.retiredSlices;
+      highWaterTotal += a.indices.highWater;
+      bufferCapacityBytes += pool.getBufferCapacityBytes();
+      reallocationCount += pool.getReallocationCount();
+    }
+    return {
+      activeSlices,
+      freeSlices,
+      quarantinedSlices,
+      highWaterTotal,
+      bufferCapacityBytes,
+      reallocationCount,
+      pendingUploadBytes: this.uploads.getPendingBytes(),
+      pendingUploadItems: this.uploads.getPendingCount(),
+    };
   }
 
   hasPendingRetiredSlots(): boolean {

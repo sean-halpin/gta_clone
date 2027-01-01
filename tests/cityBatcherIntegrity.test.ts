@@ -27,6 +27,8 @@ function fakeBuffer(bytesPerElement = 4) {
 function consumeRendererRanges(pool: CityBatchPool): void {
   for (const object of pool.group.children) {
     const mesh = object as THREE.InstancedMesh;
+    if (mesh.instanceMatrix) mesh.instanceMatrix.updateRanges.length = 0;
+    if (mesh.instanceColor) mesh.instanceColor.updateRanges.length = 0;
     for (const attribute of Object.values(mesh.geometry.attributes)) {
       if (attribute instanceof THREE.InterleavedBufferAttribute) attribute.data.updateRanges.length = 0;
       else attribute.updateRanges.length = 0;
@@ -491,5 +493,132 @@ describe('city batcher buffer integrity', () => {
     expect(pool.hasPendingRetiredSlots()).toBe(false);
     pool.dispose(propSlots, fades);
     material.dispose();
+  });
+
+  it('releases each retired slice independently without all-or-nothing quarantine starvation', () => {
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    const geom = new THREE.BoxGeometry(1, 1, 1);
+    const makeDynamicCell = (uid: string) => {
+      const group = new THREE.Group();
+      const inst = new THREE.InstancedMesh(geom, material, 2);
+      inst.name = 'prop-parked-car-coupe';
+      inst.userData.propUids = [`${uid}:0`, `${uid}:1`];
+      inst.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 0, 0));
+      inst.setMatrixAt(1, new THREE.Matrix4().makeTranslation(4, 0, 0));
+      inst.count = 2;
+      group.add(inst);
+      group.updateMatrixWorld(true);
+      return group;
+    };
+
+    pool.setChunk('a', makeDynamicCell('a'), 0 | 4, 1, new Map(), propSlots, fades, 1);
+    pool.setChunk('b', makeDynamicCell('b'), 0 | 4, 1, new Map(), propSlots, fades, 2);
+    pool.flushDirtyUploads(Number.POSITIVE_INFINITY);
+    consumeRendererRanges(pool);
+
+    // Retire chunk 'a', flush its reclamation clear, and let a render consume it.
+    pool.removeChunk('a', propSlots, fades);
+    pool.flushReclamations(Number.POSITIVE_INFINITY);
+    consumeRendererRanges(pool);
+
+    // Retire chunk 'b' WITHOUT flushing its clear yet.
+    pool.removeChunk('b', propSlots, fades);
+    pool.finalizeRetiredSlots();
+
+    // Chunk 'a' MUST be released immediately even though chunk 'b' is still pending!
+    const health = pool.getPoolHealthSnapshot();
+    expect(health.quarantinedSlices).toBe(1);
+    expect(health.freeSlices).toBe(1);
+
+    // Flushing and consuming 'b' clears the remaining quarantine and shrinks highWater back to 0.
+    pool.flushReclamations(Number.POSITIVE_INFINITY);
+    consumeRendererRanges(pool);
+    pool.finalizeRetiredSlots();
+    const after = pool.getPoolHealthSnapshot();
+    expect(after.quarantinedSlices).toBe(0);
+    expect(after.highWaterTotal).toBe(0);
+
+    pool.dispose(propSlots, fades);
+    geom.dispose();
+    material.dispose();
+  });
+
+  it('survives 100-chunk high-speed churn under 315 KiB/frame with flat highWater, zero leaks, and 0 B idle uploads', () => {
+    const pool = new CityBatchPool();
+    const wallMat = new THREE.MeshStandardMaterial();
+    const carMat = new THREE.MeshStandardMaterial();
+    const carGeom = new THREE.BoxGeometry(2, 1.5, 4.5);
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    const budget = 315 * 1024;
+    const windowSize = 6;
+    const totalChunks = 120;
+
+    const makeChurnCell = (idx: number) => {
+      const group = new THREE.Group();
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(8, 12, 8), wallMat);
+      wall.name = 'building-base-core';
+      group.add(wall);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.5, 8.2), wallMat);
+      trim.name = 'belt-trim';
+      group.add(trim);
+      const car = new THREE.InstancedMesh(carGeom, carMat, 1);
+      car.name = 'prop-parked-car-coupe';
+      car.userData.propUids = [`churn-${idx}:0`];
+      car.setMatrixAt(0, new THREE.Matrix4().makeTranslation(idx * 2, 0, 0));
+      car.count = 1;
+      group.add(car);
+      group.updateMatrixWorld(true);
+      return group;
+    };
+
+    const tickFrame = () => {
+      let uploaded = pool.flushReclamations(budget);
+      if (uploaded < budget) {
+        uploaded += pool.flushDirtyUploads(Number.POSITIVE_INFINITY, undefined, budget - uploaded);
+      }
+      expect(uploaded).toBeLessThanOrEqual(budget);
+      consumeRendererRanges(pool);
+      pool.finalizeRetiredSlots();
+      return uploaded;
+    };
+
+    let hwAt30 = 0;
+    for (let i = 0; i < totalChunks; i++) {
+      const key = `soak-${i}`;
+      const cell = makeChurnCell(i);
+      pool.setChunk(key, cell, TIER_OUTER_DETAIL | 4, 1, new Map(), propSlots, fades, (i % 200) + 1);
+      if (i >= windowSize) {
+        pool.removeChunk(`soak-${i - windowSize}`, propSlots, fades);
+      }
+      // Run 2 render frames per chunk crossing to mirror continuous high-speed travel.
+      tickFrame();
+      tickFrame();
+      if (i === 30) hwAt30 = pool.getPoolHealthSnapshot().highWaterTotal;
+    }
+
+    // Drain remaining frames after stopping cruise.
+    for (let i = 0; i < 10 && (pool.hasPendingUploads() || pool.hasPendingRetiredSlots()); i++) {
+      tickFrame();
+    }
+    const finalHealth = pool.getPoolHealthSnapshot();
+    expect(finalHealth.quarantinedSlices).toBe(0);
+    expect(finalHealth.pendingUploadItems).toBe(0);
+    expect(finalHealth.pendingUploadBytes).toBe(0);
+    expect(finalHealth.reallocationCount).toBe(0);
+    expect(finalHealth.activeSlices).toBeLessThanOrEqual(windowSize * 4);
+    // High-water mark must stay flat after warm-up (no linear growth over 120 chunks).
+    expect(finalHealth.highWaterTotal).toBeLessThanOrEqual(hwAt30 * 1.25 + 64);
+    // Zero idle uploads once settled.
+    expect(pool.flushReclamations(budget)).toBe(0);
+    expect(pool.flushDirtyUploads(Number.POSITIVE_INFINITY, undefined, budget)).toBe(0);
+
+    pool.dispose(propSlots, fades);
+    carGeom.dispose();
+    wallMat.dispose();
+    carMat.dispose();
   });
 });

@@ -31,6 +31,8 @@ const URGENT_CITY_UPLOAD_BUDGET_BYTES = 300 * 1024;
 // Leave staging headroom inside the user-visible <=24 ceiling. The old wide
 // admission filled every slot on initial load before adjacent forward cells could enter.
 const MAX_PENDING_VISUAL_CHUNKS = 12;
+const MAX_BACKPRESSURE_UPLOAD_BYTES = 3 * 1024 * 1024;
+const MAX_BACKPRESSURE_QUARANTINED_SLICES = 128;
 const NEAR_URGENT_RADIUS_M = 200;
 const CORE_SHELL_HYSTERESIS_M = 50;
 const DETAIL_TIER_HYSTERESIS_M = 40;
@@ -357,10 +359,15 @@ export class CityStreamer {
       this.pendingRemoveQueue.length = 0;
       const pendingBase = this.getPendingVisualCount();
       const pendingPerAddedChunk = CITY_CONFIG.streaming.ditherFadeEnabled ? 2 : 1;
-      const backgroundCapacity = Math.max(
-        0,
-        Math.floor((MAX_PENDING_VISUAL_CHUNKS - pendingBase) / pendingPerAddedChunk),
-      );
+      const underBackpressure =
+        this.batchPool.getPendingUploadBytes() > MAX_BACKPRESSURE_UPLOAD_BYTES ||
+        this.batchPool.getQuarantinedSliceCount() > MAX_BACKPRESSURE_QUARANTINED_SLICES;
+      const backgroundCapacity = underBackpressure
+        ? 0
+        : Math.max(
+            0,
+            Math.floor((MAX_PENDING_VISUAL_CHUNKS - pendingBase) / pendingPerAddedChunk),
+          );
       const urgentCandidates: typeof orderedCandidates = [];
       const backgroundCandidates: typeof orderedCandidates = [];
       for (const candidate of orderedCandidates) {
@@ -708,6 +715,25 @@ export class CityStreamer {
       flushedUploadBytes += this.batchPool.flushDirtyUploads(Number.POSITIVE_INFINITY, (key) => {
         this.lifecycle.markReady(key);
       }, streamUploadBudgetBytes);
+    } else if (streamUploadBudgetBytes > 0) {
+      // Strict reclamation priority when retired slices accumulate (high-speed travel)
+      // or when no close urgent upload is active, so slot reuse can never starve while
+      // sudden close-range turns keep their full frame budget when quarantine is low.
+      const hasUrgentClose =
+        this.pendingAddQueue.length > 0 ||
+        this.pendingTierQueue.length > 0 ||
+        this.urgentUploadChunkKey !== null ||
+        this.tierUploadInFlightKey !== null;
+      const pendingReclamations = this.batchPool.getPendingReclamationCount();
+      if (pendingReclamations > 0 && (!hasUrgentClose || pendingReclamations >= MAX_BACKPRESSURE_QUARANTINED_SLICES)) {
+        const reclamationBudgetBytes = hasUrgentClose
+          ? Math.floor(streamUploadBudgetBytes * 0.20)
+          : streamUploadBudgetBytes;
+        flushedUploadBytes += this.batchPool.flushReclamations(
+          reclamationBudgetBytes,
+          this.markChunkReady,
+        );
+      }
     }
 
     // Drain exactly one highest-priority staged hero cell per frame. Finish all
@@ -989,6 +1015,10 @@ export class CityStreamer {
 
   getLivePoolAuditSummary(): ReturnType<CityBatchPool['getLivePoolAuditSummary']> {
     return this.batchPool.getLivePoolAuditSummary();
+  }
+
+  getPoolHealthSnapshot(): ReturnType<CityBatchPool['getPoolHealthSnapshot']> {
+    return this.batchPool.getPoolHealthSnapshot();
   }
 
   getAllocatedChunkSlotCount(): number {
