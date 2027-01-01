@@ -63,6 +63,7 @@ const OUTER_DETAIL_PREFIXES = [
 
 const LIVE_TOGGLE_NAMES = new Set([
   'prop-lamp-pool',
+  'prop-park-lamp-pool',
   'prop-lamp-cone',
   'prop-faa-beacon',
   'prop-car-contact-shadow',
@@ -87,11 +88,14 @@ const DYNAMIC_PROP_NAMES = new Set([
   'prop-trash-bin',
   'prop-park-bench',
   'prop-park-lamp',
+  'prop-park-lamp-globe',
+  'prop-park-lamp-pool',
 ]);
 // Overlay/light-effect meshes that zero-scale (hide) when their parent prop is displaced or broken.
 const ZERO_ON_DISPLACE_NAMES = new Set([
   'prop-car-contact-shadow',
   'prop-lamp-pool',
+  'prop-park-lamp-pool',
   'prop-lamp-cone',
   'prop-signal-spill',
 ]);

@@ -1480,6 +1480,8 @@ export class CityStreamer {
       obj.visible = CITY_CONFIG.interiors.enabled;
     } else if (obj.name === 'prop-lamp-pool') {
       obj.visible = CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
+    } else if (obj.name === 'prop-park-lamp-pool') {
+      obj.visible = CITY_CONFIG.streetscape.enabled;
     } else if (obj.name === 'prop-lamp-cone') {
       obj.visible = CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.volumetricCones;
     } else if (obj.name === 'prop-faa-beacon') {

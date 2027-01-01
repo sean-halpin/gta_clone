@@ -6,6 +6,10 @@ import {
   injectAnalyticNightLighting,
   updateAnalyticNightUniforms,
 } from '../lighting/analyticNightLighting';
+import {
+  applyStreetFixtureMaterial,
+  evaluateStreetFixtureLightState,
+} from '../lighting/streetFixtureLighting';
 import { type CityConfig, getCellSize } from './config';
 import {
   createBoxPart,
@@ -1008,6 +1012,7 @@ export class StreetscapeLibrary {
   private readonly lampLensGeometry: THREE.BufferGeometry;
   private readonly lightPoolGeometry: THREE.PlaneGeometry;
   private readonly lightPoolMaterial: THREE.ShaderMaterial;
+  private readonly parkLampPoolMaterial: THREE.ShaderMaterial;
   private readonly lampConeGeometry: THREE.CylinderGeometry;
   private readonly lampConeMaterial: THREE.ShaderMaterial;
   private readonly signalSpillGeometry: THREE.PlaneGeometry;
@@ -1165,16 +1170,7 @@ export class StreetscapeLibrary {
     ]);
     poolUniforms.uMap.value = lightPoolTex;
     poolUniforms.uGameplayCameraPos = GAMEPLAY_CAMERA_UNIFORMS.uGameplayCameraPos;
-    this.lightPoolMaterial = new THREE.ShaderMaterial({
-      fog: true,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-      uniforms: poolUniforms,
-      vertexShader: /* glsl */ `
+    const poolVertexShader = /* glsl */ `
         uniform vec3 uGameplayCameraPos;
         varying vec2 vUv;
         varying float vCamDist;
@@ -1187,8 +1183,8 @@ export class StreetscapeLibrary {
           vFogDepth = -mvPosition.z;
           gl_Position = projectionMatrix * mvPosition;
         }
-      `,
-      fragmentShader: /* glsl */ `
+      `;
+    const poolFragmentShader = /* glsl */ `
         uniform sampler2D uMap;
         uniform float uOpacity;
         uniform float uNightFactor;
@@ -1209,7 +1205,45 @@ export class StreetscapeLibrary {
           if (alpha <= 0.002) discard;
           gl_FragColor = vec4(tex.rgb * alpha, alpha);
         }
-      `,
+      `;
+    this.lightPoolMaterial = new THREE.ShaderMaterial({
+      fog: true,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      uniforms: poolUniforms,
+      vertexShader: poolVertexShader,
+      fragmentShader: poolFragmentShader,
+    });
+    // Park globe lamps share the exact same ShaderMaterial GLSL program (0 extra programs)
+    // with uDistantOnly = 0.0 so ground pools read cleanly close-up when legacy street decals are off.
+    const parkPoolUniforms = THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uMap: { value: lightPoolTex },
+        uOpacity: { value: CITY_CONFIG.streetscape.lightPoolIntensity },
+        uNightFactor: { value: 0.0 },
+        uFadeStart: { value: 45.0 },
+        uFadeEnd: { value: 65.0 },
+        uDistantOnly: { value: 0.0 },
+      },
+    ]);
+    parkPoolUniforms.uMap.value = lightPoolTex;
+    parkPoolUniforms.uGameplayCameraPos = GAMEPLAY_CAMERA_UNIFORMS.uGameplayCameraPos;
+    this.parkLampPoolMaterial = new THREE.ShaderMaterial({
+      fog: true,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      uniforms: parkPoolUniforms,
+      vertexShader: poolVertexShader,
+      fragmentShader: poolFragmentShader,
     });
     // Low-poly open-ended volumetric light cone (20 tris, Fresnel-faded additive ShaderMaterial).
     this.lampConeGeometry = new THREE.CylinderGeometry(0.15, 2.6, 5.5, 10, 1, true);
@@ -1490,14 +1524,15 @@ export class StreetscapeLibrary {
     );
     this.lampLensMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
-        color: 0xfff1d6,
+        color: 0xcfd4da,
         emissive: 0xffe4bd,
-        emissiveIntensity: 3.5,
-        roughness: 0.2,
+        emissiveIntensity: 0.0,
+        roughness: 0.22,
         metalness: 0.0,
       }),
       { distanceFade: true, lampLensTaper: true, streetScale: 0.0, storefrontScale: 0.0 },
     );
+    applyStreetFixtureMaterial(this.lampLensMaterial);
     this.hydrantRedMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -1783,9 +1818,21 @@ export class StreetscapeLibrary {
     return { geometry: this.trashBinGeometry, material: this.ironMaterial };
   }
 
+  /** Shared emissive luminaire material synced live across streetlamps and park globe lamps. */
+  getLampLensMaterial(): THREE.MeshStandardMaterial {
+    return this.lampLensMaterial;
+  }
+
+  /** Shared ground light-pool geometry + close-up shader material for park globe lamps (same program as `prop-lamp-pool`). */
+  getParkLampPoolAssets(): { geometry: THREE.PlaneGeometry; material: THREE.ShaderMaterial } {
+    return { geometry: this.lightPoolGeometry, material: this.parkLampPoolMaterial };
+  }
+
   applyLiveConfig(): void {
     updateAnalyticNightUniforms();
     const nightFactor = computeNightFactor();
+    const fixtureState = evaluateStreetFixtureLightState();
+    applyStreetFixtureMaterial(this.lampLensMaterial, fixtureState);
     this.lightPoolMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.lightPoolIntensity;
     this.lightPoolMaterial.uniforms.uNightFactor.value = nightFactor;
     this.lightPoolMaterial.uniforms.uDistantOnly.value = CITY_CONFIG.streetscape.analyticNightLighting
@@ -1793,8 +1840,12 @@ export class StreetscapeLibrary {
       : 0.0;
     this.lightPoolMaterial.visible =
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.lightPoolsEnabled;
-    this.lampConeMaterial.uniforms.uColor.value.set('#ffe4bd');
-    this.lampConeMaterial.uniforms.uOpacity.value = CITY_CONFIG.streetscape.volumetricConeOpacity;
+    this.parkLampPoolMaterial.uniforms.uOpacity.value = fixtureState.poolOpacity;
+    this.parkLampPoolMaterial.uniforms.uNightFactor.value = fixtureState.onFactor;
+    this.parkLampPoolMaterial.visible = CITY_CONFIG.streetscape.enabled;
+    this.lampConeMaterial.uniforms.uColor.value.set(fixtureState.emissiveColorHex);
+    this.lampConeMaterial.uniforms.uOpacity.value =
+      CITY_CONFIG.streetscape.volumetricConeOpacity * fixtureState.onFactor;
     this.lampConeMaterial.visible =
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.volumetricCones;
 
@@ -1840,6 +1891,7 @@ export class StreetscapeLibrary {
     this.lampLensGeometry.dispose();
     this.lightPoolGeometry.dispose();
     this.lightPoolMaterial.dispose();
+    this.parkLampPoolMaterial.dispose();
     this.hydrantRedGeometry.dispose();
     this.hydrantCapGeometry.dispose();
     this.signalPoleGeometry.dispose();

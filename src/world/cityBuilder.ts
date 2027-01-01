@@ -24,6 +24,10 @@ import {
 import { createSeededRandom } from './manhattan/types';
 import { registerAnisotropyTexture } from './textureQuality';
 import {
+  PARK_LAMP_POOL_SCALE,
+  PARK_LAMP_POOL_Y_OFFSET,
+} from '../lighting/streetFixtureLighting';
+import {
   StreetscapeLibrary,
   computeParkFurnishings,
   computeParkLayout,
@@ -212,6 +216,7 @@ export class CityCellBuilder {
     detail: THREE.BufferGeometry;
     bench: THREE.BufferGeometry;
     lamp: THREE.BufferGeometry;
+    lampGlobe: THREE.BufferGeometry;
   };
   private readonly parkMats: {
     lawn: THREE.MeshStandardMaterial;
@@ -669,7 +674,8 @@ export class CityCellBuilder {
       paver: mergeBufferGeometries(paverParts),
       detail: mergeBufferGeometries([...stoneParts, ...plantParts, ...furnishParts]),
       bench: mergeBufferGeometries(makeBenchParts(0, 0, 0, 0)),
-      lamp: mergeBufferGeometries([...localLamp.metal, paintVertexColor(localLamp.globe, 0xfff0cc, 0.95, 1.0)]),
+      lamp: mergeBufferGeometries(localLamp.metal),
+      lampGlobe: localLamp.globe,
     };
     this.parkMats = {
       lawn: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
@@ -733,6 +739,20 @@ export class CityCellBuilder {
       lampMesh.name = 'prop-park-lamp';
       lampMesh.castShadow = false;
       lampMesh.receiveShadow = true;
+
+      // Dedicated globe + ground light pool sharing streetlamp materials/shaders (0 extra programs).
+      const globeMat = this.streetscape.getLampLensMaterial();
+      const globeMesh = new THREE.InstancedMesh(this.parkGeoms.lampGlobe, globeMat, furnishings.lamps.length);
+      globeMesh.name = 'prop-park-lamp-globe';
+      globeMesh.castShadow = false;
+      globeMesh.receiveShadow = false;
+
+      const poolAssets = this.streetscape.getParkLampPoolAssets();
+      const poolMesh = new THREE.InstancedMesh(poolAssets.geometry, poolAssets.material, furnishings.lamps.length);
+      poolMesh.name = 'prop-park-lamp-pool';
+      poolMesh.castShadow = false;
+      poolMesh.receiveShadow = false;
+
       const uids: string[] = [];
       for (let i = 0; i < furnishings.lamps.length; i++) {
         const lp = furnishings.lamps[i];
@@ -741,12 +761,25 @@ export class CityCellBuilder {
         d.scale.set(1, 1, 1);
         d.updateMatrix();
         lampMesh.setMatrixAt(i, d.matrix);
+        globeMesh.setMatrixAt(i, d.matrix);
+
+        d.position.set(lp.x, lp.y + PARK_LAMP_POOL_Y_OFFSET, lp.z);
+        d.scale.set(PARK_LAMP_POOL_SCALE, 1, PARK_LAMP_POOL_SCALE);
+        d.updateMatrix();
+        poolMesh.setMatrixAt(i, d.matrix);
+
         uids.push(`${seed}:parkLamp:${i}`);
       }
       lampMesh.userData.propUids = uids;
+      globeMesh.userData.propUids = uids;
+      poolMesh.userData.propUids = uids;
       lampMesh.instanceMatrix.needsUpdate = true;
+      globeMesh.instanceMatrix.needsUpdate = true;
+      poolMesh.instanceMatrix.needsUpdate = true;
       lampMesh.computeBoundingSphere();
-      park.add(lampMesh);
+      globeMesh.computeBoundingSphere();
+      poolMesh.computeBoundingSphere();
+      park.add(lampMesh, globeMesh, poolMesh);
     }
     if (furnishings.trashBins.length > 0) {
       // Reuse street trash-bin geometry/material so park bins batch into `prop-trash-bin` (0 extra draw calls).

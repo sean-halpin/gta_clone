@@ -184,11 +184,11 @@ describe('city batcher buffer integrity', () => {
     pool.setFrustumVisibleChunks(new Set(keys.filter((_, i) => i % 2 === 0)));
     const mesh = pool.group.children.find((child) => child.name === 'building-base-core') as THREE.InstancedMesh;
     const audit = pool.getLivePoolAuditSummary().find((row) => row.poolName === 'building-base-core')!;
-    expect(mesh.geometry.groups).toHaveLength(23); // 1 base group + the 22-call global split budget.
-    expect(audit.drawGroupCount).toBe(23);
+    expect(mesh.geometry.groups).toHaveLength(21); // 1 base group + the 20-call global split budget.
+    expect(audit.drawGroupCount).toBe(21);
     expect(audit.candidateDrawGroupCount).toBe(30);
     expect(audit.triangles).toBe(720); // Active slices stay allocated, including off-frustum chunks.
-    expect(audit.submittedTriangles).toBe(444); // 7 smallest gaps are bridged to stay in budget.
+    expect(audit.submittedTriangles).toBe(468); // 9 smallest gaps are bridged to stay in budget.
     expect(audit.submittedTriangles).toBeLessThan(60 * 12);
 
     pool.dispose(propSlots, fades);
