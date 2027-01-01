@@ -26,6 +26,7 @@ import { registerAnisotropyTexture } from './textureQuality';
 import {
   StreetscapeLibrary,
   computeParkFurnishings,
+  computeParkLayout,
 } from './streetscape';
 
 function paintVertexColor(g: THREE.BufferGeometry, hex: number, bottomAo = 1.0, topAo = 1.0): THREE.BufferGeometry {
@@ -387,7 +388,6 @@ export class CityCellBuilder {
       park.add(m);
     };
 
-    const half = Math.max(6, (buildingSize - 1.2) * 0.5);
     addSingle('park-lawn', this.parkGeoms.lawn, this.parkMats.lawn, 0, 0.055, 0);
     addSingle('park-paver', this.parkGeoms.paver, this.parkMats.paver, 0, 0, 0);
     addSingle('park-detail', this.parkGeoms.detail, this.parkMats.detail, 0, 0, 0);
@@ -458,26 +458,18 @@ export class CityCellBuilder {
     }
 
     // Four quadrant park trees sharing the alpha-card street-tree asset + impostor batch,
-    // with gentle per-instance tint & silhouette variety.
-    const rng = createWindowRng(seed ^ 0x4f1bbcdc);
+    // placed via computeParkLayout so Jolt trunk colliders match 1:1.
+    const parkLayout = computeParkLayout(buildingSize, seed);
     const treeAssets = this.streetscape.getStreetTreeAssets();
-    const canopyMesh = new THREE.InstancedMesh(treeAssets.geometry, treeAssets.material, 4);
+    const canopyMesh = new THREE.InstancedMesh(treeAssets.geometry, treeAssets.material, parkLayout.trees.length);
     canopyMesh.name = 'park-tree-canopy';
     canopyMesh.castShadow = false;
     canopyMesh.receiveShadow = true;
-    const canopyScale = Math.max(0.6, Math.min(1.6, CITY_CONFIG.trees.canopyScale));
-    const q = half * 0.56;
-    const spots: [number, number][] = [[-q, -q], [q, -q], [-q, q], [q, q]];
     const PARK_TREE_TINTS = [0xf2f7e8, 0xdcebd0, 0xe8f0d4, 0xd2e3c2];
-    spots.forEach(([sx, sz], i) => {
-      const tx = sx + (rng() - 0.5) * 1.1 + Math.sign(sx) * 0.5;
-      const tz = sz + (rng() - 0.5) * 1.1 + Math.sign(sz) * 0.5;
-      const s = (1.0 + rng() * 0.32) * canopyScale;
-      const wScale = s * (0.94 + rng() * 0.14);
-      const hScale = s * (0.94 + rng() * 0.14);
-      d.position.set(tx, 0.11, tz);
-      d.rotation.set(0, rng() * Math.PI * 2, 0);
-      d.scale.set(wScale, hScale, wScale);
+    parkLayout.trees.forEach((t, i) => {
+      d.position.set(t.x, t.y, t.z);
+      d.rotation.set(0, t.rotY, 0);
+      d.scale.set(t.widthScale, t.heightScale, t.widthScale);
       d.updateMatrix();
       canopyMesh.setMatrixAt(i, d.matrix);
       canopyMesh.setColorAt(i, new THREE.Color(PARK_TREE_TINTS[(seed + i * 3) % PARK_TREE_TINTS.length]));

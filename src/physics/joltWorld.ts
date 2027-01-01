@@ -6,7 +6,7 @@ import { getHandlingPreset } from './handlingPresets';
 import { SteeringFilter, type SteeringFilterTuning, type SteeringInputDevice } from './steeringFilter';
 import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
-import { computeCellStreetProps, computeParkFurnishings, STREET_ELEVATION } from '../world/streetscape';
+import { computeCellStreetProps, computeParkFurnishings, computeParkLayout, STREET_ELEVATION } from '../world/streetscape';
 import { shouldKeepSleepingParkedCarCollider } from '../world/parkedCarVisualContract';
 import {
   PARKED_CAR_BODY_CENTER_Y,
@@ -1683,12 +1683,23 @@ export class JoltPhysicsWorld {
     this.addStaticBox(rec, 'curb', bx + swHalf - bevelInset, 0, bz, curbR, curbR, swHalf - bevelInset, 0, 0, Math.PI / 4, 0.75);
     this.addStaticBox(rec, 'curb', bx - swHalf + bevelInset, 0, bz, curbR, curbR, swHalf - bevelInset, 0, 0, Math.PI / 4, 0.75);
 
-    // 3. Solid building footprint or park perimeter walls (exact half-extents).
+    // 3. Solid building footprint OR exact park layout (walls w/ open walkways, piers, fountain, unbreakable trees).
     if (cell.isPark) {
-      const half = this.config.buildingSize * 0.5;
-      const wallH = 0.45;
-      this.addStaticBox(rec, 'building', bx, sy + wallH, bz + half - 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1);
-      this.addStaticBox(rec, 'building', bx, sy + wallH, bz - half + 0.25, half - 1.5, wallH, 0.25, 0, 0, 0, 0.1);
+      const parkLayout = computeParkLayout(this.config.buildingSize, cell.building.seed);
+      for (const w of parkLayout.walls) {
+        this.addStaticBox(rec, 'building', bx + w.x, sy + w.y, bz + w.z, w.hx, w.hy, w.hz, 0, 0, 0, 0.1);
+      }
+      for (const p of parkLayout.piers) {
+        this.addStaticBox(rec, 'building', bx + p.x, sy + p.y, bz + p.z, p.hx, p.hy, p.hz, 0, 0, 0, 0.1);
+      }
+      // Central circular fountain basin (stepped base + main stone rim).
+      const f = parkLayout.fountain;
+      this.addStaticCylinder(rec, 'building', bx, sy + f.baseCenterY, bz, f.baseRadius, f.baseHalfH);
+      this.addStaticCylinder(rec, 'building', bx, sy + f.basinCenterY, bz, f.basinRadius, f.basinHalfH);
+      // Park trees are STRICTLY unbreakable static trunk cylinders matching visual placement.
+      for (const t of parkLayout.trees) {
+        this.addStaticCylinder(rec, 'pole', bx + t.x, sy + t.y + 1.8, bz + t.z, 0.18 * t.scale, 1.8);
+      }
     } else {
       const bHalf = this.config.buildingSize * 0.5;
       const bH = Math.max(12, cell.building.floorCount * 3.5);

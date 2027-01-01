@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CITY_CONFIG, resetCityConfig } from '../src/config/cityConfig';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
-import { StreetscapeLibrary, computeCellStreetProps, computeParkFurnishings } from '../src/world/streetscape';
+import { StreetscapeLibrary, computeCellStreetProps, computeParkFurnishings, computeParkLayout } from '../src/world/streetscape';
 import { CityCellBuilder } from '../src/world/cityBuilder';
 import { buildGlobalInstancedBatches, type PropSlotRef } from '../src/world/cityBatcher';
 import {
@@ -219,6 +219,50 @@ describe('breakable street & park props', () => {
       expect(world.getBrokenPropCount()).toBe(0);
     } finally {
       world.dispose();
+    }
+  });
+
+  it('keeps park perimeter walls, piers, fountain, and unbreakable tree trunks aligned with visuals', () => {
+    resetCityConfig();
+    const seed = 777;
+    const layout = computeParkLayout(24, seed);
+    expect(layout.walls).toHaveLength(8);
+    expect(layout.piers).toHaveLength(8);
+    expect(layout.trees).toHaveLength(4);
+    expect(layout.wallCenterDist).toBeCloseTo(11.4 - 0.24, 4);
+
+    // Every axial walkway entrance (center ±1.5m) must remain completely unobstructed by walls.
+    for (const w of layout.walls) {
+      if (w.hx > w.hz) {
+        // Horizontal N/S wall segment
+        expect(Math.abs(w.x) - w.hx).toBeGreaterThanOrEqual(1.5);
+      } else {
+        // Vertical E/W wall segment
+        expect(Math.abs(w.z) - w.hz).toBeGreaterThanOrEqual(1.5);
+      }
+    }
+
+    // Visual park-tree positions match computeParkLayout 1:1.
+    const builder = new CityCellBuilder(DEFAULT_CITY_CONFIG);
+    try {
+      const base = generateCell(0, 0, DEFAULT_CITY_CONFIG);
+      const parkCell = { ...base, isPark: true, building: { ...base.building, seed } };
+      const group = builder.build(parkCell);
+      let parkTrees: THREE.InstancedMesh | undefined;
+      group.traverse((o) => {
+        if (o instanceof THREE.InstancedMesh && o.name === 'park-tree-canopy') parkTrees = o;
+      });
+      expect(parkTrees).toBeDefined();
+      const m = new THREE.Matrix4();
+      for (let i = 0; i < layout.trees.length; i++) {
+        parkTrees!.getMatrixAt(i, m);
+        expect(m.elements[12]).toBeCloseTo(layout.trees[i].x, 4);
+        expect(m.elements[13]).toBeCloseTo(layout.trees[i].y, 4);
+        expect(m.elements[14]).toBeCloseTo(layout.trees[i].z, 4);
+      }
+      builder.disposeCell(group);
+    } finally {
+      builder.dispose();
     }
   });
 });

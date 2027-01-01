@@ -678,6 +678,47 @@ export interface ParkFurnishingPlacement {
   trashBins: Array<{ x: number; y: number; z: number }>;
 }
 
+export interface ParkBoxColliderDef {
+  x: number;
+  y: number;
+  z: number;
+  hx: number;
+  hy: number;
+  hz: number;
+}
+
+export interface ParkTreePlacement {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  widthScale: number;
+  heightScale: number;
+}
+
+export interface ParkLayout {
+  pad: number;
+  half: number;
+  wallLen: number;
+  wallOffset: number;
+  wallCenterDist: number;
+  pierOffset: number;
+  pierCenterDist: number;
+  walls: ParkBoxColliderDef[];
+  piers: ParkBoxColliderDef[];
+  fountain: {
+    baseRadius: number;
+    baseHalfH: number;
+    baseCenterY: number;
+    basinRadius: number;
+    basinHalfH: number;
+    basinCenterY: number;
+  };
+  trees: ParkTreePlacement[];
+  furnishings: ParkFurnishingPlacement;
+}
+
 /**
  * Single deterministic source of truth for breakable park furnishings (benches,
  * globe lamps, trash receptacles). Shared by both CityCellBuilder visual meshes
@@ -709,6 +750,100 @@ export function computeParkFurnishings(buildingSize: number): ParkFurnishingPlac
     { x: -2.15, y: 0.14, z: -half + 1.2 },
   ];
   return { benches, lamps, trashBins };
+}
+
+/**
+ * Full deterministic park layout (perimeter walls w/ open axial walkways,
+ * entrance piers, central fountain, unbreakable trees, and breakable furnishings)
+ * shared 1:1 between CityCellBuilder and JoltPhysicsWorld so collisions match visuals.
+ */
+export function computeParkLayout(buildingSize: number, seed: number): ParkLayout {
+  const pad = Math.max(12, buildingSize - 1.2);
+  const half = pad * 0.5;
+  const pathHalfW = 1.5;
+  const wallLen = pad * 0.36;
+  const wallOffset = half - wallLen * 0.5 - 0.2;
+  const wallCenterDist = half - 0.24;
+  const pierOffset = pathHalfW + 0.42;
+  const pierCenterDist = half - 0.28;
+
+  const walls: ParkBoxColliderDef[] = [];
+  const piers: ParkBoxColliderDef[] = [];
+  for (const side of [-1, 1] as const) {
+    for (const s of [-1, 1] as const) {
+      // N/S perimeter seat-walls + coping + wrought-iron rail (leave axial walkway open!)
+      walls.push({
+        x: s * wallOffset,
+        y: 0.46,
+        z: side * wallCenterDist,
+        hx: wallLen * 0.5,
+        hy: 0.46,
+        hz: 0.26,
+      });
+      // E/W perimeter seat-walls + coping + wrought-iron rail
+      walls.push({
+        x: side * wallCenterDist,
+        y: 0.46,
+        z: s * wallOffset,
+        hx: 0.26,
+        hy: 0.46,
+        hz: wallLen * 0.5,
+      });
+      // Entrance piers flanking walkways
+      piers.push({
+        x: s * pierOffset,
+        y: 0.555,
+        z: side * pierCenterDist,
+        hx: 0.36,
+        hy: 0.555,
+        hz: 0.36,
+      });
+      piers.push({
+        x: side * pierCenterDist,
+        y: 0.555,
+        z: s * pierOffset,
+        hx: 0.36,
+        hy: 0.555,
+        hz: 0.36,
+      });
+    }
+  }
+
+  const rng = createSeededRandom(seed ^ 0x4f1bbcdc);
+  const canopyScale = Math.max(0.6, Math.min(1.6, CITY_CONFIG.trees.canopyScale));
+  const q = half * 0.56;
+  const spots: Array<[number, number]> = [[-q, -q], [q, -q], [-q, q], [q, q]];
+  const trees: ParkTreePlacement[] = spots.map(([sx, sz]) => {
+    const tx = sx + (rng() - 0.5) * 1.1 + Math.sign(sx) * 0.5;
+    const tz = sz + (rng() - 0.5) * 1.1 + Math.sign(sz) * 0.5;
+    const s = (1.0 + rng() * 0.32) * canopyScale;
+    const rotY = rng() * Math.PI * 2;
+    const widthScale = s * (0.94 + rng() * 0.14);
+    const heightScale = s * (0.94 + rng() * 0.14);
+    return { x: tx, y: 0.11, z: tz, rotY, scale: s, widthScale, heightScale };
+  });
+
+  return {
+    pad,
+    half,
+    wallLen,
+    wallOffset,
+    wallCenterDist,
+    pierOffset,
+    pierCenterDist,
+    walls,
+    piers,
+    fountain: {
+      baseRadius: 2.38,
+      baseHalfH: 0.11,
+      baseCenterY: 0.11,
+      basinRadius: 2.04,
+      basinHalfH: 0.22,
+      basinCenterY: 0.34,
+    },
+    trees,
+    furnishings: computeParkFurnishings(buildingSize),
+  };
 }
 
 /**
