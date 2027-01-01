@@ -19,7 +19,7 @@ describe('Debug Menu Tooltip Coverage Gate', () => {
       }
     }
 
-    expect(total).toBeGreaterThanOrEqual(280);
+    expect(total).toBeGreaterThanOrEqual(265);
     expect(missing).toEqual([]);
     expect(tooShort).toEqual([]);
   });

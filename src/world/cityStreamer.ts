@@ -1350,11 +1350,6 @@ export class CityStreamer {
    */
   getActiveCellKeys(): ReadonlySet<string> {
     this.lifecycle.fillCommittedKeys(this.committedKeysCache);
-    if (CITY_CONFIG.streaming.chunkShellDitherEnabled && this.chunkFadeProgress.size > 0) {
-      for (const fadingKey of this.chunkFadeProgress.keys()) {
-        this.committedKeysCache.delete(fadingKey);
-      }
-    }
     return this.committedKeysCache;
   }
 

@@ -42,11 +42,9 @@ export function restoreCityConfig(): boolean {
       const s = CITY_CONFIG.streaming;
       s.streetDetailRadius = 150;
       s.outerDetailRadius = 165;
-      s.outerDetailPadding = 45;
       s.parkedCarRenderRadius = 165;
       s.detailFadeNear = 120;
       s.detailFadeFar = 160;
-      s.chunkShellDitherEnabled = false;
       s.chunkFadeDuration = 0.25;
       CITY_CONFIG.streetscape.carFadeDistance = 160;
       store.setItem(STORAGE_KEY_STREAMING_MIG, '1');
@@ -84,7 +82,6 @@ export function restoreCityConfig(): boolean {
       CITY_CONFIG.streaming.chunkLoadRadius = 290;
       CITY_CONFIG.streaming.streetDetailRadius = 165;
       CITY_CONFIG.streaming.outerDetailRadius = 165;
-      CITY_CONFIG.streaming.outerDetailPadding = 20;
       CITY_CONFIG.streaming.detailFadeNear = 110;
       CITY_CONFIG.streaming.detailFadeFar = 155;
       CITY_CONFIG.horizon.lod1ProxyRadiusM = 420;

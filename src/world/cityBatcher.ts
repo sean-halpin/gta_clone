@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
 import {
   ensureDistanceFadeMaterial,
-  getChunkFadeMaterial,
 } from '../lighting/analyticNightLighting';
 import { RENDER_ORDER } from '../rendering/renderOrder';
 
@@ -302,23 +301,10 @@ export function* buildGlobalInstancedBatchesIncremental(
       // key by mesh name + material uuid so all windows of one style merge into 1 draw call.
       const isWindow = name.startsWith('interior-windows-');
       const ownerCellKey = String(obj.userData.cellKey ?? cell.userData.cellKey ?? '');
-      const cellFadeVal = cellFades?.get(ownerCellKey) ?? 1.0;
-      const isTransitioningShell =
-        !isWindow &&
-        !isOuterDetail &&
-        !isCulledProp &&
-        CITY_CONFIG.streaming.ditherFadeEnabled &&
-        CITY_CONFIG.streaming.chunkShellDitherEnabled &&
-        cellFadeVal < 0.999 &&
-        mat instanceof THREE.MeshStandardMaterial;
-
-      if (isTransitioningShell) {
-        mat = getChunkFadeMaterial(mat);
-      }
 
       const key = isWindow
         ? `win:${name}:${mat.uuid}`
-        : `std:${mat.uuid}:${geom.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}:${isTransitioningShell ? 1 : 0}`;
+        : `std:${mat.uuid}:${geom.uuid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
 
       let bucket = buckets.get(key);
       if (!bucket) {
@@ -338,13 +324,13 @@ export function* buildGlobalInstancedBatchesIncremental(
           roomKeys: [],
           fadeRanges: [],
           hasWindowAttrs: isWindow,
-          hasChunkFadeAttr: isTransitioningShell,
+          hasChunkFadeAttr: false,
         };
         buckets.set(key, bucket);
       }
 
       const sourceCount = obj instanceof THREE.InstancedMesh ? obj.count : 1;
-      if ((isWindow || isTransitioningShell) && sourceCount > 0) {
+      if (isWindow && sourceCount > 0) {
         const start = bucket.matrices.length;
         const end = start + sourceCount;
         const last = bucket.fadeRanges.at(-1);

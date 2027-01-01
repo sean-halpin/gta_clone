@@ -546,10 +546,6 @@ const AUDIT_FEATURES: AuditFeatureToggle[] = [
   { label: 'Light Pools', requiresRebuild: false, set: (c, v) => { c.streetscape.lightPoolsEnabled = v; } },
   { label: 'Street Trees', requiresRebuild: true, set: (c, v) => { c.streetscape.treesEnabled = v; } },
   { label: 'Parked Cars', requiresRebuild: true, set: (c, v) => { c.streetscape.parkedCarsEnabled = v; } },
-  { label: 'Impostor Detail', requiresRebuild: false, set: (c, v) => {
-    c.horizon.impostorShaderDetail = v;
-    c.horizon.shaderRooftopsEnabled = v;
-  } },
   { label: 'Atmospheric Sky & Clouds', requiresRebuild: false, set: (c, v) => {
     c.skyDome.enabled = v;
     c.skyDome.cloudCoverage = v ? 0.61 : 0;

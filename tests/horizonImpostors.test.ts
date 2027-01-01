@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   ensureDistanceFadeMaterial,
-  getChunkFadeMaterial,
   injectAnalyticNightLighting,
 } from '../src/lighting/analyticNightLighting';
 import { CITY_CONFIG } from '../src/config/cityConfig';
@@ -341,9 +340,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
 
   it('keeps pending visual staging within the configured chunk ceiling', () => {
     const prevDuration = CITY_CONFIG.streaming.chunkFadeDuration;
-    const prevShellDither = CITY_CONFIG.streaming.chunkShellDitherEnabled;
     CITY_CONFIG.streaming.chunkFadeDuration = 2.0;
-    CITY_CONFIG.streaming.chunkShellDitherEnabled = true;
     const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 1 });
     try {
       streamer.update(0, 0);
@@ -352,7 +349,6 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
       expect(streamer.getActiveCellKeys().size).toBeLessThanOrEqual(24);
     } finally {
       CITY_CONFIG.streaming.chunkFadeDuration = prevDuration;
-      CITY_CONFIG.streaming.chunkShellDitherEnabled = prevShellDither;
       streamer.dispose();
     }
   });
@@ -375,25 +371,20 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     ground.dispose();
   });
 
-  it('preserves Early-Z on settled materials while providing cached distance-fade and chunk-fade variants', () => {
+  it('preserves Early-Z on settled materials while providing cached distance-fade variants', () => {
     const baseMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
       isBuildingFacade: true,
     });
     const distMat = ensureDistanceFadeMaterial(baseMat);
-    const fadeMat = getChunkFadeMaterial(baseMat);
 
     expect(distMat).not.toBe(baseMat);
-    expect(fadeMat).not.toBe(baseMat);
     expect(ensureDistanceFadeMaterial(baseMat)).toBe(distMat);
-    expect(getChunkFadeMaterial(baseMat)).toBe(fadeMat);
     expect(baseMat.userData.analyticNightOptions?.distanceFade).toBeFalsy();
     expect(baseMat.userData.analyticNightOptions?.chunkFade).toBeFalsy();
     expect(distMat.userData.analyticNightOptions?.distanceFade).toBe(true);
-    expect(fadeMat.userData.analyticNightOptions?.chunkFade).toBe(true);
 
     baseMat.dispose();
     distMat.dispose();
-    fadeMat.dispose();
   });
 
   it('keeps smooth facade and large-prop fades opaque with local palette anchoring', () => {

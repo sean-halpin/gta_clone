@@ -339,13 +339,11 @@ export interface CityRuntimeConfig {
     chunkLoadRadius: number;
     streetDetailRadius: number;
     outerDetailRadius: number;
-    outerDetailPadding: number;
     /** Parked cars + contact shadows are only batched for chunks within this radius of the camera (m). */
     parkedCarRenderRadius: number;
     frustumCullChunks: boolean;
     quadrantCullingEnabled: boolean;
     ditherFadeEnabled: boolean;
-    chunkShellDitherEnabled: boolean;
     chunkFadeDuration: number;
     deterministicWindowHash: boolean;
     shaderWindowTrim: boolean;
@@ -367,31 +365,21 @@ export interface CityRuntimeConfig {
   horizon: {
     horizonImpostorsEnabled: boolean;
     infiniteGroundEnabled: boolean;
-    impostorShaderDetail: boolean;
     impostorEarlyZOrder: boolean;
     impostorFogEnabled: boolean;
     horizonRadius: number;
     /** Radius where detailed 3D stepped proxies become simplified horizon silhouettes. */
     lod1ProxyRadiusM: number;
     impostorInwardEpsilon: number;
-    impostorLightScale: number;
-    impostorGlassFresnel: number;
-    impostorGlassSpecular: number;
-    impostorBevelStrength: number;
     impostorVertexAoIntensity: number;
     openGlassArea: number;
-    envAmbientLiftColor: string;
-    envAmbientLiftIntensity: number;
     shadowHeightMapEnabled: boolean;
     shadowHeightResolution: '256' | '512';
     shadowHeightSoftness: number;
     shadowHeightStrength: number;
     shadowHeightHandoff: boolean;
-    shaderRooftopsEnabled: boolean;
-    parapetShadowStrength: number;
     rooftopWeathering: number;
     rooftopClutterDensity: number;
-    roofEquipmentEnabled: boolean;
     crownUplightIntensity: number;
     floorBandWeight: number;
     nightPodiumBounce: number;
@@ -727,14 +715,10 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       chunkLoadRadius: HLOD_LOD0_HERO_RADIUS_M,
       streetDetailRadius: 165,
       outerDetailRadius: 165,
-      outerDetailPadding: 20,
       parkedCarRenderRadius: 165,
       frustumCullChunks: true,
       quadrantCullingEnabled: true,
       ditherFadeEnabled: true,
-      // Off by default: the dither variants add ~15 extra shader programs that compile lazily mid-drive
-      // (100-290 ms stalls at 400 km/h). Impostors keep covering fading chunks until they reach 1.0.
-      chunkShellDitherEnabled: false,
       chunkFadeDuration: 0.25,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
@@ -756,30 +740,20 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     horizon: {
       horizonImpostorsEnabled: true,
       infiniteGroundEnabled: true,
-      impostorShaderDetail: true,
       impostorEarlyZOrder: true,
       impostorFogEnabled: true,
       horizonRadius: HLOD_LOD2_HORIZON_RADIUS_M,
       lod1ProxyRadiusM: HLOD_LOD1_PROXY_RADIUS_M,
       impostorInwardEpsilon: 0.0,
-      impostorLightScale: 0.86,
-      impostorGlassFresnel: 1.5,
-      impostorGlassSpecular: 0.26,
-      impostorBevelStrength: 0.45,
       impostorVertexAoIntensity: 1.0,
       openGlassArea: 0.31,
-      envAmbientLiftColor: '#8aa4c2',
-      envAmbientLiftIntensity: 0.1,
       shadowHeightMapEnabled: true,
       shadowHeightResolution: '512',
       shadowHeightSoftness: 5,
       shadowHeightStrength: 0.85,
       shadowHeightHandoff: true,
-      shaderRooftopsEnabled: true,
-      parapetShadowStrength: 0.65,
       rooftopWeathering: 0.7,
       rooftopClutterDensity: 0.75,
-      roofEquipmentEnabled: true,
       crownUplightIntensity: 1,
       floorBandWeight: 1,
       nightPodiumBounce: 0.36,
@@ -911,8 +885,6 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.fogSync.fogColor = '#87b8de';
       c.fogSync.fogNear = 240;
       c.fogSync.fogFar = 950;
-      c.horizon.envAmbientLiftColor = '#8aa4c2';
-      c.horizon.envAmbientLiftIntensity = 0.1;
       c.horizon.shadowHeightStrength = 0.85;
       c.horizon.fogStart = 240;
       c.horizon.fogDensity = 0.00065;
@@ -960,8 +932,6 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.fogSync.fogColor = '#d9a077';
       c.fogSync.fogNear = 160;
       c.fogSync.fogFar = 850;
-      c.horizon.envAmbientLiftColor = '#8c8396';
-      c.horizon.envAmbientLiftIntensity = 0.1;
       c.horizon.shadowHeightStrength = 0.86;
       c.horizon.fogStart = 160;
       c.horizon.fogDensity = 0.00095;
@@ -1003,8 +973,6 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       Object.assign(c.skyDome, NIGHT_PRESET.skyDome);
       Object.assign(c.bloom, NIGHT_PRESET.bloom);
       Object.assign(c.ultraRealism, NIGHT_PRESET.ultraRealism);
-      c.horizon.envAmbientLiftColor = '#c4a682';
-      c.horizon.envAmbientLiftIntensity = 0.14;
       c.horizon.shadowHeightStrength = 0.72;
       c.horizon.fogStart = 190;
       c.horizon.fogDensity = 0.00085;
@@ -1037,8 +1005,6 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.fogSync.fogColor = '#6e7b85';
       c.fogSync.fogNear = 40;
       c.fogSync.fogFar = 520;
-      c.horizon.envAmbientLiftColor = '#7a8794';
-      c.horizon.envAmbientLiftIntensity = 0.12;
       c.horizon.shadowHeightStrength = 0.55;
       c.horizon.fogStart = 40;
       c.horizon.fogDensity = 0.0019;

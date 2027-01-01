@@ -65,7 +65,7 @@ describe('sanitizeVisualConfigOverride', () => {
     });
     expect(clean.lighting).toEqual({ exposure: 4.0, sunIntensity: 0 });
     expect(clean.fog).toEqual({ fogDensity: 0.02, fogStart: 0 });
-    expect(clean.impostors).toEqual({ impostorLightScale: 3.0, openGlassArea: 0.05 });
+    expect(clean.impostors).toEqual({ openGlassArea: 0.05 });
     expect(clean.lut).toEqual({ enabled: true, intensity: 1.0, saturation: 0.5, gain: [1.6, 0.5, 1] });
   });
 

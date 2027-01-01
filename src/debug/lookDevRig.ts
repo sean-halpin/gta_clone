@@ -71,10 +71,6 @@ export interface VisualConfigOverride {
     maxMidFogOpacity: number;
   }>;
   impostors?: Partial<{
-    impostorLightScale: number;
-    impostorGlassFresnel: number;
-    impostorGlassSpecular: number;
-    impostorBevelStrength: number;
     openGlassArea: number;
     canyonBounceIntensity: number;
   }>;
@@ -141,16 +137,8 @@ export function sanitizeVisualConfigOverride(raw: unknown): VisualConfigOverride
   if (src.impostors && typeof src.impostors === 'object') {
     const imp = src.impostors as Record<string, unknown>;
     const clean: NonNullable<VisualConfigOverride['impostors']> = {};
-    const lightS = clampFinite(imp.impostorLightScale, 0.1, 3.0);
-    const fres = clampFinite(imp.impostorGlassFresnel, 0, 3.0);
-    const spec = clampFinite(imp.impostorGlassSpecular, 0, 4.0);
-    const bevel = clampFinite(imp.impostorBevelStrength, 0, 2.0);
     const openGlass = clampFinite(imp.openGlassArea, 0.05, 1.0);
     const canyon = clampFinite(imp.canyonBounceIntensity, 0, 2.5);
-    if (lightS !== undefined) clean.impostorLightScale = lightS;
-    if (fres !== undefined) clean.impostorGlassFresnel = fres;
-    if (spec !== undefined) clean.impostorGlassSpecular = spec;
-    if (bevel !== undefined) clean.impostorBevelStrength = bevel;
     if (openGlass !== undefined) clean.openGlassArea = openGlass;
     if (canyon !== undefined) clean.canyonBounceIntensity = canyon;
     if (Object.keys(clean).length > 0) out.impostors = clean;
