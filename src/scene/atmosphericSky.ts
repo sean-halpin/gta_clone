@@ -256,6 +256,16 @@ export class AtmosphericSky {
     this.cubeCamera.update(this.renderer, this.reflectionScene);
     this.reflection = this.pmrem.fromCubemap(this.cube.texture, this.reflection);
     this.scene.environment = this.reflection.texture;
+    // Pre-warm the cloud slice shader once at startup so raising cloudCoverage later compiles 0 programs.
+    const warmRt = this.buffers[0];
+    const prevScissor = warmRt.scissorTest;
+    warmRt.viewport.set(0, 0, 1, 1);
+    warmRt.scissor.set(0, 0, 1, 1);
+    warmRt.scissorTest = true;
+    this.renderTarget(warmRt, this.cloudMaterial, this.cloudTimer);
+    warmRt.scissorTest = prevScissor;
+    this.cloudReady = false;
+    this.cloudX = 0;
   }
 
   private renderTarget(

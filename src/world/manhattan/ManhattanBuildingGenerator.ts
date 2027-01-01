@@ -1173,8 +1173,16 @@ export class ManhattanBuildingGenerator {
 
     const useTex = CITY_CONFIG.materials.proceduralTextures;
     const useNormals = useTex && CITY_CONFIG.ultraRealism.normalMaps;
-    const useAO = CITY_CONFIG.materials.bakedVertexAO;
     const env = CITY_CONFIG.lighting.envMapIntensity;
+
+    const applyNormalScale = (mat: THREE.MeshStandardMaterial) => {
+      if (!mat.userData.baseNormalScale) {
+        mat.userData.baseNormalScale = mat.normalScale.clone();
+      }
+      const base = mat.userData.baseNormalScale as THREE.Vector2;
+      if (useNormals) mat.normalScale.copy(base);
+      else mat.normalScale.set(0, 0);
+    };
 
     for (const style of ARCHITECTURAL_STYLES) {
       const matSet = this.materials.get(style);
@@ -1183,45 +1191,34 @@ export class ManhattanBuildingGenerator {
       const isBeaux = style === 'beaux-arts';
 
       const nextMap = useTex ? maps.map : null;
-      const nextNormal = useNormals ? maps.normalMap : null;
       const nextRough = useTex ? maps.roughnessMap : null;
 
-      if (
-        matSet.wall.map !== nextMap ||
-        matSet.wall.normalMap !== nextNormal ||
-        matSet.wall.vertexColors !== useAO
-      ) {
+      // Keep normalMap and vertexColors permanently bound so toggling normalMaps or
+      // bakedVertexAO never triggers WebGL shader program recompilation.
+      if (matSet.wall.map !== nextMap || matSet.wall.roughnessMap !== nextRough) {
         matSet.wall.map = nextMap;
-        matSet.wall.normalMap = nextNormal;
         matSet.wall.roughnessMap = nextRough;
-        matSet.wall.vertexColors = useAO;
         matSet.wall.needsUpdate = true;
       }
+      applyNormalScale(matSet.wall);
       matSet.wall.roughness = useTex ? 1.0 : 0.78;
 
-      if (matSet.baseWall.vertexColors !== useAO || (isBeaux && matSet.baseWall.normalMap !== nextNormal)) {
-        if (isBeaux) {
-          matSet.baseWall.map = nextMap;
-          matSet.baseWall.normalMap = nextNormal;
-          matSet.baseWall.roughnessMap = nextRough;
-        }
-        matSet.baseWall.vertexColors = useAO;
+      if (isBeaux && (matSet.baseWall.map !== nextMap || matSet.baseWall.roughnessMap !== nextRough)) {
+        matSet.baseWall.map = nextMap;
+        matSet.baseWall.roughnessMap = nextRough;
         matSet.baseWall.needsUpdate = true;
       }
+      applyNormalScale(matSet.baseWall);
 
-      if (matSet.trim.normalMap !== nextNormal || matSet.trim.vertexColors !== useAO) {
-        matSet.trim.map = useTex && !isIntl ? maps.map : null;
-        matSet.trim.normalMap = nextNormal;
+      const nextTrimMap = useTex && !isIntl ? maps.map : null;
+      if (matSet.trim.map !== nextTrimMap || matSet.trim.roughnessMap !== nextRough) {
+        matSet.trim.map = nextTrimMap;
         matSet.trim.roughnessMap = nextRough;
-        matSet.trim.vertexColors = useAO;
         matSet.trim.needsUpdate = true;
       }
+      applyNormalScale(matSet.trim);
 
-      if (matSet.spandrel.vertexColors !== useAO || (!isIntl && matSet.spandrel.normalMap !== nextNormal)) {
-        matSet.spandrel.normalMap = isIntl ? null : nextNormal;
-        matSet.spandrel.vertexColors = useAO;
-        matSet.spandrel.needsUpdate = true;
-      }
+      if (!isIntl) applyNormalScale(matSet.spandrel);
 
       // Update envMapIntensity across all building materials; keep International steel mullions >= 0.52 at night.
       for (const m of Object.values(matSet)) {

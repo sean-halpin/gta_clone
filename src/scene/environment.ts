@@ -201,67 +201,65 @@ export function setupEnvironment(
     if (!sky && targetRenderer) sky = new AtmosphericSky(targetRenderer, scene, config);
     sky?.applyConfig();
 
-    if (CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode) {
+    // Keep THREE.Fog attached during normal operation (pushing near/far far out when disabled)
+    // so toggling fogSync.enabled never flips USE_FOG and recompiles ~25 shader programs.
+    const fogActive = CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode;
+    if (CITY_CONFIG.diagnostics.seamCalibrationMode) {
+      scene.fog = null;
+    } else if (fogActive) {
+      const fogNear = CITY_CONFIG.fogSync.fogNear;
+      const fogFar = Math.max(fogNear + 10, CITY_CONFIG.fogSync.fogFar);
       if (scene.fog instanceof THREE.Fog) {
         scene.fog.color.copy(horizonCol);
-        scene.fog.near = CITY_CONFIG.fogSync.fogNear;
-        scene.fog.far = Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar);
+        scene.fog.near = fogNear;
+        scene.fog.far = fogFar;
       } else {
-        scene.fog = new THREE.Fog(
-          horizonCol.clone(),
-          CITY_CONFIG.fogSync.fogNear,
-          Math.max(CITY_CONFIG.fogSync.fogNear + 10, CITY_CONFIG.fogSync.fogFar),
-        );
+        scene.fog = new THREE.Fog(horizonCol.clone(), fogNear, fogFar);
       }
     } else {
-      scene.fog = null;
+      if (scene.fog instanceof THREE.Fog) {
+        scene.fog.color.copy(horizonCol);
+        scene.fog.near = 1e7;
+        scene.fog.far = 2e7;
+      } else {
+        scene.fog = new THREE.Fog(horizonCol.clone(), 1e7, 2e7);
+      }
     }
 
-    // Lighting, Hemisphere sky/ground bounce, & PMREM environment parity
+    // Lighting, Hemisphere sky/ground bounce, & PMREM environment parity.
+    // Zero intensities instead of toggling light.visible / shadowMap.enabled / castShadow
+    // so shader programs never recompile with NUM_DIR_LIGHTS=0 or non-shadow variants.
     const l = CITY_CONFIG.lighting;
     const shadowModeChanged = applyShadowModeGeometry(l.shadowMode, targetRenderer);
-    sunLight.visible = l.enabled;
-    hemiLight.visible = l.enabled;
-    ambientLight.visible = l.enabled;
+    const lightMul = l.enabled ? 1 : 0;
+    sunLight.visible = true;
+    hemiLight.visible = true;
+    ambientLight.visible = true;
     sunLight.color.set(l.sunColor);
-    sunLight.intensity = l.sunIntensity * l.sunContrastScale;
+    sunLight.intensity = l.sunIntensity * l.sunContrastScale * lightMul;
     hemiLight.color.set(l.hemiSkyColor);
     hemiLight.groundColor.set(l.hemiGroundColor);
-    hemiLight.intensity = l.hemiIntensity * l.ambientFillScale;
+    hemiLight.intensity = l.hemiIntensity * l.ambientFillScale * lightMul;
     ambientLight.color.set(l.ambientColor);
-    ambientLight.intensity = l.ambientIntensity * l.ambientFillScale;
-    const shadowToggleChanged = sunLight.castShadow !== l.shadowsEnabled;
-    sunLight.castShadow = l.shadowsEnabled;
-    sunLight.shadow.intensity = THREE.MathUtils.clamp(l.shadowDarkness, 0, 1);
+    ambientLight.intensity = l.ambientIntensity * l.ambientFillScale * lightMul;
+    const shadowIntensityTarget = l.shadowsEnabled && l.enabled ? THREE.MathUtils.clamp(l.shadowDarkness, 0, 1) : 0;
+    const shadowToggleChanged = (sunLight.shadow.intensity > 0) !== (shadowIntensityTarget > 0);
+    sunLight.castShadow = true;
+    sunLight.shadow.intensity = shadowIntensityTarget;
     const maxFade = l.shadowMode === 'aaa-extended' ? MAX_SHADOW_FADE_END_AAA : MAX_SHADOW_FADE_END;
-    const defaultStart = activeMetrics.fadeStart;
-    const defaultEnd = activeMetrics.fadeEnd;
-    if (l.shadowMode === 'aaa-extended') {
-      const fadeEnd = THREE.MathUtils.clamp(
-        Number.isFinite(l.shadowFadeEnd) && l.shadowFadeEnd > 105 ? l.shadowFadeEnd : defaultEnd,
-        1,
-        maxFade,
-      );
-      SHADOW_FADE_UNIFORMS.uShadowFadeEnd.value = fadeEnd;
-      SHADOW_FADE_UNIFORMS.uShadowFadeStart.value = THREE.MathUtils.clamp(
-        Number.isFinite(l.shadowFadeStart) && l.shadowFadeStart > 65 ? l.shadowFadeStart : defaultStart,
-        0,
-        fadeEnd - 1,
-      );
-    } else {
-      const fadeEnd = THREE.MathUtils.clamp(
-        Number.isFinite(l.shadowFadeEnd) ? l.shadowFadeEnd : MAX_SHADOW_FADE_END,
-        1,
-        MAX_SHADOW_FADE_END,
-      );
-      SHADOW_FADE_UNIFORMS.uShadowFadeEnd.value = fadeEnd;
-      SHADOW_FADE_UNIFORMS.uShadowFadeStart.value = THREE.MathUtils.clamp(
-        Number.isFinite(l.shadowFadeStart) ? l.shadowFadeStart : fadeEnd * (2 / 3),
-        0,
-        fadeEnd - 1,
-      );
-    }
-    scene.environmentIntensity = l.envMapIntensity * l.ambientFillScale;
+    const fadeEnd = THREE.MathUtils.clamp(
+      Number.isFinite(l.shadowFadeEnd) ? l.shadowFadeEnd : activeMetrics.fadeEnd,
+      1,
+      maxFade,
+    );
+    const fadeStart = THREE.MathUtils.clamp(
+      Number.isFinite(l.shadowFadeStart) ? l.shadowFadeStart : activeMetrics.fadeStart,
+      0,
+      fadeEnd - 1,
+    );
+    SHADOW_FADE_UNIFORMS.uShadowFadeEnd.value = fadeEnd;
+    SHADOW_FADE_UNIFORMS.uShadowFadeStart.value = fadeStart;
+    scene.environmentIntensity = l.envMapIntensity * l.ambientFillScale * lightMul;
 
     updateSunVector();
     const sunDirectionChanged = sunLight.position.x !== lastSnapX + sunOffset.x ||
@@ -273,9 +271,9 @@ export function setupEnvironment(
 
     if (targetRenderer) {
       targetRenderer.toneMappingExposure = l.exposure;
-      targetRenderer.shadowMap.enabled = l.shadowsEnabled;
+      targetRenderer.shadowMap.enabled = true;
       targetRenderer.shadowMap.autoUpdate = l.shadowAutoUpdate;
-      if (shadowToggleChanged || sunDirectionChanged || shadowModeChanged) {
+      if (l.shadowsEnabled && (shadowToggleChanged || sunDirectionChanged || shadowModeChanged)) {
         targetRenderer.shadowMap.needsUpdate = true;
       }
     }
