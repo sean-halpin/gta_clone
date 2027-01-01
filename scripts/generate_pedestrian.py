@@ -1,0 +1,2368 @@
+#!/usr/bin/env python3
+"""
+Generate the GTA IV-style low-poly pedestrian hero asset for gta_clone.
+
+Run headless with Blender 5.x:
+    /Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/generate_pedestrian.py
+    # optional: --skip-previews  (skip Cycles preview renders, faster iteration)
+
+Outputs:
+    public/assets/characters/pedestrian_hero.glb   (rigged, skinned, 7 actions)
+    output/pedestrian_spec.json                    (verified bounds, fit, actions, physics metadata)
+    output/pedestrian_hero.blend                   (editable Blender source scene)
+    output/previews/pedestrian/*.jpg               (studio / action / car-fit renders)
+
+Coordinate contract:
+    Blender source: -Y forward, +Z up, X = character left (+X on the left limb meshes).
+    Exported glTF:  +Z forward, +Y up, X = character left; tyres/road ground at Y = 0.
+    Car-local driver anchors use the same glTF space as public/assets/cars/sports_coupe_hero.glb
+    (steering wheel pivot (-0.36, 0.785, 0.31), driver at -X side door/driver seat).
+"""
+
+import bpy
+import bmesh
+import json
+import math
+import os
+import sys
+from mathutils import Vector, Quaternion, Matrix, Euler
+
+# ---------------------------------------------------------------------------
+# Paths & configuration
+# ---------------------------------------------------------------------------
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(SCRIPT_DIR)
+CHAR_DIR = os.path.join(ROOT_DIR, "public", "assets", "characters")
+OUTPUT_DIR = os.path.join(ROOT_DIR, "output")
+PREVIEW_DIR = os.path.join(OUTPUT_DIR, "previews", "pedestrian")
+GLB_PATH = os.path.join(CHAR_DIR, "pedestrian_hero.glb")
+SPEC_PATH = os.path.join(OUTPUT_DIR, "pedestrian_spec.json")
+BLEND_PATH = os.path.join(OUTPUT_DIR, "pedestrian_hero.blend")
+
+FPS = 30
+RENDER_PREVIEWS = "--skip-previews" not in sys.argv
+SAVE_BLEND = "--no-blend" not in sys.argv
+
+# ---------------------------------------------------------------------------
+# Car / driver fitting constants (glTF car-local space, derived from generate_coupe.py)
+# ---------------------------------------------------------------------------
+CAR_STEER_PIVOT = Vector((-0.36, 0.785, 0.31))
+CAR_STEER_PIVOT_QUAT = Quaternion((1.0, 0.0, 0.0), math.radians(-68.0))
+CAR_STEER_RADIUS = 0.172
+CAR_SEAT_CUSHION_TOP_Y = 0.445
+CAR_FLOOR_TOP_Y = 0.28
+CAR_ROOF_INTERIOR_MIN_Y = 1.36
+CAR_DOOR_HANDLE = Vector((-0.88, 0.81, -0.46))
+DRIVER_ROOT_GLTF = (-0.36, -0.445, -0.13)
+OUTSIDE_ROOT_GLTF = (-1.28, 0.0, -0.40)
+OUTSIDE_YAW_DEG = 90.0
+STEER_MAX_DEG = 28.0
+HAND_REST_WRIST_GLTF = {
+    "L": Vector((0.285, 0.855, 0.0)),
+    "R": Vector((-0.285, 0.855, 0.0)),
+}
+
+# ---------------------------------------------------------------------------
+# Coordinate helpers
+# ---------------------------------------------------------------------------
+def g2b(v):
+    """glTF (+Z forward, +Y up) -> Blender (-Y forward, +Z up)."""
+    if isinstance(v, (tuple, list)):
+        x, y, z = v
+    else:
+        x, y, z = v.x, v.y, v.z
+    return Vector((x, -z, y))
+
+
+def b2g(v):
+    """Blender (-Y forward, +Z up) -> glTF (+Z forward, +Y up)."""
+    return Vector((v.x, v.z, -v.y))
+
+
+def b2g_tuple(v):
+    p = b2g(v)
+    return [round(p.x, 4), round(p.y, 4), round(p.z, 4)]
+
+
+def clamp(x, lo, hi):
+    return lo if x < lo else hi if x > hi else x
+
+
+def smoothstep(a, b, x):
+    if a == b:
+        return 0.0 if x < a else 1.0
+    t = clamp((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def vlerp(a, b, t):
+    return Vector(a) * (1.0 - t) + Vector(b) * t
+
+
+def sample_keys(t, keys, ease=True):
+    """Piecewise interpolation over [(time, value), ...]; values can be float/Vector/tuple."""
+    if t <= keys[0][0]:
+        return keys[0][1]
+    if t >= keys[-1][0]:
+        return keys[-1][1]
+    for i in range(len(keys) - 1):
+        t0, v0 = keys[i]
+        t1, v1 = keys[i + 1]
+        if t0 <= t <= t1:
+            u = (t - t0) / max(t1 - t0, 1e-9)
+            if ease:
+                u = u * u * (3.0 - 2.0 * u)
+            if isinstance(v0, (int, float)):
+                return v0 + (v1 - v0) * u
+            return vlerp(v0, v1, u)
+    return keys[-1][1]
+
+
+def srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def hex_lin(h):
+    h = h.lstrip("#")
+    return tuple(srgb_to_linear(int(h[i:i + 2], 16) / 255.0) for i in (0, 2, 4))
+
+
+def local_euler(pitch=0.0, roll=0.0, yaw=0.0):
+    """Quaternion in armature rest axes: yaw(Z) * roll(Y) * pitch(X), radians."""
+    return (
+        Quaternion((0.0, 0.0, 1.0), yaw)
+        @ Quaternion((0.0, 1.0, 0.0), roll)
+        @ Quaternion((1.0, 0.0, 0.0), pitch)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Scene / materials
+# ---------------------------------------------------------------------------
+def clear_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for block in (bpy.data.meshes, bpy.data.materials, bpy.data.armatures,
+                  bpy.data.actions, bpy.data.cameras, bpy.data.lights):
+        for item in list(block):
+            if item.users == 0:
+                block.remove(item)
+
+
+def make_material(name, base_hex, roughness=0.75, metallic=0.0):
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    rgb = hex_lin(base_hex)
+    bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    mat.diffuse_color = (*rgb, 1.0)
+    return mat
+
+
+MAT_DEFS = [
+    ("skin", "#b98263", 0.58, 0.0),
+    ("hair", "#241b16", 0.82, 0.0),
+    ("jacket", "#3f493a", 0.78, 0.0),
+    ("trim", "#2b302b", 0.86, 0.0),
+    ("hoodie", "#858580", 0.90, 0.0),
+    ("denim", "#2e3e55", 0.86, 0.0),
+    ("boots", "#33231a", 0.52, 0.0),
+    ("accent", "#1a1a1b", 0.62, 0.0),
+    ("eye_white", "#d7d2c7", 0.32, 0.0),
+]
+
+
+def create_materials():
+    mats = {}
+    ordered = []
+    for name, hexc, rough, metal in MAT_DEFS:
+        mat = make_material(f"ped_{name}", hexc, rough, metal)
+        mats[name] = mat
+        ordered.append(mat)
+    return mats, ordered
+
+
+# ---------------------------------------------------------------------------
+# Skeleton
+# ---------------------------------------------------------------------------
+# Bones use Blender rest coordinates: -Y forward, +Z up, +X = character LEFT.
+BONE_SPECS = [
+    ("root", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.12), False),
+    ("pelvis", "root", (0.0, 0.0, 0.94), (0.0, 0.0, 1.03), False),
+    ("spine_01", "pelvis", (0.0, 0.0, 1.03), (0.0, 0.0, 1.15), True),
+    ("spine_02", "spine_01", (0.0, 0.0, 1.15), (0.0, 0.0, 1.27), True),
+    ("spine_03", "spine_02", (0.0, 0.0, 1.27), (0.0, 0.0, 1.43), True),
+    ("neck", "spine_03", (0.0, 0.0, 1.43), (0.0, 0.0, 1.52), True),
+    ("head", "neck", (0.0, 0.0, 1.52), (0.0, 0.0, 1.76), True),
+    ("clavicle_L", "spine_03", (0.025, 0.0, 1.385), (0.20, 0.0, 1.39), False),
+    ("upperarm_L", "clavicle_L", (0.20, 0.0, 1.39), (0.255, 0.0, 1.105), True),
+    ("forearm_L", "upperarm_L", (0.255, 0.0, 1.105), (0.285, 0.0, 0.855), True),
+    ("hand_L", "forearm_L", (0.285, 0.0, 0.855), (0.295, -0.018, 0.735), True),
+    ("clavicle_R", "spine_03", (-0.025, 0.0, 1.385), (-0.20, 0.0, 1.39), False),
+    ("upperarm_R", "clavicle_R", (-0.20, 0.0, 1.39), (-0.255, 0.0, 1.105), True),
+    ("forearm_R", "upperarm_R", (-0.255, 0.0, 1.105), (-0.285, 0.0, 0.855), True),
+    ("hand_R", "forearm_R", (-0.285, 0.0, 0.855), (-0.295, -0.018, 0.735), True),
+    ("thigh_L", "pelvis", (0.10, 0.0, 0.94), (0.105, 0.0, 0.51), False),
+    ("shin_L", "thigh_L", (0.105, 0.0, 0.51), (0.11, 0.0, 0.105), True),
+    ("foot_L", "shin_L", (0.11, 0.0, 0.105), (0.11, -0.15, 0.035), True),
+    ("toe_L", "foot_L", (0.11, -0.15, 0.035), (0.11, -0.255, 0.035), True),
+    ("thigh_R", "pelvis", (-0.10, 0.0, 0.94), (-0.105, 0.0, 0.51), False),
+    ("shin_R", "thigh_R", (-0.105, 0.0, 0.51), (-0.11, 0.0, 0.105), True),
+    ("foot_R", "shin_R", (-0.11, 0.0, 0.105), (-0.11, -0.15, 0.035), True),
+    ("toe_R", "foot_R", (-0.11, -0.15, 0.035), (-0.11, -0.255, 0.035), True),
+]
+BONE_NAMES = [b[0] for b in BONE_SPECS]
+BONE_PARENT = {b[0]: b[1] for b in BONE_SPECS}
+BONE_REST_HEAD = {b[0]: Vector(b[2]) for b in BONE_SPECS}
+BONE_REST_TAIL = {b[0]: Vector(b[3]) for b in BONE_SPECS}
+BONE_REST_VEC = {n: (BONE_REST_TAIL[n] - BONE_REST_HEAD[n]) for n in BONE_NAMES}
+BONE_ORDER = [b[0] for b in BONE_SPECS]
+
+
+def build_armature():
+    arm_data = bpy.data.armatures.new("ped_rig_data")
+    arm_obj = bpy.data.objects.new("ped_rig", arm_data)
+    bpy.context.collection.objects.link(arm_obj)
+    bpy.context.view_layer.objects.active = arm_obj
+    arm_obj.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    ebones = {}
+    for name, parent, head, tail, connect in BONE_SPECS:
+        eb = arm_data.edit_bones.new(name)
+        eb.head = head
+        eb.tail = tail
+        eb.roll = 0.0
+        if parent:
+            eb.parent = ebones[parent]
+            eb.use_connect = connect
+        ebones[name] = eb
+    bpy.ops.object.mode_set(mode="OBJECT")
+    arm_obj.show_in_front = True
+    arm_obj.data.display_type = "OCTAHEDRAL"
+    arm_obj["asset"] = "pedestrian_gta4"
+    arm_obj["rig_version"] = 1
+    arm_obj["units"] = "meters"
+    arm_obj["actions"] = "Walk,Run,EnterCar,SitCar,ExitCar,SteerCar,Ragdoll"
+    return arm_obj
+
+
+# ---------------------------------------------------------------------------
+# Mesh building helpers
+# ---------------------------------------------------------------------------
+def ring_xy(cx, cy, z, rx, ry, n=12, exp=2.2, phase=0.0):
+    pts = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n + phase
+        ca, sa = math.cos(a), math.sin(a)
+        ex = 2.0 / exp
+        x = math.copysign(abs(ca) ** ex, ca) * rx
+        y = math.copysign(abs(sa) ** ex, sa) * ry
+        pts.append(Vector((cx + x, cy + y, z)))
+    return pts
+
+
+def ring_xz(cx, cy, cz, rx, ry, n=10, exp=2.2, phase=0.0):
+    pts = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n + phase
+        ca, sa = math.cos(a), math.sin(a)
+        ex = 2.0 / exp
+        x = math.copysign(abs(ca) ** ex, ca) * rx
+        y = math.copysign(abs(sa) ** ex, sa) * ry
+        pts.append(Vector((cx + x, cy, cz + y)))
+    return pts
+
+
+def add_loft(bm, rings, mat_idx, cap_start=True, cap_end=True, cap_mat=None):
+    """Connect rings of equal vertex count with quads and optional fan caps."""
+    vrings = []
+    for ring in rings:
+        vrings.append([bm.verts.new(p) for p in ring])
+    n = len(rings[0])
+    for r0, r1 in zip(vrings[:-1], vrings[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            try:
+                f = bm.faces.new((r0[i], r0[j], r1[j], r1[i]))
+                f.material_index = mat_idx
+                f.smooth = True
+            except ValueError:
+                pass
+    c_mat = mat_idx if cap_mat is None else cap_mat
+    if cap_start:
+        center = sum((p for p in rings[0]), Vector()) / n
+        cv = bm.verts.new(center)
+        for i in range(n):
+            j = (i + 1) % n
+            try:
+                f = bm.faces.new((cv, vrings[0][j], vrings[0][i]))
+                f.material_index = c_mat
+                f.smooth = False
+            except ValueError:
+                pass
+    if cap_end:
+        center = sum((p for p in rings[-1]), Vector()) / n
+        cv = bm.verts.new(center)
+        for i in range(n):
+            j = (i + 1) % n
+            try:
+                f = bm.faces.new((cv, vrings[-1][i], vrings[-1][j]))
+                f.material_index = c_mat
+                f.smooth = False
+            except ValueError:
+                pass
+    return vrings
+
+
+def add_ellipsoid(bm, center, radii, mat_idx, segs=10, rings=6):
+    cx, cy, cz = center
+    rx, ry, rz = radii
+    lat_steps = rings
+    ring_verts = []
+    for j in range(1, lat_steps):
+        lat = -math.pi * 0.5 + math.pi * j / lat_steps
+        cl = math.cos(lat)
+        sl = math.sin(lat)
+        ring = []
+        for i in range(segs):
+            a = 2.0 * math.pi * i / segs
+            ring.append(bm.verts.new((
+                cx + math.cos(a) * rx * cl,
+                cy + math.sin(a) * ry * cl,
+                cz + sl * rz,
+            )))
+        ring_verts.append(ring)
+    bottom = bm.verts.new((cx, cy, cz - rz))
+    top = bm.verts.new((cx, cy, cz + rz))
+
+    def add_face(vs):
+        try:
+            f = bm.faces.new(vs)
+            f.material_index = mat_idx
+            f.smooth = True
+            return f
+        except ValueError:
+            return None
+
+    for i in range(segs):
+        j = (i + 1) % segs
+        add_face((bottom, ring_verts[0][j], ring_verts[0][i]))
+        add_face((top, ring_verts[-1][i], ring_verts[-1][j]))
+    for r0, r1 in zip(ring_verts[:-1], ring_verts[1:]):
+        for i in range(segs):
+            j = (i + 1) % segs
+            add_face((r0[i], r0[j], r1[j], r1[i]))
+
+
+def add_box(bm, center, size, mat_idx, rot_euler=(0.0, 0.0, 0.0)):
+    cx, cy, cz = center
+    sx, sy, sz = size[0] * 0.5, size[1] * 0.5, size[2] * 0.5
+    rot = Euler(rot_euler, "XYZ").to_matrix()
+    corners = [
+        (-sx, -sy, -sz), (sx, -sy, -sz), (sx, sy, -sz), (-sx, sy, -sz),
+        (-sx, -sy, sz), (sx, -sy, sz), (sx, sy, sz), (-sx, sy, sz),
+    ]
+    vs = []
+    for c in corners:
+        p = rot @ Vector(c) + Vector((cx, cy, cz))
+        vs.append(bm.verts.new(p))
+    faces = [
+        (0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+        (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+    ]
+    for f in faces:
+        try:
+            face = bm.faces.new([vs[i] for i in f])
+            face.material_index = mat_idx
+            face.smooth = False
+        except ValueError:
+            pass
+
+
+def add_cylinder_between(bm, p0, p1, r0, r1, mat_idx, sides=10, cap_mat=None):
+    p0 = Vector(p0)
+    p1 = Vector(p1)
+    axis = p1 - p0
+    length = axis.length
+    if length < 1e-6:
+        return
+    axis.normalize()
+    ref = Vector((0, 0, 1)) if abs(axis.z) < 0.9 else Vector((1, 0, 0))
+    u = axis.cross(ref).normalized()
+    v = axis.cross(u).normalized()
+    ring0, ring1 = [], []
+    for i in range(sides):
+        a = 2.0 * math.pi * i / sides
+        off = u * math.cos(a) + v * math.sin(a)
+        ring0.append(p0 + off * r0)
+        ring1.append(p1 + off * r1)
+    add_loft(bm, [ring0, ring1], mat_idx, cap_start=True, cap_end=True, cap_mat=cap_mat)
+
+
+def finish_part(bm, name, arm_obj, mats_ordered, weight_fn, detach_joint=None):
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    # Split sharp edges for crisp low-poly facets while keeping smooth tubes.
+    sharp_edges = []
+    for e in bm.edges:
+        if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(55.0):
+            sharp_edges.append(e)
+    if sharp_edges:
+        bmesh.ops.split_edges(bm, edges=sharp_edges)
+    bm.verts.ensure_lookup_table()
+    bm.verts.index_update()
+    rest_positions = [v.co.copy() for v in bm.verts]
+
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    bm.to_mesh(mesh)
+    bm.free()
+    for mat in mats_ordered:
+        mesh.materials.append(mat)
+    mesh.update()
+
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    obj.parent = arm_obj
+    obj["detachable"] = detach_joint is not None
+    if detach_joint:
+        obj["detach_joint"] = detach_joint
+    obj["part"] = name
+
+    # Vertex groups from deterministic rest-position weights.
+    groups = {}
+    for vi, co in enumerate(rest_positions):
+        weights = weight_fn(co)
+        total = sum(w for _, w in weights if w > 0.0)
+        if total <= 1e-9:
+            weights = [("pelvis", 1.0)]
+            total = 1.0
+        for bone, w in weights:
+            if w <= 1e-5:
+                continue
+            vg = groups.get(bone)
+            if vg is None:
+                vg = obj.vertex_groups.new(name=bone)
+                groups[bone] = vg
+            vg.add([vi], w / total, "REPLACE")
+
+    mod = obj.modifiers.new(name="Armature", type="ARMATURE")
+    mod.object = arm_obj
+    mod.use_vertex_groups = True
+    return obj
+
+
+# ---------------------------------------------------------------------------
+# Deterministic skin weights
+# ---------------------------------------------------------------------------
+def body_weights(co):
+    x, y, z = co.x, co.y, co.z
+    if z >= 1.445 and abs(x) < 0.10:
+        t = smoothstep(1.445, 1.505, z)
+        return [("spine_03", 1.0 - t), ("neck", t)]
+    if z <= 0.93:
+        return [("pelvis", 1.0)]
+    if z >= 1.33:
+        return [("spine_03", 1.0)]
+    centers = [("spine_01", 1.04), ("spine_02", 1.16), ("spine_03", 1.31)]
+    if z <= centers[0][1]:
+        t = smoothstep(0.93, 1.04, z)
+        return [("pelvis", 1.0 - t), ("spine_01", t)]
+    for i in range(len(centers) - 1):
+        z0 = centers[i][1]
+        z1 = centers[i + 1][1]
+        if z0 <= z <= z1:
+            t = smoothstep(z0, z1, z)
+            return [("spine_01" if i == 0 else centers[i][0], 1.0 - t),
+                    (centers[i + 1][0], t)]
+    return [("spine_03", 1.0)]
+
+
+def head_weights(_co):
+    return [("head", 1.0)]
+
+
+def arm_weights_factory(side):
+    upper = f"upperarm_{side}"
+    fore = f"forearm_{side}"
+    hand = f"hand_{side}"
+
+    def fn(co):
+        z = co.z
+        if z >= 1.16:
+            return [(upper, 1.0)]
+        if z >= 1.045:
+            t = smoothstep(1.045, 1.16, z)
+            return [(fore, 1.0 - t), (upper, t)]
+        if z >= 0.895:
+            return [(fore, 1.0)]
+        if z >= 0.835:
+            t = smoothstep(0.835, 0.895, z)
+            return [(hand, 1.0 - t), (fore, t)]
+        return [(hand, 1.0)]
+    return fn
+
+
+def leg_weights_factory(side):
+    thigh = f"thigh_{side}"
+    shin = f"shin_{side}"
+    foot = f"foot_{side}"
+    toe = f"toe_{side}"
+
+    def fn(co):
+        z = co.z
+        if z >= 0.565:
+            return [(thigh, 1.0)]
+        if z >= 0.455:
+            t = smoothstep(0.455, 0.565, z)
+            return [(shin, 1.0 - t), (thigh, t)]
+        if z >= 0.165:
+            return [(shin, 1.0)]
+        if z >= 0.115:
+            t = smoothstep(0.115, 0.165, z)
+            return [(foot, 1.0 - t), (shin, t)]
+        y = co.y
+        if y <= -0.155:
+            return [(toe, 1.0)]
+        if y <= -0.115:
+            t = smoothstep(-0.155, -0.115, y)
+            return [(foot, 1.0 - t), (toe, t)]
+        return [(foot, 1.0)]
+    return fn
+
+
+# ---------------------------------------------------------------------------
+# Mesh part builders
+# ---------------------------------------------------------------------------
+def build_body(arm_obj, mats, mats_ordered):
+    mi = {name: i for i, (name, *_rest) in enumerate(MAT_DEFS)}
+    bm = bmesh.new()
+
+    def loft_z(rings, mat, n=14, exp=2.35, cap_start=True, cap_end=True, cap_mat=None):
+        pts = [ring_xy(r[0], r[1], r[2], r[3], r[4], n=n, exp=exp) for r in rings]
+        add_loft(bm, pts, mi[mat], cap_start, cap_end, mi[cap_mat] if cap_mat else None)
+
+    # Jacket shell (rings: cx, cy, z, rx, ry)
+    jacket_rings = [
+        (0.0, 0.006, 0.855, 0.214, 0.148),
+        (0.0, 0.006, 0.905, 0.222, 0.152),
+        (0.0, 0.004, 0.975, 0.212, 0.147),
+        (0.0, 0.000, 1.050, 0.190, 0.137),
+        (0.0, 0.000, 1.130, 0.200, 0.142),
+        (0.0, -0.002, 1.210, 0.218, 0.150),
+        (0.0, -0.004, 1.290, 0.228, 0.155),
+        (0.0, -0.002, 1.360, 0.235, 0.153),
+        (0.0, 0.000, 1.405, 0.215, 0.143),
+        (0.0, 0.005, 1.435, 0.150, 0.120),
+        (0.0, 0.010, 1.460, 0.095, 0.095),
+    ]
+    loft_z(jacket_rings, "jacket", n=14, exp=2.35, cap_mat="trim")
+
+    # Ribbed jacket hem + stand collar
+    loft_z([
+        (0.0, 0.006, 0.835, 0.220, 0.152),
+        (0.0, 0.006, 0.865, 0.228, 0.157),
+        (0.0, 0.006, 0.912, 0.228, 0.157),
+        (0.0, 0.006, 0.925, 0.220, 0.151),
+    ], "trim", n=14, exp=2.35, cap_mat="trim")
+    loft_z([
+        (0.0, 0.012, 1.422, 0.132, 0.123),
+        (0.0, 0.014, 1.455, 0.131, 0.121),
+        (0.0, 0.015, 1.482, 0.122, 0.113),
+        (0.0, 0.015, 1.494, 0.108, 0.100),
+    ], "trim", n=14, exp=2.15, cap_start=False, cap_end=False)
+
+    # Hoodie collar roll, bunched hood at the back, and front henley panel
+    loft_z([
+        (0.0, 0.012, 1.435, 0.100, 0.102),
+        (0.0, 0.012, 1.464, 0.108, 0.105),
+        (0.0, 0.012, 1.490, 0.100, 0.096),
+        (0.0, 0.012, 1.503, 0.084, 0.082),
+    ], "hoodie", n=12, exp=2.05, cap_start=False, cap_end=False)
+    add_ellipsoid(bm, (0.0, 0.096, 1.432), (0.122, 0.064, 0.068), mi["hoodie"], segs=12, rings=6)
+    # Small hoodie neck insert tucked into the zipper V
+    add_box(bm, (0.0, -0.140, 1.405), (0.058, 0.010, 0.050), mi["hoodie"], (math.radians(-8.0), 0.0, 0.0))
+
+    # Front zipper tape follows the chest curve (no floating straight slab in profile)
+    zipper_segments = [
+        (0.905, 0.980, -0.146), (0.980, 1.060, -0.140), (1.060, 1.150, -0.143),
+        (1.150, 1.250, -0.151), (1.250, 1.360, -0.158), (1.360, 1.408, -0.149),
+        (1.408, 1.438, -0.131),
+    ]
+    for z0, z1, y in zipper_segments:
+        add_box(bm, (0.0, y, (z0 + z1) * 0.5), (0.015, 0.006, (z1 - z0) + 0.004), mi["trim"])
+    add_box(bm, (0.004, -0.161, 1.365), (0.013, 0.010, 0.030), mi["accent"])
+    # Subtle hoodie drawstrings resting on the upper chest
+    for s in (-1.0, 1.0):
+        add_box(bm, (s * 0.032, -0.158, 1.352), (0.008, 0.007, 0.084), mi["hoodie"],
+                (math.radians(-4.0), 0.0, math.radians(-s * 4.0)))
+        add_box(bm, (s * 0.034, -0.159, 1.306), (0.011, 0.009, 0.014), mi["trim"])
+    # Chest zip pockets
+    for s in (-1.0, 1.0):
+        add_box(bm, (s * 0.108, -0.145, 1.215), (0.080, 0.012, 0.012), mi["accent"],
+                (0.0, 0.0, math.radians(-s * 7.0)))
+    # Lower patch pockets with flaps
+    for s in (-1.0, 1.0):
+        add_box(bm, (s * 0.112, -0.137, 0.992), (0.108, 0.020, 0.052), mi["trim"],
+                (0.0, 0.0, math.radians(-s * 8.0)))
+        add_box(bm, (s * 0.113, -0.132, 0.948), (0.100, 0.018, 0.075), mi["jacket"],
+                (0.0, 0.0, math.radians(-s * 8.0)))
+    # Denim pelvis/seat under jacket hem
+    loft_z([
+        (0.0, 0.012, 0.815, 0.150, 0.112),
+        (0.0, 0.014, 0.850, 0.178, 0.126),
+        (0.0, 0.014, 0.890, 0.196, 0.136),
+        (0.0, 0.012, 0.935, 0.196, 0.135),
+        (0.0, 0.010, 0.965, 0.184, 0.128),
+    ], "denim", n=12, exp=2.2, cap_mat="denim")
+
+    # Detachable-limb stump sockets (hidden while limbs are attached)
+    for s in (-1.0, 1.0):
+        add_cylinder_between(bm, (s * 0.214, 0.0, 1.380), (s * 0.238, 0.0, 1.380),
+                             0.056, 0.054, mi["accent"], sides=12)
+        add_cylinder_between(bm, (s * 0.100, 0.004, 0.842), (s * 0.100, 0.004, 0.812),
+                             0.080, 0.078, mi["accent"], sides=12)
+
+    # Lower neck + dark detached-head stump cap
+    add_cylinder_between(bm, (0.0, 0.006, 1.415), (0.0, 0.006, 1.505),
+                         0.058, 0.054, mi["skin"], sides=10, cap_mat=mi["skin"])
+    add_cylinder_between(bm, (0.0, 0.006, 1.500), (0.0, 0.006, 1.510),
+                         0.052, 0.051, mi["accent"], sides=10)
+
+    return finish_part(bm, "ped_body", arm_obj, mats_ordered, body_weights)
+
+
+def build_head(arm_obj, mats, mats_ordered):
+    mi = {name: i for i, (name, *_rest) in enumerate(MAT_DEFS)}
+    bm = bmesh.new()
+
+    # Upper neck (visible when head is attached; hidden cap on body when removed)
+    add_cylinder_between(bm, (0.0, 0.004, 1.485), (0.0, 0.002, 1.575),
+                         0.056, 0.058, mi["skin"], sides=10, cap_mat=mi["skin"])
+
+    # Skull rings (cx, cy, z, rx, ry) — centered on X = 0
+    skull = [
+        (0.0, -0.010, 1.535, 0.052, 0.058),
+        (0.0, -0.012, 1.558, 0.072, 0.085),
+        (0.0, -0.008, 1.600, 0.085, 0.099),
+        (0.0, -0.002, 1.645, 0.092, 0.106),
+        (0.0, 0.002, 1.690, 0.095, 0.108),
+        (0.0, 0.004, 1.735, 0.087, 0.101),
+        (0.0, 0.006, 1.768, 0.066, 0.079),
+        (0.0, 0.006, 1.783, 0.030, 0.037),
+    ]
+    rings = [ring_xy(r[0], r[1], r[2], r[3], r[4], n=14, exp=2.15) for r in skull]
+    add_loft(bm, rings, mi["skin"], cap_start=True, cap_end=True, cap_mat=mi["skin"])
+
+    # Nose bridge, tip, ears
+    add_ellipsoid(bm, (0.0, -0.109, 1.644), (0.017, 0.019, 0.032), mi["skin"], segs=8, rings=5)
+    add_ellipsoid(bm, (0.0, -0.108, 1.616), (0.021, 0.016, 0.012), mi["skin"], segs=8, rings=4)
+    for s in (-1.0, 1.0):
+        add_ellipsoid(bm, (s * 0.093, 0.003, 1.642), (0.009, 0.018, 0.027), mi["skin"], segs=8, rings=5)
+
+    # Eyes / brows / mouth — seated flush on the skull front surface
+    for s in (-1.0, 1.0):
+        add_ellipsoid(bm, (s * 0.036, -0.1015, 1.674), (0.0125, 0.0065, 0.0075), mi["eye_white"], segs=8, rings=4)
+        add_ellipsoid(bm, (s * 0.036, -0.107, 1.674), (0.0052, 0.0032, 0.0052), mi["hair"], segs=8, rings=4)
+        add_ellipsoid(bm, (s * 0.036, -0.1015, 1.6935), (0.018, 0.0045, 0.0042), mi["hair"], segs=8, rings=4)
+    add_box(bm, (0.0, -0.102, 1.585), (0.038, 0.007, 0.006), mi["accent"])
+    add_ellipsoid(bm, (0.0, -0.087, 1.551), (0.028, 0.012, 0.014), mi["skin"], segs=8, rings=4)
+
+    # Short dark hair cap + back/side hair + sideburns — encloses the skull with no poke-through
+    hair_cap = [
+        (0.0, 0.006, 1.708, 0.103, 0.119),
+        (0.0, 0.006, 1.746, 0.099, 0.115),
+        (0.0, 0.008, 1.776, 0.082, 0.097),
+        (0.0, 0.010, 1.798, 0.046, 0.055),
+    ]
+    add_loft(bm, [ring_xy(r[0], r[1], r[2], r[3], r[4], n=14, exp=2.1) for r in hair_cap],
+             mi["hair"], cap_start=True, cap_end=True, cap_mat=mi["hair"])
+    add_ellipsoid(bm, (0.0, 0.058, 1.664), (0.098, 0.054, 0.082), mi["hair"], segs=12, rings=6)
+    # Short fringe wedge softens the hairline
+    add_ellipsoid(bm, (0.0, -0.086, 1.719), (0.062, 0.030, 0.018), mi["hair"], segs=10, rings=4)
+    for s in (-1.0, 1.0):
+        add_box(bm, (s * 0.088, -0.030, 1.660), (0.010, 0.022, 0.055), mi["hair"],
+                (0.0, math.radians(s * 4.0), 0.0))
+
+    return finish_part(bm, "ped_head", arm_obj, mats_ordered, head_weights, detach_joint="neck")
+
+
+def build_arm(side, arm_obj, mats, mats_ordered):
+    s = 1.0 if side == "L" else -1.0
+    mi = {name: i for i, (name, *_rest) in enumerate(MAT_DEFS)}
+    bm = bmesh.new()
+
+    # Sleeve rings (cx, cy, z, rx, ry) along the rest arm line
+    sleeve = [
+        (0.199, 0.0, 1.442, 0.030, 0.034),
+        (0.202, 0.0, 1.428, 0.064, 0.070),
+        (0.208, 0.0, 1.398, 0.086, 0.089),
+        (0.218, 0.0, 1.340, 0.087, 0.090),
+        (0.227, 0.0, 1.270, 0.082, 0.085),
+        (0.238, 0.0, 1.190, 0.078, 0.080),
+        (0.248, 0.0, 1.130, 0.074, 0.077),
+        (0.255, 0.0, 1.095, 0.073, 0.076),
+        (0.262, 0.0, 1.040, 0.071, 0.073),
+        (0.271, 0.0, 0.975, 0.067, 0.069),
+        (0.279, 0.0, 0.915, 0.061, 0.063),
+        (0.284, 0.0, 0.878, 0.056, 0.059),
+    ]
+    rings = [ring_xy(s * r[0], r[1], r[2], r[3], r[4], n=12, exp=2.05) for r in sleeve]
+    add_loft(bm, rings, mi["jacket"], cap_start=True, cap_end=True, cap_mat=mi["jacket"])
+
+    # Ribbed cuff band
+    cuff = [
+        (0.283, 0.0, 0.888, 0.060, 0.062),
+        (0.285, 0.0, 0.862, 0.062, 0.064),
+        (0.287, 0.0, 0.836, 0.057, 0.059),
+        (0.288, 0.0, 0.826, 0.050, 0.052),
+    ]
+    add_loft(bm, [ring_xy(s * r[0], r[1], r[2], r[3], r[4], n=12, exp=2.05) for r in cuff],
+             mi["trim"], cap_start=False, cap_end=True, cap_mat=mi["trim"])
+
+    # Elbow patch on back (+Y) of sleeve
+    add_box(bm, (s * 0.255, 0.071, 1.105), (0.086, 0.016, 0.105), mi["trim"],
+            (math.radians(8.0), 0.0, 0.0))
+    # Upper sleeve utility pocket on outer side
+    add_box(bm, (s * 0.299, 0.008, 1.255), (0.011, 0.074, 0.090), mi["trim"],
+            (0.0, 0.0, math.radians(-s * 4.0)))
+
+    # Hand: palm loft, four curled fingers, thumb
+    palm = [
+        (s * 0.286, 0.000, 0.852, 0.033, 0.036),
+        (s * 0.288, -0.005, 0.822, 0.039, 0.031),
+        (s * 0.290, -0.010, 0.793, 0.043, 0.029),
+        (s * 0.291, -0.014, 0.777, 0.040, 0.026),
+    ]
+    add_loft(bm, [ring_xy(r[0], r[1], r[2], r[3], r[4], n=10, exp=2.35) for r in palm],
+             mi["skin"], cap_start=True, cap_end=True, cap_mat=mi["skin"])
+    finger_y = (-0.0255, -0.0085, 0.0085, 0.0250)
+    finger_len = (0.036, 0.043, 0.045, 0.039)
+    for fy, fl in zip(finger_y, finger_len):
+        add_box(bm, (s * 0.292, fy - 0.002, 0.779 - fl * 0.45), (0.020, 0.016, fl), mi["skin"],
+                (math.radians(10.0), 0.0, 0.0))
+        add_box(bm, (s * 0.292, fy - 0.016, 0.779 - fl * 0.88), (0.018, 0.017, 0.031), mi["skin"],
+                (math.radians(48.0), 0.0, 0.0))
+    # Thumb (to the front / inward side)
+    add_box(bm, (s * 0.272, -0.044, 0.797), (0.021, 0.027, 0.050), mi["skin"],
+            (math.radians(18.0), math.radians(s * 12.0), math.radians(s * 8.0)))
+    add_box(bm, (s * 0.267, -0.055, 0.768), (0.019, 0.023, 0.034), mi["skin"],
+            (math.radians(42.0), 0.0, 0.0))
+
+    return finish_part(bm, f"ped_arm_{side}", arm_obj, mats_ordered, arm_weights_factory(side),
+                       detach_joint=f"shoulder_{side}")
+
+
+def build_leg(side, arm_obj, mats, mats_ordered):
+    s = 1.0 if side == "L" else -1.0
+    mi = {name: i for i, (name, *_rest) in enumerate(MAT_DEFS)}
+    bm = bmesh.new()
+
+    # Jeans leg (cx, cy, z, rx, ry)
+    jeans = [
+        (0.099, 0.002, 0.952, 0.105, 0.117),
+        (0.100, 0.002, 0.900, 0.105, 0.118),
+        (0.101, 0.002, 0.820, 0.100, 0.112),
+        (0.102, 0.001, 0.720, 0.092, 0.102),
+        (0.103, 0.000, 0.620, 0.083, 0.093),
+        (0.104, -0.002, 0.540, 0.076, 0.086),
+        (0.105, -0.004, 0.510, 0.073, 0.082),
+        (0.105, 0.002, 0.460, 0.070, 0.080),
+        (0.106, 0.006, 0.390, 0.067, 0.078),
+        (0.107, 0.004, 0.300, 0.060, 0.069),
+        (0.108, 0.002, 0.235, 0.055, 0.062),
+        (0.108, 0.002, 0.205, 0.053, 0.060),
+    ]
+    add_loft(bm, [ring_xy(s * r[0], r[1], r[2], r[3], r[4], n=12, exp=2.15) for r in jeans],
+             mi["denim"], cap_start=True, cap_end=True, cap_mat=mi["denim"])
+    # Rolled denim cuff
+    cuff = [
+        (0.108, 0.002, 0.242, 0.057, 0.064),
+        (0.108, 0.002, 0.212, 0.059, 0.066),
+        (0.108, 0.002, 0.198, 0.053, 0.060),
+    ]
+    add_loft(bm, [ring_xy(s * r[0], r[1], r[2], r[3], r[4], n=12, exp=2.15) for r in cuff],
+             mi["trim"], cap_start=False, cap_end=True, cap_mat=mi["trim"])
+
+    # Cargo pocket on outer thigh
+    add_box(bm, (s * 0.184, 0.004, 0.705), (0.020, 0.102, 0.130), mi["denim"],
+            (0.0, math.radians(-s * 3.0), 0.0))
+    add_box(bm, (s * 0.190, 0.004, 0.770), (0.020, 0.110, 0.038), mi["trim"],
+            (0.0, math.radians(-s * 3.0), 0.0))
+    # Knee seam
+    add_box(bm, (s * 0.105, -0.082, 0.512), (0.094, 0.010, 0.018), mi["trim"],
+            (math.radians(-4.0), 0.0, 0.0))
+
+    # Boot shaft (tucked under jean hem)
+    add_cylinder_between(bm, (s * 0.109, 0.002, 0.115), (s * 0.108, 0.002, 0.268),
+                         0.058, 0.054, mi["boots"], sides=12, cap_mat=mi["boots"])
+
+    # Boot foot loft in X-Z rings along Y (heel +Y -> toe -Y)
+    foot_profile = [
+        (0.072, 0.042, 0.024, 0.094),
+        (0.030, 0.051, 0.024, 0.118),
+        (-0.020, 0.055, 0.024, 0.122),
+        (-0.080, 0.056, 0.024, 0.108),
+        (-0.140, 0.054, 0.024, 0.088),
+        (-0.190, 0.048, 0.024, 0.070),
+        (-0.226, 0.034, 0.026, 0.052),
+    ]
+    foot_rings = []
+    for y, rx, z0, z1 in foot_profile:
+        cz = (z0 + z1) * 0.5
+        rz = (z1 - z0) * 0.5
+        foot_rings.append(ring_xz(s * 0.110, y, cz, rx, rz, n=10, exp=2.55))
+    add_loft(bm, foot_rings, mi["boots"], cap_start=True, cap_end=True, cap_mat=mi["boots"])
+
+    # Heavy rubber sole + heel block shaped to match the boot footprint
+    sole_profile = [
+        (0.076, 0.047), (0.024, 0.057), (-0.040, 0.061),
+        (-0.110, 0.060), (-0.180, 0.053), (-0.228, 0.038),
+    ]
+    sole_rings = []
+    for y, rx in sole_profile:
+        sole_rings.append(ring_xz(s * 0.110, y, 0.014, rx, 0.014, n=10, exp=3.0))
+    add_loft(bm, sole_rings, mi["accent"], cap_start=True, cap_end=True, cap_mat=mi["accent"])
+    # Toe cap and laces
+    add_ellipsoid(bm, (s * 0.110, -0.198, 0.058), (0.047, 0.037, 0.031), mi["boots"], segs=8, rings=4)
+    for i, (y, z) in enumerate([(-0.035, 0.116), (-0.078, 0.110), (-0.120, 0.098), (-0.160, 0.085)]):
+        add_box(bm, (s * 0.110, y, z), (0.072, 0.012, 0.011), mi["accent"],
+                (math.radians(-15.0 + i * 3.0), 0.0, 0.0))
+
+    return finish_part(bm, f"ped_leg_{side}", arm_obj, mats_ordered, leg_weights_factory(side),
+                       detach_joint=f"hip_{side}")
+
+
+# ---------------------------------------------------------------------------
+# IK / pose solver
+# ---------------------------------------------------------------------------
+def solve_two_bone(S, T, L1, L2, pole_dir):
+    dvec = T - S
+    raw_d = dvec.length
+    mind = abs(L1 - L2) + 1e-4
+    maxd = L1 + L2 - 1e-5
+    clamped = raw_d > L1 + L2 + 0.0015 or raw_d < mind - 0.0015
+    d = clamp(raw_d, mind, maxd)
+    if raw_d < 1e-8:
+        dirv = Vector((0.0, 0.0, 1.0))
+    else:
+        dirv = dvec / raw_d
+    a = (L1 * L1 - L2 * L2 + d * d) / (2.0 * d)
+    h = math.sqrt(max(L1 * L1 - a * a, 0.0))
+    perp = Vector(pole_dir) - dirv * Vector(pole_dir).dot(dirv)
+    if perp.length < 1e-6:
+        ref = Vector((1.0, 0.0, 0.0)) if abs(dirv.x) < 0.8 else Vector((0.0, 1.0, 0.0))
+        perp = dirv.cross(ref)
+    perp.normalize()
+    E = S + dirv * a + perp * h
+    T_actual = S + dirv * d
+    return E, T_actual, clamped
+
+
+def frame_quat(axis, palm):
+    """Orthonormal basis quaternion mapping local frame x=axis, y~palm."""
+    x = Vector(axis).normalized()
+    y = Vector(palm) - x * Vector(palm).dot(x)
+    if y.length < 1e-6:
+        ref = Vector((0.0, 0.0, 1.0)) if abs(x.z) < 0.8 else Vector((1.0, 0.0, 0.0))
+        y = ref - x * ref.dot(x)
+    y.normalize()
+    z = x.cross(y).normalized()
+    mat = Matrix((x, y, z)).transposed()
+    return mat.to_quaternion()
+
+
+REST_HAND_AXIS_BL = {}
+REST_HAND_PALM_BL = {}
+for _side, _s in (("L", 1.0), ("R", -1.0)):
+    REST_HAND_AXIS_BL[_side] = (BONE_REST_TAIL[f"hand_{_side}"] - BONE_REST_HEAD[f"hand_{_side}"]).normalized()
+    REST_HAND_PALM_BL[_side] = Vector((-_s, 0.0, 0.0))  # palms face medially at rest
+
+ARM_L1 = {s: BONE_REST_VEC[f"upperarm_{s}"].length for s in ("L", "R")}
+ARM_L2 = {s: BONE_REST_VEC[f"forearm_{s}"].length for s in ("L", "R")}
+LEG_L1 = {s: BONE_REST_VEC[f"thigh_{s}"].length for s in ("L", "R")}
+LEG_L2 = {s: BONE_REST_VEC[f"shin_{s}"].length for s in ("L", "R")}
+REST_ROT = {}
+
+
+def compute_bone_basis(arm_obj, pose):
+    """Return (basis_quats, root_loc_basis, debug_info) for a pose dict."""
+    root_loc_bl = g2b(pose.get("root_loc_gltf", (0.0, 0.0, 0.0)))
+    root_euler = pose.get("root_euler", (0.0, 0.0, 0.0))  # pitch X, roll Y, yaw Z (Blender axes)
+    Q_root = local_euler(root_euler[0], root_euler[1], root_euler[2])
+    local_rot = pose.get("rot", {})
+    arms = pose.get("arms", {})
+    legs = pose.get("legs", {})
+    ik_clamped = []
+
+    Qd = {}
+    heads = {}
+    Qd["root"] = Q_root
+    heads["root"] = root_loc_bl
+
+    arm_skip = set()
+    for side in ("L", "R"):
+        if side in arms:
+            arm_skip.update((f"upperarm_{side}", f"forearm_{side}", f"hand_{side}"))
+    leg_skip = set()
+    for side in ("L", "R"):
+        if side in legs:
+            leg_skip.update((f"thigh_{side}", f"shin_{side}", f"foot_{side}", f"toe_{side}"))
+    skip = arm_skip | leg_skip
+
+    # Forward kinematics for non-IK bones
+    for name in BONE_ORDER:
+        if name == "root" or name in skip:
+            continue
+        parent = BONE_PARENT[name]
+        if parent not in Qd:
+            # Parent is an IK-driven chain and should already be solved; fallback
+            continue
+        q_local = local_rot.get(name, Quaternion())
+        Qd[name] = Qd[parent] @ q_local
+        heads[name] = heads[parent] + Qd[parent] @ (BONE_REST_HEAD[name] - BONE_REST_HEAD[parent])
+
+    # Arm IK
+    for side in ("L", "R"):
+        if side not in arms:
+            continue
+        spec = arms[side]
+        upper, fore, hand = f"upperarm_{side}", f"forearm_{side}", f"hand_{side}"
+        clav = f"clavicle_{side}"
+        S = heads[clav] + Qd[clav] @ (BONE_REST_HEAD[upper] - BONE_REST_HEAD[clav])
+        T = g2b(spec["wrist"])
+        E, T_actual, was_clamped = solve_two_bone(S, T, ARM_L1[side], ARM_L2[side], g2b(spec["pole"]))
+        if was_clamped:
+            ik_clamped.append(("arm", side))
+        d_up = (E - S).normalized()
+        d_fore = (T_actual - E).normalized()
+        Qd[upper] = BONE_REST_VEC[upper].normalized().rotation_difference(d_up)
+        heads[upper] = S
+        Qd[fore] = BONE_REST_VEC[fore].normalized().rotation_difference(d_fore)
+        heads[fore] = E
+        heads[hand] = T_actual
+        axis_g = spec.get("axis", (0.0, -1.0, 0.18))
+        palm_g = spec.get("palm", (-1.0 if side == "L" else 1.0, 0.0, 0.0))
+        Qd[hand] = frame_quat(g2b(axis_g), g2b(palm_g)) @ frame_quat(
+            REST_HAND_AXIS_BL[side], REST_HAND_PALM_BL[side]).inverted()
+
+    # Leg IK
+    for side in ("L", "R"):
+        if side not in legs:
+            continue
+        spec = legs[side]
+        thigh, shin, foot, toe = f"thigh_{side}", f"shin_{side}", f"foot_{side}", f"toe_{side}"
+        pel = "pelvis"
+        S = heads[pel] + Qd[pel] @ (BONE_REST_HEAD[thigh] - BONE_REST_HEAD[pel])
+        T = g2b(spec["ankle"])
+        E, T_actual, was_clamped = solve_two_bone(S, T, LEG_L1[side], LEG_L2[side], g2b(spec["pole"]))
+        if was_clamped:
+            ik_clamped.append(("leg", side))
+        d_thigh = (E - S).normalized()
+        d_shin = (T_actual - E).normalized()
+        Qd[thigh] = BONE_REST_VEC[thigh].normalized().rotation_difference(d_thigh)
+        heads[thigh] = S
+        Qd[shin] = BONE_REST_VEC[shin].normalized().rotation_difference(d_shin)
+        heads[shin] = E
+        heads[foot] = T_actual
+        pitch = spec.get("pitch", 0.0)
+        yaw = spec.get("yaw", 0.0)
+        Qd[foot] = Quaternion((0.0, 0.0, 1.0), yaw) @ Quaternion((1.0, 0.0, 0.0), pitch)
+        toe_pitch = spec.get("toe", 0.0)
+        Qd[toe] = Qd[foot] @ Quaternion((1.0, 0.0, 0.0), toe_pitch)
+        heads[toe] = T_actual + Qd[foot] @ (BONE_REST_HEAD[toe] - BONE_REST_HEAD[foot])
+
+    # Convert global delta quaternions to pose-bone local basis rotations
+    basis = {}
+    for name in BONE_ORDER:
+        parent = BONE_PARENT[name]
+        q_parent = Qd[parent] if parent is not None else Quaternion()
+        q_delta = Qd[name]
+        q_local = q_parent.inverted() @ q_delta
+        rest_q = arm_obj.data.bones[name].matrix_local.to_quaternion()
+        basis[name] = rest_q.inverted() @ q_local @ rest_q
+    root_rest_q = arm_obj.data.bones["root"].matrix_local.to_quaternion()
+    root_loc_basis = root_rest_q.inverted() @ root_loc_bl
+    return basis, root_loc_basis, ik_clamped
+
+
+def apply_pose_to_armature(arm_obj, pose, frame, prev_basis):
+    basis, root_loc_basis, ik_clamped = compute_bone_basis(arm_obj, pose)
+    for name in BONE_ORDER:
+        pb = arm_obj.pose.bones[name]
+        pb.rotation_mode = "QUATERNION"
+        q = basis[name].copy()
+        prev = prev_basis.get(name)
+        if prev is not None and q.dot(prev) < 0.0:
+            q.negate()
+        prev_basis[name] = q.copy()
+        pb.rotation_quaternion = q
+        pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+        if name == "root":
+            pb.location = root_loc_basis
+            pb.keyframe_insert(data_path="location", frame=frame)
+        else:
+            pb.location = (0.0, 0.0, 0.0)
+    return ik_clamped
+
+
+# ---------------------------------------------------------------------------
+# Pose generators
+# ---------------------------------------------------------------------------
+TOE_HEEL_CONTACTS = ((-0.225, -0.105), (0.075, -0.105), (-0.110, -0.105))
+
+
+def ankle_ground_height(pitch):
+    """Minimum ankle height above a flat floor so the boot sole does not sink."""
+    sp, cp = math.sin(pitch), math.cos(pitch)
+    max_drop = 0.0
+    for y, z in TOE_HEEL_CONTACTS:
+        z_rot = y * sp + z * cp
+        if -z_rot > max_drop:
+            max_drop = -z_rot
+    return max_drop
+
+
+def relaxed_arm_spec(side, yaw_rad=0.0, root_gltf=(0.0, 0.0, 0.0)):
+    """Relaxed arms-down IK spec relative to the current root transform."""
+    s = 1.0 if side == "L" else -1.0
+    root = Vector(root_gltf)
+    local_wrist = Vector((s * 0.285, 0.885, 0.035))
+    local_axis = Vector((s * 0.06, -0.985, 0.16)).normalized()
+    local_palm = Vector((-s, 0.0, 0.0))
+    local_pole = Vector((s * 0.45, -0.80, -0.35))
+    rot = Quaternion((0.0, 1.0, 0.0), yaw_rad)
+    return {
+        "wrist": root + rot @ local_wrist,
+        "axis": rot @ local_axis,
+        "palm": rot @ local_palm,
+        "pole": rot @ local_pole,
+    }
+
+
+def standing_leg_spec(side, root_gltf, yaw_deg, pitch=0.0, lift=0.0, forward_offset=0.0):
+    s = 1.0 if side == "L" else -1.0
+    root = Vector(root_gltf)
+    yaw = math.radians(yaw_deg)
+    rot = Quaternion((0.0, 1.0, 0.0), yaw)
+    local_ankle = Vector((s * 0.11, ankle_ground_height(pitch) + lift, forward_offset))
+    return {
+        "ankle": root + rot @ local_ankle,
+        "pole": rot @ Vector((0.0, 0.20, 1.0)),
+        "pitch": pitch,
+        "yaw": yaw,
+        "toe": 0.0,
+    }
+
+
+def pose_walk_run(u, mode):
+    """In-place walk or run loop. u in [0, 1)."""
+    is_run = mode == "run"
+    if is_run:
+        stance = 0.28
+        stride_half = 0.40
+        lift_h = 0.25
+        bob_base = -0.110
+        bob_amp = 0.045
+        lean = 0.19
+        arm_swing = 0.78
+        elbow_base = 1.18
+        arm_out = 0.10
+        pelvis_yaw_amp = 0.13
+        chest_yaw_amp = 0.17
+        head_stab = 0.55
+    else:
+        stance = 0.52
+        stride_half = 0.34
+        lift_h = 0.095
+        bob_base = -0.085
+        bob_amp = 0.018
+        lean = 0.055
+        arm_swing = 0.38
+        elbow_base = 0.28
+        arm_out = 0.04
+        pelvis_yaw_amp = 0.085
+        chest_yaw_amp = 0.115
+        head_stab = 0.45
+
+    phase = 2.0 * math.pi * u
+    if is_run:
+        flight_center = (stance + 0.5) * 0.5
+        bob = bob_base + bob_amp * math.cos(4.0 * math.pi * (u - flight_center))
+    else:
+        bob = bob_base - bob_amp * math.cos(2.0 * phase)
+
+    root_gltf = (0.0, bob, 0.0)
+    pelvis_yaw = -pelvis_yaw_amp * math.cos(phase)
+    pelvis_roll = (0.035 if is_run else 0.022) * math.sin(phase)
+    torso_pitch = lean
+    # Distribute torso lean/yaw across pelvis + 3 spine segments
+    frac = [0.25, 0.20, 0.25, 0.30]
+    yaws = [pelvis_yaw, -0.35 * pelvis_yaw * 0.5, chest_yaw_amp * 0.55 * math.cos(phase), chest_yaw_amp * 0.45 * math.cos(phase)]
+    rot = {
+        "pelvis": local_euler(torso_pitch * frac[0], pelvis_roll, yaws[0]),
+        "spine_01": local_euler(torso_pitch * frac[1], -pelvis_roll * 0.4, yaws[1]),
+        "spine_02": local_euler(torso_pitch * frac[2], -pelvis_roll * 0.2, yaws[2]),
+        "spine_03": local_euler(torso_pitch * frac[3], 0.0, yaws[3]),
+        "neck": local_euler(-torso_pitch * 0.42 * head_stab, 0.0, -chest_yaw_amp * 0.35 * math.cos(phase)),
+        "head": local_euler(-torso_pitch * 0.34 * head_stab, 0.0, -chest_yaw_amp * 0.25 * math.cos(phase)),
+    }
+    # Arms: opposite swing to legs; left arm back (+X pitch) when left leg is forward.
+    for side, s, phase_off in (("L", 1.0, 0.0), ("R", -1.0, 0.5)):
+        swing = arm_swing * math.cos(phase + 2.0 * math.pi * phase_off)
+        # Left leg front at u=0 -> left arm back (+X positive) -> +arm_swing.
+        rot[f"clavicle_{side}"] = local_euler(0.0, 0.0, 0.0)
+        rot[f"upperarm_{side}"] = local_euler(swing, -s * arm_out, 0.0)
+        elbow_flex = -(elbow_base + (0.22 if is_run else 0.10) * max(0.0, -swing / max(arm_swing, 1e-6)))
+        rot[f"forearm_{side}"] = local_euler(elbow_flex, 0.0, 0.0)
+        rot[f"hand_{side}"] = local_euler(0.10 if is_run else 0.02, 0.0, 0.0)
+
+    legs = {}
+    for side, s, off in (("L", 1.0, 0.0), ("R", -1.0, 0.5)):
+        p = (u + off) % 1.0
+        if p < stance:
+            t_st = p / stance
+            fwd = stride_half * (1.0 - 2.0 * t_st)
+            lift = 0.0
+            heel_strike = -0.20 if not is_run else -0.12
+            toe_off = 0.30 if not is_run else 0.42
+            pitch = heel_strike * (1.0 - smoothstep(0.0, 0.20, t_st)) + toe_off * smoothstep(0.68, 1.0, t_st)
+            if is_run and t_st > 0.88:
+                lift += 0.015 * smoothstep(0.88, 1.0, t_st)
+        else:
+            t_sw = (p - stance) / (1.0 - stance)
+            # smooth forward recovery with a little overshoot-free ease
+            fwd = stride_half * (-1.0 + 2.0 * smoothstep(0.0, 1.0, t_sw))
+            lift = lift_h * math.sin(math.pi * t_sw) ** 1.25
+            start_pitch = 0.30 if not is_run else 0.42
+            end_pitch = -0.20 if not is_run else -0.12
+            pitch = start_pitch * (1.0 - smoothstep(0.0, 0.38, t_sw)) + end_pitch * smoothstep(0.38, 0.90, t_sw)
+        ankle_y = ankle_ground_height(pitch) + lift
+        legs[side] = {
+            "ankle": Vector((s * 0.11, ankle_y, fwd)),
+            "pole": Vector((s * 0.06, 0.20, 1.0)),
+            "pitch": pitch,
+            "yaw": 0.0,
+            "toe": 0.0,
+        }
+
+    return {
+        "root_loc_gltf": root_gltf,
+        "root_euler": (0.0, 0.0, 0.0),
+        "rot": rot,
+        "legs": legs,
+    }
+
+
+def steering_grip_gltf(side, angle_deg):
+    s = 1.0 if side == "L" else -1.0
+    a = math.radians(angle_deg)
+    local = Vector((s * CAR_STEER_RADIUS * math.cos(a), 0.0, -s * CAR_STEER_RADIUS * math.sin(a)))
+    return CAR_STEER_PIVOT + CAR_STEER_PIVOT_QUAT @ local
+
+
+def steering_wrist_gltf(side, angle_deg):
+    toward_driver = CAR_STEER_PIVOT_QUAT @ Vector((0.0, 1.0, 0.0))
+    grip = steering_grip_gltf(side, angle_deg)
+    return grip + toward_driver * 0.075, grip, -toward_driver
+
+
+def seated_legs():
+    pitch = -0.04
+    base = CAR_FLOOR_TOP_Y + ankle_ground_height(pitch)
+    return {
+        "L": {
+            "ankle": Vector((-0.26, base, 0.495)),
+            "pole": Vector((0.04, 0.42, 1.0)),
+            "pitch": pitch,
+            "yaw": 0.0,
+            "toe": 0.0,
+        },
+        "R": {
+            "ankle": Vector((-0.46, base, 0.515)),
+            "pole": Vector((-0.04, 0.42, 1.0)),
+            "pitch": pitch,
+            "yaw": 0.0,
+            "toe": 0.0,
+        },
+    }
+
+
+def seated_pose(mode="sit", u=0.0, steer_deg=0.0):
+    """Seated cabin pose. mode = 'sit' | 'steer'. Uses glTF car-local coords."""
+    is_steer = mode == "steer"
+    phase = 2.0 * math.pi * u
+    breath = math.sin(phase)
+    torso_pitch = math.radians(-19.0 + (0.35 if is_steer else 0.55) * breath)
+    frac = (0.28, 0.22, 0.24, 0.26)
+    steer_bias = math.radians(steer_deg / STEER_MAX_DEG) if is_steer else 0.0
+    spine_yaw = -0.08 * steer_bias
+    head_yaw = (0.055 * math.sin(phase) if not is_steer else 0.10 * steer_bias + 0.015 * math.sin(phase))
+    head_pitch = 0.012 * breath
+    rot = {
+        "pelvis": local_euler(torso_pitch * frac[0], 0.0, 0.0),
+        "spine_01": local_euler(torso_pitch * frac[1], 0.0, spine_yaw * 0.25),
+        "spine_02": local_euler(torso_pitch * frac[2] + 0.002 * breath, 0.0, spine_yaw * 0.35),
+        "spine_03": local_euler(torso_pitch * frac[3], 0.0, spine_yaw * 0.40),
+        "neck": local_euler(-torso_pitch * 0.45, 0.0, head_yaw * 0.4),
+        "head": local_euler(-torso_pitch * 0.38 + head_pitch, 0.0, head_yaw * 0.6),
+        "clavicle_L": local_euler(0.0, 0.0, 0.0),
+        "clavicle_R": local_euler(0.0, 0.0, 0.0),
+    }
+    arms = {}
+    if is_steer:
+        for side in ("L", "R"):
+            wrist, grip, axis = steering_wrist_gltf(side, steer_deg)
+            s = 1.0 if side == "L" else -1.0
+            arms[side] = {
+                "wrist": wrist,
+                "axis": axis,
+                "palm": Vector((-s, 0.0, 0.0)),
+                "pole": Vector((s * 0.55, -0.78, -0.32)),
+            }
+    else:
+        for side in ("L", "R"):
+            s = 1.0 if side == "L" else -1.0
+            breathe_lift = 0.004 * breath
+            wrist = Vector((-0.36 + s * 0.105, 0.622 + breathe_lift, 0.055 + 0.004 * s))
+            axis = Vector((-s * 0.12, -0.42, 0.90)).normalized()
+            palm = Vector((0.0, -1.0, 0.0))
+            arms[side] = {
+                "wrist": wrist,
+                "axis": axis,
+                "palm": palm,
+                "pole": Vector((s * 0.70, -0.72, -0.20)),
+            }
+    return {
+        "root_loc_gltf": DRIVER_ROOT_GLTF,
+        "root_euler": (0.0, 0.0, 0.0),
+        "rot": rot,
+        "arms": arms,
+        "legs": seated_legs(),
+    }
+
+
+def mix_arm_specs(a, b, t):
+    if t <= 0.0:
+        return {k: (v.copy() if isinstance(v, Vector) else v) for k, v in a.items()}
+    if t >= 1.0:
+        return {k: (v.copy() if isinstance(v, Vector) else v) for k, v in b.items()}
+
+    def mix_vec(v0, v1):
+        return vlerp(v0, v1, t)
+    return {
+        "wrist": mix_vec(a["wrist"], b["wrist"]),
+        "axis": mix_vec(a["axis"], b["axis"]).normalized(),
+        "palm": mix_vec(a["palm"], b["palm"]).normalized(),
+        "pole": mix_vec(a["pole"], b["pole"]).normalized(),
+    }
+
+
+def enter_car_pose(t):
+    """Boarding animation parameterized in [0,1]; t=1 exactly equals SitCar frame 1."""
+    if t >= 1.0 - 1e-9:
+        return seated_pose("sit", 0.0)
+    if t <= 0.0:
+        t = 0.0
+
+    root_keys = [
+        (0.00, Vector(OUTSIDE_ROOT_GLTF)),
+        (0.12, Vector((-1.28, -0.070, -0.40))),
+        (0.22, Vector((-1.28, -0.110, -0.40))),
+        (0.30, Vector((-1.27, -0.115, -0.40))),
+        (0.38, Vector((-1.19, -0.075, -0.40))),
+        (0.50, Vector((-0.98, -0.13, -0.34))),
+        (0.66, Vector((-0.72, -0.31, -0.23))),
+        (0.82, Vector((-0.45, -0.42, -0.145))),
+        (0.92, Vector((-0.365, -0.445, -0.132))),
+        (0.98, Vector(DRIVER_ROOT_GLTF)),
+        (1.00, Vector(DRIVER_ROOT_GLTF)),
+    ]
+    yaw_keys = [
+        (0.00, 90.0), (0.30, 90.0), (0.38, 86.0), (0.50, 62.0),
+        (0.66, 34.0), (0.82, 9.0), (0.92, 1.5), (1.00, 0.0),
+    ]
+    root = sample_keys(t, root_keys)
+    yaw_deg = sample_keys(t, yaw_keys)
+    yaw = math.radians(yaw_deg)
+
+    # Torso pitch: lean down to reach low coupe handle, duck into cabin, settle into recline.
+    torso_deg_keys = [
+        (0.00, 2.0), (0.10, 12.0), (0.22, 24.0), (0.32, 18.0),
+        (0.42, 10.0), (0.55, 16.0), (0.68, 11.0), (0.82, 1.0),
+        (0.92, -14.0), (0.98, -19.0), (1.00, -19.0),
+    ]
+    torso_deg = sample_keys(t, torso_deg_keys)
+    torso_pitch = math.radians(torso_deg)
+    frac = (0.28, 0.22, 0.24, 0.26)
+    look_yaw = math.radians(4.0 * (1.0 - smoothstep(0.35, 0.8, t)))
+    rot = {
+        "pelvis": local_euler(torso_pitch * frac[0], 0.0, 0.0),
+        "spine_01": local_euler(torso_pitch * frac[1], 0.0, look_yaw * 0.2),
+        "spine_02": local_euler(torso_pitch * frac[2], 0.0, look_yaw * 0.3),
+        "spine_03": local_euler(torso_pitch * frac[3], 0.0, look_yaw * 0.3),
+        "neck": local_euler(-torso_pitch * 0.45, 0.0, look_yaw * 0.2),
+        "head": local_euler(-torso_pitch * 0.38, 0.0, look_yaw * 0.2),
+        "clavicle_L": local_euler(0.0, 0.0, 0.0),
+        "clavicle_R": local_euler(0.0, 0.0, 0.0),
+    }
+
+    # Legs: explicit foot-step paths from roadside to cabin floor.
+    def leg_path(side, keys, pole):
+        ankle = sample_keys(t, keys)
+        # Foot pitch eases from flat outside to seated pitch; yaw follows root early then plants.
+        if t <= 0.92:
+            pitch = sample_keys(t, [(0.0, 0.0), (0.40, 0.0), (0.60, -0.08), (0.80, -0.06), (0.92, -0.04)])
+            foot_yaw = math.radians(yaw_deg * (1.0 - smoothstep(0.35, 0.80, t)))
+        else:
+            pitch = -0.04
+            foot_yaw = 0.0
+        return {
+            "ankle": ankle,
+            "pole": Vector(pole),
+            "pitch": pitch,
+            "yaw": foot_yaw,
+            "toe": 0.0,
+        }
+
+    # Outside standing feet are rotated with yaw=90 deg: left at z=-.51, right at z=-.29.
+    base_pitch = 0.0
+    stand_y = ankle_ground_height(base_pitch)
+    left_keys = [
+        (0.00, Vector((-1.28, stand_y, -0.51))),
+        (0.34, Vector((-1.28, stand_y, -0.51))),
+        (0.44, Vector((-1.08, 0.16, -0.48))),
+        (0.56, Vector((-0.72, 0.52, -0.25))),
+        (0.72, Vector((-0.32, 0.40, 0.40))),
+        (0.84, Vector((-0.26, CAR_FLOOR_TOP_Y + ankle_ground_height(-0.04), 0.495))),
+        (1.00, Vector((-0.26, CAR_FLOOR_TOP_Y + ankle_ground_height(-0.04), 0.495))),
+    ]
+    right_keys = [
+        (0.00, Vector((-1.28, stand_y, -0.29))),
+        (0.44, Vector((-1.28, stand_y, -0.29))),
+        (0.54, Vector((-1.10, 0.14, -0.24))),
+        (0.66, Vector((-0.74, 0.46, 0.04))),
+        (0.82, Vector((-0.48, 0.39, 0.46))),
+        (0.92, Vector((-0.46, CAR_FLOOR_TOP_Y + ankle_ground_height(-0.04), 0.515))),
+        (1.00, Vector((-0.46, CAR_FLOOR_TOP_Y + ankle_ground_height(-0.04), 0.515))),
+    ]
+    legs = {
+        "L": leg_path("L", left_keys, (0.05, 0.42, 1.0)),
+        "R": leg_path("R", right_keys, (-0.05, 0.42, 1.0)),
+    }
+
+    # Arms: relaxed -> left reaches door handle -> blend to seated lap pose.
+    sit = seated_pose("sit", 0.0)
+    reach_w = 0.0
+    if 0.06 < t < 0.40:
+        if t <= 0.22:
+            reach_w = smoothstep(0.06, 0.22, t)
+        else:
+            reach_w = 1.0 - smoothstep(0.28, 0.40, t)
+    seat_w = smoothstep(0.66, 0.96, t)
+
+    arms = {}
+    for side in ("L", "R"):
+        relaxed = relaxed_arm_spec(side, yaw, root)
+        target = relaxed
+        if side == "L" and reach_w > 0.0:
+            to_car = Vector((1.0, 0.0, 0.0))
+            handle_wrist = CAR_DOOR_HANDLE + Vector((-0.065, 0.015, 0.0))
+            handle_spec = {
+                "wrist": handle_wrist,
+                "axis": to_car,
+                "palm": Vector((0.0, -1.0, 0.0)),
+                "pole": Vector((0.25, -0.82, -0.45)),
+            }
+            target = mix_arm_specs(relaxed, handle_spec, reach_w)
+        if seat_w > 0.0:
+            target = mix_arm_specs(target, sit["arms"][side], seat_w)
+        arms[side] = target
+
+    return {
+        "root_loc_gltf": root,
+        "root_euler": (0.0, 0.0, yaw),
+        "rot": rot,
+        "arms": arms,
+        "legs": legs,
+    }
+
+
+def exit_car_pose(t):
+    # Reversed boarding path: starts exactly at SitCar frame 1, ends standing outside.
+    if t <= 1e-9:
+        return seated_pose("sit", 0.0)
+    return enter_car_pose(1.0 - t)
+
+
+def ragdoll_pose(t):
+    """Authored fallback collapse for the physics-driven ragdoll state (non-looping)."""
+    root_keys = [
+        (0.00, Vector((0.0, 0.0, 0.0))),
+        (0.10, Vector((0.0, -0.015, -0.035))),
+        (0.30, Vector((0.015, 0.035, -0.13))),
+        (0.52, Vector((0.02, 0.14, -0.21))),
+        (0.66, Vector((0.02, 0.17, -0.20))),
+        (0.80, Vector((0.02, 0.148, -0.20))),
+        (1.00, Vector((0.02, 0.152, -0.20))),
+    ]
+    root = sample_keys(t, root_keys)
+    pitch_deg = sample_keys(t, [
+        (0.00, 0.0), (0.12, -12.0), (0.34, -56.0), (0.55, -84.0),
+        (0.68, -86.0), (0.82, -88.0), (1.00, -88.0),
+    ])
+    roll_deg = sample_keys(t, [
+        (0.00, 0.0), (0.35, 4.0), (0.65, 9.0), (0.85, 12.0), (1.00, 12.0),
+    ])
+    yaw_deg = sample_keys(t, [
+        (0.00, 0.0), (0.40, 6.0), (0.70, 13.0), (1.00, 15.0),
+    ])
+
+    # Limb flail -> limp sprawl.
+    upper_pitch = sample_keys(t, [(0.0, 0.0), (0.18, -1.1), (0.45, -0.35), (0.70, 0.18), (1.0, 0.22)])
+    upper_roll = sample_keys(t, [(0.0, 0.0), (0.18, 0.55), (0.50, 0.95), (0.72, 1.16), (1.0, 1.18)])
+    elbow = sample_keys(t, [(0.0, -0.15), (0.18, -0.85), (0.55, -0.35), (0.80, -0.22), (1.0, -0.18)])
+    thigh_pitch = sample_keys(t, [(0.0, 0.0), (0.15, -0.45), (0.45, -0.85), (0.68, -0.55), (1.0, -0.42)])
+    thigh_roll = sample_keys(t, [(0.0, 0.0), (0.25, 0.15), (0.62, 0.34), (1.0, 0.38)])
+    knee = sample_keys(t, [(0.0, 0.05), (0.15, 0.75), (0.46, 1.15), (0.72, 0.85), (1.0, 0.72)])
+    spine_curl = sample_keys(t, [(0.0, 0.03), (0.18, -0.15), (0.48, 0.12), (0.75, 0.02), (1.0, 0.01)])
+    head_drop = sample_keys(t, [(0.0, 0.0), (0.2, -0.45), (0.55, 0.28), (0.80, 0.42), (1.0, 0.48)])
+
+    rot = {
+        "pelvis": local_euler(spine_curl * 0.35, 0.0, 0.0),
+        "spine_01": local_euler(spine_curl * 0.25, 0.0, 0.0),
+        "spine_02": local_euler(spine_curl * 0.20, 0.0, 0.0),
+        "spine_03": local_euler(spine_curl * 0.20, 0.0, 0.0),
+        "neck": local_euler(head_drop * 0.4, 0.0, 0.0),
+        "head": local_euler(head_drop * 0.6, 0.0, 0.0),
+    }
+    for side, s in (("L", 1.0), ("R", -1.0)):
+        asym = 1.0 if side == "L" else 0.82
+        rot[f"clavicle_{side}"] = local_euler(0.0, 0.0, 0.0)
+        rot[f"upperarm_{side}"] = local_euler(-upper_pitch * asym, -s * upper_roll * asym, 0.0)
+        rot[f"forearm_{side}"] = local_euler(elbow * asym, 0.0, 0.0)
+        rot[f"hand_{side}"] = local_euler(0.15, 0.0, 0.0)
+        rot[f"thigh_{side}"] = local_euler(thigh_pitch * asym, -s * thigh_roll, 0.0)
+        rot[f"shin_{side}"] = local_euler(knee * asym, 0.0, 0.0)
+        rot[f"foot_{side}"] = local_euler(0.25 * asym, 0.0, 0.0)
+        rot[f"toe_{side}"] = local_euler(0.0, 0.0, 0.0)
+
+    return {
+        "root_loc_gltf": root,
+        "root_euler": (math.radians(pitch_deg), math.radians(roll_deg), math.radians(yaw_deg)),
+        "rot": rot,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Action creation
+# ---------------------------------------------------------------------------
+ACTION_DEFS = [
+    ("Walk", 1, 31, True, "In-place walk loop (~1.31 m/s authored stride, 1.0 s)"),
+    ("Run", 1, 22, True, "In-place run loop (~4.08 m/s authored stride, 0.7 s)"),
+    ("EnterCar", 1, 61, False, "Driver-side entry: handle reach, step-in, settle into seat (2.0 s)"),
+    ("SitCar", 1, 61, True, "Seated cabin idle with hands on thighs and feet on floor (2.0 s loop)"),
+    ("ExitCar", 1, 61, False, "Seated-to-roadside egress, reverse boarding trajectory (2.0 s)"),
+    ("SteerCar", 1, 73, True, "Seated driving loop with hands tracking +-28 deg steering rim (2.4 s)"),
+    ("Ragdoll", 1, 46, False, "Authored limp collapse fallback for physics ragdoll (1.5 s)"),
+]
+
+
+def action_pose_fn(name, frame, first, last):
+    span = max(last - first, 1)
+    u = (frame - first) / span
+    if name == "Walk":
+        return pose_walk_run(u % 1.0, "walk") if frame < last else pose_walk_run(0.0, "walk")
+    if name == "Run":
+        return pose_walk_run(u % 1.0, "run") if frame < last else pose_walk_run(0.0, "run")
+    if name == "EnterCar":
+        return enter_car_pose(u)
+    if name == "ExitCar":
+        return exit_car_pose(u)
+    if name == "SitCar":
+        uu = 0.0 if frame == last else u
+        return seated_pose("sit", uu % 1.0)
+    if name == "SteerCar":
+        uu = 0.0 if frame == last else u
+        steer = STEER_MAX_DEG * math.sin(2.0 * math.pi * uu)
+        return seated_pose("steer", uu % 1.0, steer)
+    if name == "Ragdoll":
+        return ragdoll_pose(u)
+    raise ValueError(name)
+
+
+def create_actions(arm_obj):
+    actions = {}
+    diagnostics = {}
+    scene = bpy.context.scene
+    scene.render.fps = FPS
+    arm_obj.animation_data_create()
+    for name, first, last, looped, desc in ACTION_DEFS:
+        act = bpy.data.actions.new(name)
+        act.use_fake_user = True
+        arm_obj.animation_data.action = act
+        prev_basis = {}
+        ik_clamped_frames = []
+        for f in range(first, last + 1):
+            pose = action_pose_fn(name, f, first, last)
+            clamped = apply_pose_to_armature(arm_obj, pose, f, prev_basis)
+            if clamped:
+                ik_clamped_frames.append([f - first, [[k, s] for k, s in clamped]])
+        # Linear interpolation between per-frame keys
+        try:
+            for fc in act.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "LINEAR"
+        except Exception:
+            # Blender 5.x layered actions do not expose legacy fcurves; sampled keys are already 1/frame.
+            pass
+        actions[name] = act
+        diagnostics[name] = {
+            "ik_clamped_frames": ik_clamped_frames,
+            "clamped_frame_count": len(ik_clamped_frames),
+        }
+    arm_obj.animation_data.action = actions["SitCar"]
+    try:
+        if arm_obj.animation_data.action_slot is None and len(actions["SitCar"].slots):
+            arm_obj.animation_data.action_slot = actions["SitCar"].slots[0]
+    except Exception:
+        pass
+    return actions, diagnostics
+
+
+def set_action_frame(arm_obj, act, frame):
+    ad = arm_obj.animation_data
+    ad.action = act
+    try:
+        if ad.action_slot is None and len(act.slots):
+            ad.action_slot = act.slots[0]
+    except Exception:
+        pass
+    bpy.context.scene.frame_set(frame)
+    bpy.context.view_layer.update()
+
+
+# ---------------------------------------------------------------------------
+# Validation / measurements
+# ---------------------------------------------------------------------------
+def evaluated_world_bounds(obj, depsgraph):
+    eval_obj = obj.evaluated_get(depsgraph)
+    mesh = eval_obj.to_mesh()
+    mw = eval_obj.matrix_world
+    mn = Vector((1e9, 1e9, 1e9))
+    mx = Vector((-1e9, -1e9, -1e9))
+    for v in mesh.vertices:
+        p = b2g(mw @ v.co)
+        for i in range(3):
+            if p[i] < mn[i]:
+                mn[i] = p[i]
+            if p[i] > mx[i]:
+                mx[i] = p[i]
+    eval_obj.to_mesh_clear()
+    return mn, mx
+
+
+def pose_world_bones_gltf(arm_obj):
+    result = {}
+    for pb in arm_obj.pose.bones:
+        head = b2g(arm_obj.matrix_world @ pb.head)
+        tail = b2g(arm_obj.matrix_world @ pb.tail)
+        result[pb.name] = {"head": head, "tail": tail, "dir": (tail - head).normalized()}
+    return result
+
+
+def measure_frame(arm_obj, part_objs, frame):
+    bpy.context.scene.frame_set(frame)
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bounds = {}
+    total_min = Vector((1e9, 1e9, 1e9))
+    total_max = Vector((-1e9, -1e9, -1e9))
+    for obj in part_objs:
+        mn, mx = evaluated_world_bounds(obj, depsgraph)
+        bounds[obj.name] = {"min": [round(v, 4) for v in mn], "max": [round(v, 4) for v in mx]}
+        for i in range(3):
+            total_min[i] = min(total_min[i], mn[i])
+            total_max[i] = max(total_max[i], mx[i])
+    bones = pose_world_bones_gltf(arm_obj)
+    return {
+        "bounds": bounds,
+        "total_min": total_min,
+        "total_max": total_max,
+        "bones": bones,
+    }
+
+
+def validate_asset(arm_obj, parts, actions, action_diag):
+    checks = []
+    metrics = {}
+
+    def check(name, passed, detail):
+        checks.append({"name": name, "passed": bool(passed), "detail": detail})
+        return passed
+
+    # Rest bounds / counts
+    bpy.context.scene.frame_set(0)
+    arm_obj.animation_data.action = None
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    rest_min = Vector((1e9, 1e9, 1e9))
+    rest_max = Vector((-1e9, -1e9, -1e9))
+    for obj in parts:
+        mn, mx = evaluated_world_bounds(obj, depsgraph)
+        for i in range(3):
+            rest_min[i] = min(rest_min[i], mn[i])
+            rest_max[i] = max(rest_max[i], mx[i])
+    metrics["rest_bounds_gltf"] = {
+        "min": [round(v, 4) for v in rest_min],
+        "max": [round(v, 4) for v in rest_max],
+        "size": [round(rest_max[i] - rest_min[i], 4) for i in range(3)],
+    }
+    check("standing feet on ground", abs(rest_min.y) <= 0.015, f"rest minY={rest_min.y:.4f}m")
+    check("character height 1.74-1.86m", 1.74 <= rest_max.y <= 1.86, f"height={rest_max.y:.4f}m")
+
+    # SitCar base frame
+    set_action_frame(arm_obj, actions["SitCar"], 1)
+    sit_measure = measure_frame(arm_obj, parts, 1)
+    sb_min, sb_max = sit_measure["total_min"], sit_measure["total_max"]
+    metrics["sit_frame_1"] = {
+        "bounds_min": [round(v, 4) for v in sb_min],
+        "bounds_max": [round(v, 4) for v in sb_max],
+        "head_top_y": round(sb_max.y, 4),
+        "headroom_to_interior_roof_m": round(CAR_ROOF_INTERIOR_MIN_Y - sb_max.y, 4),
+        "pelvis_head_gltf": [round(v, 4) for v in sit_measure["bones"]["pelvis"]["head"]],
+        "hand_L_gltf": [round(v, 4) for v in sit_measure["bones"]["hand_L"]["head"]],
+        "hand_R_gltf": [round(v, 4) for v in sit_measure["bones"]["hand_R"]["head"]],
+        "foot_L_gltf": [round(v, 4) for v in sit_measure["bones"]["foot_L"]["head"]],
+        "foot_R_gltf": [round(v, 4) for v in sit_measure["bones"]["foot_R"]["head"]],
+    }
+    check("seated head clears coupe roofline", sb_max.y <= CAR_ROOF_INTERIOR_MIN_Y - 0.02,
+          f"head top={sb_max.y:.3f}m, roof interior={CAR_ROOF_INTERIOR_MIN_Y:.2f}m")
+    check("seated boots meet floor without sinking", sb_min.y >= CAR_FLOOR_TOP_Y - 0.025,
+          f"minY={sb_min.y:.3f}m, floor={CAR_FLOOR_TOP_Y:.2f}m")
+    check("seated body inside cabin width", sb_min.x >= -0.80 and sb_max.x <= 0.10,
+          f"x range [{sb_min.x:.3f}, {sb_max.x:.3f}]m")
+    check("seated body inside cabin length", sb_min.z >= -0.68 and sb_max.z <= 0.84,
+          f"z range [{sb_min.z:.3f}, {sb_max.z:.3f}]m")
+    seat_delta = sit_measure["bones"]["pelvis"]["head"].y - CAR_SEAT_CUSHION_TOP_Y
+    check("pelvis sits on sculpted seat cushion", 0.02 <= seat_delta <= 0.14,
+          f"pelvisY-cushionTop={seat_delta:.3f}m")
+
+    # Steering grip fit across SteerCar loop
+    steer_errors = []
+    steer_wrist_errors = []
+    steer_frames = [1, 10, 19, 28, 37, 46, 55, 64, 73]
+    for f in steer_frames:
+        set_action_frame(arm_obj, actions["SteerCar"], f)
+        bpy.context.scene.frame_set(f)
+        bpy.context.view_layer.update()
+        bones = pose_world_bones_gltf(arm_obj)
+        u = (f - 1) / 72.0
+        angle = STEER_MAX_DEG * math.sin(2.0 * math.pi * u)
+        for side in ("L", "R"):
+            hand = bones[f"hand_{side}"]
+            palm = hand["head"] + hand["dir"] * 0.075
+            grip = steering_grip_gltf(side, angle)
+            steer_errors.append((palm - grip).length)
+            wrist_target, _, _ = steering_wrist_gltf(side, angle)
+            steer_wrist_errors.append((hand["head"] - wrist_target).length)
+    metrics["steer_grip"] = {
+        "max_palm_to_rim_error_m": round(max(steer_errors), 4),
+        "mean_palm_to_rim_error_m": round(sum(steer_errors) / len(steer_errors), 4),
+        "max_wrist_target_error_m": round(max(steer_wrist_errors), 4),
+        "frames_tested": steer_frames,
+    }
+    check("steering hands grip wheel rim across +-28 deg", max(steer_errors) <= 0.055,
+          f"max palm-to-rim error={max(steer_errors):.4f}m")
+    check("steering wrist IK reaches wheel targets", max(steer_wrist_errors) <= 0.012,
+          f"max wrist error={max(steer_wrist_errors):.4f}m")
+
+    # Enter/Exit exact continuity with SitCar frame 1
+    enter_end = measure_frame(arm_obj, parts, 0)  # placeholder for assignment
+    set_action_frame(arm_obj, actions["EnterCar"], 61)
+    enter_end = measure_frame(arm_obj, parts, 61)
+    set_action_frame(arm_obj, actions["ExitCar"], 1)
+    exit_start = measure_frame(arm_obj, parts, 1)
+    set_action_frame(arm_obj, actions["ExitCar"], 61)
+    exit_end = measure_frame(arm_obj, parts, 61)
+    set_action_frame(arm_obj, actions["EnterCar"], 1)
+    enter_start = measure_frame(arm_obj, parts, 1)
+
+    def bone_delta(a, b, bone):
+        return (a["bones"][bone]["head"] - b["bones"][bone]["head"]).length
+
+    continuity_enter = max(bone_delta(enter_end, sit_measure, b) for b in ("pelvis", "head", "hand_L", "hand_R", "foot_L", "foot_R"))
+    continuity_exit = max(bone_delta(exit_start, sit_measure, b) for b in ("pelvis", "head", "hand_L", "hand_R", "foot_L", "foot_R"))
+    metrics["transitions"] = {
+        "enter_end_to_sit_max_bone_delta_m": round(continuity_enter, 5),
+        "exit_start_to_sit_max_bone_delta_m": round(continuity_exit, 5),
+        "enter_start_bounds": {"min": [round(v, 4) for v in enter_start["total_min"]], "max": [round(v, 4) for v in enter_start["total_max"]]},
+        "exit_end_bounds": {"min": [round(v, 4) for v in exit_end["total_min"]], "max": [round(v, 4) for v in exit_end["total_max"]]},
+        "enter_start_root_gltf": [round(v, 4) for v in enter_start["bones"]["root"]["head"]],
+        "exit_end_root_gltf": [round(v, 4) for v in exit_end["bones"]["root"]["head"]],
+    }
+    check("EnterCar ends exactly in SitCar pose", continuity_enter <= 1e-4,
+          f"max bone delta={continuity_enter:.5f}m")
+    check("ExitCar starts exactly in SitCar pose", continuity_exit <= 1e-4,
+          f"max bone delta={continuity_exit:.5f}m")
+    check("EnterCar starts outside driver door", enter_start["bones"]["root"]["head"].x <= -1.15,
+          f"rootX={enter_start['bones']['root']['head'].x:.3f}m")
+    check("ExitCar ends outside driver door", exit_end["bones"]["root"]["head"].x <= -1.15,
+          f"rootX={exit_end['bones']['root']['head'].x:.3f}m")
+    check("EnterCar outside stance on ground", abs(enter_start["total_min"].y) <= 0.03,
+          f"minY={enter_start['total_min'].y:.3f}m")
+
+    # Ragdoll end: lying low, above ground
+    set_action_frame(arm_obj, actions["Ragdoll"], 46)
+    rag_measure = measure_frame(arm_obj, parts, 46)
+    metrics["ragdoll_end"] = {
+        "bounds_min": [round(v, 4) for v in rag_measure["total_min"]],
+        "bounds_max": [round(v, 4) for v in rag_measure["total_max"]],
+        "root_head_gltf": [round(v, 4) for v in rag_measure["bones"]["root"]["head"]],
+    }
+    check("ragdoll settles low on ground", rag_measure["total_max"].y <= 0.62 and rag_measure["total_min"].y >= -0.035,
+          f"bounds Y [{rag_measure['total_min'].y:.3f}, {rag_measure['total_max'].y:.3f}]m")
+
+    # IK clamping summary (not necessarily a failure; report for tuning)
+    total_clamped = sum(d["clamped_frame_count"] for d in action_diag.values())
+    metrics["ik_clamped_frame_count"] = total_clamped
+    metrics["action_diagnostics"] = action_diag
+    check("IK targets reachable in authored key poses", total_clamped == 0,
+          f"clamped frames across all actions={total_clamped}")
+
+    # Materials / parts metadata
+    part_stats = []
+    total_verts = 0
+    total_tris = 0
+    for obj in parts:
+        mesh = obj.data
+        mesh.calc_loop_triangles()
+        tris = len(mesh.loop_triangles)
+        verts = len(mesh.vertices)
+        total_verts += verts
+        total_tris += tris
+        mats = [m.name for m in mesh.materials if m is not None]
+        used = sorted({f.material_index for f in mesh.polygons})
+        used_mats = [mesh.materials[i].name for i in used]
+        part_stats.append({
+            "name": obj.name,
+            "vertices": verts,
+            "triangles": tris,
+            "materials": used_mats,
+            "detachable": bool(obj.get("detachable", False)),
+            "detach_joint": obj.get("detach_joint", ""),
+            "vertex_groups": sorted(vg.name for vg in obj.vertex_groups),
+        })
+    metrics["total_vertices"] = total_verts
+    metrics["total_triangles"] = total_tris
+    metrics["parts"] = part_stats
+    check("GTA IV-era low-poly triangle budget", 3500 <= total_tris <= 9000, f"triangles={total_tris}")
+    check("material slot budget", len(MAT_DEFS) <= 10, f"materials={len(MAT_DEFS)}")
+    check("six detachable mesh regions present", len(parts) == 6 and sum(1 for p in part_stats if p["detachable"]) == 5,
+          f"parts={len(parts)}, detachable={sum(1 for p in part_stats if p['detachable'])}")
+
+    passed = all(c["passed"] for c in checks)
+    return {"passed": passed, "checks": checks, "metrics": metrics}
+
+
+# ---------------------------------------------------------------------------
+# Blender rigid-body proxy layout (saved in .blend for artist / physics reference)
+# ---------------------------------------------------------------------------
+RAGDOLL_PROXY_SPECS = [
+    # bone, capsule length, radius, mass, parent, joint limits (deg)
+    ("pelvis", 0.18, 0.135, 12.0, None, None),
+    ("spine_02", 0.24, 0.155, 16.0, "pelvis", (-25.0, 35.0, -35.0, 35.0)),
+    ("head", 0.20, 0.105, 5.0, "spine_02", (-45.0, 45.0, -55.0, 55.0)),
+    ("upperarm_L", 0.24, 0.070, 3.2, "spine_02", (-120.0, 90.0, -70.0, 70.0)),
+    ("forearm_L", 0.21, 0.055, 2.2, "upperarm_L", (0.0, 140.0, -10.0, 10.0)),
+    ("upperarm_R", 0.24, 0.070, 3.2, "spine_02", (-120.0, 90.0, -70.0, 70.0)),
+    ("forearm_R", 0.21, 0.055, 2.2, "upperarm_R", (0.0, 140.0, -10.0, 10.0)),
+    ("thigh_L", 0.36, 0.090, 7.5, "pelvis", (-105.0, 35.0, -45.0, 45.0)),
+    ("shin_L", 0.34, 0.068, 4.0, "thigh_L", (0.0, 145.0, -8.0, 8.0)),
+    ("thigh_R", 0.36, 0.090, 7.5, "pelvis", (-105.0, 35.0, -45.0, 45.0)),
+    ("shin_R", 0.34, 0.068, 4.0, "thigh_R", (0.0, 145.0, -8.0, 8.0)),
+]
+
+
+def ragdoll_physics_metadata():
+    proxies = []
+    for bone, length, radius, mass, parent, limits in RAGDOLL_PROXY_SPECS:
+        proxies.append({
+            "bone": bone,
+            "collider": "capsule",
+            "length_m": length,
+            "radius_m": radius,
+            "mass_kg": mass,
+            "parent": parent,
+            "swing_limit_deg": list(limits[:2]) if limits else None,
+            "twist_limit_deg": list(limits[2:]) if limits else None,
+        })
+    return {
+        "total_mass_kg": round(sum(p[3] for p in RAGDOLL_PROXY_SPECS), 2),
+        "proxy_count": len(proxies),
+        "proxies": proxies,
+        "notes": "Authoritative limits for runtime Jolt ragdoll constraints; Blender .blend also contains a hidden RAGDOLL_PROXIES collection with active rigid-body capsule proxies and generic constraints.",
+    }
+
+
+def build_blend_ragdoll_proxies(arm_obj):
+    """Create a hidden rigid-body proxy layout collection in the .blend (not exported to GLB)."""
+    coll = bpy.data.collections.new("RAGDOLL_PROXIES")
+    bpy.context.scene.collection.children.link(coll)
+    coll.hide_render = True
+    coll.hide_viewport = True
+    bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection
+    if bpy.context.scene.rigidbody_world is None:
+        bpy.ops.rigidbody.world_add()
+    rbw = bpy.context.scene.rigidbody_world
+    rbw.enabled = False
+    rbw.substeps_per_frame = 10
+    rbw.solver_iterations = 20
+    proxy_objs = {}
+    mat = make_material("_ragdoll_proxy_mat", "#c2452d", roughness=0.8)
+    for bone, length, radius, mass, parent, limits in RAGDOLL_PROXY_SPECS:
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=6, radius=radius)
+        mesh = bpy.data.meshes.new(f"ragdoll_{bone}_mesh")
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(mat)
+        obj = bpy.data.objects.new(f"ragdoll_{bone}", mesh)
+        coll.objects.link(obj)
+        rb_head = BONE_REST_HEAD[bone]
+        rb_tail = BONE_REST_TAIL[bone]
+        obj.location = (rb_head + rb_tail) * 0.5
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.rigidbody.object_add(type="ACTIVE")
+        obj.rigid_body.mass = mass
+        obj.rigid_body.collision_shape = "CAPSULE"
+        obj.rigid_body.friction = 0.7
+        obj.rigid_body.restitution = 0.05
+        obj.rigid_body.linear_damping = 0.12
+        obj.rigid_body.angular_damping = 0.25
+        obj["ragdoll_bone"] = bone
+        obj["mass_kg"] = mass
+        obj["radius_m"] = radius
+        obj["length_m"] = length
+        obj.select_set(False)
+        proxy_objs[bone] = obj
+    # Generic constraints between proxies
+    for bone, length, radius, mass, parent, limits in RAGDOLL_PROXY_SPECS:
+        if parent is None or parent not in proxy_objs:
+            continue
+        child_obj = proxy_objs[bone]
+        parent_obj = proxy_objs[parent]
+        bpy.ops.object.empty_add(location=(BONE_REST_HEAD[bone] + BONE_REST_TAIL[bone]) * 0.5)
+        con = bpy.context.object
+        con.name = f"ragdoll_con_{parent}_to_{bone}"
+        for c in list(con.users_collection):
+            c.objects.unlink(con)
+        coll.objects.link(con)
+        con["joint_parent_bone"] = parent
+        con["joint_child_bone"] = bone
+        if limits:
+            con["swing_limit_deg"] = list(limits[:2])
+            con["twist_limit_deg"] = list(limits[2:])
+        bpy.ops.object.select_all(action="DESELECT")
+        con.select_set(True)
+        bpy.context.view_layer.objects.active = con
+        bpy.ops.rigidbody.constraint_add(type="GENERIC")
+        rbc = con.rigid_body_constraint
+        rbc.object1 = parent_obj
+        rbc.object2 = child_obj
+        rbc.use_limit_ang_x = True
+        rbc.use_limit_ang_y = True
+        rbc.use_limit_ang_z = True
+        if limits:
+            rbc.limit_ang_x_lower = math.radians(limits[0])
+            rbc.limit_ang_x_upper = math.radians(limits[1])
+            rbc.limit_ang_y_lower = math.radians(limits[2])
+            rbc.limit_ang_y_upper = math.radians(limits[3])
+            rbc.limit_ang_z_lower = math.radians(-10.0)
+            rbc.limit_ang_z_upper = math.radians(10.0)
+        con.select_set(False)
+    # Hide proxy objects in viewport/render
+    for obj in coll.objects:
+        obj.hide_render = True
+        obj.hide_set(True)
+
+
+# ---------------------------------------------------------------------------
+# Export / previews
+# ---------------------------------------------------------------------------
+def export_glb(arm_obj, parts):
+    os.makedirs(CHAR_DIR, exist_ok=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    for obj in parts:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.export_scene.gltf(
+        filepath=GLB_PATH,
+        export_format="GLB",
+        use_selection=True,
+        export_yup=True,
+        export_apply=False,
+        export_normals=True,
+        export_texcoords=False,
+        export_materials="EXPORT",
+        export_extras=True,
+        export_animations=True,
+        export_animation_mode="ACTIONS",
+        export_nla_strips_merged_animation_name="Animation",
+        export_force_sampling=True,
+        export_frame_range=False,
+        export_anim_slide_to_zero=True,
+        export_optimize_animation_size=True,
+        export_optimize_animation_keep_anim_armature=True,
+        export_reset_pose_bones=True,
+        export_skins=True,
+        export_def_bones=False,
+        export_leaf_bone=False,
+        export_anim_single_armature=True,
+        export_bake_animation=False,
+    )
+
+
+def setup_preview_studio():
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 18
+    scene.cycles.use_denoising = False
+    scene.cycles.max_bounces = 3
+    scene.cycles.diffuse_bounces = 2
+    scene.cycles.glossy_bounces = 2
+    scene.render.resolution_x = 900
+    scene.render.resolution_y = 900
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "JPEG"
+    scene.render.image_settings.quality = 90
+    try:
+        scene.view_settings.view_transform = "AgX"
+    except Exception:
+        pass
+    scene.view_settings.exposure = 0.15
+
+    world = bpy.data.worlds.new("_ped_preview_world")
+    scene.world = world
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs["Color"].default_value = (0.12, 0.135, 0.16, 1.0)
+        bg.inputs["Strength"].default_value = 0.9
+
+    studio_objs = []
+    bpy.ops.mesh.primitive_plane_add(size=20.0, location=(0.0, 0.0, 0.0))
+    ground = bpy.context.active_object
+    ground.name = "_ped_preview_ground"
+    ground.data.materials.append(make_material("_ped_preview_ground_mat", "#3d4248", roughness=0.78))
+    studio_objs.append(ground)
+
+    lights = [
+        ("_ped_key", (3.2, -4.2, 3.6), (1.0, 0.96, 0.90), 480.0, 3.0),
+        ("_ped_fill", (-4.0, -2.6, 2.2), (0.80, 0.88, 1.0), 240.0, 4.0),
+        ("_ped_rim", (-1.4, 4.2, 3.1), (0.95, 0.97, 1.0), 420.0, 3.5),
+    ]
+    for name, loc, color, energy, size in lights:
+        ld = bpy.data.lights.new(name=name, type="AREA")
+        ld.color = color
+        ld.energy = energy
+        ld.size = size
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = loc
+        direction = Vector((0.0, 0.0, 0.95)) - lo.location
+        lo.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(lo)
+        studio_objs.append(lo)
+
+    cam_data = bpy.data.cameras.new("_ped_preview_cam")
+    cam_obj = bpy.data.objects.new("_ped_preview_cam", cam_data)
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+    return studio_objs, ground, cam_obj
+
+
+def aim_camera(cam_obj, loc, target, lens=50.0, ortho=False, ortho_scale=2.2):
+    cam_obj.location = Vector(loc)
+    direction = Vector(target) - Vector(loc)
+    cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    if ortho:
+        cam_obj.data.type = "ORTHO"
+        cam_obj.data.ortho_scale = ortho_scale
+    else:
+        cam_obj.data.type = "PERSP"
+        cam_obj.data.lens = lens
+
+
+def hide_ragdoll_proxies_for_render():
+    for obj in bpy.data.collections.get("RAGDOLL_PROXIES", bpy.data.collections.new("_empty")).objects:
+        obj.hide_render = True
+
+
+def render_previews(arm_obj, parts, actions, mats):
+    os.makedirs(PREVIEW_DIR, exist_ok=True)
+    scene = bpy.context.scene
+    # Remove any existing preview objects from prior render calls
+    studio_objs, ground, cam_obj = setup_preview_studio()
+    hide_ragdoll_proxies_for_render()
+    ad = arm_obj.animation_data
+    rendered = []
+
+    def render_to(fname, loc, target, lens=50.0, ortho=False, ortho_scale=2.2, res=(900, 900)):
+        scene.render.resolution_x, scene.render.resolution_y = res
+        aim_camera(cam_obj, loc, target, lens=lens, ortho=ortho, ortho_scale=ortho_scale)
+        scene.render.filepath = os.path.join(PREVIEW_DIR, fname)
+        bpy.ops.render.render(write_still=True)
+        rendered.append(fname)
+
+    # 1. Standing turnaround (rest pose)
+    ad.action = None
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    ground.location.z = 0.0
+    render_to("01_standing_front_34.jpg", (1.85, -2.75, 1.48), (0.0, 0.0, 0.90), lens=50.0)
+    render_to("02_standing_side.jpg", (3.7, 0.0, 1.15), (0.0, 0.0, 0.90), lens=54.0)
+    render_to("03_head_closeup.jpg", (0.34, -0.78, 1.72), (0.0, -0.01, 1.66), lens=68.0, res=(900, 900))
+
+    # 2. Removable parts exploded layout (side view)
+    ad.action = actions["SitCar"]
+    set_action_frame(arm_obj, actions["SitCar"], 1)
+    # Evaluate at rest standing pose instead for exploded parts clarity
+    ad.action = None
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    explode_offsets = {
+        "ped_head": Vector((0.0, 0.0, 0.46)),
+        "ped_arm_L": Vector((0.56, 0.0, 0.0)),
+        "ped_arm_R": Vector((-0.56, 0.0, 0.0)),
+        "ped_leg_L": Vector((0.34, 0.0, 0.0)),
+        "ped_leg_R": Vector((-0.34, 0.0, 0.0)),
+    }
+    saved_locs = {}
+    for obj in parts:
+        if obj.name in explode_offsets:
+            saved_locs[obj.name] = obj.location.copy()
+            obj.location = obj.location + explode_offsets[obj.name]
+    # Hide body? Keep body in center; shift body ground? Render wider ortho
+    render_to("04_detachable_parts_exploded.jpg", (1.1, -4.8, 2.05), (0.0, 0.0, 1.20), lens=45.0, res=(1200, 900))
+    for obj in parts:
+        if obj.name in saved_locs:
+            obj.location = saved_locs[obj.name]
+
+    # 3. Action contact sheet source renders
+    action_frames = [
+        ("Walk", 9, "Walk"),
+        ("Run", 6, "Run"),
+        ("EnterCar", 21, "EnterCar"),
+        ("EnterCar", 49, "EnterCar"),
+        ("SitCar", 1, "SitCar"),
+        ("SteerCar", 19, "SteerCar"),
+        ("ExitCar", 37, "ExitCar"),
+        ("Ragdoll", 34, "Ragdoll"),
+    ]
+    for idx, (act_name, frame, label) in enumerate(action_frames, start=1):
+        set_action_frame(arm_obj, actions[act_name], frame)
+        if act_name == "Ragdoll":
+            ground.location.z = 0.0
+        render_to(f"_tmp_action_{idx:02d}_{act_name}_{frame}.jpg", (1.6, -2.4, 1.45), (0.0, 0.0, 0.95), lens=48.0, res=(520, 640))
+
+    # 4. Car-fit previews: load hero GLB, open driver door, place character in SitCar / SteerCar
+    car_path = os.path.join(ROOT_DIR, "public", "assets", "cars", "sports_coupe_hero.glb")
+    car_objs = []
+    if os.path.exists(car_path):
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=car_path)
+        car_objs = [o for o in bpy.data.objects if o not in before]
+        # Blender's glTF importer converts to Z-up; align the car-local steering pivot exactly
+        # with our character's car-local frame.
+        sw_pivot = bpy.data.objects.get("steering_wheel_pivot")
+        align_delta = Vector((0.0, 0.0, 0.0))
+        if sw_pivot:
+            expected = g2b(CAR_STEER_PIVOT)
+            align_delta = sw_pivot.matrix_world.translation - expected
+            for o in car_objs:
+                if o.parent is None:
+                    o.location = o.location - align_delta
+        bpy.context.view_layer.update()
+        # Instantiate the shared wheel/caliper templates at the 4 anchor empties for the preview
+        wheel_tmpl = bpy.data.objects.get("wheel_spin_template")
+        caliper_tmpl = bpy.data.objects.get("brake_caliper_template")
+        if wheel_tmpl and caliper_tmpl:
+            wheel_tmpl.hide_render = True
+            caliper_tmpl.hide_render = True
+            for anchor_name in ("wheel_anchor_FL", "wheel_anchor_FR", "wheel_anchor_RL", "wheel_anchor_RR"):
+                anchor = bpy.data.objects.get(anchor_name)
+                if not anchor:
+                    continue
+                pos = anchor.matrix_world.translation.copy()
+                rot_z = math.pi if pos.x < 0.0 else 0.0
+                for tmpl, label in ((wheel_tmpl, "wheel"), (caliper_tmpl, "caliper")):
+                    copy = tmpl.copy()
+                    copy.name = f"_preview_{label}_{anchor_name}"
+                    copy.hide_render = False
+                    scene.collection.objects.link(copy)
+                    copy.matrix_world = Matrix.Translation(pos) @ Matrix.Rotation(rot_z, 4, "Z")
+                    car_objs.append(copy)
+        # Open driver-side door (asset door_L, -X side) around its world-space front hinge
+        door = bpy.data.objects.get("door_L")
+        if door:
+            door_pivot = g2b((-0.86, 0.56, 0.72)) - align_delta
+            door.matrix_world = (
+                Matrix.Translation(door_pivot)
+                @ Matrix.Rotation(math.radians(58.0), 4, "Z")
+                @ Matrix.Translation(-door_pivot)
+                @ door.matrix_world
+            )
+        # Hide the car's glass panes in Cycles preview captures so the interior fit is clearly visible
+        # (and the opened frameless door glass does not project as a noisy pane above the roofline).
+        for o in car_objs:
+            if o.name.startswith("window_"):
+                o.hide_render = True
+        bpy.context.view_layer.update()
+        ground.location.z = -0.002
+        set_action_frame(arm_obj, actions["SitCar"], 1)
+        render_to("05_sit_in_coupe_side.jpg", (-4.2, -1.1, 1.65), (-0.35, -0.15, 0.86), lens=52.0, res=(1200, 800))
+        render_to("06_sit_in_coupe_three_quarter.jpg", (-3.1, -3.4, 1.8), (-0.35, -0.1, 0.82), lens=52.0, res=(1200, 800))
+        set_action_frame(arm_obj, actions["SteerCar"], 19)
+        render_to("07_steer_in_coupe.jpg", (-1.9, -2.4, 1.35), (-0.36, -0.45, 0.9), lens=62.0, res=(1200, 800))
+        for o in car_objs:
+            bpy.data.objects.remove(o, do_unlink=True)
+        ground.location.z = 0.0
+
+    # 5. Ragdoll lying preview
+    set_action_frame(arm_obj, actions["Ragdoll"], 46)
+    render_to("08_ragdoll_ground.jpg", (1.7, -2.8, 1.5), (0.0, 0.95, 0.2), lens=45.0, res=(1000, 700))
+
+    # Cleanup preview-only objects
+    ad.action = actions["SitCar"]
+    set_action_frame(arm_obj, actions["SitCar"], 1)
+    for o in studio_objs + [cam_obj]:
+        bpy.data.objects.remove(o, do_unlink=True)
+    if scene.world and scene.world.name == "_ped_preview_world":
+        bpy.data.worlds.remove(scene.world)
+    return rendered
+
+
+ACTION_SHEET_LABELS = ["Walk (f9)", "Run (f6)", "EnterCar (f21)", "EnterCar (f49)",
+                       "SitCar (f1)", "SteerCar (f19)", "ExitCar (f37)", "Ragdoll (f34)"]
+
+
+def _compose_sheet_with_pil(preview_dir, tmp_files, out_path):
+    from PIL import Image, ImageDraw, ImageFont
+    cols, rows = 4, 2
+    cell_w, cell_h = 520, 640
+    pad, header = 10, 42
+    sheet = Image.new("RGB", (cols * cell_w + (cols + 1) * pad, rows * (cell_h + header) + (rows + 1) * pad), (24, 27, 32))
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 24)
+    except Exception:
+        font = ImageFont.load_default()
+    for idx, fname in enumerate(tmp_files[:cols * rows]):
+        img = Image.open(os.path.join(preview_dir, fname)).convert("RGB").resize((cell_w, cell_h))
+        r, c = divmod(idx, cols)
+        x = pad + c * (cell_w + pad)
+        y = pad + r * (cell_h + header + pad)
+        sheet.paste(img, (x, y + header))
+        draw.text((x + 10, y + 8), ACTION_SHEET_LABELS[idx] if idx < len(ACTION_SHEET_LABELS) else fname,
+                  fill=(235, 238, 242), font=font)
+    sheet.save(out_path, quality=90)
+    return True
+
+
+def combine_action_sheet():
+    """Compose temporary action renders into a labeled contact sheet (Pillow, or external python3)."""
+    tmp_files = sorted(f for f in os.listdir(PREVIEW_DIR) if f.startswith("_tmp_action_") and f.endswith(".jpg"))
+    if not tmp_files:
+        return False
+    out_path = os.path.join(PREVIEW_DIR, "09_action_sheet.jpg")
+    done = False
+    try:
+        done = _compose_sheet_with_pil(PREVIEW_DIR, tmp_files, out_path)
+    except Exception:
+        done = False
+    if not done:
+        # Blender's bundled Python normally has no Pillow; try the system python3 before giving up.
+        try:
+            import shutil
+            import subprocess
+            py = shutil.which("python3")
+            if py:
+                code = (
+                    "import os,sys\n"
+                    "from PIL import Image,ImageDraw,ImageFont\n"
+                    "d=sys.argv[1]; files=sorted(f for f in os.listdir(d) if f.startswith('_tmp_action_') and f.endswith('.jpg'))\n"
+                    "labels=" + repr(ACTION_SHEET_LABELS) + "\n"
+                    "cols,rows=4,2; cw,ch,pad,hd=520,640,10,42\n"
+                    "sheet=Image.new('RGB',(cols*cw+(cols+1)*pad,rows*(ch+hd)+(rows+1)*pad),(24,27,32)); dr=ImageDraw.Draw(sheet)\n"
+                    "try: font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial.ttf',24)\n"
+                    "except Exception: font=ImageFont.load_default()\n"
+                    "for i,f in enumerate(files[:cols*rows]):\n"
+                    " im=Image.open(os.path.join(d,f)).convert('RGB').resize((cw,ch)); r,c=divmod(i,cols); x=pad+c*(cw+pad); y=pad+r*(ch+hd+pad)\n"
+                    " sheet.paste(im,(x,y+hd)); dr.text((x+10,y+8),labels[i] if i<len(labels) else f,fill=(235,238,242),font=font)\n"
+                    "sheet.save(os.path.join(d,'09_action_sheet.jpg'), quality=90)\n"
+                )
+                res = subprocess.run([py, "-c", code, PREVIEW_DIR], check=False)
+                done = res.returncode == 0 and os.path.exists(out_path)
+        except Exception:
+            done = False
+    if done:
+        for fname in tmp_files:
+            try:
+                os.remove(os.path.join(PREVIEW_DIR, fname))
+            except OSError:
+                pass
+    return done
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+def main():
+    os.makedirs(CHAR_DIR, exist_ok=True)
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    clear_scene()
+    mats, mats_ordered = create_materials()
+    arm_obj = build_armature()
+
+    parts = [
+        build_body(arm_obj, mats, mats_ordered),
+        build_head(arm_obj, mats, mats_ordered),
+        build_arm("L", arm_obj, mats, mats_ordered),
+        build_arm("R", arm_obj, mats, mats_ordered),
+        build_leg("L", arm_obj, mats, mats_ordered),
+        build_leg("R", arm_obj, mats, mats_ordered),
+    ]
+
+    actions, action_diag = create_actions(arm_obj)
+    validation = validate_asset(arm_obj, parts, actions, action_diag)
+    for check in validation["checks"]:
+        status = "PASS" if check["passed"] else "FAIL"
+        print(f"[pedestrian] {status}: {check['name']} ({check['detail']})")
+
+    # Reset to frame 1 of SitCar before export
+    set_action_frame(arm_obj, actions["SitCar"], 1)
+    export_glb(arm_obj, parts)
+
+    if SAVE_BLEND:
+        build_blend_ragdoll_proxies(arm_obj)
+        set_action_frame(arm_obj, actions["SitCar"], 1)
+        bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
+        # Hide proxy collection in saves after adding; hide state persists.
+        # Re-save after hiding flags (blend save already includes them).
+        print(f"[pedestrian] Saved editable Blender source: {BLEND_PATH}")
+
+    if RENDER_PREVIEWS:
+        render_previews(arm_obj, parts, actions, mats)
+        combine_action_sheet()
+
+    # Recompute validation metrics after previews reset state? Metrics already captured.
+    metrics = validation["metrics"]
+    used_materials = sorted({m.name for obj in parts for m in obj.data.materials if m is not None})
+    action_meta = []
+    for name, first, last, looped, desc in ACTION_DEFS:
+        span = last - first
+        action_meta.append({
+            "name": name,
+            "start_frame": first,
+            "end_frame": last,
+            "fps": FPS,
+            "duration_s": round(span / FPS, 4),
+            "loop": looped,
+            "description": desc,
+            "ik_clamped_frames": action_diag[name]["clamped_frame_count"],
+        })
+
+    bones_gltf = []
+    for name in BONE_NAMES:
+        bones_gltf.append({
+            "name": name,
+            "parent": BONE_PARENT[name],
+            "head_gltf": [round(v, 4) for v in b2g(BONE_REST_HEAD[name])],
+            "tail_gltf": [round(v, 4) for v in b2g(BONE_REST_TAIL[name])],
+        })
+    spec = {
+        "asset": "pedestrian_gta4",
+        "blender_version": bpy.app.version_string,
+        "coordinate_system": {
+            "source_blender": "-Y forward, +Z up, +X = character left",
+            "exported_gltf": "+Z forward, +Y up, +X = character left; rig origin at feet, ground Y = 0",
+            "car_local_space": "glTF car-local coordinates matching sports_coupe_hero.glb mesh space",
+        },
+        "files": {
+            "glb": "public/assets/characters/pedestrian_hero.glb",
+            "blend": "output/pedestrian_hero.blend",
+            "spec": "output/pedestrian_spec.json",
+            "previews": "output/previews/pedestrian/",
+        },
+        "budgets": {
+            "triangles": metrics["total_triangles"],
+            "vertices": metrics["total_vertices"],
+            "materials": len(MAT_DEFS),
+            "bones": len(BONE_NAMES),
+            "max_triangles": 9000,
+        },
+        "materials": used_materials,
+        "bones": bones_gltf,
+        "parts": metrics["parts"],
+        "actions": action_meta,
+        "detachable_parts": [
+            {"node": p["name"], "joint": p["detach_joint"]}
+            for p in metrics["parts"] if p["detachable"]
+        ],
+        "driver_fit": {
+            "source_asset": "public/assets/cars/sports_coupe_hero.glb",
+            "steering_wheel_pivot_gltf": [round(v, 4) for v in CAR_STEER_PIVOT],
+            "steering_wheel_radius_m": CAR_STEER_RADIUS,
+            "steering_column_axis_gltf": [0.0, 0.3746, -0.9272],
+            "steering_max_deg": STEER_MAX_DEG,
+            "seat_cushion_top_y_m": CAR_SEAT_CUSHION_TOP_Y,
+            "floor_top_y_m": CAR_FLOOR_TOP_Y,
+            "roof_interior_min_y_m": CAR_ROOF_INTERIOR_MIN_Y,
+            "driver_root_gltf": list(DRIVER_ROOT_GLTF),
+            "outside_root_gltf": list(OUTSIDE_ROOT_GLTF),
+            "outside_yaw_deg": OUTSIDE_YAW_DEG,
+            "entry_door_side": "negative-X (asset door_L)",
+            "door_handle_gltf": [round(v, 4) for v in CAR_DOOR_HANDLE],
+            "seated_frame_1": metrics["sit_frame_1"],
+            "steering_grip": metrics["steer_grip"],
+            "transitions": metrics["transitions"],
+            "ragdoll_end": metrics["ragdoll_end"],
+        },
+        "ragdoll_physics": ragdoll_physics_metadata(),
+        "rest_bounds_gltf": metrics["rest_bounds_gltf"],
+        "validation": {
+            "passed": validation["passed"],
+            "checks": validation["checks"],
+            "ik_clamped_frame_count": metrics["ik_clamped_frame_count"],
+        },
+        "action_diagnostics": action_diag,
+    }
+    with open(SPEC_PATH, "w", encoding="utf-8") as f:
+        json.dump(spec, f, indent=2)
+
+    print(f"[pedestrian] GLB: {GLB_PATH} ({metrics['total_triangles']} tris, {metrics['total_vertices']} verts, {len(BONE_NAMES)} bones)")
+    print(f"[pedestrian] Spec: {SPEC_PATH}")
+    print(f"[pedestrian] Validation passed: {validation['passed']}")
+
+
+if __name__ == "__main__":
+    main()

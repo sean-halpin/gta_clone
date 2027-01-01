@@ -1,0 +1,1033 @@
+{
+  "asset": "pedestrian_gta4",
+  "blender_version": "5.3.1",
+  "coordinate_system": {
+    "source_blender": "-Y forward, +Z up, +X = character left",
+    "exported_gltf": "+Z forward, +Y up, +X = character left; rig origin at feet, ground Y = 0",
+    "car_local_space": "glTF car-local coordinates matching sports_coupe_hero.glb mesh space"
+  },
+  "files": {
+    "glb": "public/assets/characters/pedestrian_hero.glb",
+    "blend": "output/pedestrian_hero.blend",
+    "spec": "output/pedestrian_spec.json",
+    "previews": "output/previews/pedestrian/"
+  },
+  "budgets": {
+    "triangles": 5252,
+    "vertices": 4432,
+    "materials": 9,
+    "bones": 23,
+    "max_triangles": 9000
+  },
+  "materials": [
+    "ped_accent",
+    "ped_boots",
+    "ped_denim",
+    "ped_eye_white",
+    "ped_hair",
+    "ped_hoodie",
+    "ped_jacket",
+    "ped_skin",
+    "ped_trim"
+  ],
+  "bones": [
+    {
+      "name": "root",
+      "parent": null,
+      "head_gltf": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.0,
+        0.12,
+        -0.0
+      ]
+    },
+    {
+      "name": "pelvis",
+      "parent": "root",
+      "head_gltf": [
+        0.0,
+        0.94,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.0,
+        1.03,
+        -0.0
+      ]
+    },
+    {
+      "name": "spine_01",
+      "parent": "pelvis",
+      "head_gltf": [
+        0.0,
+        1.03,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.0,
+        1.15,
+        -0.0
+      ]
+    },
+    {
+      "name": "spine_02",
+      "parent": "spine_01",
+      "head_gltf": [
+        0.0,
+        1.15,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.0,
+        1.27,
+        -0.0
+      ]
+    },
+    {
+      "name": "spine_03",
+      "parent": "spine_02",
+      "head_gltf": [
+        0.0,
+        1.27,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.0,
+        1.43,
+        -0.0
+      ]
+    },
+    {
+      "name": "neck",
+      "parent": "spine_03",
+      "head_gltf": [
+        0.0,
+        1.43,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.0,
+        1.52,
+        -0.0
+      ]
+    },
+    {
+      "name": "head",
+      "parent": "neck",
+      "head_gltf": [
+        0.0,
+        1.52,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.0,
+        1.76,
+        -0.0
+      ]
+    },
+    {
+      "name": "clavicle_L",
+      "parent": "spine_03",
+      "head_gltf": [
+        0.025,
+        1.385,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.2,
+        1.39,
+        -0.0
+      ]
+    },
+    {
+      "name": "upperarm_L",
+      "parent": "clavicle_L",
+      "head_gltf": [
+        0.2,
+        1.39,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.255,
+        1.105,
+        -0.0
+      ]
+    },
+    {
+      "name": "forearm_L",
+      "parent": "upperarm_L",
+      "head_gltf": [
+        0.255,
+        1.105,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.285,
+        0.855,
+        -0.0
+      ]
+    },
+    {
+      "name": "hand_L",
+      "parent": "forearm_L",
+      "head_gltf": [
+        0.285,
+        0.855,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.295,
+        0.735,
+        0.018
+      ]
+    },
+    {
+      "name": "clavicle_R",
+      "parent": "spine_03",
+      "head_gltf": [
+        -0.025,
+        1.385,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.2,
+        1.39,
+        -0.0
+      ]
+    },
+    {
+      "name": "upperarm_R",
+      "parent": "clavicle_R",
+      "head_gltf": [
+        -0.2,
+        1.39,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.255,
+        1.105,
+        -0.0
+      ]
+    },
+    {
+      "name": "forearm_R",
+      "parent": "upperarm_R",
+      "head_gltf": [
+        -0.255,
+        1.105,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.285,
+        0.855,
+        -0.0
+      ]
+    },
+    {
+      "name": "hand_R",
+      "parent": "forearm_R",
+      "head_gltf": [
+        -0.285,
+        0.855,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.295,
+        0.735,
+        0.018
+      ]
+    },
+    {
+      "name": "thigh_L",
+      "parent": "pelvis",
+      "head_gltf": [
+        0.1,
+        0.94,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.105,
+        0.51,
+        -0.0
+      ]
+    },
+    {
+      "name": "shin_L",
+      "parent": "thigh_L",
+      "head_gltf": [
+        0.105,
+        0.51,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.11,
+        0.105,
+        -0.0
+      ]
+    },
+    {
+      "name": "foot_L",
+      "parent": "shin_L",
+      "head_gltf": [
+        0.11,
+        0.105,
+        -0.0
+      ],
+      "tail_gltf": [
+        0.11,
+        0.035,
+        0.15
+      ]
+    },
+    {
+      "name": "toe_L",
+      "parent": "foot_L",
+      "head_gltf": [
+        0.11,
+        0.035,
+        0.15
+      ],
+      "tail_gltf": [
+        0.11,
+        0.035,
+        0.255
+      ]
+    },
+    {
+      "name": "thigh_R",
+      "parent": "pelvis",
+      "head_gltf": [
+        -0.1,
+        0.94,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.105,
+        0.51,
+        -0.0
+      ]
+    },
+    {
+      "name": "shin_R",
+      "parent": "thigh_R",
+      "head_gltf": [
+        -0.105,
+        0.51,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.11,
+        0.105,
+        -0.0
+      ]
+    },
+    {
+      "name": "foot_R",
+      "parent": "shin_R",
+      "head_gltf": [
+        -0.11,
+        0.105,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.11,
+        0.035,
+        0.15
+      ]
+    },
+    {
+      "name": "toe_R",
+      "parent": "foot_R",
+      "head_gltf": [
+        -0.11,
+        0.035,
+        0.15
+      ],
+      "tail_gltf": [
+        -0.11,
+        0.035,
+        0.255
+      ]
+    }
+  ],
+  "parts": [
+    {
+      "name": "ped_body",
+      "vertices": 1242,
+      "triangles": 1316,
+      "materials": [
+        "ped_skin",
+        "ped_jacket",
+        "ped_trim",
+        "ped_hoodie",
+        "ped_denim",
+        "ped_accent"
+      ],
+      "detachable": false,
+      "detach_joint": "",
+      "vertex_groups": [
+        "neck",
+        "pelvis",
+        "spine_01",
+        "spine_02",
+        "spine_03"
+      ]
+    },
+    {
+      "name": "ped_head",
+      "vertices": 764,
+      "triangles": 1168,
+      "materials": [
+        "ped_skin",
+        "ped_hair",
+        "ped_accent",
+        "ped_eye_white"
+      ],
+      "detachable": true,
+      "detach_joint": "neck",
+      "vertex_groups": [
+        "head"
+      ]
+    },
+    {
+      "name": "ped_arm_L",
+      "vertices": 562,
+      "triangles": 596,
+      "materials": [
+        "ped_skin",
+        "ped_jacket",
+        "ped_trim"
+      ],
+      "detachable": true,
+      "detach_joint": "shoulder_L",
+      "vertex_groups": [
+        "forearm_L",
+        "hand_L",
+        "upperarm_L"
+      ]
+    },
+    {
+      "name": "ped_arm_R",
+      "vertices": 562,
+      "triangles": 596,
+      "materials": [
+        "ped_skin",
+        "ped_jacket",
+        "ped_trim"
+      ],
+      "detachable": true,
+      "detach_joint": "shoulder_R",
+      "vertex_groups": [
+        "forearm_R",
+        "hand_R",
+        "upperarm_R"
+      ]
+    },
+    {
+      "name": "ped_leg_L",
+      "vertices": 651,
+      "triangles": 788,
+      "materials": [
+        "ped_trim",
+        "ped_denim",
+        "ped_boots",
+        "ped_accent"
+      ],
+      "detachable": true,
+      "detach_joint": "hip_L",
+      "vertex_groups": [
+        "foot_L",
+        "shin_L",
+        "thigh_L",
+        "toe_L"
+      ]
+    },
+    {
+      "name": "ped_leg_R",
+      "vertices": 651,
+      "triangles": 788,
+      "materials": [
+        "ped_trim",
+        "ped_denim",
+        "ped_boots",
+        "ped_accent"
+      ],
+      "detachable": true,
+      "detach_joint": "hip_R",
+      "vertex_groups": [
+        "foot_R",
+        "shin_R",
+        "thigh_R",
+        "toe_R"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "Walk",
+      "start_frame": 1,
+      "end_frame": 31,
+      "fps": 30,
+      "duration_s": 1.0,
+      "loop": true,
+      "description": "In-place walk loop (~1.31 m/s authored stride, 1.0 s)",
+      "ik_clamped_frames": 0
+    },
+    {
+      "name": "Run",
+      "start_frame": 1,
+      "end_frame": 22,
+      "fps": 30,
+      "duration_s": 0.7,
+      "loop": true,
+      "description": "In-place run loop (~4.08 m/s authored stride, 0.7 s)",
+      "ik_clamped_frames": 0
+    },
+    {
+      "name": "EnterCar",
+      "start_frame": 1,
+      "end_frame": 61,
+      "fps": 30,
+      "duration_s": 2.0,
+      "loop": false,
+      "description": "Driver-side entry: handle reach, step-in, settle into seat (2.0 s)",
+      "ik_clamped_frames": 0
+    },
+    {
+      "name": "SitCar",
+      "start_frame": 1,
+      "end_frame": 61,
+      "fps": 30,
+      "duration_s": 2.0,
+      "loop": true,
+      "description": "Seated cabin idle with hands on thighs and feet on floor (2.0 s loop)",
+      "ik_clamped_frames": 0
+    },
+    {
+      "name": "ExitCar",
+      "start_frame": 1,
+      "end_frame": 61,
+      "fps": 30,
+      "duration_s": 2.0,
+      "loop": false,
+      "description": "Seated-to-roadside egress, reverse boarding trajectory (2.0 s)",
+      "ik_clamped_frames": 0
+    },
+    {
+      "name": "SteerCar",
+      "start_frame": 1,
+      "end_frame": 73,
+      "fps": 30,
+      "duration_s": 2.4,
+      "loop": true,
+      "description": "Seated driving loop with hands tracking +-28 deg steering rim (2.4 s)",
+      "ik_clamped_frames": 0
+    },
+    {
+      "name": "Ragdoll",
+      "start_frame": 1,
+      "end_frame": 46,
+      "fps": 30,
+      "duration_s": 1.5,
+      "loop": false,
+      "description": "Authored limp collapse fallback for physics ragdoll (1.5 s)",
+      "ik_clamped_frames": 0
+    }
+  ],
+  "detachable_parts": [
+    {
+      "node": "ped_head",
+      "joint": "neck"
+    },
+    {
+      "node": "ped_arm_L",
+      "joint": "shoulder_L"
+    },
+    {
+      "node": "ped_arm_R",
+      "joint": "shoulder_R"
+    },
+    {
+      "node": "ped_leg_L",
+      "joint": "hip_L"
+    },
+    {
+      "node": "ped_leg_R",
+      "joint": "hip_R"
+    }
+  ],
+  "driver_fit": {
+    "source_asset": "public/assets/cars/sports_coupe_hero.glb",
+    "steering_wheel_pivot_gltf": [
+      -0.36,
+      0.785,
+      0.31
+    ],
+    "steering_wheel_radius_m": 0.172,
+    "steering_column_axis_gltf": [
+      0.0,
+      0.3746,
+      -0.9272
+    ],
+    "steering_max_deg": 28.0,
+    "seat_cushion_top_y_m": 0.445,
+    "floor_top_y_m": 0.28,
+    "roof_interior_min_y_m": 1.36,
+    "driver_root_gltf": [
+      -0.36,
+      -0.445,
+      -0.13
+    ],
+    "outside_root_gltf": [
+      -1.28,
+      0.0,
+      -0.4
+    ],
+    "outside_yaw_deg": 90.0,
+    "entry_door_side": "negative-X (asset door_L)",
+    "door_handle_gltf": [
+      -0.88,
+      0.81,
+      -0.46
+    ],
+    "seated_frame_1": {
+      "bounds_min": [
+        -0.6964,
+        0.2804,
+        -0.3944
+      ],
+      "bounds_max": [
+        -0.0262,
+        1.3392,
+        0.7517
+      ],
+      "head_top_y": 1.3392,
+      "headroom_to_interior_roof_m": 0.0208,
+      "pelvis_head_gltf": [
+        -0.36,
+        0.495,
+        -0.13
+      ],
+      "hand_L_gltf": [
+        -0.255,
+        0.622,
+        0.059
+      ],
+      "hand_R_gltf": [
+        -0.465,
+        0.622,
+        0.051
+      ],
+      "foot_L_gltf": [
+        -0.26,
+        0.3879,
+        0.495
+      ],
+      "foot_R_gltf": [
+        -0.46,
+        0.3879,
+        0.515
+      ]
+    },
+    "steering_grip": {
+      "max_palm_to_rim_error_m": 0.0,
+      "mean_palm_to_rim_error_m": 0.0,
+      "max_wrist_target_error_m": 0.0,
+      "frames_tested": [
+        1,
+        10,
+        19,
+        28,
+        37,
+        46,
+        55,
+        64,
+        73
+      ]
+    },
+    "transitions": {
+      "enter_end_to_sit_max_bone_delta_m": 0.0,
+      "exit_start_to_sit_max_bone_delta_m": 0.0,
+      "enter_start_bounds": {
+        "min": [
+          -1.4404,
+          0.0005,
+          -0.782
+        ],
+        "max": [
+          -1.045,
+          1.7982,
+          -0.0232
+        ]
+      },
+      "exit_end_bounds": {
+        "min": [
+          -1.4404,
+          0.0005,
+          -0.782
+        ],
+        "max": [
+          -1.045,
+          1.7982,
+          -0.0232
+        ]
+      },
+      "enter_start_root_gltf": [
+        -1.28,
+        0.0,
+        -0.4
+      ],
+      "exit_end_root_gltf": [
+        -1.28,
+        0.0,
+        -0.4
+      ]
+    },
+    "ragdoll_end": {
+      "bounds_min": [
+        -0.9737,
+        0.0013,
+        -1.94
+      ],
+      "bounds_max": [
+        0.5302,
+        0.5564,
+        -0.1031
+      ],
+      "root_head_gltf": [
+        0.02,
+        0.152,
+        -0.2
+      ]
+    }
+  },
+  "ragdoll_physics": {
+    "total_mass_kg": 66.8,
+    "proxy_count": 11,
+    "proxies": [
+      {
+        "bone": "pelvis",
+        "collider": "capsule",
+        "length_m": 0.18,
+        "radius_m": 0.135,
+        "mass_kg": 12.0,
+        "parent": null,
+        "swing_limit_deg": null,
+        "twist_limit_deg": null
+      },
+      {
+        "bone": "spine_02",
+        "collider": "capsule",
+        "length_m": 0.24,
+        "radius_m": 0.155,
+        "mass_kg": 16.0,
+        "parent": "pelvis",
+        "swing_limit_deg": [
+          -25.0,
+          35.0
+        ],
+        "twist_limit_deg": [
+          -35.0,
+          35.0
+        ]
+      },
+      {
+        "bone": "head",
+        "collider": "capsule",
+        "length_m": 0.2,
+        "radius_m": 0.105,
+        "mass_kg": 5.0,
+        "parent": "spine_02",
+        "swing_limit_deg": [
+          -45.0,
+          45.0
+        ],
+        "twist_limit_deg": [
+          -55.0,
+          55.0
+        ]
+      },
+      {
+        "bone": "upperarm_L",
+        "collider": "capsule",
+        "length_m": 0.24,
+        "radius_m": 0.07,
+        "mass_kg": 3.2,
+        "parent": "spine_02",
+        "swing_limit_deg": [
+          -120.0,
+          90.0
+        ],
+        "twist_limit_deg": [
+          -70.0,
+          70.0
+        ]
+      },
+      {
+        "bone": "forearm_L",
+        "collider": "capsule",
+        "length_m": 0.21,
+        "radius_m": 0.055,
+        "mass_kg": 2.2,
+        "parent": "upperarm_L",
+        "swing_limit_deg": [
+          0.0,
+          140.0
+        ],
+        "twist_limit_deg": [
+          -10.0,
+          10.0
+        ]
+      },
+      {
+        "bone": "upperarm_R",
+        "collider": "capsule",
+        "length_m": 0.24,
+        "radius_m": 0.07,
+        "mass_kg": 3.2,
+        "parent": "spine_02",
+        "swing_limit_deg": [
+          -120.0,
+          90.0
+        ],
+        "twist_limit_deg": [
+          -70.0,
+          70.0
+        ]
+      },
+      {
+        "bone": "forearm_R",
+        "collider": "capsule",
+        "length_m": 0.21,
+        "radius_m": 0.055,
+        "mass_kg": 2.2,
+        "parent": "upperarm_R",
+        "swing_limit_deg": [
+          0.0,
+          140.0
+        ],
+        "twist_limit_deg": [
+          -10.0,
+          10.0
+        ]
+      },
+      {
+        "bone": "thigh_L",
+        "collider": "capsule",
+        "length_m": 0.36,
+        "radius_m": 0.09,
+        "mass_kg": 7.5,
+        "parent": "pelvis",
+        "swing_limit_deg": [
+          -105.0,
+          35.0
+        ],
+        "twist_limit_deg": [
+          -45.0,
+          45.0
+        ]
+      },
+      {
+        "bone": "shin_L",
+        "collider": "capsule",
+        "length_m": 0.34,
+        "radius_m": 0.068,
+        "mass_kg": 4.0,
+        "parent": "thigh_L",
+        "swing_limit_deg": [
+          0.0,
+          145.0
+        ],
+        "twist_limit_deg": [
+          -8.0,
+          8.0
+        ]
+      },
+      {
+        "bone": "thigh_R",
+        "collider": "capsule",
+        "length_m": 0.36,
+        "radius_m": 0.09,
+        "mass_kg": 7.5,
+        "parent": "pelvis",
+        "swing_limit_deg": [
+          -105.0,
+          35.0
+        ],
+        "twist_limit_deg": [
+          -45.0,
+          45.0
+        ]
+      },
+      {
+        "bone": "shin_R",
+        "collider": "capsule",
+        "length_m": 0.34,
+        "radius_m": 0.068,
+        "mass_kg": 4.0,
+        "parent": "thigh_R",
+        "swing_limit_deg": [
+          0.0,
+          145.0
+        ],
+        "twist_limit_deg": [
+          -8.0,
+          8.0
+        ]
+      }
+    ],
+    "notes": "Authoritative limits for runtime Jolt ragdoll constraints; Blender .blend also contains a hidden RAGDOLL_PROXIES collection with active rigid-body capsule proxies and generic constraints."
+  },
+  "rest_bounds_gltf": {
+    "min": [
+      -0.347,
+      0.0005,
+      -0.16
+    ],
+    "max": [
+      0.347,
+      1.798,
+      0.235
+    ],
+    "size": [
+      0.694,
+      1.7975,
+      0.395
+    ]
+  },
+  "validation": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "standing feet on ground",
+        "passed": true,
+        "detail": "rest minY=0.0005m"
+      },
+      {
+        "name": "character height 1.74-1.86m",
+        "passed": true,
+        "detail": "height=1.7980m"
+      },
+      {
+        "name": "seated head clears coupe roofline",
+        "passed": true,
+        "detail": "head top=1.339m, roof interior=1.36m"
+      },
+      {
+        "name": "seated boots meet floor without sinking",
+        "passed": true,
+        "detail": "minY=0.280m, floor=0.28m"
+      },
+      {
+        "name": "seated body inside cabin width",
+        "passed": true,
+        "detail": "x range [-0.696, -0.026]m"
+      },
+      {
+        "name": "seated body inside cabin length",
+        "passed": true,
+        "detail": "z range [-0.394, 0.752]m"
+      },
+      {
+        "name": "pelvis sits on sculpted seat cushion",
+        "passed": true,
+        "detail": "pelvisY-cushionTop=0.050m"
+      },
+      {
+        "name": "steering hands grip wheel rim across +-28 deg",
+        "passed": true,
+        "detail": "max palm-to-rim error=0.0000m"
+      },
+      {
+        "name": "steering wrist IK reaches wheel targets",
+        "passed": true,
+        "detail": "max wrist error=0.0000m"
+      },
+      {
+        "name": "EnterCar ends exactly in SitCar pose",
+        "passed": true,
+        "detail": "max bone delta=0.00000m"
+      },
+      {
+        "name": "ExitCar starts exactly in SitCar pose",
+        "passed": true,
+        "detail": "max bone delta=0.00000m"
+      },
+      {
+        "name": "EnterCar starts outside driver door",
+        "passed": true,
+        "detail": "rootX=-1.280m"
+      },
+      {
+        "name": "ExitCar ends outside driver door",
+        "passed": true,
+        "detail": "rootX=-1.280m"
+      },
+      {
+        "name": "EnterCar outside stance on ground",
+        "passed": true,
+        "detail": "minY=0.000m"
+      },
+      {
+        "name": "ragdoll settles low on ground",
+        "passed": true,
+        "detail": "bounds Y [0.001, 0.556]m"
+      },
+      {
+        "name": "IK targets reachable in authored key poses",
+        "passed": true,
+        "detail": "clamped frames across all actions=0"
+      },
+      {
+        "name": "GTA IV-era low-poly triangle budget",
+        "passed": true,
+        "detail": "triangles=5252"
+      },
+      {
+        "name": "material slot budget",
+        "passed": true,
+        "detail": "materials=9"
+      },
+      {
+        "name": "six detachable mesh regions present",
+        "passed": true,
+        "detail": "parts=6, detachable=5"
+      }
+    ],
+    "ik_clamped_frame_count": 0
+  },
+  "action_diagnostics": {
+    "Walk": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    },
+    "Run": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    },
+    "EnterCar": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    },
+    "SitCar": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    },
+    "ExitCar": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    },
+    "SteerCar": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    },
+    "Ragdoll": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    }
+  }
+}

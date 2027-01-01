@@ -30,6 +30,13 @@ npm run dev
 
 Useful URL query parameters: `?lodFade=aaa|legacy`, `?shadowMode=aaa|legacy`, `?bench=400kmh`, `?audit=lookdev`, `?visualConfig=<json>`.
 
+## Pedestrian Character Asset
+
+- **Source generator:** `scripts/generate_pedestrian.py` (headless Blender 5.3.1) builds a GTA IV–style low-poly NYC pedestrian: `5,252` triangles, `23` bones, `9` PBR materials, six skinned mesh regions (`ped_body`, `ped_head`, `ped_arm_L/R`, `ped_leg_L/R`) with five removable limbs/head, and seven actions (`Walk`, `Run`, `EnterCar`, `SitCar`, `ExitCar`, `SteerCar`, `Ragdoll`).
+- **Outputs:** `public/assets/characters/pedestrian_hero.glb`, `output/pedestrian_hero.blend`, `output/pedestrian_spec.json`, and previews in `output/previews/pedestrian/`. Seated/steering poses fit `public/assets/cars/sports_coupe_hero.glb` (hips `0.05 m` above cushion, `0.0208 m` roof headroom, `0.0000 m` palm-to-rim error).
+- **Regenerate:** `/Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/generate_pedestrian.py` (add `-- --skip-previews` for validation/export only).
+- **Shared contract & tests:** `src/characters/pedestrianSpec.ts` and `tests/pedestrianCharacter.test.ts`. The asset is currently asset-only (not yet spawned in the live runtime); see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the fit, actions, and ragdoll metadata.
+
 ## Verification Commands
 
 ```bash
