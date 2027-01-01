@@ -17,7 +17,7 @@ import { FlyCameraController } from './controls/flyCamera';
 import { autoBalanceCurrentLighting } from './debug/autoBalancer';
 import { runLodSilhouetteAudit } from './debug/lodSilhouetteAudit';
 import { DebugMenu, type PropTransitionAuditReport } from './debug/debugMenu';
-import { updateAnalyticNightUniforms } from './lighting/analyticNightLighting';
+import { updateAnalyticNightUniforms, updateEnvMotionUniforms } from './lighting/analyticNightLighting';
 import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
 import { FAA_BEACON_UNIFORMS } from './world/manhattan/ManhattanBuildingGenerator';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
@@ -42,6 +42,7 @@ import { setupEnvironment } from './scene/environment';
 import { DEFAULT_CITY_CONFIG, getCellSize } from './world/config';
 import { CityStreamer, dampForwardPriority, writeNoclipStreamVectors, type NoclipStreamVectors } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
+import { EnvironmentalMotionSystem } from './world/environmentalMotion';
 import { InfiniteGroundPlane } from './world/infiniteGround';
 import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from './world/textureQuality';
 import { DriveModeController } from './physics/driveController';
@@ -347,6 +348,17 @@ const infiniteGround = new InfiniteGroundPlane(config);
 scene.add(infiniteGround.mesh);
 infiniteGround.applyLiveConfig();
 infiniteGround.update(camera.position.x, camera.position.z);
+
+const environmentalMotion = new EnvironmentalMotionSystem();
+scene.add(environmentalMotion.group);
+environmentalMotion.syncCells(cityStreamer.getActiveCellKeys(), config);
+environmentalMotion.applyLiveConfig(scene);
+environmentalMotion.update(camera.position.x, camera.position.y, camera.position.z, 0);
+(window as unknown as Record<string, unknown>).__getEnvMotionStats = () => environmentalMotion.getStats();
+(window as unknown as Record<string, unknown>).__applyEnvMotionConfig = () => {
+  environmentalMotion.applyLiveConfig(scene);
+  updateEnvMotionUniforms(performance.now() * 0.001);
+};
 
 const horizonImpostors = new HorizonImpostorManager(config);
 let rebuiltSinceRender = false;
@@ -780,6 +792,7 @@ async function runImpostorAuditNow(): Promise<ImpostorAuditResult | null> {
         environment.sky?.requestReflections();
         cityStreamer.applyLiveConfig();
         infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
         horizonImpostors.applyLiveConfig();
         syncBloomConfig();
         renderer.shadowMap.needsUpdate = true;
@@ -916,6 +929,7 @@ const debugMenu = new DebugMenu({
       syncShadowModeHud();
     }
     infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
     horizonImpostors.applyLiveConfig();
     if (section === 'lighting' && key === 'cameraNear') applyCameraNear();
     if (
@@ -1003,6 +1017,7 @@ const debugMenu = new DebugMenu({
     cityStreamer.rebuildAll(x, z);
     environment.applyLiveConfig(renderer);
     infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
     horizonImpostors.applyLiveConfig();
     horizonImpostors.update(x, z, cityStreamer.getActiveCellKeys(), true, (key) => cityStreamer.isChunkCommitted(key));
     syncBloomConfig();
@@ -1049,6 +1064,7 @@ const debugMenu = new DebugMenu({
         environment.applyLiveConfig(renderer);
         cityStreamer.applyLiveConfig();
         infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
         horizonImpostors.applyLiveConfig();
         syncBloomConfig();
         syncDprFromConfig(true);
@@ -1188,6 +1204,7 @@ const debugMenu = new DebugMenu({
         environment.applyLiveConfig(renderer);
         cityStreamer.applyLiveConfig();
         infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
         horizonImpostors.applyLiveConfig();
         syncBloomConfig();
       },
@@ -1377,6 +1394,7 @@ if (import.meta.env.DEV) {
       cityStreamer.applyLiveConfig();
       infiniteGround.applyLiveConfig();
       horizonImpostors.applyLiveConfig();
+      environmentalMotion.applyLiveConfig(scene);
       syncBloomConfig();
       renderer.shadowMap.needsUpdate = true;
     },
@@ -1387,6 +1405,7 @@ if (import.meta.env.DEV) {
       cityStreamer.applyLiveConfig();
       infiniteGround.applyLiveConfig();
       horizonImpostors.applyLiveConfig();
+      environmentalMotion.applyLiveConfig(scene);
       syncBloomConfig();
       renderer.shadowMap.needsUpdate = true;
     },
@@ -1397,6 +1416,7 @@ if (import.meta.env.DEV) {
           environment.applyLiveConfig(renderer);
           cityStreamer.applyLiveConfig();
           infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
           horizonImpostors.applyLiveConfig();
           syncBloomConfig();
         },
@@ -1484,6 +1504,7 @@ if (import.meta.env.DEV) {
     cityStreamer.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
     infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
     return clean;
@@ -1498,6 +1519,7 @@ if (import.meta.env.DEV) {
     cityStreamer.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
     infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
     syncBloomConfig();
     renderer.shadowMap.needsUpdate = true;
   };
@@ -1622,6 +1644,7 @@ if (import.meta.env.DEV) {
         cityStreamer.applyLiveConfig();
         horizonImpostors.applyLiveConfig();
         infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
         syncBloomConfig();
         renderer.shadowMap.needsUpdate = true;
       },
@@ -1649,6 +1672,7 @@ if (import.meta.env.DEV) {
         cityStreamer.applyLiveConfig();
         horizonImpostors.applyLiveConfig();
         infiniteGround.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
         syncBloomConfig();
         renderer.shadowMap.needsUpdate = true;
       },
@@ -2383,6 +2407,7 @@ function animate(now: number): void {
     cityStreamer.applyLiveConfig();
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
+    environmentalMotion.applyLiveConfig(scene);
     syncBloomConfig();
     if (tod.sunMoved) {
       renderer.shadowMap.needsUpdate = true;
@@ -2480,6 +2505,11 @@ function animate(now: number): void {
     horizonImpostors.syncActiveChunks(cityStreamer.getActiveCellKeys(), (k) => cityStreamer.isChunkCommitted(k), now * 0.001);
   }
   if (!seamFrozen) infiniteGround.update(focusPos.x, focusPos.z);
+  if (!seamFrozen && chunksChanged) {
+    environmentalMotion.syncCells(cityStreamer.getActiveCellKeys(), config);
+  }
+  updateEnvMotionUniforms(now * 0.001);
+  environmentalMotion.update(focusPos.x, focusPos.y, focusPos.z, dt);
   const tImpostorStart = performance.now();
   if (!seamFrozen && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
     // Incremental cell-slot ring pool drains at most 17 KiB of estimated writes/frame,

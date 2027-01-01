@@ -148,6 +148,32 @@ export interface CityRuntimeConfig {
     impostorDistance: number;
     impostorTransition: number;
   };
+  environmentMotion: {
+    enabled: boolean;
+    windStrength: number;
+    windDirectionDeg: number;
+    flagsEnabled: boolean;
+    awningsEnabled: boolean;
+    treeSwayEnabled: boolean;
+    steamEnabled: boolean;
+    litterEnabled: boolean;
+    lightFlickerEnabled: boolean;
+    fansEnabled: boolean;
+    birdsEnabled: boolean;
+    steamIntensity: number;
+    litterDensity: number;
+    flickerStrength: number;
+    birdDensity: number;
+    bubble: {
+      nearRadiusM: number;
+      midRadiusM: number;
+      farRadiusM: number;
+      hysteresisM: number;
+      nearIntervalSec: number;
+      midIntervalSec: number;
+      farIntervalSec: number;
+    };
+  };
   skyDome: {
     enabled: boolean;
     zenithColor: string;
@@ -525,6 +551,32 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       impostorEnabled: true,
       impostorDistance: 82,
       impostorTransition: 14,
+    },
+    environmentMotion: {
+      enabled: true,
+      windStrength: 0.55,
+      windDirectionDeg: 32,
+      flagsEnabled: true,
+      awningsEnabled: true,
+      treeSwayEnabled: true,
+      steamEnabled: true,
+      litterEnabled: true,
+      lightFlickerEnabled: true,
+      fansEnabled: true,
+      birdsEnabled: true,
+      steamIntensity: 0.45,
+      litterDensity: 0.65,
+      flickerStrength: 0.35,
+      birdDensity: 0.55,
+      bubble: {
+        nearRadiusM: 30,
+        midRadiusM: 100,
+        farRadiusM: 300,
+        hysteresisM: 5,
+        nearIntervalSec: 0,
+        midIntervalSec: 0.05,
+        farIntervalSec: 0.25,
+      },
     },
     skyDome: {
       enabled: true,
@@ -1120,6 +1172,12 @@ export function loadCityConfigFromJson(
         } else if (section === 'materials') {
           const { bumpScale: _ignored, ...materials } = incoming as Record<string, unknown>;
           Object.assign(CITY_CONFIG.materials, materials);
+        } else if (section === 'environmentMotion') {
+          const { bubble, ...rest } = incoming as Record<string, unknown>;
+          Object.assign(CITY_CONFIG.environmentMotion, rest);
+          if (bubble && typeof bubble === 'object' && !Array.isArray(bubble)) {
+            Object.assign(CITY_CONFIG.environmentMotion.bubble, bubble);
+          }
         } else {
           Object.assign(CITY_CONFIG[section], incoming);
         }
