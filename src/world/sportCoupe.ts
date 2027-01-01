@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
-import { injectAnalyticNightLighting } from '../lighting/analyticNightLighting';
+import { ANALYTIC_NIGHT_UNIFORMS, injectAnalyticNightLighting } from '../lighting/analyticNightLighting';
 import { ensureSequentialIndex, stripHiddenBottomFaces } from './manhattan/geometryUtils';
 
 /** Curated bright sporty BMW-inspired metallic paint palette (avoids near-black in shaded canyons). */
@@ -872,6 +872,7 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
     shader.uniforms.uCarMetallic = SPORT_COUPE_UNIFORMS.uCarMetallic;
     shader.uniforms.uCarNightLights = SPORT_COUPE_UNIFORMS.uCarNightLights;
     shader.uniforms.uCarFadeDistance = SPORT_COUPE_UNIFORMS.uCarFadeDistance;
+    shader.uniforms.uRigidLodFade = ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade;
     shader.uniforms.uCarLightIntact = lightUniforms.uCarLightIntact;
     shader.uniforms.uCarBrake = lightUniforms.uCarBrake;
 
@@ -881,7 +882,8 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         `#include <common>
         attribute float aCarPart;
         uniform float uCarFadeDistance;
-        varying float vCarPart;`,
+        varying float vCarPart;
+        varying float vCarOriginDist;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -895,8 +897,11 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
             carOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
           #endif
           float carDist = length( carOrigin - cameraPosition );
-          float carScale = 1.0 - smoothstep( max( 20.0, uCarFadeDistance - 40.0 ), uCarFadeDistance, carDist );
-          transformed *= carScale;
+          vCarOriginDist = carDist;
+          if ( uRigidLodFade < 0.5 ) {
+            float carScale = 1.0 - smoothstep( max( 20.0, uCarFadeDistance - 40.0 ), uCarFadeDistance, carDist );
+            transformed *= carScale;
+          }
         }`,
       );
 
@@ -906,13 +911,20 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         `#include <common>
         uniform float uCarMetallic;
         uniform float uCarNightLights;
+        uniform float uCarFadeDistance;
         uniform vec4 uCarLightIntact;
         uniform float uCarBrake;
-        varying float vCarPart;`,
+        varying float vCarPart;
+        varying float vCarOriginDist;`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        if ( uRigidLodFade > 0.5 ) {
+          float carAlpha = 1.0 - smoothstep( max( 20.0, uCarFadeDistance - 40.0 ), uCarFadeDistance, vCarOriginDist );
+          float carIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+          if ( carAlpha <= carIgn ) discard;
+        }
         if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
           // Bright sky-tinted reflective glazing over dark interior silhouette (no black void).
           diffuseColor.rgb = vec3( 0.09, 0.13, 0.18 );

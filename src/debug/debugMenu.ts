@@ -500,6 +500,10 @@ const SECTIONS: SectionDef[] = [
       { kind: 'bool', key: 'shaderWindowTrim', label: 'Shader Window Trim' },
       { kind: 'bool', key: 'analyticalMasonryRelief', label: 'Analytical Masonry Relief' },
       { kind: 'bool', key: 'vertexGeoMorphEnabled', label: 'Vertex Geo-Morph LOD' },
+      { kind: 'select', key: 'lodFadeMode', label: 'LOD Fade Mode (L)', options: [
+        { value: 'legacy-warp', label: 'LEGACY WARP' },
+        { value: 'aaa-rigid', label: 'AAA RIGID' },
+      ] },
       { kind: 'bool', key: 'smoothDetailDither', label: 'Smooth Detail Dither' },
       { kind: 'range', key: 'detailFadeNear', label: 'Detail Fade Near (m)', min: 60, max: 220, step: 5 },
       { kind: 'range', key: 'detailFadeFar', label: 'Detail Fade Far (m)', min: 100, max: 300, step: 5 },
@@ -1141,6 +1145,11 @@ export class DebugMenu {
       window.clearInterval(this.telemetryTimer);
       this.telemetryTimer = null;
     }
+  }
+
+  /** Synchronizes all rendered debug drawer inputs from the current CITY_CONFIG. */
+  refreshControls(): void {
+    for (const refresh of this.refreshers) refresh();
   }
 
   /** Hides the drawer & pull-tab completely during clean-frame video capture. */

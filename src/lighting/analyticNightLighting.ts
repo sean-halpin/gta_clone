@@ -21,13 +21,44 @@ const initialFrustumVec4s: THREE.Vector4[] = Array.from(
   { length: CHUNK_SLOT_VEC4_COUNT },
   () => new THREE.Vector4(1, 1, 1, 1),
 );
+const initialDetailFadeVec4s: THREE.Vector4[] = Array.from(
+  { length: CHUNK_SLOT_VEC4_COUNT },
+  () => new THREE.Vector4(1, 1, 1, 1),
+);
 
 export const CHUNK_VISIBILITY_UNIFORMS = {
   uChunkSlotVisible: { value: initialSlotVec4s },
   uChunkSlotFrustumVisible: { value: initialFrustumVec4s },
+  uChunkDetailFade: { value: initialDetailFadeVec4s },
   uPostSwapRampStart: { value: CITY_CONFIG.streaming.chunkLoadRadius },
   uPostSwapRampWidth: { value: 45.0 },
 };
+
+function setSlotScalar(values: THREE.Vector4[], slotId: number, scalar: number): void {
+  if (slotId <= 0 || slotId >= MAX_CHUNK_SLOTS) return;
+  const vecIdx = slotId >> 2;
+  const comp = slotId & 3;
+  const v = values[vecIdx];
+  if (comp === 0) v.x = scalar;
+  else if (comp === 1) v.y = scalar;
+  else if (comp === 2) v.z = scalar;
+  else v.w = scalar;
+}
+
+export function setChunkDetailFade(slotId: number, alpha: number): void {
+  setSlotScalar(
+    CHUNK_VISIBILITY_UNIFORMS.uChunkDetailFade.value,
+    slotId,
+    Math.max(0, Math.min(1, alpha)),
+  );
+}
+
+export function getChunkDetailFade(slotId: number): number {
+  if (slotId <= 0 || slotId >= MAX_CHUNK_SLOTS) return 1.0;
+  const v = CHUNK_VISIBILITY_UNIFORMS.uChunkDetailFade.value[slotId >> 2];
+  const comp = slotId & 3;
+  return comp === 0 ? v.x : comp === 1 ? v.y : comp === 2 ? v.z : v.w;
+}
 
 function setSlotFlag(values: THREE.Vector4[], slotId: number, visible: boolean): void {
   if (slotId <= 0 || slotId >= MAX_CHUNK_SLOTS) return;
@@ -56,9 +87,11 @@ export function resetAllChunkSlotVisibility(visible = true): void {
   const val = visible ? 1.0 : 0.0;
   const arr = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value;
   const frustumArr = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible.value;
+  const detailArr = CHUNK_VISIBILITY_UNIFORMS.uChunkDetailFade.value;
   for (let i = 0; i < arr.length; i++) {
     arr[i].set(val, val, val, val);
     frustumArr[i].set(val, val, val, val);
+    detailArr[i].set(1, 1, 1, 1);
   }
   // Slot 0 is permanently always visible for non-pooled meshes.
   arr[0].x = 1.0;
@@ -85,6 +118,7 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uSmoothDetailDither: { value: CITY_CONFIG.streaming.smoothDetailDither ? 1.0 : 0.0 },
   uAnalyticalMasonryRelief: { value: CITY_CONFIG.streaming.analyticalMasonryRelief ? 1.0 : 0.0 },
   uVertexGeoMorphEnabled: { value: CITY_CONFIG.streaming.vertexGeoMorphEnabled ? 1.0 : 0.0 },
+  uRigidLodFade: { value: CITY_CONFIG.streaming.lodFadeMode === 'aaa-rigid' ? 1.0 : 0.0 },
   uFogColor: { value: new THREE.Color(CITY_CONFIG.fogSync.fogColor) },
   uFogStart: { value: CITY_CONFIG.horizon.fogStart },
   uFogDensity: { value: CITY_CONFIG.horizon.fogDensity },
@@ -211,6 +245,9 @@ export function updateAnalyticNightUniforms(): void {
     .vertexGeoMorphEnabled
     ? 1.0
     : 0.0;
+  ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade.value = CITY_CONFIG.streaming.lodFadeMode === 'aaa-rigid'
+    ? 1.0
+    : 0.0;
   ANALYTIC_NIGHT_UNIFORMS.uFogColor.value.set(
     CITY_CONFIG.fogSync.enabled ? CITY_CONFIG.fogSync.fogColor : CITY_CONFIG.skyDome.horizonColor,
   );
@@ -239,35 +276,41 @@ const VERTEX_PARS = /* glsl */ `
   attribute float aChunkSlot;
   uniform vec4 uChunkSlotVisible[${CHUNK_SLOT_VEC4_COUNT}];
   uniform vec4 uChunkSlotFrustumVisible[${CHUNK_SLOT_VEC4_COUNT}];
+  uniform vec4 uChunkDetailFade[${CHUNK_SLOT_VEC4_COUNT}];
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
   uniform float uPostSwapRampStart;
   uniform float uPostSwapRampWidth;
   uniform float uVertexGeoMorphEnabled;
+  uniform float uRigidLodFade;
   uniform float uAnalyticVertexMorph;
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
   varying float vAnalyticFogDepth;
+  varying float vDetailArrival;
 `;
 
 const DISTANCE_SHRINK_VERTEX = /* glsl */ `
   {
-    vec3 anShrinkOrigin;
-    #ifdef USE_INSTANCING
-      anShrinkOrigin = ( modelMatrix * vec4( instanceMatrix[3].xyz, 1.0 ) ).xyz;
-    #else
-      anShrinkOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
-    #endif
-    float anShrinkDist = length( anShrinkOrigin - cameraPosition );
-    float anShrink = 1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anShrinkDist );
-    float anPropPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, anShrinkDist );
-    transformed *= anShrink;
-    transformed.y *= anPropPostRamp;
+    if ( uRigidLodFade < 0.5 ) {
+      vec3 anShrinkOrigin;
+      #ifdef USE_INSTANCING
+        anShrinkOrigin = ( modelMatrix * vec4( instanceMatrix[3].xyz, 1.0 ) ).xyz;
+      #else
+        anShrinkOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+      #endif
+      float anShrinkDist = length( anShrinkOrigin - cameraPosition );
+      float anShrink = 1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anShrinkDist );
+      float anPropPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, anShrinkDist );
+      transformed *= anShrink;
+      transformed.y *= anPropPostRamp;
+    }
   }
 `;
 
 const VERTEX_BODY = /* glsl */ `
   {
+    vDetailArrival = 1.0;
     int anSlot = int( aChunkSlot + 0.5 );
     if ( anSlot > 0 && anSlot < ${MAX_CHUNK_SLOTS} ) {
       int anVecIdx = anSlot / 4;
@@ -284,6 +327,8 @@ const VERTEX_BODY = /* glsl */ `
         gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
         return;
       }
+      vec4 anDetailVec = uChunkDetailFade[anVecIdx];
+      vDetailArrival = anComp == 0 ? anDetailVec.x : ( anComp == 1 ? anDetailVec.y : ( anComp == 2 ? anDetailVec.z : anDetailVec.w ) );
     }
   }
   {
@@ -292,7 +337,7 @@ const VERTEX_BODY = /* glsl */ `
       anPrePos = instanceMatrix * anPrePos;
     #endif
     anPrePos = modelMatrix * anPrePos;
-    if ( uAnalyticVertexMorph > 0.5 && uVertexGeoMorphEnabled > 0.5 && transformed.z > 0.02 ) {
+    if ( uRigidLodFade < 0.5 && uAnalyticVertexMorph > 0.5 && uVertexGeoMorphEnabled > 0.5 && transformed.z > 0.02 ) {
       float anVDist = length( anPrePos.xyz - cameraPosition );
       float anMorph = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anVDist );
       transformed.z *= mix( 0.12, 1.0, anMorph );
@@ -356,6 +401,7 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uAnDetailFadeUseAlbedo;
   uniform float uSmoothDetailDither;
   uniform float uAnalyticalMasonryRelief;
+  uniform float uRigidLodFade;
   uniform vec3 uAnFogColor;
   uniform float uAnFogStart;
   uniform float uAnFogDensity;
@@ -395,6 +441,7 @@ const FRAGMENT_PARS = /* glsl */ `
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
   varying float vAnalyticFogDepth;
+  varying float vDetailArrival;
   ${BAYER_4X4_GLSL}
   ${SHARED_HEIGHT_FOG_GLSL}
   ${ATMOSPHERE_FOG_GLSL}
@@ -437,13 +484,45 @@ const CHUNK_FADE_FRAGMENT_DISCARD = /* glsl */ `
   if ( discardChunkFragment( vAnChunkFade, vAnalyticWorldPos ) ) discard;
 `;
 
+const RIGID_PROP_SHRINK_DISCARD_FRAGMENT = /* glsl */ `
+  if ( uRigidLodFade > 0.5 ) {
+    float anPropFadeDist = length( vAnalyticWorldPos - cameraPosition );
+    float anPropAlpha = min(
+      1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anPropFadeDist ),
+      vDetailArrival
+    );
+    float anPropIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+    if ( anPropAlpha <= anPropIgn ) discard;
+  }
+`;
+
+const DETAIL_SPECULAR_AA_FRAGMENT = /* glsl */ `
+  if ( uRigidLodFade > 0.5 ) {
+    // Lightweight Kaplanyan/Toksvig-style screen-space normal-derivative roughness clamp
+    // prevents thin dissolving trims/ledges from sparkling or tripping selective bloom.
+    vec3 anDnx = dFdx( vAnalyticWorldNormal );
+    vec3 anDny = dFdy( vAnalyticWorldNormal );
+    float anNormVar = dot( anDnx, anDnx ) + dot( anDny, anDny );
+    float anSpecAa = clamp( sqrt( anNormVar ) * 0.55, 0.0, 0.42 );
+    roughnessFactor = clamp( roughnessFactor + anSpecAa, 0.04, 1.0 );
+  }
+`;
+
 const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
   if ( uAnalyticDistanceFade > 0.5 ) {
     float anCamDist = length( vAnalyticWorldPos - cameraPosition );
     float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
-    float anFadeRadiance = mix( uDetailFadeBrightnessFloor, 1.0, smoothstep( 0.65, 1.0, anLodAlpha ) );
-    vec3 anFadeAnchor = mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo );
-    outgoingLight = mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha );
+    if ( uRigidLodFade > 0.5 ) {
+      float anCombinedAlpha = min( anLodAlpha, vDetailArrival );
+      float anDetailIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+      if ( anCombinedAlpha <= anDetailIgn ) discard;
+      // Gently attenuate grazing highlights while dissolving in so bloom never flashes.
+      outgoingLight *= mix( 0.72, 1.0, anCombinedAlpha );
+    } else {
+      float anFadeRadiance = mix( uDetailFadeBrightnessFloor, 1.0, smoothstep( 0.65, 1.0, anLodAlpha ) );
+      vec3 anFadeAnchor = mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo );
+      outgoingLight = mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha );
+    }
   }
 `;
 
@@ -456,6 +535,7 @@ const TREE_VERTEX_PARS = /* glsl */ `
   varying float vTreeDist;
   varying float vTreeImpostor;
   varying float vTreeFoliage;
+  varying float vTreeBlend;
 `;
 
 const TREE_VERTEX_BODY = /* glsl */ `
@@ -467,11 +547,15 @@ const TREE_VERTEX_BODY = /* glsl */ `
   vTreeDist = length( treeInstOrigin - cameraPosition );
   vTreeImpostor = aTreeImpostor;
   vTreeFoliage = aTreeFoliage;
+  vTreeBlend = 0.0;
   if ( uTreeImpostorEnabled > 0.5 ) {
     float treeHalf = max( uTreeImpostorTransition, 24.0 ) * 0.5;
     float treeBlend = smoothstep( uTreeImpostorDistance - treeHalf, uTreeImpostorDistance + treeHalf, vTreeDist );
-    float treeLodScale = aTreeImpostor > 0.5 ? treeBlend : ( 1.0 - treeBlend );
-    transformed *= treeLodScale;
+    vTreeBlend = treeBlend;
+    if ( uRigidLodFade < 0.5 ) {
+      float treeLodScale = aTreeImpostor > 0.5 ? treeBlend : ( 1.0 - treeBlend );
+      transformed *= treeLodScale;
+    }
   } else if ( aTreeImpostor > 0.5 ) {
     transformed *= 0.0;
   }
@@ -486,6 +570,16 @@ const TREE_FRAGMENT_PARS = /* glsl */ `
   varying float vTreeDist;
   varying float vTreeImpostor;
   varying float vTreeFoliage;
+  varying float vTreeBlend;
+`;
+
+const TREE_RIGID_CROSSFADE_FRAGMENT = /* glsl */ `
+  if ( uRigidLodFade > 0.5 && uTreeImpostorEnabled > 0.5 ) {
+    float treeIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+    // Complementary rigid screen-door cross-dissolve: zero gaps, zero double-darkened overlap, zero scale warp.
+    if ( vTreeImpostor < 0.5 && treeIgn < vTreeBlend ) discard;
+    if ( vTreeImpostor > 0.5 && treeIgn >= vTreeBlend ) discard;
+  }
 `;
 
 const TREE_TINT_FRAGMENT = /* glsl */ `
@@ -768,10 +862,12 @@ ${crownLit ? CROWN_UPLIGHT_GLSL : ''}
 ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}
 ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
   const detailFade = hasDistanceFade ? OPAQUE_DETAIL_FADE_FRAGMENT : '';
+  const propRigidDiscard = hasDistanceShrink ? RIGID_PROP_SHRINK_DISCARD_FRAGMENT : '';
+  const treeRigidDiscard = treeFoliage ? TREE_RIGID_CROSSFADE_FRAGMENT : '';
   const coreWithDetailFade = detailFade
     ? FRAGMENT_BODY_CORE.replace('#include <opaque_fragment>', `${detailFade}\n#include <opaque_fragment>`)
     : FRAGMENT_BODY_CORE;
-  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${crownFragment}${coreWithDetailFade}`;
+  const fragmentBody = `${hasChunkFade ? CHUNK_FADE_FRAGMENT_DISCARD : ''}${treeRigidDiscard}${propRigidDiscard}${crownFragment}${coreWithDetailFade}`;
   const treeTintFragment = treeFoliage ? TREE_TINT_FRAGMENT : '';
 
 
@@ -794,6 +890,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
     shader.uniforms.uSmoothDetailDither = ANALYTIC_NIGHT_UNIFORMS.uSmoothDetailDither;
     shader.uniforms.uAnalyticalMasonryRelief = ANALYTIC_NIGHT_UNIFORMS.uAnalyticalMasonryRelief;
     shader.uniforms.uVertexGeoMorphEnabled = ANALYTIC_NIGHT_UNIFORMS.uVertexGeoMorphEnabled;
+    shader.uniforms.uRigidLodFade = ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade;
     shader.uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
     shader.uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
     shader.uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
@@ -835,6 +932,12 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${fragmentPars}`)
       .replace('#include <map_fragment>', `#include <map_fragment>\n${treeTintFragment}`)
+      .replace(
+        '#include <roughnessmap_fragment>',
+        hasDistanceFade
+          ? `#include <roughnessmap_fragment>\n${DETAIL_SPECULAR_AA_FRAGMENT}`
+          : '#include <roughnessmap_fragment>',
+      )
       .replace('#include <lights_fragment_begin>', PATCHED_LIGHTS_FRAGMENT_BEGIN)
       .replace('#include <opaque_fragment>', fragmentBody)
       .replace('#include <tonemapping_fragment>', `${HEIGHT_FOG_FRAGMENT}\n#include <tonemapping_fragment>`)

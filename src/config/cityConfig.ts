@@ -347,6 +347,7 @@ export interface CityRuntimeConfig {
     shaderWindowTrim: boolean;
     analyticalMasonryRelief: boolean;
     vertexGeoMorphEnabled: boolean;
+    lodFadeMode: 'legacy-warp' | 'aaa-rigid';
     detailFadeNear: number;
     detailFadeFar: number;
     detailFadeBrightnessFloor: number;
@@ -727,6 +728,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       shaderWindowTrim: true,
       analyticalMasonryRelief: true,
       vertexGeoMorphEnabled: true,
+      lodFadeMode: 'aaa-rigid',
       detailFadeNear: 115,
       detailFadeFar: 165,
       detailFadeBrightnessFloor: 0.62,

@@ -6,9 +6,7 @@ import { ColorGradingPass } from './rendering/colorGrading';
 import { capPixelRatioToBudget } from './rendering/pixelBudget';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CinematicFlybyController } from './camera/cinematicFlyby';
 import { CITY_CONFIG, type MoodPresetId, applyMoodPreset, serializeCityConfig } from './config/cityConfig';
@@ -62,6 +60,14 @@ const fpsElement = document.getElementById('fps');
 
 const config = DEFAULT_CITY_CONFIG;
 restoreCityConfig();
+if (typeof window !== 'undefined') {
+  const lodFadeParam = new URLSearchParams(window.location.search).get('lodFade');
+  if (lodFadeParam === 'aaa' || lodFadeParam === 'aaa-rigid') {
+    CITY_CONFIG.streaming.lodFadeMode = 'aaa-rigid';
+  } else if (lodFadeParam === 'legacy' || lodFadeParam === 'legacy-warp') {
+    CITY_CONFIG.streaming.lodFadeMode = 'legacy-warp';
+  }
+}
 const streamForwardScratch = new THREE.Vector3(0, 0, 1);
 const cameraForwardScratch = new THREE.Vector3();
 const streamVelocityScratch = new THREE.Vector3();
@@ -115,18 +121,103 @@ environment.applyLiveConfig(renderer);
 environment.updateShadowTarget(camera.position.x, camera.position.z);
 
 // Disable autoReset so we can snapshot real 3D scene draw calls/triangles right after RenderPass
-// before UnrealBloomPass / OutputPass overwrite renderer.info.render with fullscreen quads.
+// before UnrealBloomPass / composite pass overwrite renderer.info.render with fullscreen quads.
 renderer.info.autoReset = false;
 const sceneRenderStats = { calls: 0, triangles: 0 };
 
-class StatsCapturePass extends Pass {
-  constructor() {
+// Dedicated 4× MSAA render target strictly for the initial 3D scene pass (unlocks alphaToCoverage
+// on foliage cards). Resolves directly into the `samples: 0` composer readBuffer before bloom so
+// no bloom or post-FX targets pay MSAA bandwidth overhead.
+const sceneMsaaSamples = renderer.capabilities.isWebGL2
+  ? Math.min(4, renderer.capabilities.maxSamples || 0)
+  : 0;
+const initialDrawSize = renderer.getDrawingBufferSize(new THREE.Vector2());
+const sceneMsaaTarget = new THREE.WebGLRenderTarget(
+  Math.max(1, initialDrawSize.x),
+  Math.max(1, initialDrawSize.y),
+  {
+    type: THREE.HalfFloatType,
+    depthBuffer: true,
+    stencilBuffer: false,
+    samples: sceneMsaaSamples,
+    resolveDepthBuffer: false,
+  },
+);
+sceneMsaaTarget.texture.name = 'SceneMsaaTarget';
+
+class SceneMsaaRenderPass extends Pass {
+  private readonly colorScratch = new THREE.Color();
+  private readonly invalidationRead: number[] = [];
+  constructor(
+    private readonly targetScene: THREE.Scene,
+    private readonly targetCamera: THREE.Camera,
+    private readonly msaaTarget: THREE.WebGLRenderTarget,
+  ) {
     super();
     this.needsSwap = false;
   }
-  render(r: THREE.WebGLRenderer): void {
+
+  override setSize(width: number, height: number): void {
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    if (this.msaaTarget.width !== w || this.msaaTarget.height !== h) {
+      this.msaaTarget.setSize(w, h);
+    }
+  }
+
+  override render(
+    r: THREE.WebGLRenderer,
+    _writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+  ): void {
+    const prevAutoClear = r.autoClear;
+    r.autoClear = false;
+
+    const useMsaa = this.msaaTarget.samples > 0 && !this.renderToScreen;
+    if (useMsaa) {
+      r.initRenderTarget(readBuffer);
+      r.setRenderTarget(this.msaaTarget);
+    } else {
+      r.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    }
+    r.getClearColor(this.colorScratch);
+    r.clear(r.autoClearColor, r.autoClearDepth, r.autoClearStencil);
+    r.render(this.targetScene, this.targetCamera);
+
+    // Capture exact 3D scene telemetry before any resolve/post-processing quads run.
     sceneRenderStats.calls = r.info.render.calls;
     sceneRenderStats.triangles = r.info.render.triangles;
+
+    if (useMsaa) {
+      const gl = r.getContext() as WebGL2RenderingContext;
+      const srcProps = r.properties.get(this.msaaTarget) as { __webglMultisampledFramebuffer?: WebGLFramebuffer };
+      const dstProps = r.properties.get(readBuffer) as { __webglFramebuffer?: WebGLFramebuffer };
+      if (srcProps.__webglMultisampledFramebuffer && dstProps.__webglFramebuffer && typeof gl.blitFramebuffer === 'function') {
+        r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, srcProps.__webglMultisampledFramebuffer);
+        r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dstProps.__webglFramebuffer);
+        gl.blitFramebuffer(
+          0, 0, this.msaaTarget.width, this.msaaTarget.height,
+          0, 0, readBuffer.width, readBuffer.height,
+          gl.COLOR_BUFFER_BIT,
+          gl.NEAREST,
+        );
+        this.invalidationRead.length = 2;
+        this.invalidationRead[0] = gl.COLOR_ATTACHMENT0;
+        this.invalidationRead[1] = gl.DEPTH_ATTACHMENT;
+        gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, this.invalidationRead);
+        r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        // Switch Three.js's cached active target to readBuffer without triggering a second resolve.
+        const savedSamples = this.msaaTarget.samples;
+        this.msaaTarget.samples = 0;
+        r.setRenderTarget(readBuffer);
+        this.msaaTarget.samples = savedSamples;
+      } else {
+        r.setRenderTarget(readBuffer);
+      }
+    }
+
+    r.autoClear = prevAutoClear;
   }
 }
 
@@ -137,8 +228,7 @@ for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
   rt.stencilBuffer = false;
   rt.samples = 0;
 }
-composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new StatsCapturePass());
+composer.addPass(new SceneMsaaRenderPass(scene, camera, sceneMsaaTarget));
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
   CITY_CONFIG.bloom.strength,
@@ -163,7 +253,6 @@ for (const blur of bloomPass.separableBlurMaterials) {
   blur.needsUpdate = true;
 }
 composer.addPass(bloomPass);
-composer.addPass(new OutputPass());
 const colorGradingPass = new ColorGradingPass('crisp-morning');
 composer.addPass(colorGradingPass);
 
@@ -192,8 +281,8 @@ const syncBloomConfig = () => {
   bloomPass.strength = CITY_CONFIG.bloom.strength;
   bloomPass.threshold = CITY_CONFIG.bloom.threshold;
   bloomPass.radius = CITY_CONFIG.bloom.radius;
-  colorGradingPass.enabled = !freeze && CITY_CONFIG.lighting.lutEnabled;
-  colorGradingPass.setIntensity(CITY_CONFIG.lighting.lutIntensity);
+  colorGradingPass.enabled = true;
+  colorGradingPass.setIntensity(freeze || !CITY_CONFIG.lighting.lutEnabled ? 0 : CITY_CONFIG.lighting.lutIntensity);
 };
 syncBloomConfig();
 
@@ -239,6 +328,14 @@ const driveController = new DriveModeController(scene, camera, config, cityStrea
 const drivingHud = new DrivingHud();
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
+const hudLodFadeElement = document.getElementById('hud-lod-fade');
+const syncLodFadeHud = (): void => {
+  if (!hudLodFadeElement) return;
+  const isRigid = CITY_CONFIG.streaming.lodFadeMode === 'aaa-rigid';
+  hudLodFadeElement.textContent = isRigid ? 'LOD Fade: AAA RIGID' : 'LOD Fade: LEGACY WARP';
+  hudLodFadeElement.style.color = isRigid ? '#86efac' : '#fcd34d';
+};
+syncLodFadeHud();
 const sessionSaver = createSessionSaver(camera, () => !driveController.isActive() && !flyby.isActive());
 const hudHintsElement = document.getElementById('hud-hints');
 let lastHudDriveActive: boolean | null = null;
@@ -247,10 +344,10 @@ const updateHudHints = (driving: boolean): void => {
   lastHudDriveActive = driving;
   hudHintsElement.innerHTML = driving
     ? '<div>Drive Mode: WASD / Arrows or ZR/ZL + L-Stick &nbsp;•&nbsp; Space / R / B: Handbrake &nbsp;•&nbsp; F / L3: Horn &nbsp;•&nbsp; R / +: Reset</div>' +
-      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
+      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
       '<div>Cage Debug: Click Node Select &nbsp;•&nbsp; WASD / D-pad: Move X/Y &nbsp;•&nbsp; Shift+W/S or Q/E: Z &nbsp;•&nbsp; Esc: Exit Node Edit &nbsp;•&nbsp; 2nd Hit &gt;50 km/h: Detach Panel</div>'
     : '<div>No-Clip: WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; Q: Down &nbsp;•&nbsp; Shift: Fast</div>' +
-      '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
+      '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
 };
 
 let debugMenuRef: DebugMenu | null = null;
@@ -317,6 +414,7 @@ const applyRendererDpr = (dpr: number): void => {
   renderer.setPixelRatio(bounded);
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setPixelRatio(bounded);
+  composer.setSize(window.innerWidth, window.innerHeight);
   applyBloomSize();
 };
 
@@ -357,6 +455,14 @@ const onFlybyKey = (event: KeyboardEvent) => {
     event.preventDefault();
     if (flyby.isActive()) flyby.stop();
     void driveController.toggle();
+  } else if (event.code === 'KeyL') {
+    event.preventDefault();
+    CITY_CONFIG.streaming.lodFadeMode =
+      CITY_CONFIG.streaming.lodFadeMode === 'aaa-rigid' ? 'legacy-warp' : 'aaa-rigid';
+    updateAnalyticNightUniforms();
+    syncLodFadeHud();
+    debugMenuRef?.refreshControls();
+    sessionSaver.markConfigDirty();
   } else if (event.code === 'Escape' && flyby.isActive()) {
     flyby.stop();
   }
@@ -436,9 +542,9 @@ const measurePassStats = (): PassRenderStats => {
   stats.shadow.calls = CITY_CONFIG.lighting.shadowsEnabled ? shadowCasters : 0;
   stats.shadow.triangles = CITY_CONFIG.lighting.shadowsEnabled ? shadowTris : 0;
   if (useBloom()) {
-    // Bright pass + 5 horizontal/vertical blur pairs + composite + OutputPass = 13 fullscreen quads (26 tris).
-    stats.bloomPost.calls = 13;
-    stats.bloomPost.triangles = 26;
+    // Bright pass + 5 horizontal/vertical blur pairs + composite + merged Output+LUT = 12 fullscreen quads (24 tris).
+    stats.bloomPost.calls = 12;
+    stats.bloomPost.triangles = 24;
   }
   return stats;
 };
@@ -630,6 +736,9 @@ const debugMenu = new DebugMenu({
     } else {
       environment.applyLiveConfig(renderer);
       cityStreamer.applyLiveConfig();
+    }
+    if (section === 'streaming' && (key === 'lodFadeMode' || key === 'load-json' || key === '*')) {
+      syncLodFadeHud();
     }
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
@@ -948,6 +1057,9 @@ if (import.meta.env.DEV) {
       calls: sceneRenderStats.calls,
       triangles: sceneRenderStats.triangles,
       programs: renderer.info.programs?.length ?? 0,
+      sceneMsaaSamples: sceneMsaaTarget.samples,
+      composerTargetSamples: composer.renderTarget1.samples,
+      bloomTargetSamples: bloomPass.renderTargetBright.samples,
       instancedMeshes,
       activeInstances,
       capacityInstances,
@@ -957,6 +1069,13 @@ if (import.meta.env.DEV) {
       adaptiveSmoothedMs: Number(adaptiveSmoothedMs.toFixed(2)),
     };
   };
+  devWin.__setLodFadeMode = (mode: 'legacy-warp' | 'aaa-rigid') => {
+    CITY_CONFIG.streaming.lodFadeMode = mode;
+    updateAnalyticNightUniforms();
+    syncLodFadeHud();
+    debugMenuRef?.refreshControls();
+  };
+  devWin.__getLodFadeMode = () => CITY_CONFIG.streaming.lodFadeMode;
   devWin.__calibration = {
     lodSilhouetteAudit: runLodSilhouetteAudit,
     lodRuntimeSnapshot: () => ({
@@ -1184,7 +1303,8 @@ if (import.meta.env.DEV) {
   });
   devWin.__captureLookDevFrame = (presetId: MoodPresetId, graded: boolean) => {
     (devWin.__setColorGradingPreset as (id: MoodPresetId) => void)(presetId);
-    colorGradingPass.enabled = graded && CITY_CONFIG.lighting.lutEnabled;
+    colorGradingPass.enabled = true;
+    colorGradingPass.setIntensity(graded && CITY_CONFIG.lighting.lutEnabled ? CITY_CONFIG.lighting.lutIntensity : 0);
     const prevPos = camera.position.clone();
     const prevQuat = camera.quaternion.clone();
     const prevFov = camera.fov;
@@ -1215,7 +1335,8 @@ if (import.meta.env.DEV) {
     camera.quaternion.copy(prevQuat);
     camera.fov = prevFov;
     camera.updateProjectionMatrix();
-    colorGradingPass.enabled = CITY_CONFIG.lighting.lutEnabled;
+    colorGradingPass.enabled = true;
+    colorGradingPass.setIntensity(CITY_CONFIG.lighting.lutEnabled ? CITY_CONFIG.lighting.lutIntensity : 0);
     return { dataUrl, metadata };
   };
   devWin.__captureHeroFrame = (presetId: MoodPresetId, camMode: 'street' | 'skyline') => {
@@ -2395,6 +2516,7 @@ window.addEventListener('beforeunload', () => {
   cityStreamer.dispose();
   environment.dispose();
   colorGradingPass.dispose();
+  sceneMsaaTarget.dispose();
   composer.dispose();
   renderer.dispose();
 });

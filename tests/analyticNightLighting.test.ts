@@ -9,10 +9,19 @@ import {
   getChunkFadeMaterial,
   ensureDistanceFadeMaterial,
   CHUNK_VISIBILITY_UNIFORMS,
+  getChunkDetailFade,
   resetAllChunkSlotVisibility,
+  setChunkDetailFade,
   setChunkSlotFrustumVisible,
   updateAnalyticNightUniforms,
 } from '../src/lighting/analyticNightLighting';
+import {
+  computePropVertexScale,
+  computeTreeLodState,
+  computeTrimExtrusionFactor,
+  interleavedGradientNoise,
+} from '../src/world/lodTransitions';
+import { createSportCoupeMaterial } from '../src/world/sportCoupe';
 
 describe('analyticNightLighting', () => {
   it('culls committed chunk slots independently from lifecycle visibility in the vertex shader', () => {
@@ -102,7 +111,9 @@ describe('analyticNightLighting', () => {
       {} as THREE.WebGLRenderer,
     );
     expect(fakeShader.vertexShader).toContain('transformed *= anShrink');
-    expect(fakeShader.fragmentShader).not.toContain('discard;');
+    // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in default `legacy-warp`).
+    expect(fakeShader.fragmentShader).toContain('if ( uRigidLodFade > 0.5 )');
+    expect(fakeShader.fragmentShader).toContain('if ( anPropAlpha <= anPropIgn ) discard;');
     mat.dispose();
   });
 
@@ -141,7 +152,9 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('smoothstep( 0.65, 1.0, anLodAlpha )');
     expect(fakeShader.fragmentShader).toContain('mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo )');
     expect(fakeShader.fragmentShader).toContain('mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha )');
-    expect(fakeShader.fragmentShader).not.toMatch(/\bdiscard\b/);
+    // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in default `legacy-warp`).
+    expect(fakeShader.fragmentShader).toContain('if ( uRigidLodFade > 0.5 )');
+    expect(fakeShader.fragmentShader).toContain('if ( anCombinedAlpha <= anDetailIgn ) discard;');
     mat.dispose();
   });
 
@@ -212,5 +225,172 @@ describe('analyticNightLighting', () => {
     updateAnalyticNightUniforms();
     expect(fakeShader.uniforms.uTreeImpostorEnabled.value).toBe(1);
     mat.dispose();
+  });
+
+  it('switches legacy-warp <-> aaa-rigid via shared uniform with zero program variants and keeps CORE_SHELL discard-free', () => {
+    const makeFakeShader = () => ({
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>\n}',
+      fragmentShader:
+        '#include <common>\nvoid main() {\n#include <map_fragment>\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    });
+
+    // CORE_SHELL opaque building material: must have ZERO `discard` instructions.
+    const coreMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      isBuildingFacade: true,
+    });
+    const coreShader = makeFakeShader();
+    coreMat.onBeforeCompile(coreShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(coreShader.fragmentShader).not.toMatch(/\bdiscard\b/);
+
+    // Fading prop (distanceShrink) & detail/trim (distanceFade) materials share one program key across both modes.
+    const propMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), { distanceShrink: true });
+    const trimMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), { distanceFade: true, vertexMorph: true });
+    const propShader = makeFakeShader();
+    const trimShader = makeFakeShader();
+    propMat.onBeforeCompile(propShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    trimMat.onBeforeCompile(trimShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+
+    const propKeyLegacy = propMat.customProgramCacheKey();
+    const trimKeyLegacy = trimMat.customProgramCacheKey();
+    expect(propShader.uniforms.uRigidLodFade).toBe(ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade);
+    expect(trimShader.uniforms.uRigidLodFade).toBe(ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade);
+    expect(propShader.vertexShader).toContain('if ( uRigidLodFade < 0.5 )');
+    expect(trimShader.vertexShader).toContain('if ( uRigidLodFade < 0.5 && uAnalyticVertexMorph > 0.5');
+    expect(propShader.fragmentShader).toContain('52.9829189');
+    expect(trimShader.fragmentShader).toContain('52.9829189');
+    expect(propShader.fragmentShader).toMatch(/\bdiscard\b/);
+    expect(trimShader.fragmentShader).toMatch(/\bdiscard\b/);
+
+    CITY_CONFIG.streaming.lodFadeMode = 'aaa-rigid';
+    updateAnalyticNightUniforms();
+    expect(ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade.value).toBe(1.0);
+    expect(propMat.customProgramCacheKey()).toBe(propKeyLegacy);
+    expect(trimMat.customProgramCacheKey()).toBe(trimKeyLegacy);
+
+    CITY_CONFIG.streaming.lodFadeMode = 'legacy-warp';
+    updateAnalyticNightUniforms();
+    expect(ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade.value).toBe(0.0);
+
+    // Verify pure CPU transition curves across 115–165 m.
+    for (const d of [115, 125, 135, 145, 155, 165]) {
+      expect(computePropVertexScale(d, 'aaa-rigid')).toBe(1.0);
+      expect(computeTrimExtrusionFactor(d, 'aaa-rigid')).toBe(1.0);
+    }
+    expect(computePropVertexScale(125, 'legacy-warp')).toBeCloseTo(1.0, 5);
+    expect(computePropVertexScale(145, 'legacy-warp')).toBeCloseTo(0.5, 5);
+    expect(computePropVertexScale(165, 'legacy-warp')).toBeCloseTo(0.0, 5);
+    expect(computeTrimExtrusionFactor(115, 'legacy-warp')).toBeCloseTo(1.0, 5);
+    expect(computeTrimExtrusionFactor(140, 'legacy-warp')).toBeCloseTo(0.56, 2);
+    expect(computeTrimExtrusionFactor(165, 'legacy-warp')).toBeCloseTo(0.12, 5);
+
+    const ignA = interleavedGradientNoise(10.5, 20.5);
+    expect(ignA).toBeGreaterThanOrEqual(0);
+    expect(ignA).toBeLessThan(1);
+    expect(interleavedGradientNoise(10.5, 20.5)).toBe(ignA);
+
+    coreMat.dispose();
+    propMat.dispose();
+    trimMat.dispose();
+    resetCityConfig();
+    updateAnalyticNightUniforms();
+  });
+
+  it('defaults to aaa-rigid and enforces zero un-gated vertex warping on trees and parked coupes', () => {
+    resetCityConfig();
+    expect(CITY_CONFIG.streaming.lodFadeMode).toBe('aaa-rigid');
+
+    const makeFakeShader = () => ({
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <begin_vertex>\n#include <project_vertex>\n}',
+      fragmentShader:
+        '#include <common>\nvoid main() {\n#include <color_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <emissivemap_fragment>\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    });
+
+    // 1. Trees: complementary IGN cross-dissolve, scale locked to 1.0 in aaa-rigid across 70..170 m.
+    const treeMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      distanceFade: true,
+      treeFoliage: true,
+    });
+    const treeShader = makeFakeShader();
+    treeMat.onBeforeCompile(treeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(treeShader.vertexShader).toContain('if ( uRigidLodFade < 0.5 )');
+    expect(treeShader.vertexShader).toContain('vTreeBlend = treeBlend;');
+    expect(treeShader.fragmentShader).toContain('vTreeImpostor < 0.5 && treeIgn < vTreeBlend');
+    expect(treeShader.fragmentShader).toContain('vTreeImpostor > 0.5 && treeIgn >= vTreeBlend');
+    for (const d of [70, 76, 82, 88, 94, 125, 145, 170]) {
+      const rigid = computeTreeLodState(d, 'aaa-rigid', 82, 14);
+      expect(rigid.cardScale).toBe(1.0);
+      expect(rigid.impostorScale).toBe(1.0);
+    }
+    const legacyMid = computeTreeLodState(82, 'legacy-warp', 82, 14);
+    expect(legacyMid.cardScale).toBeCloseTo(0.5, 5);
+    expect(legacyMid.impostorScale).toBeCloseTo(0.5, 5);
+
+    // 2. Parked cars (`sportCoupe.ts`): carScale gated by uRigidLodFade < 0.5 + IGN discard in aaa-rigid.
+    const carMat = createSportCoupeMaterial();
+    const carShader = makeFakeShader();
+    carMat.onBeforeCompile(carShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(carShader.vertexShader).toContain('if ( uRigidLodFade < 0.5 )');
+    expect(carShader.vertexShader).toContain('transformed *= carScale;');
+    expect(carShader.fragmentShader).toContain('if ( carAlpha <= carIgn ) discard;');
+
+    // 3. CORE_SHELL remains strictly discard-free.
+    const coreMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      isBuildingFacade: true,
+    });
+    const coreShader = makeFakeShader();
+    coreMat.onBeforeCompile(coreShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(coreShader.fragmentShader).not.toMatch(/\bdiscard\b/);
+
+    treeMat.dispose();
+    carMat.dispose();
+    coreMat.dispose();
+  });
+
+  it('ramps aaa-rigid per-chunk detail arrival from 0 -> distanceAlpha with specular AA and zero extra attributes', () => {
+    const makeFakeShader = () => ({
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <begin_vertex>\n#include <project_vertex>\n}',
+      fragmentShader:
+        '#include <common>\nvoid main() {\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <lights_fragment_begin>\n#include <opaque_fragment>\n}',
+    });
+
+    // Slot-packed uniform round-trip & clamping (zero extra vertex attributes).
+    setChunkDetailFade(7, 0.0);
+    expect(getChunkDetailFade(7)).toBe(0.0);
+    setChunkDetailFade(7, 0.42);
+    expect(getChunkDetailFade(7)).toBeCloseTo(0.42, 5);
+    setChunkDetailFade(7, 2.5);
+    expect(getChunkDetailFade(7)).toBe(1.0);
+    setChunkDetailFade(7, -1.0);
+    expect(getChunkDetailFade(7)).toBe(0.0);
+    resetAllChunkSlotVisibility(true);
+    expect(getChunkDetailFade(7)).toBe(1.0);
+
+    const detailMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      distanceFade: true,
+      isBuildingFacade: true,
+    });
+    const detailShader = makeFakeShader();
+    detailMat.onBeforeCompile(detailShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(detailShader.uniforms.uChunkDetailFade).toBe(CHUNK_VISIBILITY_UNIFORMS.uChunkDetailFade);
+    expect(detailShader.vertexShader).toContain('uChunkDetailFade[anVecIdx]');
+    expect(detailShader.vertexShader).toContain('vDetailArrival =');
+    expect(detailShader.fragmentShader).toContain('min( anLodAlpha, vDetailArrival )');
+    expect(detailShader.fragmentShader).toContain('dFdx( vAnalyticWorldNormal )');
+    expect(detailShader.fragmentShader).toContain('dFdy( vAnalyticWorldNormal )');
+    expect(detailShader.fragmentShader).toContain('outgoingLight *= mix( 0.72, 1.0, anCombinedAlpha )');
+
+    // CORE_SHELL stays strictly discard-free.
+    const coreMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
+      isBuildingFacade: true,
+    });
+    const coreShader = makeFakeShader();
+    coreMat.onBeforeCompile(coreShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(coreShader.fragmentShader).not.toMatch(/\bdiscard\b/);
+
+    detailMat.dispose();
+    coreMat.dispose();
   });
 });

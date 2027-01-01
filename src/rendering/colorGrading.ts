@@ -246,6 +246,7 @@ export function createLutData3DTexture(data: Uint8Array, size = LUT_SIZE): THREE
 const COLOR_GRADING_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
+    toneMappingExposure: { value: 1.0 },
     uLut: { value: null as THREE.Data3DTexture | null },
     uLutIntensity: { value: 1.0 },
     uLutSize: { value: LUT_SIZE },
@@ -264,23 +265,71 @@ const COLOR_GRADING_SHADER = {
     uniform sampler3D uLut;
     uniform float uLutIntensity;
     uniform float uLutSize;
+
+    #include <tonemapping_pars_fragment>
+
     varying vec2 vUv;
 
     void main() {
       vec4 base = texture2D( tDiffuse, vUv );
-      vec3 c = clamp( base.rgb, 0.0, 1.0 );
-      // Half-texel inset aligns texel centers cleanly on [0..1].
-      float scale = ( uLutSize - 1.0 ) / uLutSize;
-      float offset = 0.5 / uLutSize;
-      vec3 graded = texture( uLut, c * scale + offset ).rgb;
-      gl_FragColor = vec4( mix( base.rgb, graded, uLutIntensity ), base.a );
+
+      #ifdef LINEAR_TONE_MAPPING
+        base.rgb = LinearToneMapping( base.rgb );
+      #elif defined( REINHARD_TONE_MAPPING )
+        base.rgb = ReinhardToneMapping( base.rgb );
+      #elif defined( CINEON_TONE_MAPPING )
+        base.rgb = CineonToneMapping( base.rgb );
+      #elif defined( ACES_FILMIC_TONE_MAPPING )
+        base.rgb = ACESFilmicToneMapping( base.rgb );
+      #elif defined( AGX_TONE_MAPPING )
+        base.rgb = AgXToneMapping( base.rgb );
+      #elif defined( NEUTRAL_TONE_MAPPING )
+        base.rgb = NeutralToneMapping( base.rgb );
+      #endif
+
+      #ifdef SRGB_TRANSFER
+        base = sRGBTransferOETF( base );
+      #endif
+
+      if ( uLutIntensity > 0.0 ) {
+        vec3 c = clamp( base.rgb, 0.0, 1.0 );
+        // Half-texel inset aligns texel centers cleanly on [0..1].
+        float scale = ( uLutSize - 1.0 ) / uLutSize;
+        float offset = 0.5 / uLutSize;
+        vec3 graded = texture( uLut, c * scale + offset ).rgb;
+        base.rgb = mix( base.rgb, graded, uLutIntensity );
+      }
+
+      gl_FragColor = base;
     }
   `,
 };
 
 /**
- * Single final display-domain 3D LUT pass (strictly +1 shader program total,
- * zero extra material variants, zero per-frame allocations).
+ * Computes the exact defines required for the merged Output + 3D LUT composite pass,
+ * mirroring Three.js `OutputPass` so `NoToneMapping` (seam calibration) bypasses cleanly.
+ */
+export function buildCompositeDefines(
+  outputColorSpace: string,
+  toneMapping: THREE.ToneMapping,
+): Record<string, string> {
+  const defines: Record<string, string> = {};
+  if (THREE.ColorManagement.getTransfer(outputColorSpace as THREE.ColorSpace) === THREE.SRGBTransfer) {
+    defines.SRGB_TRANSFER = '';
+  }
+  if (toneMapping === THREE.LinearToneMapping) defines.LINEAR_TONE_MAPPING = '';
+  else if (toneMapping === THREE.ReinhardToneMapping) defines.REINHARD_TONE_MAPPING = '';
+  else if (toneMapping === THREE.CineonToneMapping) defines.CINEON_TONE_MAPPING = '';
+  else if (toneMapping === THREE.ACESFilmicToneMapping) defines.ACES_FILMIC_TONE_MAPPING = '';
+  else if (toneMapping === THREE.AgXToneMapping) defines.AGX_TONE_MAPPING = '';
+  else if (toneMapping === THREE.NeutralToneMapping) defines.NEUTRAL_TONE_MAPPING = '';
+  return defines;
+}
+
+/**
+ * Merged final composite pass executing tone mapping (ACES Filmic + exposure),
+ * sRGB OETF transfer, and display-domain 32³ 3D LUT grading in ONE fullscreen pass.
+ * Eliminates a separate `OutputPass` read/write and saves 1 shader program.
  */
 export class ColorGradingPass extends Pass {
   readonly material: THREE.ShaderMaterial;
@@ -290,6 +339,8 @@ export class ColorGradingPass extends Pass {
   private readonly workingData = new Uint8Array(LUT_SIZE * LUT_SIZE * LUT_SIZE * 4);
   private currentPreset: MoodPresetId = 'crisp-morning';
   private activeParams: LutGradingParams;
+  private lastOutputColorSpace: string | null = null;
+  private lastToneMapping: THREE.ToneMapping | null = null;
 
   constructor(initialPreset: MoodPresetId = 'crisp-morning') {
     super();
@@ -300,16 +351,21 @@ export class ColorGradingPass extends Pass {
 
     this.texture = createLutData3DTexture(this.workingData, LUT_SIZE);
     this.material = new THREE.ShaderMaterial({
+      name: 'CompositeOutputColorGradingShader',
       uniforms: THREE.UniformsUtils.clone(COLOR_GRADING_SHADER.uniforms),
       vertexShader: COLOR_GRADING_SHADER.vertexShader,
       fragmentShader: COLOR_GRADING_SHADER.fragmentShader,
       depthTest: false,
       depthWrite: false,
+      toneMapped: false,
     });
     this.material.uniforms.uLut.value = this.texture;
-    this.material.uniforms.uLutIntensity.value = DEFAULT_GRADING_CONFIG.intensity;
+    this.material.uniforms.uLutIntensity.value = DEFAULT_GRADING_CONFIG.enabled
+      ? DEFAULT_GRADING_CONFIG.intensity
+      : 0.0;
     this.fsQuad = new FullScreenQuad(this.material);
-    this.enabled = DEFAULT_GRADING_CONFIG.enabled;
+    // Always enabled because this pass now performs OutputPass tone mapping + sRGB conversion.
+    this.enabled = true;
   }
 
   getPreset(): MoodPresetId {
@@ -387,10 +443,25 @@ export class ColorGradingPass extends Pass {
     readBuffer: THREE.WebGLRenderTarget,
   ): void {
     this.material.uniforms.tDiffuse.value = readBuffer.texture;
+    this.material.uniforms.toneMappingExposure.value = renderer.toneMappingExposure;
+
+    if (
+      this.lastOutputColorSpace !== renderer.outputColorSpace ||
+      this.lastToneMapping !== renderer.toneMapping
+    ) {
+      this.lastOutputColorSpace = renderer.outputColorSpace;
+      this.lastToneMapping = renderer.toneMapping;
+      this.material.defines = buildCompositeDefines(renderer.outputColorSpace, renderer.toneMapping);
+      this.material.needsUpdate = true;
+    }
+
     if (this.renderToScreen) {
       renderer.setRenderTarget(null);
     } else {
       renderer.setRenderTarget(writeBuffer);
+      if (this.clear) {
+        renderer.clear(renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil);
+      }
     }
     this.fsQuad.render(renderer);
   }

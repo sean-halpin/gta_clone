@@ -413,7 +413,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
       uniforms: {} as Record<string, unknown>,
     };
     material.onBeforeCompile(shader as never, {} as THREE.WebGLRenderer);
-    expect(shader.fragmentShader).not.toMatch(/\bdiscard\b/);
+    expect(shader.fragmentShader).toContain('if ( uRigidLodFade > 0.5 )');
     expect(shader.fragmentShader).toContain('outgoingLight = mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha )');
     expect(shader.vertexShader).toContain('treeLodScale');
     expect(shader.vertexShader).toContain('transformed *= treeLodScale');

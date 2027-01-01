@@ -4,6 +4,53 @@ export const LOD1_SWAP_TIME_SECONDS = 0.30;
 export const SMALL_PROP_FADE_OUTER_M = 165;
 export const SMALL_PROP_FADE_INNER_M = 125;
 
+export type LodFadeMode = 'legacy-warp' | 'aaa-rigid';
+
+export function smallPropScale(distanceM: number): number {
+  return 1 - smoothRamp01((distanceM - SMALL_PROP_FADE_INNER_M) /
+    (SMALL_PROP_FADE_OUTER_M - SMALL_PROP_FADE_INNER_M));
+}
+
+/** Vertex scale for small street props: shrinks in `legacy-warp`, stays locked at `1.0` in `aaa-rigid`. */
+export function computePropVertexScale(distanceM: number, mode: LodFadeMode): number {
+  return mode === 'aaa-rigid' ? 1.0 : smallPropScale(distanceM);
+}
+
+/** Trim extrusion factor for 3D facade trims: morphs `1.0 -> 0.12` in `legacy-warp`, stays locked at `1.0` in `aaa-rigid`. */
+export function computeTrimExtrusionFactor(
+  distanceM: number,
+  mode: LodFadeMode,
+  detailFadeNearM = 115,
+  detailFadeFarM = 165,
+): number {
+  if (mode === 'aaa-rigid') return 1.0;
+  const morph = 1 - smoothRamp01((distanceM - detailFadeNearM) / Math.max(1e-6, detailFadeFarM - detailFadeNearM));
+  return 0.12 + (1.0 - 0.12) * morph;
+}
+
+/** Exact CPU mirror of the GLSL Interleaved Gradient Noise (IGN) screen-door threshold. */
+export function interleavedGradientNoise(fragX: number, fragY: number): number {
+  const dot = fragX * 0.06711056 + fragY * 0.00583715;
+  const inner = dot - Math.floor(dot);
+  const outer = 52.9829189 * inner;
+  return outer - Math.floor(outer);
+}
+
+/** Tree card <-> crossed impostor scale and blend factor across `impostorDist ± max(transition, 24)/2`. */
+export function computeTreeLodState(
+  distanceM: number,
+  mode: LodFadeMode,
+  impostorDistM = 82,
+  transitionM = 14,
+): { cardScale: number; impostorScale: number; blend: number } {
+  const half = Math.max(transitionM, 24) * 0.5;
+  const blend = smoothRamp01((distanceM - (impostorDistM - half)) / (2 * half));
+  if (mode === 'aaa-rigid') {
+    return { cardScale: 1.0, impostorScale: 1.0, blend };
+  }
+  return { cardScale: 1.0 - blend, impostorScale: blend, blend };
+}
+
 export interface Lod1SwapState {
   key?: string;
   x: number;
@@ -28,11 +75,6 @@ export function lod1TimeOpacity(elapsedSeconds: number): number {
 /** LOD1 remains over the committed shell until the distance or late-commit ramp reaches zero. */
 export function lod1SwapOpacity(distanceM: number, elapsedSeconds: number): number {
   return Math.max(lod1DistanceOpacity(distanceM), lod1TimeOpacity(Math.max(0, elapsedSeconds)));
-}
-
-export function smallPropScale(distanceM: number): number {
-  return 1 - smoothRamp01((distanceM - SMALL_PROP_FADE_INNER_M) /
-    (SMALL_PROP_FADE_OUTER_M - SMALL_PROP_FADE_INNER_M));
 }
 
 /** Shared predicate for whether the two LOD1 swap passes need to be submitted. */

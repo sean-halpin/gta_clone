@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2027-01-01T18:54:22.466Z",
+  "capturedAt": "2027-01-01T19:46:29.497Z",
   "rendererFrame": {
-    "calls": 104,
-    "triangles": 970025,
+    "calls": 106,
+    "triangles": 932407,
     "shadowMapEnabled": true,
     "shadowMapAutoUpdate": false,
     "shadowMapNeedsUpdate": false
@@ -13,8 +13,8 @@
     "estimatedTriangles": 26
   },
   "main": {
-    "calls": 103,
-    "triangles": 970025,
+    "calls": 105,
+    "triangles": 932407,
     "topByTriangles": [
       {
         "name": "prop-parked-car-coupe",
@@ -33,14 +33,6 @@
         "calls": 1
       },
       {
-        "name": "building-base-core",
-        "material": "MeshStandardMaterial:",
-        "meshes": 5,
-        "instances": 5,
-        "triangles": 65280,
-        "calls": 5
-      },
-      {
         "name": "horizon-impostor-sector-0",
         "material": "MeshStandardMaterial:",
         "meshes": 1,
@@ -49,12 +41,28 @@
         "calls": 1
       },
       {
+        "name": "building-base-core",
+        "material": "MeshStandardMaterial:",
+        "meshes": 7,
+        "instances": 7,
+        "triangles": 57664,
+        "calls": 7
+      },
+      {
         "name": "interior-windows-beaux-arts",
         "material": "ShaderMaterial:",
         "meshes": 1,
-        "instances": 28536,
-        "triangles": 57072,
+        "instances": 26304,
+        "triangles": 52608,
         "calls": 1
+      },
+      {
+        "name": "pier-wall",
+        "material": "MeshStandardMaterial:",
+        "meshes": 4,
+        "instances": 4,
+        "triangles": 48534,
+        "calls": 4
       },
       {
         "name": "horizon-impostor-sector-1",
@@ -63,14 +71,6 @@
         "instances": 8020,
         "triangles": 48120,
         "calls": 1
-      },
-      {
-        "name": "pier-wall",
-        "material": "MeshStandardMaterial:",
-        "meshes": 6,
-        "instances": 6,
-        "triangles": 46228,
-        "calls": 6
       },
       {
         "name": "horizon-impostor-sector-7",
@@ -84,17 +84,9 @@
         "name": "interior-windows-international",
         "material": "ShaderMaterial:",
         "meshes": 1,
-        "instances": 21744,
-        "triangles": 43488,
+        "instances": 14576,
+        "triangles": 29152,
         "calls": 1
-      },
-      {
-        "name": "spandrel-column-spandrel",
-        "material": "MeshStandardMaterial:",
-        "meshes": 3,
-        "instances": 3,
-        "triangles": 33600,
-        "calls": 3
       },
       {
         "name": "entrance-mullion",
@@ -105,20 +97,20 @@
         "calls": 3
       },
       {
-        "name": "setback-cap-trim",
+        "name": "building-base-core",
         "material": "MeshStandardMaterial:",
         "meshes": 2,
         "instances": 2,
-        "triangles": 26700,
+        "triangles": 25600,
         "calls": 2
       },
       {
-        "name": "setback-cap-accent",
+        "name": "spandrel-column-spandrel",
         "material": "MeshStandardMaterial:",
-        "meshes": 2,
-        "instances": 2,
-        "triangles": 25056,
-        "calls": 2
+        "meshes": 4,
+        "instances": 4,
+        "triangles": 25440,
+        "calls": 4
       },
       {
         "name": "belt-trim",
@@ -129,37 +121,37 @@
         "calls": 2
       },
       {
+        "name": "rusticated-trim",
+        "material": "MeshStandardMaterial:",
+        "meshes": 5,
+        "instances": 5,
+        "triangles": 24052,
+        "calls": 5
+      },
+      {
         "name": "interior-windows-art-deco",
         "material": "ShaderMaterial:",
         "meshes": 1,
-        "instances": 11792,
-        "triangles": 23584,
+        "instances": 11808,
+        "triangles": 23616,
         "calls": 1
       }
     ],
     "topByCalls": [
       {
-        "name": "pier-wall",
+        "name": "building-base-core",
         "material": "MeshStandardMaterial:",
-        "meshes": 6,
-        "instances": 6,
-        "triangles": 46228,
-        "calls": 6
+        "meshes": 7,
+        "instances": 7,
+        "triangles": 57664,
+        "calls": 7
       },
       {
         "name": "rusticated-trim",
         "material": "MeshStandardMaterial:",
         "meshes": 5,
         "instances": 5,
-        "triangles": 21206,
-        "calls": 5
-      },
-      {
-        "name": "building-base-core",
-        "material": "MeshStandardMaterial:",
-        "meshes": 5,
-        "instances": 5,
-        "triangles": 65280,
+        "triangles": 24052,
         "calls": 5
       },
       {
@@ -171,11 +163,19 @@
         "calls": 5
       },
       {
-        "name": "building-base-core",
+        "name": "spandrel-column-spandrel",
         "material": "MeshStandardMaterial:",
         "meshes": 4,
         "instances": 4,
-        "triangles": 22400,
+        "triangles": 25440,
+        "calls": 4
+      },
+      {
+        "name": "pier-wall",
+        "material": "MeshStandardMaterial:",
+        "meshes": 4,
+        "instances": 4,
+        "triangles": 48534,
         "calls": 4
       },
       {
@@ -183,15 +183,23 @@
         "material": "MeshStandardMaterial:",
         "meshes": 3,
         "instances": 3,
-        "triangles": 6656,
+        "triangles": 5920,
         "calls": 3
       },
       {
-        "name": "spandrel-column-spandrel",
+        "name": "setback-cap-trim",
         "material": "MeshStandardMaterial:",
         "meshes": 3,
         "instances": 3,
-        "triangles": 33600,
+        "triangles": 21450,
+        "calls": 3
+      },
+      {
+        "name": "setback-cap-accent",
+        "material": "MeshStandardMaterial:",
+        "meshes": 3,
+        "instances": 3,
+        "triangles": 21648,
         "calls": 3
       },
       {
@@ -209,27 +217,19 @@
         "instances": 3,
         "triangles": 28224,
         "calls": 3
-      },
-      {
-        "name": "roof-bulkhead-metal",
-        "material": "MeshStandardMaterial:",
-        "meshes": 2,
-        "instances": 2,
-        "triangles": 690,
-        "calls": 2
       }
     ]
   },
   "shadow": {
     "calls": 4,
-    "triangles": 15496,
+    "triangles": 13128,
     "topByTriangles": [
       {
         "name": "building-roof-slab",
         "material": "MeshStandardMaterial:",
         "meshes": 1,
         "instances": 1,
-        "triangles": 8840,
+        "triangles": 7208,
         "calls": 1
       },
       {
@@ -237,7 +237,7 @@
         "material": "MeshStandardMaterial:",
         "meshes": 3,
         "instances": 3,
-        "triangles": 6656,
+        "triangles": 5920,
         "calls": 3
       }
     ],
@@ -247,7 +247,7 @@
         "material": "MeshStandardMaterial:",
         "meshes": 3,
         "instances": 3,
-        "triangles": 6656,
+        "triangles": 5920,
         "calls": 3
       },
       {
@@ -255,7 +255,7 @@
         "material": "MeshStandardMaterial:",
         "meshes": 1,
         "instances": 1,
-        "triangles": 8840,
+        "triangles": 7208,
         "calls": 1
       }
     ]
@@ -302,26 +302,6 @@
       "shadowCallsPerRebake": 0
     },
     {
-      "subsystem": "cityBatchPool",
-      "tier": "CORE_SHELL",
-      "name": "building-base-core",
-      "geometryKind": "merged",
-      "materialType": "MeshStandardMaterial",
-      "materialName": "",
-      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2083,132099,srgb,analytic-night-v18-0-0-0-0-0",
-      "hasOnBeforeCompilePatch": true,
-      "castShadow": false,
-      "receiveShadow": true,
-      "frustumCulled": false,
-      "mainFrustumVisible": true,
-      "objectCount": 5,
-      "instances": 5,
-      "triangles": 65280,
-      "mainCalls": 5,
-      "shadowCallsPerRebake": 0
-    },
-    {
       "subsystem": "HorizonImpostorManager",
       "tier": "HORIZON",
       "name": "horizon-impostor-sector-0",
@@ -344,6 +324,26 @@
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
+      "name": "building-base-core",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2083,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "hasOnBeforeCompilePatch": true,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 7,
+      "instances": 7,
+      "triangles": 57664,
+      "mainCalls": 7,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
       "name": "interior-windows-beaux-arts",
       "geometryKind": "instanced",
       "materialType": "ShaderMaterial",
@@ -356,9 +356,29 @@
       "frustumCulled": false,
       "mainFrustumVisible": true,
       "objectCount": 1,
-      "instances": 28536,
-      "triangles": 57072,
+      "instances": 26304,
+      "triangles": 52608,
       "mainCalls": 1,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
+      "name": "pier-wall",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "hasOnBeforeCompilePatch": true,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 4,
+      "instances": 4,
+      "triangles": 48534,
+      "mainCalls": 4,
       "shadowCallsPerRebake": 0
     },
     {
@@ -379,26 +399,6 @@
       "instances": 8020,
       "triangles": 48120,
       "mainCalls": 1,
-      "shadowCallsPerRebake": 0
-    },
-    {
-      "subsystem": "cityBatchPool",
-      "tier": "CORE_SHELL",
-      "name": "pier-wall",
-      "geometryKind": "merged",
-      "materialType": "MeshStandardMaterial",
-      "materialName": "",
-      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
-      "hasOnBeforeCompilePatch": true,
-      "castShadow": false,
-      "receiveShadow": true,
-      "frustumCulled": false,
-      "mainFrustumVisible": true,
-      "objectCount": 6,
-      "instances": 6,
-      "triangles": 46228,
-      "mainCalls": 6,
       "shadowCallsPerRebake": 0
     },
     {
@@ -436,29 +436,9 @@
       "frustumCulled": false,
       "mainFrustumVisible": true,
       "objectCount": 1,
-      "instances": 21744,
-      "triangles": 43488,
+      "instances": 14576,
+      "triangles": 29152,
       "mainCalls": 1,
-      "shadowCallsPerRebake": 0
-    },
-    {
-      "subsystem": "cityBatchPool",
-      "tier": "CORE_SHELL",
-      "name": "spandrel-column-spandrel",
-      "geometryKind": "merged",
-      "materialType": "MeshStandardMaterial",
-      "materialName": "",
-      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
-      "hasOnBeforeCompilePatch": true,
-      "castShadow": false,
-      "receiveShadow": true,
-      "frustumCulled": false,
-      "mainFrustumVisible": true,
-      "objectCount": 3,
-      "instances": 3,
-      "triangles": 33600,
-      "mainCalls": 3,
       "shadowCallsPerRebake": 0
     },
     {
@@ -484,7 +464,7 @@
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "setback-cap-trim",
+      "name": "building-base-core",
       "geometryKind": "merged",
       "materialType": "MeshStandardMaterial",
       "materialName": "",
@@ -497,28 +477,28 @@
       "mainFrustumVisible": true,
       "objectCount": 2,
       "instances": 2,
-      "triangles": 26700,
+      "triangles": 25600,
       "mainCalls": 2,
       "shadowCallsPerRebake": 0
     },
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "setback-cap-accent",
+      "name": "spandrel-column-spandrel",
       "geometryKind": "merged",
       "materialType": "MeshStandardMaterial",
       "materialName": "",
       "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2083,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
       "hasOnBeforeCompilePatch": true,
       "castShadow": false,
       "receiveShadow": true,
       "frustumCulled": false,
       "mainFrustumVisible": true,
-      "objectCount": 2,
-      "instances": 2,
-      "triangles": 25056,
-      "mainCalls": 2,
+      "objectCount": 4,
+      "instances": 4,
+      "triangles": 25440,
+      "mainCalls": 4,
       "shadowCallsPerRebake": 0
     },
     {
@@ -544,6 +524,26 @@
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
+      "name": "rusticated-trim",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "hasOnBeforeCompilePatch": true,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 5,
+      "instances": 5,
+      "triangles": 24052,
+      "mainCalls": 5,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
       "name": "interior-windows-art-deco",
       "geometryKind": "instanced",
       "materialType": "ShaderMaterial",
@@ -556,8 +556,8 @@
       "frustumCulled": false,
       "mainFrustumVisible": true,
       "objectCount": 1,
-      "instances": 11792,
-      "triangles": 23584,
+      "instances": 11808,
+      "triangles": 23616,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -584,27 +584,27 @@
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "building-base-core",
+      "name": "setback-cap-accent",
       "geometryKind": "merged",
       "materialType": "MeshStandardMaterial",
       "materialName": "",
       "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2083,132099,srgb,analytic-night-v18-0-0-0-0-0",
       "hasOnBeforeCompilePatch": true,
       "castShadow": false,
       "receiveShadow": true,
       "frustumCulled": false,
       "mainFrustumVisible": true,
-      "objectCount": 4,
-      "instances": 4,
-      "triangles": 22400,
-      "mainCalls": 4,
+      "objectCount": 3,
+      "instances": 3,
+      "triangles": 21648,
+      "mainCalls": 3,
       "shadowCallsPerRebake": 0
     },
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "rusticated-trim",
+      "name": "setback-cap-trim",
       "geometryKind": "merged",
       "materialType": "MeshStandardMaterial",
       "materialName": "",
@@ -615,10 +615,10 @@
       "receiveShadow": true,
       "frustumCulled": false,
       "mainFrustumVisible": true,
-      "objectCount": 5,
-      "instances": 5,
-      "triangles": 21206,
-      "mainCalls": 5,
+      "objectCount": 3,
+      "instances": 3,
+      "triangles": 21450,
+      "mainCalls": 3,
       "shadowCallsPerRebake": 0
     },
     {
@@ -717,19 +717,19 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 13660,
+      "triangles": 13186,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "crown-dentil",
+      "name": "crown-wall",
       "geometryKind": "merged",
       "materialType": "MeshStandardMaterial",
       "materialName": "",
       "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
       "hasOnBeforeCompilePatch": true,
       "castShadow": false,
       "receiveShadow": true,
@@ -737,7 +737,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 13344,
+      "triangles": 12918,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -797,28 +797,28 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 11616,
+      "triangles": 11424,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "crown-wall",
+      "name": "crown-dentil",
       "geometryKind": "merged",
       "materialType": "MeshStandardMaterial",
       "materialName": "",
       "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,uv,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2211,132099,srgb,analytic-night-v18-0-0-0-0-0",
       "hasOnBeforeCompilePatch": true,
       "castShadow": false,
       "receiveShadow": true,
       "frustumCulled": false,
       "mainFrustumVisible": true,
-      "objectCount": 2,
-      "instances": 2,
-      "triangles": 10188,
-      "mainCalls": 2,
+      "objectCount": 1,
+      "instances": 1,
+      "triangles": 10560,
+      "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
     {
@@ -837,7 +837,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 9000,
+      "triangles": 8880,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -857,7 +857,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 8840,
+      "triangles": 7208,
       "mainCalls": 1,
       "shadowCallsPerRebake": 1
     },
@@ -877,7 +877,7 @@
       "mainFrustumVisible": true,
       "objectCount": 3,
       "instances": 3,
-      "triangles": 6656,
+      "triangles": 5920,
       "mainCalls": 3,
       "shadowCallsPerRebake": 3
     },
@@ -896,8 +896,8 @@
       "frustumCulled": false,
       "mainFrustumVisible": true,
       "objectCount": 1,
-      "instances": 3160,
-      "triangles": 6320,
+      "instances": 2822,
+      "triangles": 5644,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -909,7 +909,7 @@
       "materialType": "ShaderMaterial",
       "materialName": "",
       "materialCustomProgramKey": "onBeforeCompile() {\n  }",
-      "compiledProgramCacheKey": "29,30,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,3,3073,srgb,onBeforeCompile() {\n  }",
+      "compiledProgramCacheKey": "27,28,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,3,3073,srgb,onBeforeCompile() {\n  }",
       "hasOnBeforeCompilePatch": false,
       "castShadow": false,
       "receiveShadow": true,
@@ -1043,6 +1043,26 @@
     },
     {
       "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
+      "name": "roof-bulkhead-metal",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "analytic-night-v18-0-1-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2083,132099,srgb,analytic-night-v18-0-1-0-0-0",
+      "hasOnBeforeCompilePatch": true,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 1,
+      "instances": 1,
+      "triangles": 2912,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
       "tier": "PROP",
       "name": "prop-sconce-glassLit",
       "geometryKind": "merged",
@@ -1057,7 +1077,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 2784,
+      "triangles": 2736,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -1117,27 +1137,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 1812,
-      "mainCalls": 1,
-      "shadowCallsPerRebake": 0
-    },
-    {
-      "subsystem": "cityBatchPool",
-      "tier": "CORE_SHELL",
-      "name": "roof-bulkhead-metal",
-      "geometryKind": "merged",
-      "materialType": "MeshStandardMaterial",
-      "materialName": "",
-      "materialCustomProgramKey": "analytic-night-v18-0-1-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,uv,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2083,132099,srgb,analytic-night-v18-0-1-0-0-0",
-      "hasOnBeforeCompilePatch": true,
-      "castShadow": false,
-      "receiveShadow": true,
-      "frustumCulled": false,
-      "mainFrustumVisible": true,
-      "objectCount": 1,
-      "instances": 1,
-      "triangles": 1572,
+      "triangles": 1824,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -1217,7 +1217,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 1392,
+      "triangles": 1368,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -1284,26 +1284,6 @@
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "park-wall-h",
-      "geometryKind": "merged",
-      "materialType": "MeshStandardMaterial",
-      "materialName": "",
-      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,35,132099,srgb,analytic-night-v18-0-0-0-0-0",
-      "hasOnBeforeCompilePatch": true,
-      "castShadow": false,
-      "receiveShadow": true,
-      "frustumCulled": false,
-      "mainFrustumVisible": true,
-      "objectCount": 1,
-      "instances": 1,
-      "triangles": 768,
-      "mainCalls": 1,
-      "shadowCallsPerRebake": 0
-    },
-    {
-      "subsystem": "cityBatchPool",
-      "tier": "CORE_SHELL",
       "name": "roof-bulkhead-metal",
       "geometryKind": "merged",
       "materialType": "MeshStandardMaterial",
@@ -1317,8 +1297,28 @@
       "mainFrustumVisible": true,
       "objectCount": 2,
       "instances": 2,
-      "triangles": 690,
+      "triangles": 670,
       "mainCalls": 2,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
+      "name": "park-wall-h",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,35,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "hasOnBeforeCompilePatch": true,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 1,
+      "instances": 1,
+      "triangles": 576,
+      "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
     {
@@ -1397,7 +1397,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 300,
+      "triangles": 296,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -1417,7 +1417,7 @@
       "mainFrustumVisible": true,
       "objectCount": 1,
       "instances": 1,
-      "triangles": 300,
+      "triangles": 296,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -1444,26 +1444,6 @@
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "park-path-x",
-      "geometryKind": "merged",
-      "materialType": "MeshStandardMaterial",
-      "materialName": "",
-      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,35,132099,srgb,analytic-night-v18-0-0-0-0-0",
-      "hasOnBeforeCompilePatch": true,
-      "castShadow": false,
-      "receiveShadow": true,
-      "frustumCulled": false,
-      "mainFrustumVisible": true,
-      "objectCount": 1,
-      "instances": 1,
-      "triangles": 192,
-      "mainCalls": 1,
-      "shadowCallsPerRebake": 0
-    },
-    {
-      "subsystem": "cityBatchPool",
-      "tier": "CORE_SHELL",
       "name": "roof-ziggurat-trim",
       "geometryKind": "instanced",
       "materialType": "MeshStandardMaterial",
@@ -1478,6 +1458,26 @@
       "objectCount": 1,
       "instances": 14,
       "triangles": 168,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
+      "name": "park-path-x",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,35,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "hasOnBeforeCompilePatch": true,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 1,
+      "instances": 1,
+      "triangles": 144,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -1504,19 +1504,19 @@
     {
       "subsystem": "cityBatchPool",
       "tier": "CORE_SHELL",
-      "name": "park-lawn",
-      "geometryKind": "merged",
+      "name": "roof-spire-accent",
+      "geometryKind": "instanced",
       "materialType": "MeshStandardMaterial",
       "materialName": "",
-      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
-      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,35,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "materialCustomProgramKey": "analytic-night-v18-1-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,2083,132099,srgb,analytic-night-v18-1-0-0-0-0",
       "hasOnBeforeCompilePatch": true,
       "castShadow": false,
       "receiveShadow": true,
       "frustumCulled": false,
       "mainFrustumVisible": true,
       "objectCount": 1,
-      "instances": 1,
+      "instances": 3,
       "triangles": 96,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
@@ -1538,6 +1538,46 @@
       "objectCount": 1,
       "instances": 40,
       "triangles": 80,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
+      "name": "park-lawn",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "analytic-night-v18-0-0-0-0-0",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,35,132099,srgb,analytic-night-v18-0-0-0-0-0",
+      "hasOnBeforeCompilePatch": true,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 1,
+      "instances": 1,
+      "triangles": 72,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0
+    },
+    {
+      "subsystem": "cityBatchPool",
+      "tier": "CORE_SHELL",
+      "name": "roof-lantern-glassLit",
+      "geometryKind": "merged",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "materialCustomProgramKey": "onBeforeCompile() {\n  }",
+      "compiledProgramCacheKey": "physical,STANDARD,,highp,srgb-linear,306,256,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,35,132099,srgb,onBeforeCompile() {\n  }",
+      "hasOnBeforeCompilePatch": false,
+      "castShadow": false,
+      "receiveShadow": true,
+      "frustumCulled": false,
+      "mainFrustumVisible": true,
+      "objectCount": 1,
+      "instances": 1,
+      "triangles": 32,
       "mainCalls": 1,
       "shadowCallsPerRebake": 0
     },
@@ -1941,24 +1981,15 @@
     },
     {
       "index": 31,
-      "name": "OutputShader",
-      "type": "RawShaderMaterial",
+      "name": "CompositeOutputColorGradingShader",
+      "type": "ShaderMaterial",
       "usedTimes": 1,
-      "cacheKey": "25,26,SRGB_TRANSFER,,ACES_FILMIC_TONE_MAPPING,,onBeforeCompile() {\n  }",
+      "cacheKey": "25,26,SRGB_TRANSFER,,ACES_FILMIC_TONE_MAPPING,,highp,srgb,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,false,false,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,131072,srgb,onBeforeCompile() {\n  }",
       "dead": false,
       "users": []
     },
     {
       "index": 32,
-      "name": "",
-      "type": "ShaderMaterial",
-      "usedTimes": 1,
-      "cacheKey": "27,28,highp,srgb,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,false,false,0,,0,0,0,0,0,0,0,0,0,0,0,1,4,0,0,0,1,131072,srgb,onBeforeCompile() {\n  }",
-      "dead": false,
-      "users": []
-    },
-    {
-      "index": 33,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 6,
@@ -1975,7 +2006,7 @@
       ]
     },
     {
-      "index": 34,
+      "index": 33,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 1,
@@ -1986,7 +2017,7 @@
       ]
     },
     {
-      "index": 35,
+      "index": 34,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 3,
@@ -1999,7 +2030,7 @@
       ]
     },
     {
-      "index": 36,
+      "index": 35,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 1,
@@ -2010,7 +2041,7 @@
       ]
     },
     {
-      "index": 37,
+      "index": 36,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 5,
@@ -2024,7 +2055,7 @@
       ]
     },
     {
-      "index": 38,
+      "index": 37,
       "name": "",
       "type": "MeshBasicMaterial",
       "usedTimes": 1,
@@ -2035,18 +2066,18 @@
       ]
     },
     {
-      "index": 39,
+      "index": 38,
       "name": "",
       "type": "ShaderMaterial",
       "usedTimes": 1,
-      "cacheKey": "29,30,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,3,3073,srgb,onBeforeCompile() {\n  }",
+      "cacheKey": "27,28,highp,srgb-linear,false,,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,,,false,0,,1,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,3,3073,srgb,onBeforeCompile() {\n  }",
       "dead": false,
       "users": [
         "prop-lamp-cone[ShaderMaterial]"
       ]
     },
     {
-      "index": 40,
+      "index": 39,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 2,
@@ -2058,7 +2089,7 @@
       ]
     },
     {
-      "index": 41,
+      "index": 40,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 1,
@@ -2069,7 +2100,7 @@
       ]
     },
     {
-      "index": 42,
+      "index": 41,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 1,
@@ -2080,7 +2111,7 @@
       ]
     },
     {
-      "index": 43,
+      "index": 42,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 3,
@@ -2093,7 +2124,7 @@
       ]
     },
     {
-      "index": 44,
+      "index": 43,
       "name": "",
       "type": "MeshStandardMaterial",
       "usedTimes": 1,
@@ -2104,5 +2135,5 @@
       ]
     }
   ],
-  "programCount": 45
+  "programCount": 44
 }

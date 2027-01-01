@@ -1,0 +1,80 @@
+{
+  "errors": [],
+  "legacyWarp": {
+    "maxPosJump": 18.09,
+    "peakFrameIdx": 10,
+    "lumas": [
+      89.05,
+      82.25,
+      67.37,
+      64.16,
+      65.05,
+      68.55,
+      63.58,
+      62.26,
+      67.9,
+      70.91,
+      89,
+      89.62,
+      87.16,
+      80.56,
+      84.89,
+      79.44
+    ],
+    "diag": {
+      "dpr": 1,
+      "calls": 108,
+      "triangles": 563555,
+      "programs": 43,
+      "sceneMsaaSamples": 4,
+      "composerTargetSamples": 0,
+      "bloomTargetSamples": 0,
+      "instancedMeshes": 110,
+      "activeInstances": 81754,
+      "capacityInstances": 330494,
+      "doubleSideMaterials": 5,
+      "near": 0.5,
+      "adaptiveDprTarget": 1,
+      "adaptiveSmoothedMs": 0
+    }
+  },
+  "aaaRigid": {
+    "maxPosJump": 18.09,
+    "peakFrameIdx": 10,
+    "lumas": [
+      89.28,
+      81.66,
+      66.95,
+      64.16,
+      65.05,
+      68.55,
+      63.58,
+      62.26,
+      67.9,
+      70.91,
+      89,
+      89.62,
+      87.16,
+      80.56,
+      84.89,
+      79.43
+    ],
+    "diag": {
+      "dpr": 1,
+      "calls": 110,
+      "triangles": 723193,
+      "programs": 43,
+      "sceneMsaaSamples": 4,
+      "composerTargetSamples": 0,
+      "bloomTargetSamples": 0,
+      "instancedMeshes": 110,
+      "activeInstances": 95911,
+      "capacityInstances": 330494,
+      "doubleSideMaterials": 5,
+      "near": 0.5,
+      "adaptiveDprTarget": 1,
+      "adaptiveSmoothedMs": 0
+    }
+  },
+  "stripPath": "/Users/sean/gta_clone/output/flash-audit/flash_audit_strip.png"
+}

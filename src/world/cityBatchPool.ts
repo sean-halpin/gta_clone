@@ -758,12 +758,16 @@ class InstancedPool implements PoolEntryBase {
 
     let uploadBytes = count * 17 * 4;
     (this.slotAttr.array as Float32Array).fill(slotId, start, start + count);
-      uploads.enqueue(this.slotAttr, start, count, chunkKey, `${this.name}.aChunkSlot`, 1, undefined, category);
-    uploads.enqueue(this.mesh.instanceMatrix, start * 16, count * 16, chunkKey, `${this.name}.instanceMatrix`, 16, undefined, category);
+    // Strict atomic attribute readiness: ensure slot, color, and window attributes reach the GPU
+    // before the instanceMatrix that activates the instance (prevents white/un-AO'd flash frames).
+    uploads.requireBefore(this.mesh.instanceMatrix, this.slotAttr);
+    uploads.enqueue(this.slotAttr, start, count, chunkKey, `${this.name}.aChunkSlot`, 1, undefined, category);
     if (colAttr) {
+      uploads.requireBefore(this.mesh.instanceMatrix, colAttr);
       uploads.enqueue(colAttr, start * 3, count * 3, chunkKey, `${this.name}.instanceColor`, 3, undefined, category);
       uploadBytes += count * 3 * 4;
     }
+    uploads.enqueue(this.mesh.instanceMatrix, start * 16, count * 16, chunkKey, `${this.name}.instanceMatrix`, 16, undefined, category);
 
     let fadeRange: ChunkFadeBufferRange | undefined;
     if (this.isWindow && this.blindAttr && this.lightAttr && this.seedAttr && this.roomAttr && this.fadeAttr) {

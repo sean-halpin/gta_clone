@@ -1,0 +1,47 @@
+{
+  "urlQueryVerified": "aaa-rigid",
+  "errors": [],
+  "legacyWarp": {
+    "renderMs": 151.5,
+    "dpr": 1,
+    "calls": 114,
+    "triangles": 555913,
+    "programs": 43,
+    "sceneMsaaSamples": 4,
+    "composerTargetSamples": 0,
+    "bloomTargetSamples": 0,
+    "instancedMeshes": 110,
+    "activeInstances": 76996,
+    "capacityInstances": 330494,
+    "doubleSideMaterials": 5,
+    "near": 0.5,
+    "adaptiveDprTarget": 1,
+    "adaptiveSmoothedMs": 0
+  },
+  "aaaRigid": {
+    "renderMs": 42.7,
+    "dpr": 1,
+    "calls": 110,
+    "triangles": 560133,
+    "programs": 43,
+    "sceneMsaaSamples": 4,
+    "composerTargetSamples": 0,
+    "bloomTargetSamples": 0,
+    "instancedMeshes": 110,
+    "activeInstances": 77186,
+    "capacityInstances": 330494,
+    "doubleSideMaterials": 5,
+    "near": 0.5,
+    "adaptiveDprTarget": 1,
+    "adaptiveSmoothedMs": 0
+  },
+  "diff": {
+    "changedPixels": 657,
+    "changedPct": 0.07,
+    "maxChannelDiff": 121
+  },
+  "artifacts": {
+    "strip": "/Users/sean/gta_clone/output/lod-fade-ab/ab_strip.png",
+    "crop135m": "/Users/sean/gta_clone/output/lod-fade-ab/ab_crop_135m.png"
+  }
+}

@@ -15,7 +15,11 @@ import {
   ChunkLifecycleManager,
   MAX_CHUNK_SLOTS,
 } from './chunkLifecycle';
-import { setChunkSlotFrustumVisible, setChunkSlotVisible } from '../lighting/analyticNightLighting';
+import {
+  setChunkDetailFade,
+  setChunkSlotFrustumVisible,
+  setChunkSlotVisible,
+} from '../lighting/analyticNightLighting';
 import { hasReadyParkedCarVisualSlot } from './parkedCarVisualContract';
 import { markDirtyUpdateRange } from './chunkSlotPool';
 import { CityCellBuilder } from './cityBuilder';
@@ -167,6 +171,7 @@ export class CityStreamer {
   private readonly handoffFrameByKey = new Map<string, number>();
   private updateFrameSerial = 0;
   private readonly chunkFadeProgress = new Map<string, number>();
+  private readonly detailArrivalProgress = new Map<string, number>();
   private readonly fadeKeys: string[] = [];
   private fadeCursor = 0;
   private readonly chunkFadeBuffers = new Map<string, ChunkFadeBufferRange[]>();
@@ -475,6 +480,9 @@ export class CityStreamer {
         this.handoffFrameByKey.delete(key);
         this.cellFades.delete(key);
         this.chunkFadeProgress.delete(key);
+        const removedSlotId = this.lifecycle.getSlotId(key);
+        if (removedSlotId > 0) setChunkDetailFade(removedSlotId, 1.0);
+        this.detailArrivalProgress.delete(key);
         this.cellBounds.delete(key);
         changed = true;
       }
@@ -663,6 +671,12 @@ export class CityStreamer {
             this.chunkFadeBuffers,
             slotId,
           );
+          // Start a smooth per-chunk arrival ramp for newly promoted detail/prop tiers so
+          // late-committing chunks inside 165m dissolve in from 0 -> 1 instead of flashing on.
+          if ((tier & ~oldTier) !== 0 && slotId > 0) {
+            this.detailArrivalProgress.set(key, 0.0);
+            setChunkDetailFade(slotId, 0.0);
+          }
           if (this.batchPool.getChunkUploadStats(key).pending > 0) {
             if (!this.tierUploadInFlightKey || tierLockDistance <= BACKGROUND_WORK_DISTANCE_M) {
               this.tierUploadInFlightKey = key;
@@ -863,7 +877,30 @@ export class CityStreamer {
    * Returns true if any chunk just reached `1.0` so HorizonImpostorManager can hide its overlapping impostor.
    */
   updateFade(dt: number, maxUploadBytes = 28 * 1024): boolean {
-    if (dt <= 0 || this.chunkFadeProgress.size === 0) return false;
+    if (dt <= 0) return false;
+    if (this.detailArrivalProgress.size > 0) {
+      const arrivalStep = dt / 0.30;
+      for (const [key, progress] of this.detailArrivalProgress) {
+        const slotId = this.lifecycle.getSlotId(key);
+        if (slotId <= 0 || !this.activeCells.has(key)) {
+          this.detailArrivalProgress.delete(key);
+          continue;
+        }
+        // Hold detail alpha at 0 until every attribute & index slice of the tier finished uploading.
+        if (this.batchPool.getChunkUploadStats(key).pending > 0) {
+          setChunkDetailFade(slotId, 0.0);
+          continue;
+        }
+        const next = Math.min(1.0, progress + arrivalStep);
+        setChunkDetailFade(slotId, next);
+        if (next >= 1.0) {
+          this.detailArrivalProgress.delete(key);
+        } else {
+          this.detailArrivalProgress.set(key, next);
+        }
+      }
+    }
+    if (this.chunkFadeProgress.size === 0) return false;
     const configuredDuration = CITY_CONFIG.streaming.chunkFadeDuration;
     const duration = Number.isFinite(configuredDuration) ? Math.max(0.05, configuredDuration) : 2;
     const step = CITY_CONFIG.streaming.ditherFadeEnabled ? dt / duration : 1;
@@ -1259,7 +1296,7 @@ export class CityStreamer {
   }
 
   hasActiveFade(): boolean {
-    return this.chunkFadeProgress.size > 0;
+    return this.chunkFadeProgress.size > 0 || this.detailArrivalProgress.size > 0;
   }
 
   hasPendingUpdates(): boolean {
