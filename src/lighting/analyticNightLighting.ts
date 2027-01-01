@@ -5,7 +5,12 @@ import { CROWN_UPLIGHT_GLSL, FACADE_LIGHT_UNIFORMS, updateFacadeLightUniforms } 
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
 import { BAYER_4X4_GLSL, CHUNK_FADE_GLSL } from '../utils/spatialHash';
 import { CHUNK_SLOT_VEC4_COUNT, MAX_CHUNK_SLOTS } from '../world/chunkLifecycle';
-import { SMALL_PROP_FADE_INNER_M, SMALL_PROP_FADE_OUTER_M } from '../world/lodTransitions';
+import {
+  SMALL_PROP_FADE_INNER_M,
+  SMALL_PROP_FADE_OUTER_M,
+  TREE_OUTER_FADE_INNER_M,
+  TREE_OUTER_FADE_OUTER_M,
+} from '../world/lodTransitions';
 
 /**
  * Shared chunk visibility uniform array (`vec4[64]` packing 256 chunk slots)
@@ -526,6 +531,22 @@ const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
   }
 `;
 
+// Tree impostors persist out into LOD1 range (340–420m) so mid-distance parks stay lush.
+const TREE_EXTENDED_FADE_FRAGMENT = /* glsl */ `
+  if ( uAnalyticDistanceFade > 0.5 ) {
+    float anCamDist = length( vAnalyticWorldPos - cameraPosition );
+    float anLodAlpha = 1.0 - smoothstep( ${TREE_OUTER_FADE_INNER_M.toFixed(1)}, ${TREE_OUTER_FADE_OUTER_M.toFixed(1)}, anCamDist );
+    if ( uRigidLodFade > 0.5 ) {
+      float anDetailIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+      if ( anLodAlpha <= anDetailIgn ) discard;
+    } else {
+      float anFadeRadiance = mix( uDetailFadeBrightnessFloor, 1.0, smoothstep( 0.65, 1.0, anLodAlpha ) );
+      vec3 anFadeAnchor = mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo );
+      outgoingLight = mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha );
+    }
+  }
+`;
+
 const TREE_VERTEX_PARS = /* glsl */ `
   attribute float aTreeImpostor;
   attribute float aTreeFoliage;
@@ -861,7 +882,9 @@ ${crownVarying}
 ${crownLit ? CROWN_UPLIGHT_GLSL : ''}
 ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}
 ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
-  const detailFade = hasDistanceFade ? OPAQUE_DETAIL_FADE_FRAGMENT : '';
+  const detailFade = hasDistanceFade
+    ? (treeFoliage ? TREE_EXTENDED_FADE_FRAGMENT : OPAQUE_DETAIL_FADE_FRAGMENT)
+    : '';
   const propRigidDiscard = hasDistanceShrink ? RIGID_PROP_SHRINK_DISCARD_FRAGMENT : '';
   const treeRigidDiscard = treeFoliage ? TREE_RIGID_CROSSFADE_FRAGMENT : '';
   const coreWithDetailFade = detailFade

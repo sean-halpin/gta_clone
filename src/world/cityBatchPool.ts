@@ -455,6 +455,9 @@ export function classifyCityPoolCategory(name: string): SliceCategory {
   // These are enclosing masonry, not detachable trim. Keep them beside the
   // persistent shell so category fades can never leave core window panes bare.
   if (name === 'pier-wall' || name === 'storefront-baseWall') return 0;
+  // Decouple tree canopies from the 165m TIER_PROPS cutoff so crossed-plane tree
+  // impostors persist cleanly past the 200m LOD0 seam (fading over 340–420m).
+  if (name === 'prop-tree-canopy') return 0;
   if (name === 'prop-parked-car-coupe' || name === 'prop-car-contact-shadow') return TIER_PARKED_CARS;
   if (OUTER_DETAIL_PREFIXES.some((prefix) => name.startsWith(prefix))) return TIER_OUTER_DETAIL;
   if (name.startsWith('prop-')) return TIER_PROPS;

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CITY_CONFIG } from '../src/world/config';
+import { DEFAULT_CITY_CONFIG, getCellSize } from '../src/world/config';
 import { generateCell } from '../src/world/cityLayout';
+import { classifyCityPoolCategory } from '../src/world/cityBatchPool';
+import { InfiniteGroundPlane, isParkBlockGlslMirror } from '../src/world/infiniteGround';
+import { computeTreeLodState, computeTreeOuterVisibility } from '../src/world/lodTransitions';
 import {
   DEFAULT_SKYLINE_ZONING,
   computeZonedFloorCount,
@@ -49,5 +52,47 @@ describe('skylineZoning', () => {
     const minF = Math.min(...floors);
     const maxF = Math.max(...floors);
     expect(maxF - minF).toBeGreaterThanOrEqual(8);
+  });
+
+  it('matches infiniteGround GLSL park mask 100% across 24×24 grids at (0,0) and (4000,4000)', () => {
+    const cellSize = getCellSize(DEFAULT_CITY_CONFIG);
+    for (const [originX, originZ] of [[0, 0], [4000, 4000]] as const) {
+      const baseCx = Math.round(originX / cellSize);
+      const baseCz = Math.round(originZ / cellSize);
+      let mismatches = 0;
+      for (let dx = -12; dx < 12; dx++) {
+        for (let dz = -12; dz < 12; dz++) {
+          const cx = baseCx + dx;
+          const cz = baseCz + dz;
+          const cpu = isParkBlock(cx, cz, DEFAULT_CITY_CONFIG, DEFAULT_SKYLINE_ZONING);
+          const glsl = isParkBlockGlslMirror(
+            cx,
+            cz,
+            DEFAULT_CITY_CONFIG.seed,
+            cellSize,
+            DEFAULT_SKYLINE_ZONING.parkDensity,
+            DEFAULT_SKYLINE_ZONING.enabled,
+          );
+          if (cpu !== glsl) mismatches++;
+        }
+      }
+      expect(mismatches).toBe(0);
+    }
+  });
+
+  it('keeps tree impostors rigid (scale 1.0) and visible past 200m out to 340–420m with discard-free infiniteGround', () => {
+    expect(classifyCityPoolCategory('prop-tree-canopy')).toBe(0);
+    for (const d of [82, 165, 200, 260, 340]) {
+      const st = computeTreeLodState(d, 'aaa-rigid', 82, 14);
+      expect(st.cardScale).toBe(1.0);
+      expect(st.impostorScale).toBe(1.0);
+      expect(computeTreeOuterVisibility(d)).toBe(1.0);
+    }
+    expect(computeTreeOuterVisibility(360)).toBeGreaterThan(0.6);
+    expect(computeTreeOuterVisibility(420)).toBe(0.0);
+
+    const ground = new InfiniteGroundPlane(DEFAULT_CITY_CONFIG);
+    expect(ground.material.fragmentShader).not.toMatch(/\bdiscard\b/);
+    ground.dispose();
   });
 });

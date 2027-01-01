@@ -3,6 +3,13 @@ export const LOD1_SWAP_INNER_M = 165;
 export const LOD1_SWAP_TIME_SECONDS = 0.30;
 export const SMALL_PROP_FADE_OUTER_M = 165;
 export const SMALL_PROP_FADE_INNER_M = 125;
+export const TREE_OUTER_FADE_INNER_M = 340;
+export const TREE_OUTER_FADE_OUTER_M = 420;
+
+export function computeTreeOuterVisibility(distanceM: number): number {
+  return 1 - smoothRamp01((distanceM - TREE_OUTER_FADE_INNER_M) /
+    (TREE_OUTER_FADE_OUTER_M - TREE_OUTER_FADE_INNER_M));
+}
 
 export type LodFadeMode = 'legacy-warp' | 'aaa-rigid';
 

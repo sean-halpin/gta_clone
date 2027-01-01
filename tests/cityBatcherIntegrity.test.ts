@@ -54,8 +54,10 @@ describe('city batcher buffer integrity', () => {
     expect(classifyCityPoolCategory('pier-wall')).toBe(0);
     expect(classifyCityPoolCategory('storefront-baseWall')).toBe(0);
     for (const name of [
-      'prop-lamp-post', 'prop-lamp-lens', 'prop-tree-canopy', 'prop-hydrant-red',
+      'prop-lamp-post', 'prop-lamp-lens', 'prop-hydrant-red',
     ]) expect(classifyCityPoolCategory(name)).toBe(TIER_PROPS);
+    // Decoupled from TIER_PROPS (165m) so crossed-plane tree impostors persist past the 200m LOD0 seam.
+    expect(classifyCityPoolCategory('prop-tree-canopy')).toBe(0);
     expect(TIER_OUTER_DETAIL).not.toBe(TIER_PROPS);
     expect(classifyCityPoolCategory('batched-mesh')).toBe(0);
   });
