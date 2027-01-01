@@ -35,10 +35,10 @@ function consumeRendererRanges(pool: CityBatchPool): void {
   }
 }
 
-function makeCell(material: THREE.Material): THREE.Group {
+function makeCell(material: THREE.Material, meshName = 'integrity-test-wall'): THREE.Group {
   const group = new THREE.Group();
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
-  mesh.name = 'integrity-test-wall';
+  mesh.name = meshName;
   group.add(mesh);
   group.updateMatrixWorld(true);
   return group;
@@ -77,6 +77,120 @@ describe('city batcher buffer integrity', () => {
     expect(pool.group.children[0].visible).toBe(true);
     pool.removeChunk('second', propSlots, fades);
     pool.dispose(propSlots, fades);
+    material.dispose();
+  });
+
+  it('reports exact per-chunk pool triangles for frustum-culling audits', () => {
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const cell = makeCell(material);
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    pool.setChunk('audit-cell', cell, 0, 1, new Map(), propSlots, fades, 1);
+    const slices = pool.getChunkAuditSlices('audit-cell');
+    expect(slices).toHaveLength(1);
+    expect(slices[0].triangles).toBe(12);
+    expect(slices[0].poolName).toBe('integrity-test-wall');
+    expect(pool.getLivePoolAuditSummary()).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        poolName: 'integrity-test-wall',
+        inactiveSubmittedTriangles: 0,
+        inactiveAllocatorFreeTriangles: 0,
+        quarantinedRetiredTriangles: 0,
+        allocator: expect.objectContaining({
+          kind: 'merged',
+          indices: expect.objectContaining({ activeCount: 36, freeWithinHighWater: 0 }),
+        }),
+      }),
+    ]));
+    pool.dispose(propSlots, fades);
+    cell.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+    });
+    material.dispose();
+  });
+
+  it('omits retired index holes from selected heavy merged pools without moving live slices', () => {
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    const cells = ['left', 'middle', 'right'].map(() => makeCell(material, 'building-base-core'));
+    for (let i = 0; i < cells.length; i++) {
+      pool.setChunk(['left', 'middle', 'right'][i], cells[i], 0, 1, new Map(), propSlots, fades, i + 1);
+    }
+    const mesh = pool.group.children.find((child) => child.name === 'building-base-core') as THREE.InstancedMesh;
+    expect(mesh.geometry.groups).toHaveLength(0);
+    expect(pool.getLivePoolAuditSummary()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ poolName: 'building-base-core', triangles: 36, submittedTriangles: 36, drawGroupCount: 0 }),
+    ]));
+
+    pool.removeChunk('middle', propSlots, fades);
+    expect(mesh.geometry.groups).toHaveLength(2);
+    expect(mesh.geometry.groups.map((group) => group.count)).toEqual([36, 36]);
+    expect(mesh.geometry.groups[0].start + mesh.geometry.groups[0].count).toBeLessThan(mesh.geometry.groups[1].start);
+    expect(pool.getLivePoolAuditSummary()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ poolName: 'building-base-core', triangles: 24, submittedTriangles: 24, drawGroupCount: 2 }),
+    ]));
+
+    pool.dispose(propSlots, fades);
+    for (const cell of cells) {
+      cell.traverse((object) => { if (object instanceof THREE.Mesh) object.geometry.dispose(); });
+    }
+    material.dispose();
+  });
+
+  it('omits off-frustum merged chunks from bounded active index groups', () => {
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    for (const key of ['ahead-a', 'behind', 'ahead-b']) {
+      pool.setChunk(key, makeCell(material, 'building-base-core'), 0, 1, new Map(), propSlots, fades, 1);
+    }
+    const mesh = pool.group.children.find((child) => child.name === 'building-base-core') as THREE.InstancedMesh;
+    pool.setFrustumVisibleChunks(new Set(['ahead-a', 'ahead-b']));
+    expect(Array.isArray(mesh.material)).toBe(true);
+    expect(mesh.geometry.groups).toHaveLength(2);
+    expect(pool.getLivePoolAuditSummary()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ poolName: 'building-base-core', triangles: 36, submittedTriangles: 24, drawGroupCount: 2 }),
+    ]));
+
+    pool.setFrustumVisibleChunks(new Set(['ahead-a']));
+    expect(mesh.geometry.groups).toHaveLength(1);
+    expect(pool.getLivePoolAuditSummary()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ poolName: 'building-base-core', triangles: 36, submittedTriangles: 12, drawGroupCount: 1 }),
+    ]));
+
+    pool.dispose(propSlots, fades);
+    material.dispose();
+  });
+
+  it('uses the group-call budget on the largest omitted spans instead of skipping fragmented pools', () => {
+    const pool = new CityBatchPool();
+    const material = new THREE.MeshStandardMaterial();
+    const propSlots = new Map<string, import('../src/world/cityBatcher').PropSlotRef[]>();
+    const fades = new Map<string, import('../src/world/cityBatcher').ChunkFadeBufferRange[]>();
+    const cells = Array.from({ length: 60 }, () => makeCell(material, 'building-base-core'));
+    const keys = cells.map((_, i) => `chunk-${i}`);
+    for (let i = 0; i < cells.length; i++) {
+      pool.setChunk(keys[i], cells[i], 0, 1, new Map(), propSlots, fades, i + 1);
+    }
+
+    pool.setFrustumVisibleChunks(new Set(keys.filter((_, i) => i % 2 === 0)));
+    const mesh = pool.group.children.find((child) => child.name === 'building-base-core') as THREE.InstancedMesh;
+    const audit = pool.getLivePoolAuditSummary().find((row) => row.poolName === 'building-base-core')!;
+    expect(mesh.geometry.groups).toHaveLength(26); // 1 base group + the 25-call global split budget.
+    expect(audit.drawGroupCount).toBe(26);
+    expect(audit.candidateDrawGroupCount).toBe(30);
+    expect(audit.triangles).toBe(720); // Active slices stay allocated, including off-frustum chunks.
+    expect(audit.submittedTriangles).toBe(408); // 4 smallest gaps are bridged to stay in budget.
+    expect(audit.submittedTriangles).toBeLessThan(60 * 12);
+
+    pool.dispose(propSlots, fades);
+    for (const cell of cells) {
+      cell.traverse((object) => { if (object instanceof THREE.Mesh) object.geometry.dispose(); });
+    }
     material.dispose();
   });
 

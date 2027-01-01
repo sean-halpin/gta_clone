@@ -1,5 +1,10 @@
 # Conventions
 
+## Lossless Occluded-Face Removal
+
+- Remove a face only when its coverage by adjacent opaque geometry is guaranteed by generator dimensions for every supported tier. Keep any exposed terrace, roof, or setback surface. Add a geometry-level regression test that checks both omitted and retained face directions plus the overlap margin.
+- Shaft and base-core internal caps may be omitted only while the generated adjacent tier encloses the same footprint; keep visible terrace slabs, roof decks, and setback surfaces. Tests must inspect face normals and preserve bounding extents.
+
 ## Stage 1.5 Streaming and Shadow Budget
 
 - Keep `MAX_PENDING_VISUAL_CHUNKS` bounded at 12. Finish the nearest urgent core payload before starting a farther one; after completion, pack remaining urgent bytes into the next nearest eligible payload, always under the shared 312 KiB/frame city+horizon cap.
@@ -194,6 +199,8 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 - **Window Pane GLSL Parity:** Shared room occupancy/emission lives in `facadeLighting.ts`; pane reflection/mullion and parallax-room helpers in `windowPaneLighting.ts` currently serve `interiorWindows.ts`. Do not claim horizon parity until `HorizonImpostorManager` consumes those helpers with matching room keys, per-style depths/Fresnel, window blueprint ratios, atlas UV orientation, pane tangent basis, and tone-map/output handling, and `npm run audit:visual` passes under identical preset/boundary/viewport/DPR.
 - **400 km/h Upload Cap:** Count actual flushed bytes across city batcher and horizon uploads. Urgent atomic chunk uploads precede background work. Do not raise a flush cap while dirty ranges can fragment-write VBO ranges already being drawn; use staged or inactive chunk slots and require zero missed-ahead commits in the full-skyline benchmark.
 - **City Buffer Integrity:** Dirty ranges must align to the full interleaved attribute element or triangle index group, and remain disjoint across unrelated chunk slots. Upload all matching vertex slices before exposing indices; evicted index slots must be excluded/zeroed before recycling and slot reuse waits for the clear upload/render. Keep pending visual/upload chunks at or below 24 and preserve the narrow velocity corridor and depth-first cell completion.
+- **Merged Pool Index-Hole Culling:** Preserve live allocation index ranges and only group contiguous active spans in selected high-waste merged pools. Three.js honors `BufferGeometry.groups` only with a material array, so use `[sharedMaterial]` to preserve the same shader program. Bound additional groups by a measured renderer-call budget, and never recycle a retired span before its zero-index upload is rendered.
+- **Radial Horizon Face Culling:** Horizon instances are viewed from inside the ring. Sector box geometry may omit back-facing walls only when radial sector assignment guarantees the retained faces face inward; axis-centered sectors must keep both neighboring side orientations. Derive triangle telemetry from each sector geometry's actual index count, not a fixed triangles-per-box assumption, and verify skyline/LOD silhouettes with the visual audit.
 ## Shadow and LOD Audit Invariants
 
 - Keep directional shadow-map camera snapping separate from the radial shadow-feather center: the camera target may be texel-aligned, while the feather center tracks continuous player world XZ. Keep feather end + maximum snap displacement inside the orthographic half-extent.
@@ -264,3 +271,10 @@ Changes to buildings, lighting, or shaders require a **Seam Calibration Mode** p
 - Cells within 80m of the real camera must preempt speculative admission/build work and detail upload locks held by cells beyond 100m. Use the immediate camera/car forward vector for turn changes; keep the damped forward anchor only for look-ahead distance. Preserve retained pending admissions across replans. For cells inside 80m, replace LOD1 as soon as the complete watertight CORE_SHELL payload is resident; DETAIL pools are additive and must not gate shell visibility. Keep the existing per-frame GPU byte budget unchanged. Noclip streaming uses active camera XZ, the fly controller's current planar velocity for look-ahead distance, and the camera's immediate horizontal view direction for turn-sensitive corridor admission. Streaming distance checks are horizontal XZ only.
 
 - Horizon shader changes must count the full vertex-attribute footprint, including `position`, `normal`, all custom instanced attributes, and the four `instanceMatrix` columns. Pack style/seed or other small scalar metadata when needed; validate shader linkage and visible output in Chrome after compile-only checks.
+
+## Horizon LOD Submission
+
+- Preserve the eight radial horizon sectors and their conservative fine bounds. The primary horizon pass owns the ring depth; the seam alpha overlay must use `LessEqualDepth` and compact per-sector buffers for committed LOD1 boxes instead of submitting all horizon slots a second time. Reset compact slot ownership/counts on full ring rebuild and remove a cell's overlay slots before recycling its horizon slots.
+- Art Deco LOD0 upper walls must stay full 3D (piers, spandrels, trims, and window bays); the analytic single-quad upper-wall experiment is retired. Verify both building geometry and live horizon ring after generator/shader changes.
+- Lossless building-face removal requires geometric coverage proof at the generated module bounds. For setback parapets, remove only the backing wall's top/bottom faces covered by the coping and roof slab; preserve the coping's exposed underside and all exterior walls. Add deterministic triangle-count coverage to the facade-factory tests.
+- Merged-pool frustum draw groups share one global extra-call budget. Allocate that budget per omitted index gap (largest triangle savings first), not all-or-nothing per pool, and keep the motion audit ceiling synchronized with the currently requested 112 total calls.

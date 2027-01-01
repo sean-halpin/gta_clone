@@ -4,9 +4,22 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 import { chromium } from 'playwright-core';
 
-const PORT = 4177;
+const PORT = await new Promise((resolve, reject) => {
+  const probe = net.createServer();
+  probe.once('error', reject);
+  probe.listen(0, '127.0.0.1', () => {
+    const address = probe.address();
+    if (!address || typeof address === 'string') {
+      probe.close();
+      reject(new Error('Could not reserve a local Vite port for visual audit'));
+      return;
+    }
+    probe.close((error) => error ? reject(error) : resolve(address.port));
+  });
+});
 const BASE_URL = `http://127.0.0.1:${PORT}/`;
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const OUT_DIR = path.resolve('output/visual-audit/latest');
@@ -16,9 +29,13 @@ async function waitForServer(url, timeoutMs = 20000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try { if ((await fetch(url)).ok) return; } catch { /* retry */ }
+    if (server.exitCode !== null) {
+      throw new Error(`Vite exited before visual audit was ready (exit ${server.exitCode})`);
+    }
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error('dev server timeout');
+  server.kill();
+  throw new Error(`Vite did not start visual audit on its reserved port ${PORT}`);
 }
 
 function writeDataUrl(filePath, dataUrl) {

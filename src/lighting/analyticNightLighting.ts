@@ -17,18 +17,23 @@ const initialSlotVec4s: THREE.Vector4[] = Array.from(
   { length: CHUNK_SLOT_VEC4_COUNT },
   () => new THREE.Vector4(1, 1, 1, 1),
 );
+const initialFrustumVec4s: THREE.Vector4[] = Array.from(
+  { length: CHUNK_SLOT_VEC4_COUNT },
+  () => new THREE.Vector4(1, 1, 1, 1),
+);
 
 export const CHUNK_VISIBILITY_UNIFORMS = {
   uChunkSlotVisible: { value: initialSlotVec4s },
+  uChunkSlotFrustumVisible: { value: initialFrustumVec4s },
   uPostSwapRampStart: { value: CITY_CONFIG.streaming.chunkLoadRadius },
   uPostSwapRampWidth: { value: 45.0 },
 };
 
-export function setChunkSlotVisible(slotId: number, visible: boolean): void {
+function setSlotFlag(values: THREE.Vector4[], slotId: number, visible: boolean): void {
   if (slotId <= 0 || slotId >= MAX_CHUNK_SLOTS) return;
   const vecIdx = slotId >> 2;
   const comp = slotId & 3;
-  const v = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value[vecIdx];
+  const v = values[vecIdx];
   const val = visible ? 1.0 : 0.0;
   if (comp === 0) v.x = val;
   else if (comp === 1) v.y = val;
@@ -36,11 +41,24 @@ export function setChunkSlotVisible(slotId: number, visible: boolean): void {
   else v.w = val;
 }
 
+export function setChunkSlotVisible(slotId: number, visible: boolean): void {
+  setSlotFlag(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value, slotId, visible);
+  // A freshly committed/recycled slot must not inherit the previous occupant's
+  // frustum state. updateFrustum() applies the current camera result afterward.
+  setSlotFlag(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible.value, slotId, visible);
+}
+
+export function setChunkSlotFrustumVisible(slotId: number, visible: boolean): void {
+  setSlotFlag(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible.value, slotId, visible);
+}
+
 export function resetAllChunkSlotVisibility(visible = true): void {
   const val = visible ? 1.0 : 0.0;
   const arr = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value;
+  const frustumArr = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible.value;
   for (let i = 0; i < arr.length; i++) {
     arr[i].set(val, val, val, val);
+    frustumArr[i].set(val, val, val, val);
   }
   // Slot 0 is permanently always visible for non-pooled meshes.
   arr[0].x = 1.0;
@@ -220,6 +238,7 @@ export function updateAnalyticNightUniforms(): void {
 const VERTEX_PARS = /* glsl */ `
   attribute float aChunkSlot;
   uniform vec4 uChunkSlotVisible[${CHUNK_SLOT_VEC4_COUNT}];
+  uniform vec4 uChunkSlotFrustumVisible[${CHUNK_SLOT_VEC4_COUNT}];
   uniform float uDetailFadeNear;
   uniform float uDetailFadeFar;
   uniform float uPostSwapRampStart;
@@ -256,6 +275,12 @@ const VERTEX_BODY = /* glsl */ `
       vec4 anVisVec = uChunkSlotVisible[anVecIdx];
       float anVis = anComp == 0 ? anVisVec.x : ( anComp == 1 ? anVisVec.y : ( anComp == 2 ? anVisVec.z : anVisVec.w ) );
       if ( anVis < 0.5 ) {
+        gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+        return;
+      }
+      vec4 anFrustumVec = uChunkSlotFrustumVisible[anVecIdx];
+      float anFrustumVis = anComp == 0 ? anFrustumVec.x : ( anComp == 1 ? anFrustumVec.y : ( anComp == 2 ? anFrustumVec.z : anFrustumVec.w ) );
+      if ( anFrustumVis < 0.5 ) {
         gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
         return;
       }
@@ -734,9 +759,9 @@ ${hasChunkFade ? CHUNK_FADE_VERTEX_PARS : ''}
 ${treeFoliage ? TREE_VERTEX_PARS : ''}`;
   const vertexBody = `${hasChunkFade ? CHUNK_FADE_VERTEX_BODY : ''}
 ${hasDistanceShrink ? DISTANCE_SHRINK_VERTEX : ''}
+${treeFoliage ? TREE_VERTEX_BODY : ''}
 ${VERTEX_BODY}
-${crownVertex}
-${treeFoliage ? TREE_VERTEX_BODY : ''}`;
+${crownVertex}`;
   const fragmentPars = `${FRAGMENT_PARS}
 ${crownVarying}
 ${crownLit ? CROWN_UPLIGHT_GLSL : ''}

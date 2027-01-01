@@ -8,10 +8,35 @@ import {
   getIlluminatedCrownMaterial,
   getChunkFadeMaterial,
   ensureDistanceFadeMaterial,
+  CHUNK_VISIBILITY_UNIFORMS,
+  resetAllChunkSlotVisibility,
+  setChunkSlotFrustumVisible,
   updateAnalyticNightUniforms,
 } from '../src/lighting/analyticNightLighting';
 
 describe('analyticNightLighting', () => {
+  it('culls committed chunk slots independently from lifecycle visibility in the vertex shader', () => {
+    const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), { isBuildingFacade: true });
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\nvoid main() {\n#include <project_vertex>}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <lights_fragment_begin>\n#include <opaque_fragment>}',
+    };
+    mat.onBeforeCompile(fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(fakeShader.uniforms.uChunkSlotVisible).toBe(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible);
+    expect(fakeShader.uniforms.uChunkSlotFrustumVisible).toBe(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible);
+    expect(fakeShader.vertexShader).toContain('anFrustumVis < 0.5');
+    expect(fakeShader.vertexShader).not.toMatch(/discard/);
+    const slot = 9;
+    setChunkSlotFrustumVisible(slot, false);
+    const frustum = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible.value[slot >> 2];
+    const lifecycle = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value[slot >> 2];
+    expect(frustum.y).toBe(0);
+    expect(lifecycle.y).toBe(1);
+    resetAllChunkSlotVisibility(true);
+    mat.dispose();
+  });
+
   it('injects analytic Manhattan street-grid shader hooks with zero SpotLights/PointLights', () => {
     const mat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {
       isBuildingFacade: true,

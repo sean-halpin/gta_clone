@@ -5,6 +5,7 @@ import {
   createCylinderPart,
   mergeBufferGeometries,
   stripHiddenBottomFaces,
+  stripHiddenTopFaces,
 } from './geometryUtils';
 import type { StyleMaterialSet } from './materials';
 import { type ArchitecturalStyle, METRIC } from './types';
@@ -412,7 +413,12 @@ export function createSetbackCap(style: ArchitecturalStyle): ModuleGeometrySet {
   };
 
   const parapetH = style === 'international' ? 0.9 : 1.05;
-  buckets.trim!.push(createBoxPart(w, parapetH, 0.34, 0, parapetH / 2, 0.17));
+  // The parapet stands on the tier roof slab and its coping completely covers
+  // its top edge. Keep only the four exterior walls of this backing box; the
+  // coping's underside remains intact as a visible overhang surface.
+  buckets.trim!.push(stripHiddenTopFaces(stripHiddenBottomFaces(
+    createBoxPart(w, parapetH, 0.34, 0, parapetH / 2, 0.17),
+  )));
 
   if (style === 'beaux-arts') {
     // Projecting balustrade coping cap above the parapet wall (no coplanar side/back faces).
@@ -514,7 +520,11 @@ export function createSetbackCornerCap(style: ArchitecturalStyle): ModuleGeometr
   };
 
   const parapetH = style === 'international' ? 0.9 : 1.05;
-  buckets.trim!.push(createBoxPart(0.76, parapetH, 0.76, 0, parapetH / 2, 0));
+  // Like the straight parapet, this corner backing is seated on the roof slab
+  // and capped by the coping block above it.
+  buckets.trim!.push(stripHiddenTopFaces(stripHiddenBottomFaces(
+    createBoxPart(0.76, parapetH, 0.76, 0, parapetH / 2, 0),
+  )));
 
   if (style === 'beaux-arts') {
     buckets.trim!.push(createBoxPart(0.96, 0.22, 0.96, 0, parapetH + 0.11, 0));

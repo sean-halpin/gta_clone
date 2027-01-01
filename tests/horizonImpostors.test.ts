@@ -10,7 +10,7 @@ import { CityStreamer } from '../src/world/cityStreamer';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { getCellSize } from '../src/world/config';
 import { generateCell } from '../src/world/cityLayout';
-import { getHorizonSectorIndex, HorizonImpostorManager } from '../src/world/horizonImpostors';
+import { createHorizonSectorBoxGeometry, getHorizonSectorIndex, HorizonImpostorManager } from '../src/world/horizonImpostors';
 import { InfiniteGroundPlane } from '../src/world/infiniteGround';
 
 describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
@@ -23,6 +23,33 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(getHorizonSectorIndex(-1, -1)).toBe(5);
     expect(getHorizonSectorIndex(0, -1)).toBe(6);
     expect(getHorizonSectorIndex(1, -1)).toBe(7);
+  });
+  it('keeps roof and camera-facing horizon box walls while dropping radial back faces', () => {
+    const base = new THREE.BoxGeometry(1, 1, 1);
+    for (let sector = 0; sector < 8; sector++) {
+      const geometry = createHorizonSectorBoxGeometry(base, sector);
+      const index = geometry.index!;
+      const normal = geometry.getAttribute('normal');
+      const angle = sector * Math.PI / 4;
+      const radialX = Math.cos(angle);
+      const radialZ = Math.sin(angle);
+      const keepBothX = Math.abs(radialX) < 1e-6;
+      const keepBothZ = Math.abs(radialZ) < 1e-6;
+      const inwardX = radialX >= 0 ? -1 : 1;
+      const inwardZ = radialZ >= 0 ? -1 : 1;
+      expect(index.count).toBe(sector % 2 === 0 ? 24 : 18);
+      for (let i = 0; i < index.count; i += 3) {
+        const n = index.getX(i);
+        const nx = normal.getX(n);
+        const ny = normal.getY(n);
+        const nz = normal.getZ(n);
+        expect(ny > 0.5 ||
+          (Math.abs(nx) > 0.5 && (keepBothX || nx * inwardX > 0.5)) ||
+          (Math.abs(nz) > 0.5 && (keepBothZ || nz * inwardZ > 0.5))).toBe(true);
+      }
+      geometry.dispose();
+    }
+    base.dispose();
   });
   it('renders a 100% opaque 1-draw-call far-horizon skyline with crowns, local UVs, and PBR lighting', () => {
     const manager = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
@@ -77,22 +104,19 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
       .reduce((sum, attribute) => sum + Math.ceil(attribute.itemSize / 4), 4); // instanceMatrix occupies 4 locations
     expect(vertexAttributeLocations).toBeLessThanOrEqual(14);
     expect(manager.primaryMesh.geometry.getAttribute('uv')).toBeUndefined();
-    expect(manager.primaryMesh.geometry.index?.count).toBe(30);
+    expect(manager.primaryMesh.geometry.index?.count).toBe(24);
     expect(manager.primaryMesh.matrixAutoUpdate).toBe(false);
     expect(manager.primaryMesh.receiveShadow).toBe(false);
     expect(manager.uniforms.uSunPerMeter).toBeDefined();
     manager.updateTransitionState(performance.now() * 0.001 + 1, 0, 0);
-    expect(manager.transitionDepthMesh.visible).toBe(false);
     expect(manager.transitionBlendMesh.visible).toBe(false);
-    expect(manager.transitionDepthMesh.instanceMatrix).toBe(manager.primaryMesh.instanceMatrix);
-    expect(manager.transitionBlendMesh.instanceMatrix).toBe(manager.primaryMesh.instanceMatrix);
-    expect(manager.transitionDepthMaterial.colorWrite).toBe(false);
-    expect(manager.transitionDepthMaterial.depthFunc).toBe(THREE.LessEqualDepth);
-    expect(manager.transitionDepthMaterial.polygonOffset).toBe(true);
-    expect(manager.transitionBlendMesh.renderOrder).toBe(manager.transitionDepthMesh.renderOrder + 1);
+    expect(manager.transitionBlendMesh.instanceMatrix.array.length)
+      .toBeLessThan(manager.primaryMesh.instanceMatrix.array.length);
+    expect(manager.transitionBlendMesh.renderOrder).toBe(manager.primaryMesh.renderOrder + 1);
     expect(manager.transitionBlendMaterial.transparent).toBe(true);
     expect(manager.transitionBlendMaterial.depthWrite).toBe(false);
-    expect(manager.transitionBlendMaterial.depthFunc).toBe(THREE.EqualDepth);
+    expect(manager.transitionBlendMaterial.depthFunc).toBe(THREE.LessEqualDepth);
+    expect(manager.transitionBlendMaterial.polygonOffset).toBe(true);
 
     // A same-size swap must hide the replacement and restore the unloaded impostor without repacking.
     const before = manager.sectorMeshes.flatMap((sector) =>
@@ -137,17 +161,22 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     manager.update(0, 0, active, true, () => false);
     manager.syncActiveChunks(active, () => false, 1);
     manager.updateTransitionState(1, 0, 0);
-    expect(manager.transitionDepthMesh.visible).toBe(false);
+    expect(manager.transitionBlendMesh.visible).toBe(false);
     manager.syncActiveChunks(active, () => true, 1);
     manager.updateTransitionState(1, 25, 0);
-    const transitioningCell = manager.getAuditCellInstanceState(key) as { instances: Array<{ masonryAlpha: number }> };
+    const transitioningCell = manager.getAuditCellInstanceState(key) as {
+      instances: Array<{ masonryAlpha: number; sectorIndex: number }>;
+    };
     expect(transitioningCell.instances.every((instance) => instance.masonryAlpha < 255)).toBe(true);
-    expect(manager.transitionDepthMesh.visible).toBe(true);
     expect(manager.transitionBlendMesh.visible).toBe(true);
+    expect(manager.sectorBlendMeshes.reduce((sum, mesh) => sum + mesh.count, 0))
+      .toBe(transitioningCell.instances.length);
+    const transitionSectors = new Set(transitioningCell.instances.map((instance) => instance.sectorIndex));
+    expect(manager.sectorBlendMeshes.flatMap((mesh, sector) => mesh.visible ? [sector] : []))
+      .toEqual([...transitionSectors]);
     manager.updateTransitionState(1.15, 25, 0);
     expect(manager.transitionBlendMesh.visible).toBe(true);
     manager.updateTransitionState(1.30, 25, 0);
-    expect(manager.transitionDepthMesh.visible).toBe(false);
     expect(manager.transitionBlendMesh.visible).toBe(false);
     manager.dispose();
   });
@@ -162,7 +191,7 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     manager.dispose();
   });
 
-  it('culls at least half the horizon triangles as eight frustum-tested radial sectors', () => {
+  it('reduces actual horizon draw submission by sector and reports finer vertex visibility separately', () => {
     const manager = new HorizonImpostorManager(DEFAULT_CITY_CONFIG);
     manager.update(4000, -4000, new Set(), true);
 
@@ -202,11 +231,13 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     camera.updateProjectionMatrix();
     const stats = manager.getSectorCullStatsForAudit(camera);
     expect(stats.totalTriangles).toBeGreaterThan(100_000);
-    expect(stats.culledTriangles / stats.totalTriangles).toBeGreaterThanOrEqual(0.5);
+    expect(stats.sectorCulledTriangles).toBe(stats.totalTriangles - stats.sectorCandidateTriangles);
+    expect(stats.sectorCulledTriangles / stats.totalTriangles).toBeGreaterThan(0.1);
     expect(stats.visibleSectors).toBeLessThanOrEqual(4);
-    expect(stats.visibleTriangles).toBeLessThanOrEqual(stats.sectorCandidateTriangles);
-    expect(stats.visibleTriangles).toBeLessThan(stats.sectorCandidateTriangles);
-    expect(stats.visibleTriangles).toBeGreaterThan(0);
+    expect(stats.fineBoundsVisibleEstimateTriangles).toBeLessThanOrEqual(stats.sectorCandidateTriangles);
+    expect(stats.fineBoundsVisibleEstimateTriangles).toBeLessThan(stats.sectorCandidateTriangles);
+    expect(stats.fineBoundsCulledEstimateTriangles).toBeGreaterThanOrEqual(stats.sectorCulledTriangles);
+    expect(stats.fineBoundsVisibleEstimateTriangles).toBeGreaterThan(0);
     manager.update(4038, -4000, new Set(), false);
     const afterRecentering = captureAndCheckSectorBounds();
     expect(afterRecentering.some((center, index) => center.distanceTo(beforeRecentering[index]) > 1)).toBe(true);

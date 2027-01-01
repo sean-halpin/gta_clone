@@ -15,7 +15,7 @@ import {
   ChunkLifecycleManager,
   MAX_CHUNK_SLOTS,
 } from './chunkLifecycle';
-import { setChunkSlotVisible } from '../lighting/analyticNightLighting';
+import { setChunkSlotFrustumVisible, setChunkSlotVisible } from '../lighting/analyticNightLighting';
 import { hasReadyParkedCarVisualSlot } from './parkedCarVisualContract';
 import { markDirtyUpdateRange } from './chunkSlotPool';
 import { CityCellBuilder } from './cityBuilder';
@@ -203,6 +203,8 @@ export class CityStreamer {
   // Reusable frustum culling scratch objects (zero per-frame allocations).
   private readonly frustum = new THREE.Frustum();
   private readonly projScreenMatrix = new THREE.Matrix4();
+  private lastFrustumVisibleCellKeys = new Set<string>();
+  private frustumVisibleCellScratch = new Set<string>();
 
   constructor(config: CityConfig) {
     this.config = config;
@@ -923,9 +925,23 @@ export class CityStreamer {
     return this.activeCells.size;
   }
 
+  /** All mounted cells, including staging cells hidden by chunk-slot visibility. Audit-only. */
+  getMountedCellKeysForAudit(): string[] {
+    return [...this.activeCells.keys()];
+  }
+
   /** Read-only slice metadata used by structural motion audits. */
   getChunkAuditSlices(chunkKey: string): Array<Record<string, unknown> & { material: THREE.Material }> {
     return this.batchPool.getChunkAuditSlices(chunkKey);
+  }
+
+  /** Conservative world bounds for a single live cell, used only by audit tooling. */
+  getChunkAuditBounds(chunkKey: string): THREE.Box3 | null {
+    const group = this.activeCells.get(chunkKey);
+    if (!group) return null;
+    group.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(group);
+    return bounds.isEmpty() ? null : bounds;
   }
 
   getLivePoolAuditSummary(): ReturnType<CityBatchPool['getLivePoolAuditSummary']> {
@@ -1309,6 +1325,13 @@ export class CityStreamer {
   updateFrustum(camera: THREE.Camera): void {
     const total = this.activeCells.size;
     if (!CITY_CONFIG.streaming.frustumCullChunks || total === 0) {
+      this.frustumVisibleCellScratch.clear();
+      for (const key of this.activeCells.keys()) {
+        this.frustumVisibleCellScratch.add(key);
+        const slotId = this.lifecycle.getSlotId(key);
+        if (slotId > 0) setChunkSlotFrustumVisible(slotId, true);
+      }
+      this.publishFrustumVisibleCellKeys();
       this.visibleChunks = total;
       return;
     }
@@ -1328,16 +1351,35 @@ export class CityStreamer {
     for (const [key, cell] of this.activeCells.entries()) {
       const dx = cell.position.x - camX;
       const dz = cell.position.z - camZ;
-      if (dx * dx + dz * dz <= safetyDistSq) {
-        count += 1;
-        continue;
-      }
       const bounds = this.cellBounds.get(key);
-      if (!bounds || this.frustum.intersectsBox(bounds)) {
-        count += 1;
+      const inFrustum = dx * dx + dz * dz <= safetyDistSq || !bounds || this.frustum.intersectsBox(bounds);
+      if (inFrustum) this.frustumVisibleCellScratch.add(key);
+      const slotId = this.lifecycle.getSlotId(key);
+      if (slotId > 0) setChunkSlotFrustumVisible(slotId, inFrustum);
+      if (inFrustum) count += 1;
+    }
+    this.publishFrustumVisibleCellKeys();
+    this.visibleChunks = count;
+  }
+
+  /** Reuse two sets and notify merged pools only when a cell crosses the main frustum. */
+  private publishFrustumVisibleCellKeys(): void {
+    let changed = this.lastFrustumVisibleCellKeys.size !== this.frustumVisibleCellScratch.size;
+    if (!changed) {
+      for (const key of this.frustumVisibleCellScratch) {
+        if (!this.lastFrustumVisibleCellKeys.has(key)) {
+          changed = true;
+          break;
+        }
       }
     }
-    this.visibleChunks = count;
+    if (changed) {
+      this.batchPool.setFrustumVisibleChunks(this.frustumVisibleCellScratch);
+      const previous = this.lastFrustumVisibleCellKeys;
+      this.lastFrustumVisibleCellKeys = this.frustumVisibleCellScratch;
+      this.frustumVisibleCellScratch = previous;
+    }
+    this.frustumVisibleCellScratch.clear();
   }
 
   /**

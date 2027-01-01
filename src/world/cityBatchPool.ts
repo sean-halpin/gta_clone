@@ -37,6 +37,9 @@ const DYNAMIC_PROP_NAMES = new Set([
   'prop-lamp-lens',
   'prop-hydrant-red',
 ]);
+// Chunk-local index groups are selected from all merged pools under a strict
+// draw-call budget. They omit both allocator holes and chunks outside the main
+// camera frustum without moving live vertex/index data or issuing GPU uploads.
 
 const ZERO_SCALE_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 const IDENTITY_MATRIX = new THREE.Matrix4();
@@ -840,6 +843,22 @@ class InstancedPool implements PoolEntryBase {
     this.mesh.count = this.slotPool.highWaterMark;
   }
 
+  getAllocatorAudit(): {
+    kind: 'instanced';
+    slots: ReturnType<ChunkSlotPool['getStats']>;
+    activeAllocations: number;
+    retiredSlices: number;
+    retiredInstances: number;
+  } {
+    return {
+      kind: 'instanced',
+      slots: this.slotPool.getStats(),
+      activeAllocations: this.activeAllocations.size,
+      retiredSlices: this.retiredSlices.length,
+      retiredInstances: this.retiredSlices.reduce((sum, slice) => sum + slice.count, 0),
+    };
+  }
+
   get hasRetiredSlots(): boolean {
     return this.retiredSlices.length > 0;
   }
@@ -936,6 +955,9 @@ class MergedPool implements PoolEntryBase {
   private allocationSerial = 0;
   private readonly retiredSlices: MergedSlice[] = [];
   private readonly activeAllocations = new Set<string>();
+  private readonly activeIndexRanges = new Map<string, { start: number; count: number; chunkKey: string; frustumVisible: boolean }>();
+  private groupedDrawing = false;
+  private groupedVisibilitySignature = '';
 
   constructor(
     key: string,
@@ -998,6 +1020,121 @@ class MergedPool implements PoolEntryBase {
     uploads.requireBefore(this.indexAttr, this.uvAttr);
     uploads.requireBefore(this.indexAttr, this.colorBuffer);
     uploads.requireBefore(this.indexAttr, this.chunkSlotAttr);
+  }
+
+  private getActiveIndexGroups(visibleOnly = false): Array<{ start: number; count: number }> {
+    const ranges: Array<{ start: number; count: number }> = [];
+    for (const range of this.activeIndexRanges.values()) {
+      if (!visibleOnly || this.castShadow || range.frustumVisible) ranges.push(range);
+    }
+    ranges.sort((a, b) => a.start - b.start);
+    const groups: Array<{ start: number; count: number }> = [];
+    let start = -1;
+    let end = -1;
+    for (const range of ranges) {
+      if (start < 0) {
+        start = range.start;
+        end = range.start + range.count;
+      } else if (range.start <= end) {
+        end = Math.max(end, range.start + range.count);
+      } else {
+        groups.push({ start, count: end - start });
+        start = range.start;
+        end = range.start + range.count;
+      }
+    }
+    if (start >= 0) groups.push({ start, count: end - start });
+    return groups;
+  }
+
+  getFrustumGroupCandidate(): {
+    trianglesSaved: number;
+    groups: Array<{ start: number; count: number }>;
+    splits: Array<{ beforeStart: number; trianglesSaved: number }>;
+  } | null {
+    const groups = this.getActiveIndexGroups(!this.castShadow);
+    if (groups.length === 0) return null;
+    const first = groups[0];
+    const last = groups[groups.length - 1];
+    const spanCount = last.start + last.count - first.start;
+    // One draw group is free: it excludes unused leading/trailing pool ranges.
+    // Each extra group can additionally omit one interior gap between visible
+    // spans. The caller budgets those gaps globally by saved triangles per call.
+    let trianglesSaved = Math.floor((this.indexPool.highWaterMark - spanCount) / 3);
+    const splits: Array<{ beforeStart: number; trianglesSaved: number }> = [];
+    for (let i = 0; i + 1 < groups.length; i++) {
+      const gapStart = groups[i].start + groups[i].count;
+      const gapTriangles = Math.floor((groups[i + 1].start - gapStart) / 3);
+      trianglesSaved += gapTriangles;
+      if (gapTriangles > 0) splits.push({ beforeStart: groups[i + 1].start, trianglesSaved: gapTriangles });
+    }
+    if (trianglesSaved === 0) return null;
+    return { trianglesSaved, groups, splits };
+  }
+
+  setFrustumVisibleChunks(visibleChunks: ReadonlySet<string>): boolean {
+    let changed = false;
+    for (const range of this.activeIndexRanges.values()) {
+      const visible = visibleChunks.has(range.chunkKey);
+      if (range.frustumVisible !== visible) {
+        range.frustumVisible = visible;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  setGroupedDrawing(
+    enabled: boolean,
+    splitBeforeStarts: ReadonlySet<number>,
+    activeGroups: readonly { start: number; count: number }[] = [],
+  ): void {
+    if (!enabled) {
+      if (!this.groupedDrawing) return;
+      this.groupedDrawing = false;
+      this.groupedVisibilitySignature = '';
+      this.geometry.clearGroups();
+      this.mesh.material = this.material;
+      return;
+    }
+    if (activeGroups.length === 0) {
+      this.groupedDrawing = false;
+      this.groupedVisibilitySignature = '';
+      this.geometry.clearGroups();
+      this.mesh.material = this.material;
+      return;
+    }
+    const drawGroups: Array<{ start: number; count: number }> = [];
+    let runStart = activeGroups[0].start;
+    let runEnd = runStart + activeGroups[0].count;
+    for (let i = 1; i < activeGroups.length; i++) {
+      const group = activeGroups[i];
+      if (splitBeforeStarts.has(group.start)) {
+        drawGroups.push({ start: runStart, count: runEnd - runStart });
+        runStart = group.start;
+      }
+      runEnd = group.start + group.count;
+    }
+    drawGroups.push({ start: runStart, count: runEnd - runStart });
+    let signature = '';
+    for (const group of drawGroups) signature += `${group.start}:${group.count};`;
+    if (this.groupedDrawing && signature === this.groupedVisibilitySignature) return;
+    this.groupedDrawing = true;
+    this.groupedVisibilitySignature = signature;
+    this.geometry.clearGroups();
+    for (const group of drawGroups) this.geometry.addGroup(group.start, group.count, 0);
+    // Three.js only consumes BufferGeometry.groups when material is an array.
+    // A one-element array preserves this program but lets it omit zeroed holes.
+    this.mesh.material = [this.material];
+  }
+
+  getDrawGroupAudit(): { grouped: boolean; candidateGroupCount: number; candidateSavedTriangles: number } {
+    const candidate = this.getFrustumGroupCandidate();
+    return {
+      grouped: this.groupedDrawing,
+      candidateGroupCount: candidate?.groups.length ?? 0,
+      candidateSavedTriangles: candidate?.trianglesSaved ?? 0,
+    };
   }
 
   private growBuffers(newVCap: number, newICap: number, uploads: DirtyUploadQueue): void {
@@ -1079,6 +1216,7 @@ class MergedPool implements PoolEntryBase {
     let vOffset = vRange.start;
     let iOffset = iRange.start;
     this.activeAllocations.add(allocationKey);
+    this.activeIndexRanges.set(allocationKey, { start: iRange.start, count: totalI, chunkKey, frustumVisible: true });
     this.mesh.visible = true;
 
     for (const it of items) {
@@ -1179,6 +1317,7 @@ class MergedPool implements PoolEntryBase {
     if (this.activeAllocations.delete(slice.allocationKey) && this.activeAllocations.size === 0) {
       this.mesh.visible = false;
     }
+    this.activeIndexRanges.delete(slice.allocationKey);
     (this.indexAttr.array as Uint32Array).fill(0, slice.iStart, slice.iStart + slice.iCount);
     uploads.enqueue(
       this.indexAttr, slice.iStart, slice.iCount, chunkKey, `${this.name}.index`, 3,
@@ -1202,6 +1341,26 @@ class MergedPool implements PoolEntryBase {
     }
     this.retiredSlices.length = 0;
     this.geometry.setDrawRange(0, this.indexPool.highWaterMark);
+  }
+
+  getAllocatorAudit(): {
+    kind: 'merged';
+    vertices: ReturnType<ChunkSlotPool['getStats']>;
+    indices: ReturnType<ChunkSlotPool['getStats']>;
+    activeAllocations: number;
+    retiredSlices: number;
+    retiredVertexCount: number;
+    retiredIndexCount: number;
+  } {
+    return {
+      kind: 'merged',
+      vertices: this.vertexPool.getStats(),
+      indices: this.indexPool.getStats(),
+      activeAllocations: this.activeAllocations.size,
+      retiredSlices: this.retiredSlices.length,
+      retiredVertexCount: this.retiredSlices.reduce((sum, slice) => sum + slice.vCount, 0),
+      retiredIndexCount: this.retiredSlices.reduce((sum, slice) => sum + slice.iCount, 0),
+    };
   }
 
   get hasRetiredSlots(): boolean {
@@ -1235,6 +1394,37 @@ export class CityBatchPool {
   private readonly chunkSlices = new Map<string, ChunkSlice[]>();
   private readonly chunkTiers = new Map<string, number>();
   private readonly uploads = new DirtyUploadQueue();
+  private readonly maxMergedGroupExtraCalls = 25;
+
+  /** Apply a strict draw-group overhead budget to merged pools' active camera-visible index ranges. */
+  private applyFrustumGroupBudget(): void {
+    const plans = [...this.mergedPools.values()].map((pool) => ({
+      pool,
+      candidate: pool.getFrustumGroupCandidate(),
+      selectedSplits: new Set<number>(),
+    }));
+    const splitCandidates = plans.flatMap((plan) => (plan.candidate?.splits ?? []).map((split) => ({
+      plan,
+      ...split,
+    })));
+    splitCandidates.sort((a, b) => b.trianglesSaved - a.trianglesSaved || a.beforeStart - b.beforeStart);
+    let remainingCalls = this.maxMergedGroupExtraCalls;
+    for (const split of splitCandidates) {
+      if (remainingCalls <= 0) break;
+      split.plan.selectedSplits.add(split.beforeStart);
+      remainingCalls -= 1;
+    }
+    for (const plan of plans) {
+      plan.pool.setGroupedDrawing(plan.candidate !== null, plan.selectedSplits, plan.candidate?.groups ?? []);
+    }
+  }
+
+  /** Update draw-range membership only when the camera-visible chunk set changes. */
+  setFrustumVisibleChunks(visibleChunks: ReadonlySet<string>): void {
+    let changed = false;
+    for (const pool of this.mergedPools.values()) changed = pool.setFrustumVisibleChunks(visibleChunks) || changed;
+    if (changed) this.applyFrustumGroupBudget();
+  }
 
   constructor() {
     this.group.name = 'city-global-batches';
@@ -1512,6 +1702,7 @@ export class CityBatchPool {
     }
 
     this.chunkTiers.set(chunkKey, tierMask);
+    this.applyFrustumGroupBudget();
     return uploadBytes;
   }
 
@@ -1537,6 +1728,7 @@ export class CityBatchPool {
     this.chunkSlices.delete(chunkKey);
     this.chunkTiers.delete(chunkKey);
     chunkFadeBuffers.delete(chunkKey);
+    this.applyFrustumGroupBudget();
     return uploadBytes;
   }
 
@@ -1592,6 +1784,7 @@ export class CityBatchPool {
   finalizeRetiredSlots(): void {
     for (const pool of this.instancedPools.values()) pool.finalizeRetiredSlots();
     for (const pool of this.mergedPools.values()) pool.finalizeRetiredSlots();
+    this.applyFrustumGroupBudget();
   }
 
   hasPendingRetiredSlots(): boolean {
@@ -1640,47 +1833,129 @@ export class CityBatchPool {
       poolName: slice.pool.name,
       material: slice.pool.material,
       ...(slice.kind === 'instanced'
-        ? { start: slice.start, count: slice.count }
-        : { vertexStart: slice.vStart, vertexCount: slice.vCount }),
+        ? {
+            start: slice.start,
+            count: slice.count,
+            triangles: Math.floor((slice.pool.geometry.index?.count ?? slice.pool.geometry.getAttribute('position')?.count ?? 0) / 3) * slice.count,
+          }
+        : { vertexStart: slice.vStart, vertexCount: slice.vCount, triangles: slice.iCount / 3 }),
     }));
   }
 
   /** Read-only audit totals for currently allocated city pools (not source-only meshes). */
   getLivePoolAuditSummary(): Array<{
+    poolKey: string;
     poolName: string;
     visible: boolean;
     category: number;
     chunks: number;
     instances: number;
     triangles: number;
+    submittedTriangles: number;
+    inactiveSubmittedTriangles: number;
+    inactiveAllocatorFreeTriangles: number;
+    quarantinedRetiredTriangles: number;
+    unaccountedInactiveTriangles: number;
+    drawRangeCount: number;
+    drawGroupCount: number;
+    groupedDrawing: boolean;
+    candidateDrawGroupCount: number;
+    candidateSavedTriangles: number;
+    activeIndexCount: number;
+    allocator: ReturnType<InstancedPool['getAllocatorAudit']> | ReturnType<MergedPool['getAllocatorAudit']>;
   }> {
-    const totals = new Map<string, { category: number; chunks: Set<string>; instances: number; triangles: number }>();
+    const totals = new Map<string, {
+      poolKey: string;
+      poolName: string;
+      category: number;
+      chunks: Set<string>;
+      instances: number;
+      triangles: number;
+      drawRangeCount: number;
+      activeIndexCount: number;
+      mesh: THREE.InstancedMesh;
+      pool: InstancedPool | MergedPool;
+    }>();
     for (const [chunkKey, slices] of this.chunkSlices) {
       for (const slice of slices) {
-        const total = totals.get(slice.pool.name) ?? {
+        const total = totals.get(slice.pool.key) ?? {
+          poolKey: slice.pool.key,
+          poolName: slice.pool.name,
           category: slice.category,
           chunks: new Set<string>(),
           instances: 0,
           triangles: 0,
+          drawRangeCount: 0,
+          drawGroupCount: 0,
+          activeIndexCount: 0,
+          mesh: slice.pool.mesh,
+          pool: slice.pool,
         };
         total.chunks.add(chunkKey);
-        if (slice.kind === 'instanced') total.instances += slice.count;
-        else total.triangles += slice.iCount / 3;
-        totals.set(slice.pool.name, total);
+        if (slice.kind === 'instanced') {
+          total.instances += slice.count;
+          total.triangles += Math.floor((slice.pool.geometry.index?.count ?? slice.pool.geometry.getAttribute('position')?.count ?? 0) / 3) * slice.count;
+        } else {
+          total.triangles += slice.iCount / 3;
+          total.activeIndexCount += slice.iCount;
+        }
+        totals.set(slice.pool.key, total);
       }
     }
     const visibility = new Map<string, boolean>();
     for (const child of this.group.children) visibility.set(child.name, child.visible);
     return [...totals.entries()]
-      .map(([poolName, total]) => ({
-        poolName,
-        visible: visibility.get(poolName) ?? false,
-        category: total.category,
-        chunks: total.chunks.size,
-        instances: total.instances,
-        triangles: total.triangles,
-      }))
-      .sort((a, b) => a.poolName.localeCompare(b.poolName));
+      .map(([, total]) => {
+        const geom = total.mesh.geometry;
+        const fullCount = geom.index?.count ?? geom.getAttribute('position')?.count ?? 0;
+        const drawStart = Math.max(0, geom.drawRange.start || 0);
+        const drawRangeCount = Number.isFinite(geom.drawRange.count)
+          ? Math.max(0, Math.min(fullCount, drawStart + geom.drawRange.count) - drawStart)
+          : Math.max(0, fullCount - drawStart);
+        const groups = geom.groups;
+        const submittedIndexCount = groups.length > 0
+          ? groups.reduce((sum, group) => {
+            const start = Math.max(drawStart, group.start);
+            const end = Math.min(drawStart + drawRangeCount, group.start + group.count);
+            return sum + Math.max(0, end - start);
+          }, 0)
+          : drawRangeCount;
+        const submittedTriangles = Math.floor(submittedIndexCount / 3) * total.mesh.count;
+        const allocator = total.pool.getAllocatorAudit();
+        const groupAudit = total.pool instanceof MergedPool
+          ? total.pool.getDrawGroupAudit()
+          : { grouped: false, candidateGroupCount: 0, candidateSavedTriangles: 0 };
+        const trianglesPerInstance = total.instances > 0 ? total.triangles / total.instances : 0;
+        const inactiveAllocatorFreeTriangles = allocator.kind === 'merged'
+          ? Math.floor(allocator.indices.freeWithinHighWater / 3)
+          : allocator.slots.freeWithinHighWater * trianglesPerInstance;
+        const quarantinedRetiredTriangles = allocator.kind === 'merged'
+          ? Math.floor(allocator.retiredIndexCount / 3)
+          : allocator.retiredInstances * trianglesPerInstance;
+        const inactiveSubmittedTriangles = Math.max(0, submittedTriangles - total.triangles);
+        return {
+          poolKey: total.poolKey,
+          poolName: total.poolName,
+          visible: visibility.get(total.poolName) ?? false,
+          category: total.category,
+          chunks: total.chunks.size,
+          instances: total.instances,
+          triangles: total.triangles,
+          submittedTriangles,
+          inactiveSubmittedTriangles,
+          inactiveAllocatorFreeTriangles,
+          quarantinedRetiredTriangles,
+          unaccountedInactiveTriangles: Math.max(0, inactiveSubmittedTriangles - inactiveAllocatorFreeTriangles - quarantinedRetiredTriangles),
+          drawRangeCount,
+          drawGroupCount: groups.length,
+          groupedDrawing: groupAudit.grouped,
+          candidateDrawGroupCount: groupAudit.candidateGroupCount,
+          candidateSavedTriangles: groupAudit.candidateSavedTriangles,
+          activeIndexCount: total.activeIndexCount,
+          allocator,
+        };
+      })
+      .sort((a, b) => a.poolName.localeCompare(b.poolName) || a.poolKey.localeCompare(b.poolKey));
   }
 
   getChunkUploadStats(chunkKey: string): { flushed: number; total: number; pending: number } {

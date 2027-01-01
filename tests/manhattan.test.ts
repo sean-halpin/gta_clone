@@ -1,15 +1,12 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CITY_CONFIG } from '../src/config/cityConfig';
-import { CityCellBuilder } from '../src/world/cityBuilder';
-import { generateCell } from '../src/world/cityLayout';
-import { CityBatchPool } from '../src/world/cityBatchPool';
-import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import {
   ART_DECO_SPIRE_MIN_FLOORS,
   ManhattanBuildingGenerator,
   chooseArtDecoCrown,
+  computeRooftopSilhouetteBoxes,
   computeTierLayout,
+  type WindowPlacement,
 } from '../src/world/manhattan/ManhattanBuildingGenerator';
 import {
   type ModuleGeometrySet,
@@ -72,6 +69,27 @@ describe('Manhattan modular facade factories', () => {
       expectNonEmptyModule(rProps.spire);
     }
   });
+
+  it('omits only roof-covered top and bottom faces inside setback parapet backing', () => {
+    const triangleCount = (set: ModuleGeometrySet) =>
+      Object.values(set).reduce((sum, geometry) => {
+        if (!geometry) return sum;
+        const indexCount = geometry.index?.count ?? geometry.getAttribute('position').count;
+        return sum + Math.floor(indexCount / 3);
+      }, 0);
+
+    for (const style of ARCHITECTURAL_STYLES) {
+      // One open-ended 12-triangle wall (8 side triangles) plus the unchanged
+      // closed 12-triangle coping cap.
+      const setback = createSetbackCap(style);
+      expect(triangleCount(setback)).toBe(20);
+      disposeModuleSet(setback);
+
+      const corner = createSetbackCornerCap(style);
+      expect(triangleCount(corner)).toBe(style === 'art-deco' ? 32 : 20);
+      disposeModuleSet(corner);
+    }
+  });
 });
 
 describe('computeTierLayout', () => {
@@ -97,133 +115,44 @@ describe('computeTierLayout', () => {
 
 describe('ManhattanBuildingGenerator', () => {
 
-  it('prototypes single-quad Art Deco upper walls without changing the hero skirt or macro height', () => {
+  it('keeps Art Deco upper facades fully 3D with every perimeter bay represented', () => {
     const generator = new ManhattanBuildingGenerator();
     const config = { widthBays: 6, depthBays: 6, floorCount: 20, setbackSteps: 1, style: 'art-deco' as const, seed: 4201 };
-    const previous = CITY_CONFIG.streaming.analyticArtDecoUpperWalls;
-    const countTriangles = (root: THREE.Object3D, names: RegExp): number => {
-      let total = 0;
-      root.traverse((object) => {
-        if (!(object instanceof THREE.Mesh) || !names.test(object.name)) return;
-        const indexCount = object.geometry.index?.count ?? object.geometry.getAttribute('position')?.count ?? 0;
-        total += Math.floor(indexCount / 3) * (object instanceof THREE.InstancedMesh ? object.count : 1);
-      });
-      return total;
-    };
-    const upperUploadBytes = (root: THREE.Object3D): number => {
-      let total = 0;
-      root.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        const n = object.name;
-        if (!/^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco|analytic-upper-wall)/.test(n)) return;
-        const positionCount = object.geometry.getAttribute('position')?.count ?? 0;
-        const indexCount = object.geometry.index?.count ?? positionCount;
-        if (n.startsWith('interior-windows-') && object instanceof THREE.InstancedMesh) total += object.count * 100;
-        else total += (positionCount * 28 + indexCount * 4) * (object instanceof THREE.InstancedMesh ? object.count : 1);
-      });
-      return total;
-    };
-    const lowerGeometrySnapshot = (root: THREE.Group): string => {
-      root.updateMatrixWorld(true);
-      const entries: unknown[] = [];
-      const lowerLimit = METRIC.baseFloorHeight + 0.001;
-      root.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        const geometry = object.geometry;
-        geometry.computeBoundingBox();
-        if (!geometry.boundingBox) return;
-        const add = (matrix: THREE.Matrix4, instanceIndex: number | null) => {
-          const box = geometry.boundingBox!.clone().applyMatrix4(matrix);
-          if (box.min.y < -0.001 || box.max.y > lowerLimit) return;
-          entries.push({
-            name: object.name,
-            instanceIndex,
-            matrix: matrix.toArray(),
-            position: Array.from(geometry.getAttribute('position').array),
-            normal: geometry.getAttribute('normal') ? Array.from(geometry.getAttribute('normal').array) : [],
-            uv: geometry.getAttribute('uv') ? Array.from(geometry.getAttribute('uv').array) : [],
-            index: geometry.index ? Array.from(geometry.index.array) : [],
-            instanceColor: object instanceof THREE.InstancedMesh && object.instanceColor
-              ? Array.from(object.instanceColor.array)
-              : [],
-          });
-        };
-        if (object instanceof THREE.InstancedMesh) {
-          const instance = new THREE.Matrix4();
-          for (let i = 0; i < object.count; i++) {
-            object.getMatrixAt(i, instance);
-            add(object.matrixWorld.clone().multiply(instance), i);
-          }
-        } else {
-          add(object.matrixWorld, null);
-        }
-      });
-      return JSON.stringify(entries);
-    };
+    const windows: WindowPlacement[] = [];
     try {
-      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = false;
-      const detailed = generator.generate(config);
-      const detailedLowerGeometry = lowerGeometrySnapshot(detailed);
-      const detailedUpperTris = countTriangles(detailed, /^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco)/);
-      const detailedSkirtTris = countTriangles(detailed, /^(?:entrance-|storefront-|rusticated-wall|storefront-awnings)/);
-      const detailedBox = new THREE.Box3().setFromObject(detailed);
-
-      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = true;
-      const analytic = generator.generate(config);
-      const analyticLowerGeometry = lowerGeometrySnapshot(analytic);
-      const analyticUpperTris = countTriangles(analytic, /^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco|analytic-upper-wall)/);
-      const analyticSkirtTris = countTriangles(analytic, /^(?:entrance-|storefront-|rusticated-wall|storefront-awnings)/);
-      const analyticBox = new THREE.Box3().setFromObject(analytic);
-      console.log('analytic-upper-wall-prototype', {
-        detailedUpperTris, analyticUpperTris, detailedSkirtTris, analyticSkirtTris,
-        detailedUpperBytes: upperUploadBytes(detailed), analyticUpperBytes: upperUploadBytes(analytic),
+      const building = generator.generate(config, windows);
+      const names = new Set<string>();
+      let upperTriangles = 0;
+      building.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        names.add(object.name);
+        if (!/^(?:corner-|belt-|window-|spandrel-column-|pier-|interior-windows-art-deco)/.test(object.name)) return;
+        const indexCount = object.geometry.index?.count ?? object.geometry.getAttribute('position')?.count ?? 0;
+        upperTriangles += Math.floor(indexCount / 3) * (object instanceof THREE.InstancedMesh ? object.count : 1);
       });
-      const analyticQuads: THREE.Mesh[] = [];
-      analytic.traverse((object) => { if (object instanceof THREE.Mesh && object.name === 'analytic-upper-wall') analyticQuads.push(object); });
-
-      expect(analyticQuads).toHaveLength(8);
-      expect(analyticUpperTris).toBeLessThanOrEqual(detailedUpperTris * 0.3);
-      expect(analyticSkirtTris).toBe(detailedSkirtTris);
-      expect(analyticLowerGeometry).toBe(detailedLowerGeometry);
-      expect(analyticBox.min.y).toBeCloseTo(detailedBox.min.y, 5);
-      expect(analyticBox.max.y).toBeCloseTo(detailedBox.max.y, 5);
-      expect(analyticBox.min.x).toBeCloseTo(detailedBox.min.x, 3);
-      expect(analyticBox.max.x).toBeCloseTo(detailedBox.max.x, 3);
+      const layout = computeTierLayout(config);
+      const expectedFacadeBays = layout.shaftTiers.reduce(
+        (sum, tier) => sum + (2 * tier.widthBays + 2 * tier.depthBays) * tier.floors,
+        0,
+      );
+      const expectedTop = Math.max(
+        layout.totalHeight,
+        ...computeRooftopSilhouetteBoxes(config, layout).map((box) => box.bottomY + box.height),
+      );
+      const bounds = new THREE.Box3().setFromObject(building);
+      expect(names.has('analytic-upper-wall')).toBe(false);
+      expect([...names].some((name) => name.startsWith('pier-'))).toBe(true);
+      expect([...names].some((name) => name.startsWith('spandrel-column-'))).toBe(true);
+      expect([...names].some((name) => name.startsWith('window-'))).toBe(true);
+      expect(windows).toHaveLength(expectedFacadeBays);
+      expect(upperTriangles).toBeGreaterThan(3_000);
+      expect(bounds.min.y).toBeCloseTo(0, 5);
+      expect(Math.abs(bounds.max.y - expectedTop)).toBeLessThan(expectedTop * 0.01);
     } finally {
-      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previous;
       generator.dispose();
     }
   });
 
-  it('measures packed whole-cell upload savings for the Art Deco upper-wall prototype', () => {
-    const previous = CITY_CONFIG.streaming.analyticArtDecoUpperWalls;
-    const measureCellUpload = (analytic: boolean): number => {
-      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = analytic;
-      const builder = new CityCellBuilder(DEFAULT_CITY_CONFIG);
-      const cell = builder.build(generateCell(0, 0, DEFAULT_CITY_CONFIG));
-      const pool = new CityBatchPool();
-      const propSlots = new Map();
-      const fadeBuffers = new Map();
-      try {
-        const uploadedBytes = pool.setChunk(cell.name.replace('city-cell-', ''), cell, 7, 1, new Map(), propSlots, fadeBuffers);
-        expect(pool.getChunkPayloadBytes('0,0')).toBe(uploadedBytes);
-        return uploadedBytes;
-      } finally {
-        pool.clear(propSlots, fadeBuffers);
-        builder.disposeCell(cell);
-        builder.dispose();
-      }
-    };
-    try {
-      const detailedBytes = measureCellUpload(false);
-      const analyticBytes = measureCellUpload(true);
-      const savedBytes = detailedBytes - analyticBytes;
-      console.log('analytic-upper-cell-upload', { detailedBytes, analyticBytes, savedBytes });
-      expect(savedBytes).toBeGreaterThan(180 * 1024);
-    } finally {
-      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previous;
-    }
-  });
   it('generates instanced meshes for all three styles and disposes cleanly', () => {
     const generator = new ManhattanBuildingGenerator();
 
@@ -241,11 +170,38 @@ describe('ManhattanBuildingGenerator', () => {
       const baseCore = building.getObjectByName('building-base-core') as THREE.Mesh | undefined;
       const roof = building.getObjectByName('building-roof-slab') as THREE.Mesh | undefined;
       const core = building.getObjectByName('building-core') as THREE.Mesh | undefined;
+      const horizontalFaceCount = (mesh: THREE.Mesh | undefined, up: boolean): number => {
+        const geometry = mesh?.geometry;
+        const normal = geometry?.getAttribute('normal');
+        const index = geometry?.getIndex();
+        if (!normal || !index) return 0;
+        let count = 0;
+        for (let i = 0; i < index.count; i += 3) {
+          const y = (normal.getY(index.getX(i)) + normal.getY(index.getX(i + 1)) + normal.getY(index.getX(i + 2))) / 3;
+          if (up ? y > 0.5 : y < -0.5) count++;
+        }
+        return count;
+      };
       expect(baseCore?.castShadow).toBe(false);
       expect(baseCore?.receiveShadow).toBe(true);
       expect(roof?.castShadow).toBe(false);
       expect(roof?.receiveShadow).toBe(true);
       expect(core?.castShadow).toBe(true);
+      expect(horizontalFaceCount(baseCore, false)).toBe(0);
+      expect(horizontalFaceCount(baseCore, true)).toBe(0);
+      expect(horizontalFaceCount(core, false)).toBe(0);
+      // Shaft core keeps its top face intact so shadow-casting tiers are watertight from above.
+      expect(horizontalFaceCount(core, true)).toBeGreaterThan(0);
+      expect(horizontalFaceCount(roof, true)).toBeGreaterThan(0);
+      if (core && roof) {
+        const coreBottom = core.position.y - core.scale.y * 0.5;
+        const coreTop = core.position.y + core.scale.y * 0.5;
+        const roofBottom = roof.position.y - roof.scale.y * 0.5;
+        expect(coreBottom).toBeCloseTo(0, 4);
+        expect(roofBottom).toBeLessThan(coreTop);
+        expect(roof.scale.x).toBeGreaterThan(core.scale.x);
+        expect(roof.scale.z).toBeGreaterThan(core.scale.z);
+      }
       building.traverse((obj) => {
         if (obj instanceof THREE.InstancedMesh) {
           instancedCount += 1;
@@ -386,6 +342,88 @@ describe('ManhattanBuildingGenerator', () => {
     });
     expect((beaux.getObjectByName('belt-corner-trim') as THREE.InstancedMesh).count).toBeGreaterThanOrEqual(4);
     expect((beaux.getObjectByName('crown-corner-trim') as THREE.InstancedMesh).count).toBe(4);
+
+    generator.dispose();
+  });
+
+  it('caps storefront and flagpole awning albedo, keeps matte roughness, zero daytime emissive, and vertex colors', () => {
+    const generator = new ManhattanBuildingGenerator();
+    const srgbColor = new THREE.Color();
+
+    for (const style of ARCHITECTURAL_STYLES) {
+      const building = generator.generate({
+        widthBays: 6,
+        depthBays: 6,
+        floorCount: 10,
+        setbackSteps: 0,
+        style,
+        seed: 77,
+      });
+
+      const awningMeshes: THREE.Mesh[] = [];
+      building.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.name.includes('awning')) {
+          awningMeshes.push(obj);
+        }
+      });
+
+      for (const mesh of awningMeshes) {
+        expect(mesh.receiveShadow).toBe(true);
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        expect(mat.roughness).toBeGreaterThanOrEqual(0.8);
+        expect(mat.metalness).toBe(0);
+        expect(mat.emissiveIntensity).toBe(0);
+        expect(mat.vertexColors).toBe(true);
+        // Albedo capped <= 0.78 sRGB so awnings never blow out past bloom threshold.
+        srgbColor.copy(mat.color).convertLinearToSRGB();
+        expect(Math.max(srgbColor.r, srgbColor.g, srgbColor.b)).toBeLessThanOrEqual(0.79);
+      }
+
+      const styleAwning = generator.materials.get(style).awning;
+      expect(styleAwning.roughness).toBeGreaterThanOrEqual(0.8);
+      expect(styleAwning.metalness).toBe(0);
+      expect(styleAwning.emissiveIntensity).toBe(0);
+      expect(styleAwning.vertexColors).toBe(true);
+    }
+
+    generator.dispose();
+  });
+
+  it('seals every building archetype shadow-casting occluder continuously from y=0 to totalHeight', () => {
+    const generator = new ManhattanBuildingGenerator();
+
+    for (const style of ARCHITECTURAL_STYLES) {
+      const config = {
+        widthBays: 6,
+        depthBays: 6,
+        floorCount: 14,
+        setbackSteps: style === 'art-deco' ? 2 : 1,
+        style,
+        seed: 314,
+      };
+      const layout = computeTierLayout(config);
+      const building = generator.generate(config);
+
+      const intervals: Array<[number, number]> = [];
+      building.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.castShadow && obj.name === 'building-core') {
+          const minY = obj.position.y - obj.scale.y * 0.5;
+          const maxY = obj.position.y + obj.scale.y * 0.5;
+          intervals.push([minY, maxY]);
+        }
+      });
+
+      expect(intervals.length).toBeGreaterThan(0);
+      intervals.sort((a, b) => a[0] - b[0]);
+      expect(intervals[0][0]).toBeCloseTo(0, 4);
+      let coveredTop = intervals[0][1];
+      for (let i = 1; i < intervals.length; i++) {
+        // No vertical gap allowed between consecutive shadow-casting tiers.
+        expect(intervals[i][0]).toBeLessThanOrEqual(coveredTop + 1e-3);
+        coveredTop = Math.max(coveredTop, intervals[i][1]);
+      }
+      expect(coveredTop).toBeCloseTo(layout.totalHeight, 3);
+    }
 
     generator.dispose();
   });

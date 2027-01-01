@@ -18,7 +18,7 @@ import { runLodSilhouetteAudit } from './debug/lodSilhouetteAudit';
 import { DebugMenu, type PropTransitionAuditReport } from './debug/debugMenu';
 import { updateAnalyticNightUniforms } from './lighting/analyticNightLighting';
 import { TimeOfDayController, applyTimeOfDay } from './lighting/timeOfDayRig';
-import { FAA_BEACON_UNIFORMS, ManhattanBuildingGenerator } from './world/manhattan/ManhattanBuildingGenerator';
+import { FAA_BEACON_UNIFORMS } from './world/manhattan/ManhattanBuildingGenerator';
 import { detectOverlappingGeometry } from './debug/overlapDetector';
 import { cellKey, worldToCell } from './world/cityLayout';
 import {
@@ -1243,83 +1243,14 @@ if (import.meta.env.DEV) {
       drawCalls: sceneRenderStats.calls,
       triangles: sceneRenderStats.triangles,
       horizonTotalTriangles: horizonStats.totalTriangles,
-      horizonVisibleTriangles: horizonStats.visibleTriangles,
-      horizonVisibleInstances: horizonStats.visibleTriangles / 10,
+      horizonFineBoundsVisibleEstimateTriangles: horizonStats.fineBoundsVisibleEstimateTriangles,
+      horizonFineBoundsVisibleEstimateInstances: horizonStats.fineBoundsVisibleEstimateInstances,
     };
     camera.position.copy(prevPos);
     camera.quaternion.copy(prevQuat);
     camera.fov = prevFov;
     camera.updateProjectionMatrix();
     return { dataUrl, perf };
-  };
-  devWin.__captureAnalyticUpperFacadeComparison = () => {
-    const previousPosition = camera.position.clone();
-    const previousQuaternion = camera.quaternion.clone();
-    const previousFov = camera.fov;
-    const previousEnabled = CITY_CONFIG.streaming.analyticArtDecoUpperWalls;
-    const previousCityVisible = cityStreamer.group.visible;
-    const previousHorizonVisible = horizonImpostors.mesh.visible;
-    const previousGroundVisible = infiniteGround.mesh.visible;
-    const views = {
-      upward25m: { position: [0, 10, 40], target: [0, 58, 8], fov: 58 },
-      grazingAvenue: { position: [0, 12, 110], target: [0, 48, -12], fov: 58 },
-      mid150m: { position: [0, 55, 175], target: [0, 42, 0], fov: 54 },
-    } as const;
-    const captures: Record<string, string> = {};
-    const renderMetrics: Record<string, { renderSubmitMs: number; programs: number; drawCalls: number; triangles: number }> = {};
-    const generator = new ManhattanBuildingGenerator(undefined, config);
-    try {
-      cityStreamer.group.visible = false;
-      horizonImpostors.mesh.visible = false;
-      infiniteGround.mesh.visible = false;
-      for (const enabled of [false, true]) {
-        CITY_CONFIG.streaming.analyticArtDecoUpperWalls = enabled;
-        const building = generator.generate({
-          widthBays: 6,
-          depthBays: 6,
-          floorCount: 20,
-          setbackSteps: 1,
-          style: 'art-deco',
-          seed: 4201,
-        });
-        building.position.set(0, 0, 0);
-        scene.add(building);
-        for (const [viewName, view] of Object.entries(views)) {
-          camera.position.set(view.position[0], view.position[1], view.position[2]);
-          camera.lookAt(view.target[0], view.target[1], view.target[2]);
-          camera.fov = view.fov;
-          camera.updateProjectionMatrix();
-          camera.updateMatrixWorld(true);
-          cityStreamer.updateFrustum(camera);
-          horizonImpostors.updateFrustumVisibility(camera);
-          renderer.info.reset();
-          const renderStart = performance.now();
-          composer.render();
-          const captureKey = `${enabled ? 'after' : 'before'}_${viewName}`;
-          renderMetrics[captureKey] = {
-            renderSubmitMs: performance.now() - renderStart,
-            programs: renderer.info.programs?.length ?? 0,
-            drawCalls: sceneRenderStats.calls,
-            triangles: sceneRenderStats.triangles,
-          };
-          captures[captureKey] = renderer.domElement.toDataURL('image/png');
-        }
-        scene.remove(building);
-      }
-      return { captures, renderMetrics };
-    } finally {
-      generator.dispose();
-      CITY_CONFIG.streaming.analyticArtDecoUpperWalls = previousEnabled;
-      cityStreamer.group.visible = previousCityVisible;
-      horizonImpostors.mesh.visible = previousHorizonVisible;
-      infiniteGround.mesh.visible = previousGroundVisible;
-      camera.position.copy(previousPosition);
-      camera.quaternion.copy(previousQuaternion);
-      camera.fov = previousFov;
-      camera.updateProjectionMatrix();
-      camera.updateMatrixWorld(true);
-      horizonImpostors.updateFrustumVisibility(camera);
-    }
   };
   const urlParams = new URLSearchParams(window.location.search);
   const vcRaw = urlParams.get('visualConfig');
@@ -1572,15 +1503,80 @@ if (import.meta.env.DEV) {
             frameIndex,
             totalTriangles: cull.totalTriangles,
             sectorCandidateTriangles: cull.sectorCandidateTriangles,
-            visibleTriangles: cull.visibleTriangles,
-            culledTriangles: cull.culledTriangles,
-            culledPct: cull.totalTriangles > 0 ? (cull.culledTriangles / cull.totalTriangles) * 100 : 0,
+            sectorCulledTriangles: cull.sectorCulledTriangles,
+            fineBoundsVisibleEstimateTriangles: cull.fineBoundsVisibleEstimateTriangles,
+            fineBoundsVisibleEstimateInstances: cull.fineBoundsVisibleEstimateInstances,
+            fineBoundsCulledEstimateTriangles: cull.fineBoundsCulledEstimateTriangles,
+            // `sectorCulledPct` reflects triangles removed from Three's draw submission.
+            // `fineBoundsCulledPct` is a vertex-stage visibility estimate only.
+            sectorCulledPct: cull.totalTriangles > 0 ? (cull.sectorCulledTriangles / cull.totalTriangles) * 100 : 0,
+            fineBoundsCulledPct: cull.totalTriangles > 0 ? (cull.fineBoundsCulledEstimateTriangles / cull.totalTriangles) * 100 : 0,
             visibleSectors: cull.visibleSectors,
           });
         }
         frameMetrics.push({ frameIndex, speedKmh, renderSubmitMs, committedShellCells, committedDetailCells: cityStreamer.getCommittedDetailCellCount(), missingNearPropCells: missingNearPropCellKeys.length, missingNearPropCellKeys: missingNearPropCellKeys.join('|'), urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey() ?? '', uploadedBytes, cityUploadedBytes, horizonUploadedBytes, maxSubframeUploadedBytes, cityBytesAtUploadPeak, horizonBytesAtUploadPeak, maxSubframeCityUploadedBytes, maxSubframeHorizonUploadedBytes, maxIdleCityUploadedBytes, idleCitySubframes, pendingVisualChunks: cityStreamer.getPendingVisualCount(), oscillations, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
       }
       const horizonSectorCull = horizonImpostors.getSectorCullStatsForAudit(camera);
+      camera.updateMatrixWorld(true);
+      const cityFrustum = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      );
+      const cityPoolFrustumTotals = new Map<string, {
+        totalTriangles: number;
+        frustumCandidateTriangles: number;
+        chunkKeys: Set<string>;
+        candidateChunkKeys: Set<string>;
+      }>();
+      let totalCityPoolTriangles = 0;
+      let frustumCandidateCityTriangles = 0;
+      let totalCityChunks = 0;
+      let candidateCityChunks = 0;
+      for (const key of cityStreamer.getMountedCellKeysForAudit()) {
+        const bounds = cityStreamer.getChunkAuditBounds(key);
+        if (!bounds) continue;
+        const candidate = cityFrustum.intersectsBox(bounds);
+        totalCityChunks++;
+        if (candidate) candidateCityChunks++;
+        for (const slice of cityStreamer.getChunkAuditSlices(key)) {
+          const triangles = Number(slice.triangles ?? 0);
+          if (triangles <= 0) continue;
+          const poolName = String(slice.poolName ?? 'unknown');
+          const row = cityPoolFrustumTotals.get(poolName) ?? {
+            totalTriangles: 0,
+            frustumCandidateTriangles: 0,
+            chunkKeys: new Set<string>(),
+            candidateChunkKeys: new Set<string>(),
+          };
+          row.totalTriangles += triangles;
+          row.chunkKeys.add(key);
+          totalCityPoolTriangles += triangles;
+          if (candidate) {
+            row.frustumCandidateTriangles += triangles;
+            row.candidateChunkKeys.add(key);
+            frustumCandidateCityTriangles += triangles;
+          }
+          cityPoolFrustumTotals.set(poolName, row);
+        }
+      }
+      const cityPoolFrustumAudit = {
+        method: 'per-cell world Box3 intersection with the final audit camera frustum; conservative candidate count before occlusion',
+        totalCityChunks,
+        candidateCityChunks,
+        culledCityChunks: Math.max(0, totalCityChunks - candidateCityChunks),
+        totalCityPoolTriangles,
+        frustumCandidateCityTriangles,
+        frustumCandidateTrianglePct: totalCityPoolTriangles > 0 ? (frustumCandidateCityTriangles / totalCityPoolTriangles) * 100 : 0,
+        topPools: [...cityPoolFrustumTotals.entries()]
+          .map(([poolName, values]) => ({
+            poolName,
+            totalTriangles: values.totalTriangles,
+            frustumCandidateTriangles: values.frustumCandidateTriangles,
+            chunks: values.chunkKeys.size,
+            candidateChunks: values.candidateChunkKeys.size,
+          }))
+          .sort((a, b) => b.totalTriangles - a.totalTriangles)
+          .slice(0, 20),
+      };
       const renderSubmitSamples = frameMetrics.map((frame) => Number(frame.renderSubmitMs)).sort((a, b) => a - b);
       return {
         mode,
@@ -1589,7 +1585,9 @@ if (import.meta.env.DEV) {
         frameMetrics,
         horizonCullSamples,
         livePoolAudit: cityStreamer.getLivePoolAuditSummary(),
+        liveRenderBreakdown: computeRenderBreakdown(scene, renderer, camera, sceneRenderStats, useBloom()),
         horizonSectorCull,
+        cityPoolFrustumAudit,
         meanRenderSubmitMs: renderSubmitSamples.reduce((sum, value) => sum + value, 0) / renderSubmitSamples.length,
         p95RenderSubmitMs: renderSubmitSamples[Math.floor(renderSubmitSamples.length * 0.95)] ?? 0,
         maxPrograms: Math.max(...frameMetrics.map((frame) => Number(frame.programs))),

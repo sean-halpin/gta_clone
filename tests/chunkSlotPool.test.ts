@@ -18,6 +18,14 @@ describe('ChunkSlotPool & dirty-range GPU uploads', () => {
     pool.release('0,0');
     expect(pool.freeSlices).toBe(1);
     expect(pool.activeInstances).toBe(15);
+    expect(pool.getStats()).toEqual({
+      capacity: 100,
+      highWater: 45,
+      activeCount: 15,
+      freeWithinHighWater: 30,
+      trailingCapacity: 55,
+      freeRangeCount: 1,
+    });
 
     // Allocate 20 -> reuses [0, 20) from coalesced free slice without bumping highWater
     const d = pool.allocate('3,0', 20)!;

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
-import { DEFAULT_CITY_CONFIG, getCellSize, type CityConfig } from '../config';
 import {
   computeNightFactor,
   injectAnalyticNightLighting,
@@ -29,7 +28,7 @@ import {
   createWindowBay,
   disposeModuleSet,
 } from './facadeFactories';
-import { ensureSequentialIndex, ensureVertexColors, stripHiddenBottomFaces } from './geometryUtils';
+import { ensureSequentialIndex, ensureVertexColors, stripHiddenBottomFaces, stripHiddenTopFaces } from './geometryUtils';
 import {
   StyleWindowBatch,
   createStorefrontInteriorTexture,
@@ -39,7 +38,6 @@ import {
 } from './interiorWindows';
 import { getFacadeBayIndex, WINDOW_BLUEPRINT } from '../../lighting/facadeLighting';
 import { ManhattanMaterialLibrary, type StyleMaterialSet } from './materials';
-import { createAnalyticUpperFacadeGeometry, createAnalyticUpperFacadeMaterial } from './analyticUpperFacade';
 import {
   ARCHITECTURAL_STYLES,
   type ArchitecturalStyle,
@@ -466,39 +464,42 @@ function createShadedCoreBoxGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
+function createShadedShaftCoreGeometry(): THREE.BufferGeometry {
+  // Keep the top face intact so every shadow-casting tier is watertight from
+  // above (the roof slab sits 0.02m proud of this cap with castShadow = false).
+  return createShadedCoreBoxGeometry();
+}
+
 export class ManhattanBuildingGenerator {
   readonly materials: ManhattanMaterialLibrary;
   private readonly cache = new Map<ArchitecturalStyle, StyleAssetCache>();
   private readonly unitBoxGeometry = createShadedCoreBoxGeometry();
+  // The podium shell meets the first shaft tier at baseHeight. Its top cap is
+  // enclosed beneath that tier and never contributes an exterior surface.
+  private readonly baseCoreGeometry = stripHiddenTopFaces(createShadedCoreBoxGeometry());
+  private readonly shaftCoreGeometry = createShadedShaftCoreGeometry();
   private readonly storefrontGeometry = new THREE.PlaneGeometry(WINDOW_BLUEPRINT.storefront.width, WINDOW_BLUEPRINT.storefront.height);
   private readonly storefrontAtlasTexture: THREE.Texture;
   private readonly storefrontMaterial: THREE.ShaderMaterial;
   private readonly faaBeaconGeometry = new THREE.SphereGeometry(0.32, 6, 4);
   private readonly faaBeaconMaterial: THREE.ShaderMaterial;
-  private readonly analyticUpperFacadeGeometry = new Map<string, THREE.BufferGeometry>();
-  private readonly analyticUpperFacadeMaterial: THREE.MeshStandardMaterial;
   private readonly awningGeometry: THREE.BufferGeometry;
   private readonly awningMaterial = injectAnalyticNightLighting(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.9,
+      color: 0xc7c7c7,
+      roughness: 0.92,
       metalness: 0.0,
-      envMapIntensity: 0.5,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      envMapIntensity: 0.25,
+      vertexColors: true,
     }),
-    { streetScale: 1.0, storefrontScale: 1.25, distanceFade: true },
+    { streetScale: 0.55, storefrontScale: 0.45, distanceFade: true },
   );
   private readonly dummy = new THREE.Object3D();
 
-  constructor(materials?: ManhattanMaterialLibrary, cityConfig: CityConfig = DEFAULT_CITY_CONFIG) {
+  constructor(materials?: ManhattanMaterialLibrary) {
     this.materials = materials ?? new ManhattanMaterialLibrary();
-    this.analyticUpperFacadeMaterial = createAnalyticUpperFacadeMaterial(
-      this.materials.get('art-deco').wall,
-      this.materials.get('art-deco').trim.color,
-      this.materials.get('art-deco').spandrel.color,
-      cityConfig.seed,
-      getCellSize(cityConfig),
-      CITY_CONFIG.streetscape.sidewalkHeight,
-    );
     this.storefrontAtlasTexture = createStorefrontInteriorTexture();
     this.storefrontMaterial = createStorefrontWindowMaterial(this.storefrontAtlasTexture);
     this.faaBeaconMaterial = new THREE.ShaderMaterial({
@@ -548,7 +549,7 @@ export class ManhattanBuildingGenerator {
     awningExtrude.translate(0, 0, -awWidth / 2);
     awningExtrude.rotateY(-Math.PI / 2);
     awningExtrude.translate(0, METRIC.baseFloorHeight - 1.25, 0.42);
-    this.awningGeometry = ensureSequentialIndex(awningExtrude);
+    this.awningGeometry = ensureVertexColors(ensureSequentialIndex(awningExtrude));
 
     for (const style of ARCHITECTURAL_STYLES) {
       this.cache.set(style, {
@@ -594,34 +595,11 @@ export class ManhattanBuildingGenerator {
           CITY_CONFIG.crowns,
         )
       : null;
-    const analyticUpperWalls = style === 'art-deco' &&
-      CITY_CONFIG.streaming.analyticArtDecoUpperWalls &&
-      (crownDecision === null || crownDecision.type === 'parapet');
 
     const group = new THREE.Group();
     const buildingId = `manhattan-${style}-${seed}`;
     group.name = buildingId;
     const slotTracker = new SlotOccupancyTracker();
-
-    const addAnalyticUpperFace = (
-      width: number, height: number, x: number, y: number, z: number, rotY: number,
-      bayCount: number, floorBase: number, floors: number,
-    ) => {
-      const geometryKey = `${bayCount}:${floorBase}:${floors}`;
-      let geometry = this.analyticUpperFacadeGeometry.get(geometryKey);
-      if (!geometry) {
-        geometry = createAnalyticUpperFacadeGeometry(bayCount, floorBase, floors);
-        this.analyticUpperFacadeGeometry.set(geometryKey, geometry);
-      }
-      const face = new THREE.Mesh(geometry, this.analyticUpperFacadeMaterial);
-      face.name = 'analytic-upper-wall';
-      face.position.set(x, y, z);
-      face.rotation.y = rotY;
-      face.scale.set(width, height, 1);
-      face.castShadow = false;
-      face.receiveShadow = true;
-      group.add(face);
-    };
 
     // Collect instanced transform matrices per module category.
     const entranceMatrices: THREE.Matrix4[] = [];
@@ -704,7 +682,7 @@ export class ManhattanBuildingGenerator {
     // ------------------------------------------------------------------
     const baseW = config.widthBays * bayW;
     const baseD = config.depthBays * bayW;
-    const baseCore = new THREE.Mesh(this.unitBoxGeometry, matSet.baseWall);
+    const baseCore = new THREE.Mesh(this.baseCoreGeometry, matSet.baseWall);
     baseCore.name = 'building-base-core';
     baseCore.scale.set(baseW - 0.1, layout.baseHeight, baseD - 0.1);
     baseCore.position.y = layout.baseHeight / 2;
@@ -767,10 +745,14 @@ export class ManhattanBuildingGenerator {
       const halfD = tierD / 2;
 
       // Solid opaque interior core so no gaps show behind window recesses.
-      const core = new THREE.Mesh(this.unitBoxGeometry, matSet.wall);
+      // For tier 0, extend down to y = 0 strictly inside baseCore (0.01m inset)
+      // to seal the ground-floor shadow volume with zero extra draw calls.
+      const core = new THREE.Mesh(this.shaftCoreGeometry, matSet.wall);
       core.name = 'building-core';
-      core.scale.set(tierW - 0.12, tier.height, tierD - 0.12);
-      core.position.set(tier.offsetX, tier.startY + tier.height / 2, tier.offsetZ);
+      const coreStartY = tierIndex === 0 ? 0 : tier.startY;
+      const coreHeight = tierIndex === 0 ? tier.startY + tier.height : tier.height;
+      core.scale.set(tierW - 0.12, coreHeight, tierD - 0.12);
+      core.position.set(tier.offsetX, coreStartY + coreHeight / 2, tier.offsetZ);
       core.castShadow = true;
       core.receiveShadow = true;
       group.add(core);
@@ -789,21 +771,11 @@ export class ManhattanBuildingGenerator {
       const isTopTier = tierIndex === layout.shaftTiers.length - 1;
 
       // Single unbroken full-tier-height corner columns (18x fewer triangles, permanent across all LODs).
-      if (style !== 'international' && !analyticUpperWalls) {
+      if (style !== 'international') {
         cornerMatrices.push(makeMatrix(tier.offsetX - halfW, tier.startY, tier.offsetZ + halfD, 0, tier.floors));
         cornerMatrices.push(makeMatrix(tier.offsetX + halfW, tier.startY, tier.offsetZ + halfD, 0, tier.floors));
         cornerMatrices.push(makeMatrix(tier.offsetX - halfW, tier.startY, tier.offsetZ - halfD, 0, tier.floors));
         cornerMatrices.push(makeMatrix(tier.offsetX + halfW, tier.startY, tier.offsetZ - halfD, 0, tier.floors));
-      }
-
-      if (analyticUpperWalls) {
-        const midY = tier.startY + tier.height * 0.5;
-        const edge = 0.065;
-        const floorBase = Math.round((tier.startY - layout.baseHeight) / floorH);
-        addAnalyticUpperFace(tierW, tier.height, tier.offsetX, midY, tier.offsetZ + halfD + edge, 0, tier.widthBays, floorBase, tier.floors);
-        addAnalyticUpperFace(tierW, tier.height, tier.offsetX, midY, tier.offsetZ - halfD - edge, Math.PI, tier.widthBays, floorBase, tier.floors);
-        addAnalyticUpperFace(tierD, tier.height, tier.offsetX + halfW + edge, midY, tier.offsetZ, Math.PI / 2, tier.depthBays, floorBase, tier.floors);
-        addAnalyticUpperFace(tierD, tier.height, tier.offsetX - halfW - edge, midY, tier.offsetZ, -Math.PI / 2, tier.depthBays, floorBase, tier.floors);
       }
 
       // Choose a fire-escape bay column for Beaux-Arts rear/side facades.
@@ -811,11 +783,10 @@ export class ManhattanBuildingGenerator {
       const fireEscapeBayIndex = Math.floor(tier.depthBays / 2);
 
       forEachPerimeterBay(tier.widthBays, tier.depthBays, tier.offsetX, tier.offsetZ, (face, i, count, x, z, rotY) => {
-        // The prototype replaces repeated upper Art Deco facade attachments with four analytic quads.
-        if (!analyticUpperWalls) spandrelColumnMatrices.push(makeMatrix(x, tier.startY, z, rotY, tier.floors));
+        spandrelColumnMatrices.push(makeMatrix(x, tier.startY, z, rotY, tier.floors));
 
         // Single unbroken vertical pier running from tier base to tier top (12-24 tris, 18x fewer tris).
-        if (!analyticUpperWalls && i < count - 1) {
+        if (i < count - 1) {
           const offset = bayW / 2;
           const px = x + Math.cos(rotY) * offset;
           const pz = z - Math.sin(rotY) * offset;
@@ -823,7 +794,7 @@ export class ManhattanBuildingGenerator {
         }
 
         // Art Deco fluted pilasters & International I-beam ribs run unbroken full tier height (18x fewer tris).
-        if (!analyticUpperWalls && style !== 'beaux-arts') {
+        if (style !== 'beaux-arts') {
           windowMatrices.push(makeMatrix(x, tier.startY, z, rotY, tier.floors));
         }
 
@@ -837,7 +808,7 @@ export class ManhattanBuildingGenerator {
           // Queue parallax interior-mapped window quad recessed behind mullions/masonry.
           const planeOffset = getWindowPlaneOffset(style);
           const centerY = getWindowCenterY(style);
-          if (!analyticUpperWalls) windowPlacements.push({
+          windowPlacements.push({
             x: x + Math.sin(rotY) * planeOffset,
             y: fy + centerY,
             z: z + Math.cos(rotY) * planeOffset,
@@ -870,7 +841,7 @@ export class ManhattanBuildingGenerator {
       });
 
       // Full-width periodic belt bars + closed 90-degree corner caps every 6 floors on taller shafts.
-      if (style !== 'international' && !analyticUpperWalls) {
+      if (style !== 'international') {
         for (let f = 6; f < tier.floors; f += 6) {
           const fy = tier.startY + f * floorH;
           pushFullWidthBelt(tier.widthBays, tier.depthBays, tier.offsetX, tier.offsetZ, fy);
@@ -1185,7 +1156,6 @@ export class ManhattanBuildingGenerator {
 
   applyLiveConfig(): void {
     const nightFactor = computeNightFactor();
-    this.analyticUpperFacadeMaterial.envMapIntensity = CITY_CONFIG.lighting.envMapIntensity;
     FAA_BEACON_UNIFORMS.uNightFactor.value = nightFactor;
     this.faaBeaconMaterial.visible = CITY_CONFIG.crowns.faaBeaconsEnabled;
     const skyCol = new THREE.Color(CITY_CONFIG.skyDome.horizonColor);
@@ -1262,15 +1232,14 @@ export class ManhattanBuildingGenerator {
 
   dispose(): void {
     this.unitBoxGeometry.dispose();
+    this.baseCoreGeometry.dispose();
+    this.shaftCoreGeometry.dispose();
     this.storefrontGeometry.dispose();
     this.storefrontMaterial.dispose();
     this.storefrontAtlasTexture.dispose();
     this.faaBeaconGeometry.dispose();
     this.faaBeaconMaterial.dispose();
     this.awningGeometry.dispose();
-    for (const geometry of this.analyticUpperFacadeGeometry.values()) geometry.dispose();
-    this.analyticUpperFacadeGeometry.clear();
-    this.analyticUpperFacadeMaterial.dispose();
     this.awningMaterial.dispose();
     for (const assets of this.cache.values()) {
       disposeModuleSet(assets.windowBay);

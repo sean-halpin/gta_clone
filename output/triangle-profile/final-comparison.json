@@ -1,0 +1,451 @@
+{
+  "generatedAt": "2027-01-01T17:04:37.906Z",
+  "method": "Historical full-ring baseline compared with the latest post-fix rooftop motion capture. Renderer totals are exact submitted primitives; per-cell candidate and horizon fine-bound counts are conservative visibility estimates and are not renderer.info reductions.",
+  "before": {
+    "totalTriangles": 2303329,
+    "cityTriangles": 1087819,
+    "horizonTriangles": 1215510,
+    "mainCalls": 89,
+    "shadowCalls": 3,
+    "shadowTriangles": 8738,
+    "programCount": 46,
+    "maxDrawCalls": 93,
+    "maxPrograms": 46,
+    "top15": [
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 405170,
+        "mainCalls": 5,
+        "shadowCallsPerRebake": 0,
+        "instances": 40517
+      },
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor-swap-blend",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "horizon-impostor-swap-blend",
+        "triangles": 405170,
+        "mainCalls": 5,
+        "shadowCallsPerRebake": 0,
+        "instances": 40517
+      },
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor-swap-depth",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "horizon-impostor-swap-depth",
+        "triangles": 405170,
+        "mainCalls": 5,
+        "shadowCallsPerRebake": 0,
+        "instances": 40517
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "building-base-core",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 157306,
+        "mainCalls": 3,
+        "shadowCallsPerRebake": 0,
+        "instances": 3
+      },
+      {
+        "tier": "PROP",
+        "name": "prop-parked-car-coupe",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 93420,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 45
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "pier-wall",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 70616,
+        "mainCalls": 2,
+        "shadowCallsPerRebake": 0,
+        "instances": 2
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "spandrel-column-spandrel",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 65952,
+        "mainCalls": 3,
+        "shadowCallsPerRebake": 0,
+        "instances": 3
+      },
+      {
+        "tier": "DETAIL",
+        "name": "entrance-metal",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 62780,
+        "mainCalls": 3,
+        "shadowCallsPerRebake": 0,
+        "instances": 3
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "interior-windows-beaux-arts",
+        "materialType": "ShaderMaterial",
+        "materialName": "",
+        "triangles": 58832,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 29416
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "interior-windows-international",
+        "materialType": "ShaderMaterial",
+        "materialName": "",
+        "triangles": 51904,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 25952
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "setback-cap-trim",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 46698,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 1
+      },
+      {
+        "tier": "DETAIL",
+        "name": "belt-trim",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 45720,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 1
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "rusticated-trim",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 44526,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 1
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "setback-cap-accent",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 43920,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 1
+      },
+      {
+        "tier": "DETAIL",
+        "name": "entrance-trim",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 33972,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 1
+      }
+    ],
+    "meanRenderSubmitMs": 0.9573333295186364,
+    "p95RenderSubmitMs": 1.1,
+    "maxUploadBytes": 275340,
+    "maxIdleCityUploadBytes": 0,
+    "minHorizonInstances": 58405,
+    "maxHorizonInstances": 59036,
+    "horizonCullPct": {
+      "min": 71.19982377958894,
+      "max": 71.86631885629107
+    }
+  },
+  "after": {
+    "totalTriangles": 1493267,
+    "cityActiveTriangles": 739046,
+    "citySubmittedTriangles": 1083614,
+    "cityFrustumCandidateTriangles": 230538,
+    "cityAllocatorFreeTriangles": 289044,
+    "cityQuarantinedTriangles": 55524,
+    "cityUnaccountedInactiveTriangles": 0,
+    "horizonSectorTotalTriangles": 590170,
+    "horizonSectorSubmittedTriangles": 403490,
+    "horizonSectorCandidateTriangles": 403490,
+    "horizonFineBoundsVisibleEstimateTriangles": 167750,
+    "mainCalls": 82,
+    "shadowCalls": 3,
+    "shadowTriangles": 7776,
+    "maxDrawCalls": 87,
+    "maxPrograms": 45,
+    "maxUploadedBufferBytes": 276156,
+    "idleCityUploadBytes": 0,
+    "meanRenderSubmitMs": 1.0053333179155983,
+    "p95RenderSubmitMs": 1.119999933242798,
+    "horizonRetentionPct": 98.93116064774036,
+    "sectorCullPct": 31.631563786705527,
+    "fineBoundsCullEstimatePct": 71.57598658013792,
+    "top15": [
+      {
+        "tier": "CORE_SHELL",
+        "name": "building-base-core",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 110090,
+        "mainCalls": 2,
+        "instances": 2
+      },
+      {
+        "tier": "PROP",
+        "name": "prop-parked-car-coupe",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 89268,
+        "mainCalls": 1,
+        "instances": 43
+      },
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor-sector-2",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 88340,
+        "mainCalls": 1,
+        "instances": 8834
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "pier-wall",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 86100,
+        "mainCalls": 2,
+        "instances": 2
+      },
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor-sector-3",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 85850,
+        "mainCalls": 1,
+        "instances": 8585
+      },
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor-sector-1",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 83870,
+        "mainCalls": 1,
+        "instances": 8387
+      },
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor-sector-4",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 73970,
+        "mainCalls": 1,
+        "instances": 7397
+      },
+      {
+        "tier": "HORIZON",
+        "name": "horizon-impostor-sector-0",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 73140,
+        "mainCalls": 1,
+        "instances": 7314
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "rusticated-trim",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 59394,
+        "mainCalls": 1,
+        "instances": 1
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "interior-windows-beaux-arts",
+        "materialType": "ShaderMaterial",
+        "triangles": 59248,
+        "mainCalls": 1,
+        "instances": 29624
+      },
+      {
+        "tier": "DETAIL",
+        "name": "entrance-metal",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 58832,
+        "mainCalls": 2,
+        "instances": 2
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "building-base-core",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 49724,
+        "mainCalls": 1,
+        "instances": 1
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "setback-cap-trim",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 46750,
+        "mainCalls": 1,
+        "instances": 1
+      },
+      {
+        "tier": "CORE_SHELL",
+        "name": "spandrel-column-spandrel",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 44064,
+        "mainCalls": 2,
+        "instances": 2
+      },
+      {
+        "tier": "DETAIL",
+        "name": "belt-trim",
+        "materialType": "MeshStandardMaterial",
+        "triangles": 41064,
+        "mainCalls": 1,
+        "instances": 1
+      }
+    ]
+  },
+  "delta": {
+    "trianglesRemoved": 810062,
+    "mainCallsRemoved": 7,
+    "programsRemoved": 1
+  },
+  "latestTop15": [
+    {
+      "tier": "CORE_SHELL",
+      "name": "building-base-core",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 110090,
+      "mainCalls": 2,
+      "instances": 2
+    },
+    {
+      "tier": "PROP",
+      "name": "prop-parked-car-coupe",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 89268,
+      "mainCalls": 1,
+      "instances": 43
+    },
+    {
+      "tier": "HORIZON",
+      "name": "horizon-impostor-sector-2",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 88340,
+      "mainCalls": 1,
+      "instances": 8834
+    },
+    {
+      "tier": "CORE_SHELL",
+      "name": "pier-wall",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 86100,
+      "mainCalls": 2,
+      "instances": 2
+    },
+    {
+      "tier": "HORIZON",
+      "name": "horizon-impostor-sector-3",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 85850,
+      "mainCalls": 1,
+      "instances": 8585
+    },
+    {
+      "tier": "HORIZON",
+      "name": "horizon-impostor-sector-1",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 83870,
+      "mainCalls": 1,
+      "instances": 8387
+    },
+    {
+      "tier": "HORIZON",
+      "name": "horizon-impostor-sector-4",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 73970,
+      "mainCalls": 1,
+      "instances": 7397
+    },
+    {
+      "tier": "HORIZON",
+      "name": "horizon-impostor-sector-0",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 73140,
+      "mainCalls": 1,
+      "instances": 7314
+    },
+    {
+      "tier": "CORE_SHELL",
+      "name": "rusticated-trim",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 59394,
+      "mainCalls": 1,
+      "instances": 1
+    },
+    {
+      "tier": "CORE_SHELL",
+      "name": "interior-windows-beaux-arts",
+      "materialType": "ShaderMaterial",
+      "triangles": 59248,
+      "mainCalls": 1,
+      "instances": 29624
+    },
+    {
+      "tier": "DETAIL",
+      "name": "entrance-metal",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 58832,
+      "mainCalls": 2,
+      "instances": 2
+    },
+    {
+      "tier": "CORE_SHELL",
+      "name": "building-base-core",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 49724,
+      "mainCalls": 1,
+      "instances": 1
+    },
+    {
+      "tier": "CORE_SHELL",
+      "name": "setback-cap-trim",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 46750,
+      "mainCalls": 1,
+      "instances": 1
+    },
+    {
+      "tier": "CORE_SHELL",
+      "name": "spandrel-column-spandrel",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 44064,
+      "mainCalls": 2,
+      "instances": 2
+    },
+    {
+      "tier": "DETAIL",
+      "name": "belt-trim",
+      "materialType": "MeshStandardMaterial",
+      "triangles": 41064,
+      "mainCalls": 1,
+      "instances": 1
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { classifyCityPoolCategory } from '../world/cityBatchPool';
 
 export interface BreakdownRow {
   name: string;
@@ -11,6 +12,7 @@ export interface BreakdownRow {
 
 export interface RenderInventoryDrawRow {
   subsystem: string;
+  tier: 'HORIZON' | 'CORE_SHELL' | 'DETAIL' | 'PROP' | 'OTHER';
   name: string;
   geometryKind: 'merged' | 'instanced' | 'mesh';
   materialType: string;
@@ -20,6 +22,8 @@ export interface RenderInventoryDrawRow {
   hasOnBeforeCompilePatch: boolean;
   castShadow: boolean;
   receiveShadow: boolean;
+  frustumCulled: boolean;
+  mainFrustumVisible: boolean;
   objectCount: number;
   instances: number;
   triangles: number;
@@ -89,6 +93,16 @@ function renderSubsystem(obj: THREE.Mesh): string {
   return 'other';
 }
 
+function renderTier(obj: THREE.Mesh): RenderInventoryDrawRow['tier'] {
+  if (renderSubsystem(obj) === 'HorizonImpostorManager') return 'HORIZON';
+  const poolCategory = classifyCityPoolCategory(obj.name);
+  if (poolCategory === 2) return 'DETAIL';
+  if (poolCategory === 1 || poolCategory === 4 || obj.name.startsWith('prop-')) return 'PROP';
+  if (renderSubsystem(obj) === 'roads-ground' || renderSubsystem(obj) === 'sky-atmosphere-postfx' ||
+      renderSubsystem(obj) === 'player-dynamic-vehicle' || renderSubsystem(obj) === 'debug-helpers') return 'OTHER';
+  return 'CORE_SHELL';
+}
+
 function buildFrustum(camera: THREE.Camera): THREE.Frustum {
   const frustum = new THREE.Frustum();
   frustum.setFromProjectionMatrix(
@@ -102,7 +116,7 @@ function summarize(rows: Map<string, BreakdownRow>) {
   return {
     calls: list.reduce((a, r) => a + r.calls, 0),
     triangles: list.reduce((a, r) => a + r.triangles, 0),
-    topByTriangles: [...list].sort((a, b) => b.triangles - a.triangles).slice(0, 10),
+    topByTriangles: [...list].sort((a, b) => b.triangles - a.triangles).slice(0, 15),
     topByCalls: [...list].sort((a, b) => b.calls - a.calls).slice(0, 10),
   };
 }
@@ -230,6 +244,7 @@ export function computeRenderBreakdown(
       if (!detail) {
         detail = {
           subsystem: renderSubsystem(obj),
+          tier: renderTier(obj),
           name,
           geometryKind: kind,
           materialType: material.type,
@@ -239,6 +254,8 @@ export function computeRenderBreakdown(
           hasOnBeforeCompilePatch: materialHasCompilePatch(material),
           castShadow: obj.castShadow,
           receiveShadow: obj.receiveShadow,
+          frustumCulled: obj.frustumCulled,
+          mainFrustumVisible: mainVisible,
           objectCount: 0,
           instances: 0,
           triangles: 0,
@@ -280,7 +297,10 @@ export function computeRenderBreakdown(
     },
     main: summarize(mainRows),
     shadow: summarize(shadowRows),
-    drawCalls: Array.from(drawRows.values()).sort((a, b) => a.name.localeCompare(b.name) || a.materialType.localeCompare(b.materialType)),
+    // Keep the exhaustive inventory directly actionable: largest triangle
+    // contributors first, with stable tie-breaking for comparable audit runs.
+    drawCalls: Array.from(drawRows.values()).sort((a, b) =>
+      b.triangles - a.triangles || a.name.localeCompare(b.name) || a.materialType.localeCompare(b.materialType)),
     programs,
     programCount: programs.length,
   };

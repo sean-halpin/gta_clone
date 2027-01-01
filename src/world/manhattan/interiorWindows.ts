@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS } from '../../lighting/atmosphere';
-import { ANALYTIC_NIGHT_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../../lighting/analyticNightLighting';
+import { ANALYTIC_NIGHT_UNIFORMS, CHUNK_VISIBILITY_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../../lighting/analyticNightLighting';
 import { FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL, ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT } from '../../lighting/facadeLighting';
 import { WINDOW_PANE_LIGHTING_GLSL } from '../../lighting/windowPaneLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../../lighting/horizonShadow';
 import { CHUNK_FADE_GLSL, spatialHash } from '../../utils/spatialHash';
+import { CHUNK_SLOT_VEC4_COUNT } from '../chunkLifecycle';
 import { registerAnisotropyTexture } from '../textureQuality';
 import { type ArchitecturalStyle, createSeededRandom } from './types';
 
@@ -66,12 +67,15 @@ export function getInteriorStyleVisuals(style: ArchitecturalStyle): Readonly<Int
 }
 
 const VERTEX_SHADER = /* glsl */ `
+  attribute float aChunkSlot;
   attribute float aBlindHeight;
   attribute float aLightState;
   attribute float aChunkFade;
   attribute float aWindowSeed;
   attribute vec4 aRoomKey; // low 24 seed bits, floor, oriented bay, high seed bits
   uniform float uStyleId;
+  uniform vec4 uChunkSlotVisible[${CHUNK_SLOT_VEC4_COUNT}];
+  uniform vec4 uChunkSlotFrustumVisible[${CHUNK_SLOT_VEC4_COUNT}];
   ${ROOM_OCCUPANCY_GLSL}
 
   varying vec2 vUv;
@@ -90,6 +94,19 @@ const VERTEX_SHADER = /* glsl */ `
   #include <fog_pars_vertex>
 
   void main() {
+    int slot = int(aChunkSlot + 0.5);
+    if (slot > 0 && slot < ${CHUNK_SLOT_VEC4_COUNT * 4}) {
+      int vecIndex = slot / 4;
+      int component = slot - vecIndex * 4;
+      vec4 lifecycle = uChunkSlotVisible[vecIndex];
+      float lifecycleVisible = component == 0 ? lifecycle.x : (component == 1 ? lifecycle.y : (component == 2 ? lifecycle.z : lifecycle.w));
+      vec4 frustum = uChunkSlotFrustumVisible[vecIndex];
+      float frustumVisible = component == 0 ? frustum.x : (component == 1 ? frustum.y : (component == 2 ? frustum.z : frustum.w));
+      if (lifecycleVisible < 0.5 || frustumVisible < 0.5) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+      }
+    }
     vUv = uv;
     bool sharedRoom = aRoomKey.x >= 0.0;
     vBlindHeight = sharedRoom ? (uStyleId < 2.5 ? facadeBlindHeight(aRoomKey) : 0.0) : aBlindHeight;
@@ -501,6 +518,8 @@ export function createInteriorWindowMaterial(
 
   // UniformsUtils.merge clones uniform values; restore direct texture & shared fog uniform references.
   uniforms.uAtlas.value = texture;
+  uniforms.uChunkSlotVisible = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible;
+  uniforms.uChunkSlotFrustumVisible = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible;
   uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
   Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;
@@ -886,6 +905,8 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
     },
   ]);
   uniforms.uAtlas.value = atlasTexture;
+  uniforms.uChunkSlotVisible = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible;
+  uniforms.uChunkSlotFrustumVisible = CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible;
   uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
   Object.assign(uniforms, FACADE_LIGHT_UNIFORMS);
   uniforms.uSkyView = ATMOSPHERE_UNIFORMS.uSkyView;

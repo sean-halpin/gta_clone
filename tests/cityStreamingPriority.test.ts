@@ -1,8 +1,46 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CITY_CONFIG, getCellSize } from '../src/world/config';
 import { CityStreamer, shouldStageDetailTier, writeNoclipStreamVectors, type NoclipStreamVectors } from '../src/world/cityStreamer';
+import { CHUNK_VISIBILITY_UNIFORMS } from '../src/lighting/analyticNightLighting';
 
 describe('CityStreamer close-range catch-up', () => {
+  it('updates per-slot frustum visibility while retaining the close safety radius', () => {
+    const streamer = new CityStreamer({ ...DEFAULT_CITY_CONFIG, viewRadius: 2 });
+    try {
+      streamer.update(0, 0, 0, 0, 0.5, 315 * 1024, 0, 0, 0, -1);
+      streamer.takeUploadedBufferBytes();
+      const camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1500);
+      camera.position.set(0, 32, 0);
+      camera.lookAt(0, 32, 300);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+      const readFlag = (values: THREE.Vector4[], slot: number) => {
+        const value = values[slot >> 2];
+        return [value.x, value.y, value.z, value.w][slot & 3];
+      };
+
+      let behindSlot = 0;
+      const safeSlot = streamer.getChunkUploadProgress('0,0').slotId;
+      for (const key of streamer.getMountedCellKeysForAudit()) {
+        const cz = Number(key.slice(key.indexOf(',') + 1));
+        const slot = streamer.getChunkUploadProgress(key).slotId;
+        if (slot <= 0) continue;
+        if (cz <= -2 && behindSlot === 0) behindSlot = slot;
+      }
+      expect(behindSlot).toBeGreaterThan(0);
+      expect(safeSlot).toBeGreaterThan(0);
+      const lifecycleBefore = readFlag(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value, behindSlot);
+      streamer.updateFrustum(camera);
+      expect(readFlag(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible.value, behindSlot)).toBe(0);
+      expect(readFlag(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible.value, safeSlot)).toBe(1);
+      // Frustum culling is independent from lifecycle/commit visibility.
+      expect(readFlag(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible.value, behindSlot)).toBe(lifecycleBefore);
+    } finally {
+      streamer.dispose();
+    }
+  });
+
   it('pre-stages forward detail through the padded fade radius, not just to the shader edge', () => {
     expect(shouldStageDetailTier(180, 195, true, 180, 0, 38)).toBe(true);
     expect(shouldStageDetailTier(194, 195, true, 194, 0, 38)).toBe(true);

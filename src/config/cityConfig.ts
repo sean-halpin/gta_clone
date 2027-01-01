@@ -345,7 +345,6 @@ export interface CityRuntimeConfig {
     chunkFadeDuration: number;
     deterministicWindowHash: boolean;
     shaderWindowTrim: boolean;
-    analyticArtDecoUpperWalls: boolean;
     analyticalMasonryRelief: boolean;
     vertexGeoMorphEnabled: boolean;
     detailFadeNear: number;
@@ -726,7 +725,6 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       chunkFadeDuration: 0.25,
       deterministicWindowHash: true,
       shaderWindowTrim: true,
-      analyticArtDecoUpperWalls: true,
       analyticalMasonryRelief: true,
       vertexGeoMorphEnabled: true,
       detailFadeNear: 115,

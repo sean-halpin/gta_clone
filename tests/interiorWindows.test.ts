@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { FACADE_BAY_STRIDE, ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT } from '../src/lighting/facadeLighting';
+import { CHUNK_VISIBILITY_UNIFORMS } from '../src/lighting/analyticNightLighting';
 import { HorizonImpostorManager } from '../src/world/horizonImpostors';
 import { ManhattanBuildingGenerator } from '../src/world/manhattan/ManhattanBuildingGenerator';
 import { CityStreamer } from '../src/world/cityStreamer';
@@ -27,7 +28,11 @@ describe('interiorWindows', () => {
       expect(material.uniforms.fogNear).toBeDefined();
       expect(material.uniforms.fogFar).toBeDefined();
       expect(material.uniforms.uRoomDepth.value).toBeGreaterThan(0);
+      expect(material.uniforms.uChunkSlotVisible).toBe(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotVisible);
+      expect(material.uniforms.uChunkSlotFrustumVisible).toBe(CHUNK_VISIBILITY_UNIFORMS.uChunkSlotFrustumVisible);
 
+      expect(material.vertexShader).toContain('attribute float aChunkSlot;');
+      expect(material.vertexShader).toContain('frustumVisible < 0.5');
       expect(material.vertexShader).toContain('aBlindHeight');
       expect(material.vertexShader).toContain('aLightState');
       expect(material.vertexShader).toContain('mvPosition');

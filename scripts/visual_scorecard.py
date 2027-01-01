@@ -354,13 +354,13 @@ def evaluate_gates(scorecard: dict) -> dict:
         "threshold": f"<= {GATE_SILHOUETTE_PCT}%",
         "pass": worst_sil <= GATE_SILHOUETTE_PCT,
     })
-    # Read actual frustum-visible horizon instances emitted by the browser. The
-    # old image-color heuristic counted the infinite-ground road grid as buildings.
-    h_instances = int(scorecard.get("horizonVisibleInstances", 0))
+    # Gate on the fine-bound horizon visibility estimate. Image-color heuristics
+    # counted the infinite-ground road grid as buildings.
+    h_instances = int(scorecard.get("horizonVisibleInstancesEstimate", 0))
     checks.append({
-        "name": "horizon_visible_instances",
+        "name": "horizon_visible_instances_estimate",
         "value": h_instances,
-        "threshold": "> 10000 instances in elevated skyline capture",
+        "threshold": "> 10000 fine-bound visible estimate in elevated skyline capture",
         "pass": h_instances > 10000,
     })
     # Handoff smoothness
@@ -635,11 +635,22 @@ def main() -> int:
         if spike_norm > temporal_spike:
             temporal_spike = spike_norm
 
-    # Browser-side sector-AABB culling provides an actual rendered-horizon count;
-    # pixel color differences are invalid here because the ground grid fills the band.
+    # Browser-side fine-bound sphere tests estimate how many horizon instances
+    # intersect the elevated camera frustum. The old horizonVisibleInstances key
+    # was removed when exact sector submission and finer visibility estimates split.
     skyline_meta_path = in_dir / "hero_crisp-morning_skyline-meta.json"
     skyline_meta = json.loads(skyline_meta_path.read_text()) if skyline_meta_path.exists() else {}
-    horizon_visible_instances = int(skyline_meta.get("horizonVisibleInstances", 0))
+    required_horizon_metrics = (
+        "horizonFineBoundsVisibleEstimateInstances",
+        "horizonFineBoundsVisibleEstimateTriangles",
+    )
+    missing_horizon_metrics = [key for key in required_horizon_metrics if key not in skyline_meta]
+    if missing_horizon_metrics:
+        raise RuntimeError(
+            f"{skyline_meta_path} is missing horizon visibility telemetry: "
+            + ", ".join(missing_horizon_metrics)
+        )
+    horizon_visible_instances_estimate = int(skyline_meta["horizonFineBoundsVisibleEstimateInstances"])
 
     # Grade isolated telephoto tiles with the same A–F macro bands as
     # gradePopSeverity in impostorAudit.ts. Sigma-6px FLIP remains diagnostic;
@@ -668,8 +679,8 @@ def main() -> int:
         "backend": "nvidia-flip" if HAS_FLIP else "cielab-sobel-fallback",
         "perf": perf,
         "lookdev": lookdev_results,
-        "horizonVisibleInstances": horizon_visible_instances,
-        "horizonVisibleTriangles": int(skyline_meta.get("horizonVisibleTriangles", 0)),
+        "horizonVisibleInstancesEstimate": horizon_visible_instances_estimate,
+        "horizonVisibleTrianglesEstimate": int(skyline_meta["horizonFineBoundsVisibleEstimateTriangles"]),
         "horizonTotalTriangles": int(skyline_meta.get("horizonTotalTriangles", 0)),
         "impostorSummary": {
             "worstMeanFlip": round(worst_flip, 4),

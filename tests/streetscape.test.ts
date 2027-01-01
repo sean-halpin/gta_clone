@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { CITY_CONFIG } from '../src/config/cityConfig';
 import { CityCellBuilder } from '../src/world/cityBuilder';
 import { generateCell } from '../src/world/cityLayout';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { createSportCoupeGeometry } from '../src/world/sportCoupe';
 import { STREET_ELEVATION, StreetscapeLibrary } from '../src/world/streetscape';
+import { TREE_ATLAS_REGIONS, createStreetTreeGeometry, createTreeAtlasTexture } from '../src/world/trees';
 
 describe('streetscape', () => {
   it('enforces metric elevation hierarchy, curb lamps, light pools, exclusive signals, and zero PointLights', () => {
@@ -205,5 +207,60 @@ describe('streetscape', () => {
     }
     expect(maxSeen).toBe(1);
     lib.dispose();
+  });
+
+  it('uses ClampToEdgeWrapping, padded atlas UV regions, non-degenerate triangles, and tight canopy bounds for trees', () => {
+    const tex = createTreeAtlasTexture();
+    expect(tex.wrapS).toBe(THREE.ClampToEdgeWrapping);
+    expect(tex.wrapT).toBe(THREE.ClampToEdgeWrapping);
+    tex.dispose();
+
+    // Padded UV gutters prevent bark quadrant bleeding into leaf/impostor transparent borders.
+    expect(TREE_ATLAS_REGIONS.leafA.u1).toBeLessThan(TREE_ATLAS_REGIONS.leafB.u0);
+    expect(TREE_ATLAS_REGIONS.impostor.u1).toBeLessThan(TREE_ATLAS_REGIONS.bark.u0);
+    expect(TREE_ATLAS_REGIONS.leafB.v0).toBeGreaterThan(TREE_ATLAS_REGIONS.bark.v1);
+    expect(TREE_ATLAS_REGIONS.leafA.v0).toBeGreaterThan(TREE_ATLAS_REGIONS.impostor.v1);
+
+    const geom = createStreetTreeGeometry({
+      leafCardCount: CITY_CONFIG.trees.leafCardCount,
+      leafCardSize: CITY_CONFIG.trees.leafCardSize,
+    });
+    const pos = geom.getAttribute('position');
+    const foliage = geom.getAttribute('aTreeFoliage');
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    const ab = new THREE.Vector3();
+    const ac = new THREE.Vector3();
+    const cross = new THREE.Vector3();
+
+    const triCount = pos.count / 3;
+    for (let t = 0; t < triCount; t++) {
+      const i = t * 3;
+      a.fromBufferAttribute(pos, i);
+      b.fromBufferAttribute(pos, i + 1);
+      c.fromBufferAttribute(pos, i + 2);
+      ab.subVectors(b, a);
+      ac.subVectors(c, a);
+      const area = cross.crossVectors(ab, ac).length() * 0.5;
+      expect(area).toBeGreaterThan(1e-5);
+      const maxEdge = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
+      const minAltitude = (2 * area) / Math.max(maxEdge, 1e-6);
+      // Reject extreme needle/sliver triangles (foliage cards stay well-proportioned; bark tubes stay finite).
+      const isFoliageTri = foliage.getX(i) > 0.5;
+      expect(maxEdge / Math.max(minAltitude, 1e-6)).toBeLessThan(isFoliageTri ? 10 : 60);
+    }
+
+    for (let i = 0; i < pos.count; i++) {
+      if (foliage.getX(i) < 0.5) continue;
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const r = Math.hypot(x, z);
+      expect(r).toBeLessThanOrEqual(3.2);
+      expect(y).toBeGreaterThanOrEqual(-0.05);
+      expect(y).toBeLessThanOrEqual(6.5);
+    }
+    geom.dispose();
   });
 });

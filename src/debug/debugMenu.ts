@@ -498,7 +498,6 @@ const SECTIONS: SectionDef[] = [
       { kind: 'bool', key: 'chunkShellDitherEnabled', label: 'Chunk Shell Dither (+15 programs)' },
       { kind: 'range', key: 'chunkFadeDuration', label: 'Chunk Fade Duration (s)', min: 0.1, max: 4.0, step: 0.05 },
       { kind: 'bool', key: 'shaderWindowTrim', label: 'Shader Window Trim' },
-      { kind: 'bool', key: 'analyticArtDecoUpperWalls', label: 'Art Deco Analytic Upper Walls', requiresRebuild: true },
       { kind: 'bool', key: 'analyticalMasonryRelief', label: 'Analytical Masonry Relief' },
       { kind: 'bool', key: 'vertexGeoMorphEnabled', label: 'Vertex Geo-Morph LOD' },
       { kind: 'bool', key: 'smoothDetailDither', label: 'Smooth Detail Dither' },

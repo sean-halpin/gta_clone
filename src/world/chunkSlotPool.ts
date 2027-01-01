@@ -32,6 +32,18 @@ export class ChunkSlotPool {
     return this.freeList.length;
   }
 
+  /** Read-only allocator accounting for streaming/capacity audits. */
+  getStats(): { capacity: number; highWater: number; activeCount: number; freeWithinHighWater: number; trailingCapacity: number; freeRangeCount: number } {
+    return {
+      capacity: this.capacity,
+      highWater: this.highWater,
+      activeCount: this.activeCount,
+      freeWithinHighWater: Math.max(0, this.highWater - this.activeCount),
+      trailingCapacity: Math.max(0, this.capacity - this.highWater),
+      freeRangeCount: this.freeList.length,
+    };
+  }
+
   has(key: string): boolean {
     return this.rangesByKey.has(key);
   }

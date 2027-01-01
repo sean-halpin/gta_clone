@@ -178,10 +178,12 @@ export class ManhattanMaterialLibrary {
             color: p.awning,
             roughness: 0.92,
             metalness: 0.0,
-            envMapIntensity: 0.6,
+            emissive: 0x000000,
+            emissiveIntensity: 0.0,
+            envMapIntensity: 0.25,
             vertexColors: true,
           }),
-          { streetScale: 1.0, storefrontScale: 1.25, distanceFade: true },
+          { streetScale: 0.55, storefrontScale: 0.45, distanceFade: true },
         ),
         accent: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({

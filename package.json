@@ -13,7 +13,6 @@
     "audit:impostor": "node scripts/auditImpostor.mjs",
     "bake:impostors": "node scripts/bake_impostor_atlases.mjs",
     "audit:visual": "node scripts/visual_audit_capture.mjs && sh -c 'PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python; exec \"$PY\" scripts/visual_scorecard.py --input output/visual-audit/latest --gate'",
-    "audit:analytic-facade": "node scripts/analytic_upper_facade_capture.mjs",
     "audit:lod-silhouette": "node scripts/lod_silhouette_audit.mjs",
     "audit:motion": "node scripts/motion_audit_capture.mjs",
     "audit:stage2": "node scripts/stage2_visual_audit.mjs"

@@ -134,7 +134,7 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 - **Top-Consumer Mesh Audit:** `auditScenePerformance()` must always report the top 8 triangle-consuming meshes/batches (`trisPerInstance × instanceCount`) to catch polygon bloat immediately.
 - **Street-Detail Distance Culling (`<= 165m`):** Street-level micro-props (`prop-*`: cars, trees, streetlamps, light pools, curb clutter) must be excluded beyond `streetDetailRadius` (`165m`) so outer skyline chunks only render macro building geometry.
 - **Instanced Prop Polygon Cap:** Shared geometries used inside `InstancedMesh` batches must stay `<= 500` triangles per instance (warn at `> 600` in `auditScenePerformance`).
-- **Chunk Frustum Culling:** Every chunk must maintain a world-space `THREE.Box3` and test `.intersectsBox()` against the camera's `THREE.Frustum` each frame (with a `1.2 × chunkSize` immediate safety radius around the camera).
+- **Chunk Frustum Culling:** Every chunk must maintain a world-space `THREE.Box3` and test `.intersectsBox()` against the camera's `THREE.Frustum` each frame (with a `1.2 × chunkSize` immediate safety radius around the camera). For pooled city meshes, apply a separate `uChunkSlotFrustumVisible` vertex-stage mask to both analytic PBR pools and custom interior-window pools; never overwrite lifecycle commit visibility, use fragment discard, or make each chunk an unbatched draw call. When frustum culling is disabled, restore all active slots' frustum flags to visible.
 - **Mandatory `computeBoundingSphere()`:** Every `InstancedMesh` must call `computeBoundingSphere()` immediately after populating instance matrices so Three.js frustum culling works accurately.
 - **No Unnecessary `transparent: true`:** Keep all primary building, road, and interior-window materials opaque (`transparent: false`) with `renderer.sortObjects = true` so GPU Early-Z depth rejection culls hidden background pixels behind foreground skyscrapers.
 - **Shadow Caster Restriction:** Only primary building massing shells may have `castShadow = true`, and `renderer.shadowMap.autoUpdate` must remain `false` unless lighting or chunks change.
@@ -253,6 +253,10 @@ Real 3D buildings and horizon impostors must stay in sync. Update both render pa
 - **Material Continuity at Corners:** Sidewalk corner pieces must share the exact weathered concrete material (`#7d8187`, `roughness: 0.88`, low `envMapIntensity <= 0.25 * env`) as straight sidewalk runs with zero blue tint or color seams.
 
 ## Documentation Index
+
+## Lossless Building-Cap Removal
+
+- Shaft-core top caps may be removed only where the overlapping roof slab is wider than the core and vertically covers the full cap. Keep visible setback terrace tops and roof-slab top faces; cover this with a geometry-level regression test.
 
 ## Stage 1.5 Verified Streaming Notes (2026-12-31)
 

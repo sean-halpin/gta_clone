@@ -22,6 +22,8 @@ export interface StreetTreeGeometryOptions {
 }
 
 export const TREE_ATLAS_SIZE = 1024;
+/** Transparent gutter inset (px) inside each 512px quadrant so mipmaps never bleed bark into leaf/impostor edges. */
+export const TREE_ATLAS_PADDING_PX = 8;
 
 // Canvas quadrants (pixel coordinates are top-left origin; UVs are bottom-left after flipY):
 //   top-left     512x512  leaf cluster tile A
@@ -33,13 +35,14 @@ function canvasRectToUv(
   y: number,
   width: number,
   height: number,
+  padPx = TREE_ATLAS_PADDING_PX,
   size = TREE_ATLAS_SIZE,
 ): TreeAtlasRegion {
   return {
-    u0: x / size,
-    u1: (x + width) / size,
-    v0: 1 - (y + height) / size,
-    v1: 1 - y / size,
+    u0: (x + padPx) / size,
+    u1: (x + width - padPx) / size,
+    v0: 1 - (y + height - padPx) / size,
+    v1: 1 - (y + padPx) / size,
   };
 }
 
@@ -107,10 +110,10 @@ function drawLeafClusterTile(
   const rand = createSeededRandom(seed);
   const cx = originX + size * 0.5;
   const cy = originY + size * 0.5;
-  const radiusX = size * 0.39 * aspectX;
-  const radiusY = size * 0.39 * aspectY;
+  const radiusX = size * 0.36 * aspectX;
+  const radiusY = size * 0.36 * aspectY;
 
-  // Subtle dark branchlets fanning out from the bottom center.
+  // Subtle dark branchlets fanning out from inside the lower leaf cluster (kept clear of UV borders).
   ctx.save();
   ctx.strokeStyle = '#3f3124';
   ctx.lineCap = 'round';
@@ -118,8 +121,8 @@ function drawLeafClusterTile(
     const spread = (i - 2) * 0.28 + (rand() - 0.5) * 0.1;
     ctx.lineWidth = Math.max(2, size * 0.012 * (1 - Math.abs(i - 2) * 0.15));
     ctx.beginPath();
-    ctx.moveTo(cx, originY + size * 0.96);
-    ctx.quadraticCurveTo(cx + Math.sin(spread) * size * 0.16, cy + radiusY * 0.35, cx + Math.sin(spread) * size * 0.3, cy - radiusY * 0.15);
+    ctx.moveTo(cx, originY + size * 0.84);
+    ctx.quadraticCurveTo(cx + Math.sin(spread) * size * 0.14, cy + radiusY * 0.3, cx + Math.sin(spread) * size * 0.26, cy - radiusY * 0.12);
     ctx.stroke();
   }
   ctx.restore();
@@ -347,11 +350,17 @@ export function createTreeAtlasTexture(): THREE.Texture {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return createFallbackTreeAtlas();
+  ctx.clearRect(0, 0, size, size);
 
   drawLeafClusterTile(ctx, 0, 0, 512, 4127, 1.0, 0.98);
   drawLeafClusterTile(ctx, 512, 0, 512, 8231, 0.96, 1.02);
   drawImpostorTreeTile(ctx, 0, 512, 512, 12983);
   drawBarkTile(ctx, 512, 512, 512);
+  // Enforce a clean transparent outer gutter around each leaf/impostor quadrant so
+  // bilinear/anisotropic taps never pick up neighboring opaque bark pixels.
+  ctx.clearRect(0, 512 - 16, 1024, 16);
+  ctx.clearRect(512 - 16, 0, 16, 512);
+  ctx.clearRect(512 - 16, 512, 16, 512);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.ClampToEdgeWrapping;
