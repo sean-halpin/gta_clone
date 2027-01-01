@@ -1,5 +1,18 @@
 # Experiments
 
+### 2027-01-02 — Online character-convention audit and Blender pedestrian upgrade
+
+- **Goal / Hypothesis:** Check current online game-character conventions (Khronos glTF/3D Commerce, Vulkan glTF character pipeline, Epic naming/LOD docs, MoCap Online/CGTyphoon rigging guides, Kemorig Blender practices, Moonjump LOD guidance) and apply them to `SKEL_Pedestrian` without breaking the coupe fit or original requirements.
+- **Approach:** Rebuilt the generator to export a 53-bone UE5 Mannequin-compatible rig (`_l/_r`, `lowerarm`, `calf`, `ball`, `neck_01`, 3-joint fingers) in a 40.9° A-pose; moved the character palette into one 512² BC+ORM atlas material with UVs; added 11 bone-parented `SOCKET_*` nodes, a 15-body/72.2 kg `PHYS_Pedestrian` capsule contract in glTF joint `extras.physics` + hidden `.blend` proxies; added standard `Idle` clip and finger articulation; enabled root-only translation + per-bone rotation channels (no scale tracks); generated LOD1/LOD2 GLBs via UV/weight-preserving collapse decimation. Updated `pedestrianSpec.ts`, independent GLB tests, previews, and docs.
+- **Findings / fixes:**
+  - Blender glTF bone-axis conversion makes a root bone pointing along Blender `+Z` export with no rest rotation; pointing it along `+Y` produced a `-90°` X rot that broke the identity-root convention. Restored `+Z` root direction and verified `root` has no TRS in GLB.
+  - Merging two texture-image nodes in the atlas material triggered the exporter “More than one shader node tex image used for a texture” warning but still produced two embedded images; setting `use_backface_culling` removed the `doubleSided` flag.
+  - Hiding `start_adduct` in ragdoll/Idle was required because changing rest arms to A-pose otherwise leaves FK arms stuck outward. Finger curls were verified visually and by a SteerCar-vs-Idle finger quaternion delta test.
+  - LOD export from a duplicated armature initially risked losing actions; assigning each action + slot on the duplicate armature before export produced identical 8 clips × 54 channels on LOD0/LOD1/LOD2 (verified via independent GLB sampling).
+- **Result:** Generator validation `27/27` checks; LOD0 `5,372` tris / `4,772` glTF verts / 1 material / 53 bones, LOD1 `2,466` tris (`45.9%`), LOD2 `1,178` tris (`21.9%`); 8 clips, 0 scale channels, 0 IK clamps; seated headroom `0.0208 m`; palm-to-rim `0.0000 m`; 11 pedestrian tests + full suite/typecheck/build green. Preview JPEGs total ~3 MB (including new LOD comparison). Asset remains runtime-unloaded, so engine programs/calls are unchanged.
+- **Decision:** Keep. See [CHARACTER_CONVENTIONS.md](CHARACTER_CONVENTIONS.md).
+
+
 ### 2027-01-02 — Blender pedestrian asset & hero-coupe fit calibration
 
 - **Goal / Hypothesis:** Author a deterministic low-poly GTA IV-style pedestrian entirely from a headless Blender Python generator, export a rigged GLB with seven gameplay actions and five removable regions, and fit the seated/steering pose to the existing `sports_coupe_hero.glb` cabin rather than altering the car.

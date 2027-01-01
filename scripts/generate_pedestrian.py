@@ -141,15 +141,121 @@ def local_euler(pitch=0.0, roll=0.0, yaw=0.0):
 
 
 # ---------------------------------------------------------------------------
-# Scene / materials
+# Production conventions / rig profile
 # ---------------------------------------------------------------------------
+# Humanoid naming follows the Unreal Engine 5 Mannequin / game-production convention:
+# lowercase tokens, `_l`/`_r` side suffixes, `lowerarm`/`calf`/`ball` anatomy names, and
+# three-joint fingers (`thumb_01_l`, `index_01_l`, ...). The rig is FK-only deformation bones.
+RIG_PROFILE = "Humanoid_A_Pose_UE5_Compatible"
+A_POSE_ARM_ADD_DEG = 30.0  # extra abduction on top of the modeled 9 deg -> ~39 deg A-pose
+A_POSE_ARM_ADD_RAD = math.radians(A_POSE_ARM_ADD_DEG)
+DIGIT_NAMES = ("thumb", "index", "middle", "ring", "pinky")
+ARM_SHOULDER_OLD = Vector((0.20, 0.0, 1.39))
+
+
+def arm_rest_rot(side_suffix):
+    """Rotation (about Y) used to move the vertical-authored arm into the A-pose rest pose."""
+    s = 1.0 if side_suffix == "l" else -1.0
+    return Quaternion((0.0, 1.0, 0.0), -s * A_POSE_ARM_ADD_RAD)
+
+
+def arm_rest_point(side_suffix, point_old):
+    s = 1.0 if side_suffix == "l" else -1.0
+    shoulder = Vector((s * ARM_SHOULDER_OLD.x, ARM_SHOULDER_OLD.y, ARM_SHOULDER_OLD.z))
+    return shoulder + arm_rest_rot(side_suffix) @ (Vector(point_old) - shoulder)
+
+
+def arm_local_point(side_suffix, point_rest):
+    s = 1.0 if side_suffix == "l" else -1.0
+    shoulder = Vector((s * ARM_SHOULDER_OLD.x, ARM_SHOULDER_OLD.y, ARM_SHOULDER_OLD.z))
+    return shoulder + arm_rest_rot(side_suffix).inverted() @ (Vector(point_rest) - shoulder)
+
+
+def digit_local_points(side_suffix):
+    """Return {digit: [p0, p1, p2, p3]} in the vertical-authored arm space."""
+    s = 1.0 if side_suffix == "l" else -1.0
+    out = {}
+    specs = {
+        "index": (-0.0255, 0.040),
+        "middle": (-0.0085, 0.045),
+        "ring": (0.0085, 0.047),
+        "pinky": (0.0250, 0.040),
+    }
+    for name, (y, fl) in specs.items():
+        x = s * 0.292
+        out[name] = [
+            Vector((x, y, 0.779)),
+            Vector((x, y - 0.003, 0.779 - fl * 0.40)),
+            Vector((x, y - 0.009, 0.779 - fl * 0.72)),
+            Vector((x, y - 0.020, 0.779 - fl * 1.00)),
+        ]
+    out["thumb"] = [
+        Vector((s * 0.274, -0.036, 0.804)),
+        Vector((s * 0.271, -0.046, 0.792)),
+        Vector((s * 0.268, -0.055, 0.777)),
+        Vector((s * 0.266, -0.064, 0.759)),
+    ]
+    return out
+
+
+def digit_bone_names(side_suffix):
+    return [
+        f"{digit}_{seg:02d}_{side_suffix}"
+        for digit in DIGIT_NAMES
+        for seg in (1, 2, 3)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Scene / materials / texture atlas
+# ---------------------------------------------------------------------------
+TEXTURE_DIR = os.path.join(OUTPUT_DIR, "textures")
+ATLAS_PATH_BC = os.path.join(TEXTURE_DIR, "T_Ped_Atlas_BC.png")
+ATLAS_PATH_ORM = os.path.join(TEXTURE_DIR, "T_Ped_Atlas_ORM.png")
+ATLAS_GRID = 4
+ATLAS_SIZE = 512
+ATLAS_CELL = ATLAS_SIZE // ATLAS_GRID
+MATERIAL_NAME = "M_Ped_Atlas"
+MATERIAL_SLOT_COUNT = 1  # one atlas PBR material shared by every skinned part
+
+# Material channel ids used internally by mesh builders; all are packed into ONE atlas material.
+MAT_DEFS = [
+    ("skin", "#b98263", 0.58, 0.0),
+    ("hair", "#241b16", 0.82, 0.0),
+    ("jacket", "#3f493a", 0.78, 0.0),
+    ("trim", "#2b302b", 0.86, 0.0),
+    ("hoodie", "#858580", 0.90, 0.0),
+    ("denim", "#2e3e55", 0.86, 0.0),
+    ("boots", "#33231a", 0.52, 0.0),
+    ("accent", "#1a1a1b", 0.62, 0.0),
+    ("eye_white", "#d7d2c7", 0.32, 0.0),
+]
+
+
 def clear_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     for block in (bpy.data.meshes, bpy.data.materials, bpy.data.armatures,
-                  bpy.data.actions, bpy.data.cameras, bpy.data.lights):
+                  bpy.data.actions, bpy.data.cameras, bpy.data.lights,
+                  bpy.data.images, bpy.data.collections):
         for item in list(block):
+            if block is bpy.data.collections:
+                continue
             if item.users == 0:
                 block.remove(item)
+
+
+def ensure_collection(name):
+    coll = bpy.data.collections.get(name)
+    if coll is None:
+        coll = bpy.data.collections.new(name)
+        bpy.context.scene.collection.children.link(coll)
+    return coll
+
+
+def move_to_collection(obj, coll):
+    for c in list(obj.users_collection):
+        c.objects.unlink(obj)
+    coll.objects.link(obj)
 
 
 def make_material(name, base_hex, roughness=0.75, metallic=0.0):
@@ -168,70 +274,235 @@ def make_material(name, base_hex, roughness=0.75, metallic=0.0):
     return mat
 
 
-MAT_DEFS = [
-    ("skin", "#b98263", 0.58, 0.0),
-    ("hair", "#241b16", 0.82, 0.0),
-    ("jacket", "#3f493a", 0.78, 0.0),
-    ("trim", "#2b302b", 0.86, 0.0),
-    ("hoodie", "#858580", 0.90, 0.0),
-    ("denim", "#2e3e55", 0.86, 0.0),
-    ("boots", "#33231a", 0.52, 0.0),
-    ("accent", "#1a1a1b", 0.62, 0.0),
-    ("eye_white", "#d7d2c7", 0.32, 0.0),
-]
+def _srgb_hex_tuple(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def _hash01(x, y, seed):
+    n = (x * 374761393 + y * 668265263 + seed * 2246822519) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    n = (n ^ (n >> 16)) & 0xFFFFFFFF
+    return n / 4294967295.0
+
+
+def _cell_pattern(cell_idx, x, y):
+    """Deterministic micro-texture inside each atlas swatch (returns color multiplier)."""
+    n = _hash01(x, y, cell_idx + 11) - 0.5
+    if cell_idx == 2:      # field jacket: fine diagonal weave
+        weave = 0.5 + 0.5 * math.sin((x + y) * 0.55)
+        return 1.0 + n * 0.045 + (weave - 0.5) * 0.018
+    if cell_idx == 3:      # ribbed trim/cuffs
+        rib = 0.5 + 0.5 * math.sin(x * 0.95)
+        return 1.0 + n * 0.025 + (rib - 0.5) * 0.055
+    if cell_idx == 4:      # heather hoodie speckle
+        return 1.0 + n * 0.060
+    if cell_idx == 5:      # denim twill
+        twill = 0.5 + 0.5 * math.sin((x * 0.85 - y * 0.85))
+        return 1.0 + n * 0.035 + (twill - 0.5) * 0.032
+    if cell_idx == 6:      # leather grain
+        return 1.0 + n * 0.045 + 0.020 * math.sin(x * 0.21) * math.sin(y * 0.17)
+    if cell_idx == 1:      # hair strands
+        strand = 0.5 + 0.5 * math.sin(x * 1.3)
+        return 1.0 + n * 0.07 + (strand - 0.5) * 0.045
+    if cell_idx == 0:      # skin
+        return 1.0 + n * 0.025
+    return 1.0 + n * 0.015
+
+
+def _build_atlas_images():
+    os.makedirs(TEXTURE_DIR, exist_ok=True)
+    size = ATLAS_SIZE
+    bc = [0.0] * (size * size * 4)
+    orm = [0.0] * (size * size * 4)
+    cells = [_srgb_hex_tuple(h) for (_n, h, _r, _m) in MAT_DEFS]
+    roughs = [r for (_n, _h, r, _m) in MAT_DEFS]
+    metals = [m for (_n, _h, _r, m) in MAT_DEFS]
+    for py in range(size):
+        row_cell = py // ATLAS_CELL
+        ly = py % ATLAS_CELL
+        for px in range(size):
+            col_cell = px // ATLAS_CELL
+            lx = px % ATLAS_CELL
+            cell = row_cell * ATLAS_GRID + col_cell
+            i = (py * size + px) * 4
+            if cell < len(cells):
+                base = cells[cell]
+                mult = _cell_pattern(cell, lx, ly)
+                bc[i] = clamp(base[0] * mult, 0.0, 1.0)
+                bc[i + 1] = clamp(base[1] * mult, 0.0, 1.0)
+                bc[i + 2] = clamp(base[2] * mult, 0.0, 1.0)
+                bc[i + 3] = 1.0
+                r = clamp(roughs[cell] + (_hash01(lx, ly, 71 + cell) - 0.5) * 0.06, 0.05, 1.0)
+                orm[i] = 1.0  # R: ambient occlusion (neutral; no unique lightmap on low-poly NPC)
+                orm[i + 1] = r  # G: roughness
+                orm[i + 2] = metals[cell]  # B: metallic
+                orm[i + 3] = 1.0
+            else:
+                # Unused palette cells: dark neutral, never sampled by UVs.
+                bc[i] = bc[i + 1] = bc[i + 2] = 0.08
+                bc[i + 3] = 1.0
+                orm[i] = 1.0
+                orm[i + 1] = orm[i + 2] = 0.0
+                orm[i + 3] = 1.0
+
+    def make_img(name, path, pixels, colorspace):
+        img = bpy.data.images.get(name)
+        if img is not None:
+            bpy.data.images.remove(img)
+        img = bpy.data.images.new(name, width=size, height=size, alpha=True, float_buffer=False)
+        img.colorspace_settings.name = colorspace
+        img.alpha_mode = "STRAIGHT"
+        img.pixels.foreach_set(pixels)
+        img.filepath_raw = path
+        img.file_format = "PNG"
+        img.save()
+        img.pack()
+        img.use_fake_user = True
+        return img
+
+    img_bc = make_img("T_Ped_Atlas_BC", ATLAS_PATH_BC, bc, "sRGB")
+    img_orm = make_img("T_Ped_Atlas_ORM", ATLAS_PATH_ORM, orm, "Non-Color")
+    return img_bc, img_orm
 
 
 def create_materials():
-    mats = {}
-    ordered = []
-    for name, hexc, rough, metal in MAT_DEFS:
-        mat = make_material(f"ped_{name}", hexc, rough, metal)
-        mats[name] = mat
-        ordered.append(mat)
-    return mats, ordered
+    """Create the single PBR atlas material + textures (one material / one primitive per part)."""
+    img_bc, img_orm = _build_atlas_images()
+    mat = bpy.data.materials.new(MATERIAL_NAME)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (520, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (200, 0)
+    tex_bc = nt.nodes.new("ShaderNodeTexImage")
+    tex_bc.name = "T_Ped_Atlas_BC"
+    tex_bc.image = img_bc
+    tex_bc.location = (-520, 180)
+    tex_orm = nt.nodes.new("ShaderNodeTexImage")
+    tex_orm.name = "T_Ped_Atlas_ORM"
+    tex_orm.image = img_orm
+    tex_orm.location = (-520, -180)
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    sep.location = (-220, -180)
+    nt.links.new(tex_bc.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(tex_orm.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    mat.diffuse_color = (0.42, 0.42, 0.42, 1.0)
+    mat.use_backface_culling = True
+    mat["texture_set"] = "T_Ped_Atlas"
+    mat["channel_packing"] = "ORM (R=AO, G=Roughness, B=Metallic)"
+    # Builder material-channel lookup: names -> MAT_DEFS index (geometry faces store cell id).
+    mats = {name: idx for idx, (name, *_rest) in enumerate(MAT_DEFS)}
+    return mats, [mat]
 
 
 # ---------------------------------------------------------------------------
-# Skeleton
+# Skeleton (UE5 Mannequin-compatible naming, 3-joint fingers, A-pose rest)
 # ---------------------------------------------------------------------------
 # Bones use Blender rest coordinates: -Y forward, +Z up, +X = character LEFT.
-BONE_SPECS = [
-    ("root", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.12), False),
-    ("pelvis", "root", (0.0, 0.0, 0.94), (0.0, 0.0, 1.03), False),
-    ("spine_01", "pelvis", (0.0, 0.0, 1.03), (0.0, 0.0, 1.15), True),
-    ("spine_02", "spine_01", (0.0, 0.0, 1.15), (0.0, 0.0, 1.27), True),
-    ("spine_03", "spine_02", (0.0, 0.0, 1.27), (0.0, 0.0, 1.43), True),
-    ("neck", "spine_03", (0.0, 0.0, 1.43), (0.0, 0.0, 1.52), True),
-    ("head", "neck", (0.0, 0.0, 1.52), (0.0, 0.0, 1.76), True),
-    ("clavicle_L", "spine_03", (0.025, 0.0, 1.385), (0.20, 0.0, 1.39), False),
-    ("upperarm_L", "clavicle_L", (0.20, 0.0, 1.39), (0.255, 0.0, 1.105), True),
-    ("forearm_L", "upperarm_L", (0.255, 0.0, 1.105), (0.285, 0.0, 0.855), True),
-    ("hand_L", "forearm_L", (0.285, 0.0, 0.855), (0.295, -0.018, 0.735), True),
-    ("clavicle_R", "spine_03", (-0.025, 0.0, 1.385), (-0.20, 0.0, 1.39), False),
-    ("upperarm_R", "clavicle_R", (-0.20, 0.0, 1.39), (-0.255, 0.0, 1.105), True),
-    ("forearm_R", "upperarm_R", (-0.255, 0.0, 1.105), (-0.285, 0.0, 0.855), True),
-    ("hand_R", "forearm_R", (-0.285, 0.0, 0.855), (-0.295, -0.018, 0.735), True),
-    ("thigh_L", "pelvis", (0.10, 0.0, 0.94), (0.105, 0.0, 0.51), False),
-    ("shin_L", "thigh_L", (0.105, 0.0, 0.51), (0.11, 0.0, 0.105), True),
-    ("foot_L", "shin_L", (0.11, 0.0, 0.105), (0.11, -0.15, 0.035), True),
-    ("toe_L", "foot_L", (0.11, -0.15, 0.035), (0.11, -0.255, 0.035), True),
-    ("thigh_R", "pelvis", (-0.10, 0.0, 0.94), (-0.105, 0.0, 0.51), False),
-    ("shin_R", "thigh_R", (-0.105, 0.0, 0.51), (-0.11, 0.0, 0.105), True),
-    ("foot_R", "shin_R", (-0.11, 0.0, 0.105), (-0.11, -0.15, 0.035), True),
-    ("toe_R", "foot_R", (-0.11, -0.15, 0.035), (-0.11, -0.255, 0.035), True),
-]
+def _make_bone_specs():
+    specs = [
+        ("root", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.12), False),
+        ("pelvis", "root", (0.0, 0.0, 0.94), (0.0, 0.0, 1.03), False),
+        ("spine_01", "pelvis", (0.0, 0.0, 1.03), (0.0, 0.0, 1.15), True),
+        ("spine_02", "spine_01", (0.0, 0.0, 1.15), (0.0, 0.0, 1.27), True),
+        ("spine_03", "spine_02", (0.0, 0.0, 1.27), (0.0, 0.0, 1.43), True),
+        ("neck_01", "spine_03", (0.0, 0.0, 1.43), (0.0, 0.0, 1.52), True),
+        ("head", "neck_01", (0.0, 0.0, 1.52), (0.0, 0.0, 1.76), True),
+    ]
+    for suffix, s in (("l", 1.0), ("r", -1.0)):
+        specs.extend([
+            (f"clavicle_{suffix}", "spine_03", (s * 0.025, 0.0, 1.385), (s * 0.20, 0.0, 1.39), False),
+            (f"upperarm_{suffix}", f"clavicle_{suffix}",
+             tuple(arm_rest_point(suffix, (s * 0.20, 0.0, 1.39))),
+             tuple(arm_rest_point(suffix, (s * 0.255, 0.0, 1.105))), True),
+            (f"lowerarm_{suffix}", f"upperarm_{suffix}",
+             tuple(arm_rest_point(suffix, (s * 0.255, 0.0, 1.105))),
+             tuple(arm_rest_point(suffix, (s * 0.285, 0.0, 0.855))), True),
+            (f"hand_{suffix}", f"lowerarm_{suffix}",
+             tuple(arm_rest_point(suffix, (s * 0.285, 0.0, 0.855))),
+             tuple(arm_rest_point(suffix, (s * 0.295, -0.018, 0.735))), True),
+        ])
+        # Three-joint fingers (thumb/index/middle/ring/pinky) in the A-pose rest space.
+        digit_pts = digit_local_points(suffix)
+        for digit in DIGIT_NAMES:
+            pts = [arm_rest_point(suffix, p) for p in digit_pts[digit]]
+            for seg_i in range(3):
+                name = f"{digit}_{seg_i + 1:02d}_{suffix}"
+                parent = f"hand_{suffix}" if seg_i == 0 else f"{digit}_{seg_i:02d}_{suffix}"
+                specs.append((name, parent, tuple(pts[seg_i]), tuple(pts[seg_i + 1]), True))
+        specs.extend([
+            (f"thigh_{suffix}", "pelvis", (s * 0.10, 0.0, 0.94), (s * 0.105, 0.0, 0.51), False),
+            (f"calf_{suffix}", f"thigh_{suffix}", (s * 0.105, 0.0, 0.51), (s * 0.11, 0.0, 0.105), True),
+            (f"foot_{suffix}", f"calf_{suffix}", (s * 0.11, 0.0, 0.105), (s * 0.11, -0.15, 0.035), True),
+            (f"ball_{suffix}", f"foot_{suffix}", (s * 0.11, -0.15, 0.035), (s * 0.11, -0.255, 0.035), True),
+        ])
+    return specs
+
+
+BONE_SPECS = _make_bone_specs()
 BONE_NAMES = [b[0] for b in BONE_SPECS]
 BONE_PARENT = {b[0]: b[1] for b in BONE_SPECS}
 BONE_REST_HEAD = {b[0]: Vector(b[2]) for b in BONE_SPECS}
 BONE_REST_TAIL = {b[0]: Vector(b[3]) for b in BONE_SPECS}
 BONE_REST_VEC = {n: (BONE_REST_TAIL[n] - BONE_REST_HEAD[n]) for n in BONE_NAMES}
 BONE_ORDER = [b[0] for b in BONE_SPECS]
+FINGER_BONES = {suffix: digit_bone_names(suffix) for suffix in ("l", "r")}
+
+# Physics asset (capsules on the standard humanoid bodies). Exported as bone `physics` extras
+# and mirrored in output/pedestrian_spec.json + the hidden PHYS_Pedestrian_Ragdoll collection.
+PHYSICS_BODY_SPECS = [
+    # bone, radius_m, length_m, mass_kg, parent_bone, swing_limits_deg (min,max), twist_limits_deg
+    ("pelvis", 0.135, 0.18, 12.0, None, None, None),
+    ("spine_02", 0.155, 0.24, 18.0, "pelvis", (-25.0, 35.0), (-30.0, 30.0)),
+    ("head", 0.105, 0.20, 5.0, "spine_02", (-45.0, 45.0), (-55.0, 55.0)),
+    ("upperarm_l", 0.070, 0.24, 2.6, "spine_02", (-120.0, 90.0), (-60.0, 60.0)),
+    ("lowerarm_l", 0.055, 0.21, 1.9, "upperarm_l", (0.0, 140.0), (-10.0, 10.0)),
+    ("hand_l", 0.040, 0.10, 0.6, "lowerarm_l", (-60.0, 60.0), (-30.0, 30.0)),
+    ("upperarm_r", 0.070, 0.24, 2.6, "spine_02", (-120.0, 90.0), (-60.0, 60.0)),
+    ("lowerarm_r", 0.055, 0.21, 1.9, "upperarm_r", (0.0, 140.0), (-10.0, 10.0)),
+    ("hand_r", 0.040, 0.10, 0.6, "lowerarm_r", (-60.0, 60.0), (-30.0, 30.0)),
+    ("thigh_l", 0.090, 0.36, 8.5, "pelvis", (-105.0, 35.0), (-35.0, 35.0)),
+    ("calf_l", 0.068, 0.34, 3.8, "thigh_l", (0.0, 145.0), (-6.0, 6.0)),
+    ("foot_l", 0.060, 0.16, 1.2, "calf_l", (-35.0, 45.0), (-15.0, 15.0)),
+    ("thigh_r", 0.090, 0.36, 8.5, "pelvis", (-105.0, 35.0), (-35.0, 35.0)),
+    ("calf_r", 0.068, 0.34, 3.8, "thigh_r", (0.0, 145.0), (-6.0, 6.0)),
+    ("foot_r", 0.060, 0.16, 1.2, "calf_r", (-35.0, 45.0), (-15.0, 15.0)),
+]
+
+# Gameplay / detach sockets exported as bone-parented empties (`SOCKET_*`).
+SOCKET_SPECS = [
+    # name, parent bone, world rest position (Blender), role
+    ("SOCKET_Head", "head", (0.0, 0.006, 1.795), "hat/head attachment"),
+    ("SOCKET_Neck", "neck_01", (0.0, 0.004, 1.50), "head detach socket"),
+    ("SOCKET_Shoulder_L", "upperarm_l", tuple(arm_rest_point("l", (0.20, 0.0, 1.39))), "left arm detach socket"),
+    ("SOCKET_Shoulder_R", "upperarm_r", tuple(arm_rest_point("r", (-0.20, 0.0, 1.39))), "right arm detach socket"),
+    ("SOCKET_Hip_L", "thigh_l", (0.10, 0.0, 0.94), "left leg detach socket"),
+    ("SOCKET_Hip_R", "thigh_r", (-0.10, 0.0, 0.94), "right leg detach socket"),
+    ("SOCKET_Hand_L", "hand_l", tuple(arm_rest_point("l", (0.292, -0.010, 0.790))), "left palm/weapon attach"),
+    ("SOCKET_Hand_R", "hand_r", tuple(arm_rest_point("r", (-0.292, -0.010, 0.790))), "right palm/weapon attach"),
+    ("SOCKET_Foot_L", "foot_l", (0.11, -0.15, 0.035), "left foot attach"),
+    ("SOCKET_Foot_R", "foot_r", (-0.11, -0.15, 0.035), "right foot attach"),
+    ("SOCKET_Back", "spine_03", (0.0, 0.17, 1.33), "back/gear attach"),
+]
+
+
+def _bone_roll_vec(name):
+    if name in ("root",) or name.startswith(("foot_", "ball_")):
+        return Vector((0.0, 0.0, 1.0))
+    return Vector((0.0, -1.0, 0.0))
 
 
 def build_armature():
-    arm_data = bpy.data.armatures.new("ped_rig_data")
-    arm_obj = bpy.data.objects.new("ped_rig", arm_data)
-    bpy.context.collection.objects.link(arm_obj)
+    char_coll = ensure_collection("CHARACTER")
+    arm_data = bpy.data.armatures.new("SKEL_Pedestrian_Data")
+    arm_obj = bpy.data.objects.new("SKEL_Pedestrian", arm_data)
+    char_coll.objects.link(arm_obj)
     bpy.context.view_layer.objects.active = arm_obj
     arm_obj.select_set(True)
     bpy.ops.object.mode_set(mode="EDIT")
@@ -244,15 +515,68 @@ def build_armature():
         if parent:
             eb.parent = ebones[parent]
             eb.use_connect = connect
+        eb.align_roll(_bone_roll_vec(name))
         ebones[name] = eb
     bpy.ops.object.mode_set(mode="OBJECT")
     arm_obj.show_in_front = True
     arm_obj.data.display_type = "OCTAHEDRAL"
-    arm_obj["asset"] = "pedestrian_gta4"
-    arm_obj["rig_version"] = 1
+    arm_obj["asset_type"] = "SkeletalMesh"
+    arm_obj["asset_name"] = "SK_Pedestrian"
+    arm_obj["skeleton_name"] = "SKEL_Pedestrian"
+    arm_obj["physics_asset"] = "PHYS_Pedestrian"
+    arm_obj["rig_profile"] = RIG_PROFILE
+    arm_obj["rig_version"] = 2
     arm_obj["units"] = "meters"
-    arm_obj["actions"] = "Walk,Run,EnterCar,SitCar,ExitCar,SteerCar,Ragdoll"
+    arm_obj["fps"] = FPS
+    arm_obj["up_axis"] = "+Y"
+    arm_obj["forward_axis"] = "+Z"
+    arm_obj["rest_pose"] = "A-pose"
+    arm_obj["lod_count"] = 3
+    arm_obj["actions"] = "Idle,Walk,Run,EnterCar,SitCar,ExitCar,SteerCar,Ragdoll"
+    # Per-bone physics metadata (exported as glTF joint extras by the Blender exporter).
+    bpy.ops.object.mode_set(mode="POSE")
+    for bone_name, radius, length, mass, parent_bone, swing, twist in PHYSICS_BODY_SPECS:
+        pb = arm_obj.pose.bones.get(bone_name)
+        if pb is None:
+            continue
+        pb["physics"] = {
+            "collider": "capsule",
+            "radius_m": radius,
+            "length_m": length,
+            "mass_kg": mass,
+            "parent_bone": parent_bone,
+            "constraint_type": "cone_limit" if parent_bone else "none",
+            "swing_limit_deg": list(swing) if swing else None,
+            "twist_limit_deg": list(twist) if twist else None,
+            "collision_group": "ragdoll_body",
+            "disable_collision_with_parent": True,
+        }
+    bpy.ops.object.mode_set(mode="OBJECT")
     return arm_obj
+
+
+def build_sockets(arm_obj):
+    """Create bone-parented SOCKET_* empties and put them in the Sockets collection."""
+    sock_coll = ensure_collection("Sockets")
+    sockets = []
+    for name, bone_name, world_pos, role in SOCKET_SPECS:
+        emp = bpy.data.objects.new(name, None)
+        emp.empty_display_type = "PLAIN_AXES"
+        emp.empty_display_size = 0.06
+        sock_coll.objects.link(emp)
+        emp.parent = arm_obj
+        emp.parent_type = "BONE"
+        emp.parent_bone = bone_name
+        emp["socket"] = True
+        emp["socket_bone"] = bone_name
+        emp["socket_role"] = role
+        bpy.context.view_layer.update()
+        # Bone-parented empties are placed relative to the bone's TAIL; set world matrix cleanly.
+        emp.matrix_world = Matrix.Translation(Vector(world_pos))
+        bpy.context.view_layer.update()
+        sockets.append(emp)
+    arm_obj["sockets"] = ",".join(s[0] for s in SOCKET_SPECS)
+    return sockets
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +732,50 @@ def add_cylinder_between(bm, p0, p1, r0, r1, mat_idx, sides=10, cap_mat=None):
     add_loft(bm, [ring0, ring1], mat_idx, cap_start=True, cap_end=True, cap_mat=cap_mat)
 
 
+def add_segment_box(bm, p0, p1, sx, sy, mat_idx, tag_layer=None, tag=0):
+    """Oriented box connecting p0->p1 (width along X = sx, other cross-axis = sy)."""
+    p0 = Vector(p0)
+    p1 = Vector(p1)
+    axis = p1 - p0
+    length = axis.length
+    if length < 1e-6:
+        return []
+    ax = axis / length
+    side_x = Vector((1.0, 0.0, 0.0))
+    # orthogonalize X against the segment direction for fingers that lean slightly
+    side_x = (side_x - ax * side_x.dot(ax))
+    if side_x.length < 1e-6:
+        side_x = ax.cross(Vector((0.0, 0.0, 1.0)))
+    side_x.normalize()
+    side_y = ax.cross(side_x).normalized()
+    center = (p0 + p1) * 0.5
+    hx = side_x * (sx * 0.5)
+    hy = side_y * (sy * 0.5)
+    ha = ax * (length * 0.5)
+    corners = [
+        center - hx - hy - ha, center + hx - hy - ha,
+        center + hx + hy - ha, center - hx + hy - ha,
+        center - hx - hy + ha, center + hx - hy + ha,
+        center + hx + hy + ha, center - hx + hy + ha,
+    ]
+    vs = [bm.verts.new(c) for c in corners]
+    faces = [
+        (0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1),
+        (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0),
+    ]
+    for f in faces:
+        try:
+            face = bm.faces.new([vs[i] for i in f])
+            face.material_index = mat_idx
+            face.smooth = False
+        except ValueError:
+            pass
+    if tag_layer is not None and tag:
+        for v in vs:
+            v[tag_layer] = tag
+    return vs
+
+
 def finish_part(bm, name, arm_obj, mats_ordered, weight_fn, detach_joint=None):
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     # Split sharp edges for crisp low-poly facets while keeping smooth tubes.
@@ -419,9 +787,29 @@ def finish_part(bm, name, arm_obj, mats_ordered, weight_fn, detach_joint=None):
         bmesh.ops.split_edges(bm, edges=sharp_edges)
     bm.verts.ensure_lookup_table()
     bm.verts.index_update()
+    tag_layer = bm.verts.layers.int.get("wtag")
     rest_positions = [v.co.copy() for v in bm.verts]
+    tags = [v[tag_layer] if tag_layer is not None else 0 for v in bm.verts]
 
-    mesh = bpy.data.meshes.new(name + "_mesh")
+    # UV map into the 4x4 PBR swatch atlas (one material / one primitive per part).
+    uv_layer = bm.loops.layers.uv.verify()
+    margin = 0.12
+    inv_n = 1.0 / ATLAS_GRID
+    for face in bm.faces:
+        cell = face.material_index
+        col = cell % ATLAS_GRID
+        row = cell // ATLAS_GRID
+        for loop in face.loops:
+            co = loop.vert.co
+            # Continuous object-space noise coordinates keep texture detail seamless on attached parts.
+            nu = 0.5 + 0.5 * math.sin(co.x * 9.1 + co.z * 4.3 + co.y * 2.1)
+            nv = 0.5 + 0.5 * math.sin(co.z * 10.7 - co.y * 5.9 + co.x * 1.7)
+            u = (col + margin + (1.0 - 2.0 * margin) * nu) * inv_n
+            v = (row + margin + (1.0 - 2.0 * margin) * nv) * inv_n
+            loop[uv_layer].uv = (u, v)
+        face.material_index = 0
+
+    mesh = bpy.data.meshes.new(name + "_Mesh")
     bm.to_mesh(mesh)
     bm.free()
     for mat in mats_ordered:
@@ -429,17 +817,19 @@ def finish_part(bm, name, arm_obj, mats_ordered, weight_fn, detach_joint=None):
     mesh.update()
 
     obj = bpy.data.objects.new(name, mesh)
-    bpy.context.collection.objects.link(obj)
+    char_coll = ensure_collection("CHARACTER")
+    char_coll.objects.link(obj)
     obj.parent = arm_obj
     obj["detachable"] = detach_joint is not None
     if detach_joint:
         obj["detach_joint"] = detach_joint
     obj["part"] = name
+    obj["asset_type"] = "SkeletalMesh"
 
-    # Vertex groups from deterministic rest-position weights.
+    # Vertex groups from deterministic rest-position weights (chain-restricted, normalized).
     groups = {}
     for vi, co in enumerate(rest_positions):
-        weights = weight_fn(co)
+        weights = weight_fn(co, tags[vi])
         total = sum(w for _, w in weights if w > 0.0)
         if total <= 1e-9:
             weights = [("pelvis", 1.0)]
@@ -462,11 +852,11 @@ def finish_part(bm, name, arm_obj, mats_ordered, weight_fn, detach_joint=None):
 # ---------------------------------------------------------------------------
 # Deterministic skin weights
 # ---------------------------------------------------------------------------
-def body_weights(co):
+def body_weights(co, _tag=0):
     x, y, z = co.x, co.y, co.z
     if z >= 1.445 and abs(x) < 0.10:
         t = smoothstep(1.445, 1.505, z)
-        return [("spine_03", 1.0 - t), ("neck", t)]
+        return [("spine_03", 1.0 - t), ("neck_01", t)]
     if z <= 0.93:
         return [("pelvis", 1.0)]
     if z >= 1.33:
@@ -485,17 +875,28 @@ def body_weights(co):
     return [("spine_03", 1.0)]
 
 
-def head_weights(_co):
+def head_weights(_co, _tag=0):
     return [("head", 1.0)]
 
 
-def arm_weights_factory(side):
-    upper = f"upperarm_{side}"
-    fore = f"forearm_{side}"
-    hand = f"hand_{side}"
+def arm_weights_factory(side_suffix):
+    upper = f"upperarm_{side_suffix}"
+    fore = f"lowerarm_{side_suffix}"
+    hand = f"hand_{side_suffix}"
+    non_thumb = ("index", "middle", "ring", "pinky")
 
-    def fn(co):
-        z = co.z
+    def fn(co, tag=0):
+        # Finger boxes carry explicit digit tags (10..21 = index..pinky, 30..32 = thumb).
+        if tag >= 30:
+            return [(f"thumb_{tag - 30 + 1:02d}_{side_suffix}", 1.0)]
+        if tag >= 10:
+            fi = (tag - 10) // 3
+            seg = (tag - 10) % 3
+            digit = non_thumb[min(fi, 3)]
+            return [(f"{digit}_{seg + 1:02d}_{side_suffix}", 1.0)]
+        # Sleeve / palm: classify in the vertical-authored local arm space.
+        local = arm_local_point(side_suffix, co)
+        z = local.z
         if z >= 1.16:
             return [(upper, 1.0)]
         if z >= 1.045:
@@ -510,30 +911,30 @@ def arm_weights_factory(side):
     return fn
 
 
-def leg_weights_factory(side):
-    thigh = f"thigh_{side}"
-    shin = f"shin_{side}"
-    foot = f"foot_{side}"
-    toe = f"toe_{side}"
+def leg_weights_factory(side_suffix):
+    thigh = f"thigh_{side_suffix}"
+    calf = f"calf_{side_suffix}"
+    foot = f"foot_{side_suffix}"
+    ball = f"ball_{side_suffix}"
 
-    def fn(co):
+    def fn(co, _tag=0):
         z = co.z
         if z >= 0.565:
             return [(thigh, 1.0)]
         if z >= 0.455:
             t = smoothstep(0.455, 0.565, z)
-            return [(shin, 1.0 - t), (thigh, t)]
+            return [(calf, 1.0 - t), (thigh, t)]
         if z >= 0.165:
-            return [(shin, 1.0)]
+            return [(calf, 1.0)]
         if z >= 0.115:
             t = smoothstep(0.115, 0.165, z)
-            return [(foot, 1.0 - t), (shin, t)]
+            return [(foot, 1.0 - t), (calf, t)]
         y = co.y
         if y <= -0.155:
-            return [(toe, 1.0)]
+            return [(ball, 1.0)]
         if y <= -0.115:
             t = smoothstep(-0.155, -0.115, y)
-            return [(foot, 1.0 - t), (toe, t)]
+            return [(foot, 1.0 - t), (ball, t)]
         return [(foot, 1.0)]
     return fn
 
@@ -636,7 +1037,7 @@ def build_body(arm_obj, mats, mats_ordered):
     add_cylinder_between(bm, (0.0, 0.006, 1.500), (0.0, 0.006, 1.510),
                          0.052, 0.051, mi["accent"], sides=10)
 
-    return finish_part(bm, "ped_body", arm_obj, mats_ordered, body_weights)
+    return finish_part(bm, "SK_Ped_Body_LOD0", arm_obj, mats_ordered, body_weights)
 
 
 def build_head(arm_obj, mats, mats_ordered):
@@ -691,15 +1092,17 @@ def build_head(arm_obj, mats, mats_ordered):
         add_box(bm, (s * 0.088, -0.030, 1.660), (0.010, 0.022, 0.055), mi["hair"],
                 (0.0, math.radians(s * 4.0), 0.0))
 
-    return finish_part(bm, "ped_head", arm_obj, mats_ordered, head_weights, detach_joint="neck")
+    return finish_part(bm, "SK_Ped_Head_LOD0", arm_obj, mats_ordered, head_weights, detach_joint="neck_01")
 
 
 def build_arm(side, arm_obj, mats, mats_ordered):
+    suffix = side.lower()
     s = 1.0 if side == "L" else -1.0
     mi = {name: i for i, (name, *_rest) in enumerate(MAT_DEFS)}
     bm = bmesh.new()
+    tag_layer = bm.verts.layers.int.new("wtag")
 
-    # Sleeve rings (cx, cy, z, rx, ry) along the rest arm line
+    # Sleeve rings (cx, cy, z, rx, ry) authored in vertical arm space, then A-posed below.
     sleeve = [
         (0.199, 0.0, 1.442, 0.030, 0.034),
         (0.202, 0.0, 1.428, 0.064, 0.070),
@@ -727,14 +1130,13 @@ def build_arm(side, arm_obj, mats, mats_ordered):
     add_loft(bm, [ring_xy(s * r[0], r[1], r[2], r[3], r[4], n=12, exp=2.05) for r in cuff],
              mi["trim"], cap_start=False, cap_end=True, cap_mat=mi["trim"])
 
-    # Elbow patch on back (+Y) of sleeve
+    # Elbow patch on back (+Y) of sleeve, upper-sleeve utility pocket on outer side
     add_box(bm, (s * 0.255, 0.071, 1.105), (0.086, 0.016, 0.105), mi["trim"],
             (math.radians(8.0), 0.0, 0.0))
-    # Upper sleeve utility pocket on outer side
     add_box(bm, (s * 0.299, 0.008, 1.255), (0.011, 0.074, 0.090), mi["trim"],
             (0.0, 0.0, math.radians(-s * 4.0)))
 
-    # Hand: palm loft, four curled fingers, thumb
+    # Hand palm (tag 0 -> hand bone via wrist/height blend)
     palm = [
         (s * 0.286, 0.000, 0.852, 0.033, 0.036),
         (s * 0.288, -0.005, 0.822, 0.039, 0.031),
@@ -743,24 +1145,39 @@ def build_arm(side, arm_obj, mats, mats_ordered):
     ]
     add_loft(bm, [ring_xy(r[0], r[1], r[2], r[3], r[4], n=10, exp=2.35) for r in palm],
              mi["skin"], cap_start=True, cap_end=True, cap_mat=mi["skin"])
-    finger_y = (-0.0255, -0.0085, 0.0085, 0.0250)
-    finger_len = (0.036, 0.043, 0.045, 0.039)
-    for fy, fl in zip(finger_y, finger_len):
-        add_box(bm, (s * 0.292, fy - 0.002, 0.779 - fl * 0.45), (0.020, 0.016, fl), mi["skin"],
-                (math.radians(10.0), 0.0, 0.0))
-        add_box(bm, (s * 0.292, fy - 0.016, 0.779 - fl * 0.88), (0.018, 0.017, 0.031), mi["skin"],
-                (math.radians(48.0), 0.0, 0.0))
-    # Thumb (to the front / inward side)
-    add_box(bm, (s * 0.272, -0.044, 0.797), (0.021, 0.027, 0.050), mi["skin"],
-            (math.radians(18.0), math.radians(s * 12.0), math.radians(s * 8.0)))
-    add_box(bm, (s * 0.267, -0.055, 0.768), (0.019, 0.023, 0.034), mi["skin"],
-            (math.radians(42.0), 0.0, 0.0))
 
-    return finish_part(bm, f"ped_arm_{side}", arm_obj, mats_ordered, arm_weights_factory(side),
-                       detach_joint=f"shoulder_{side}")
+    # Three-joint articulated fingers: 4 fingers x 3 boxes + thumb x 3 boxes, each tagged to
+    # its matching production finger bone (`index_01_l`, ...). Overlap boxes slightly at joints.
+    digit_pts = digit_local_points(suffix)
+    non_thumb = ("index", "middle", "ring", "pinky")
+    widths = [(0.020, 0.016), (0.019, 0.015), (0.017, 0.014)]
+
+    def add_digit_box(p0, p1, sx, sy, tag):
+        d = p1 - p0
+        add_segment_box(bm, p0 - d * 0.06, p1 + d * 0.06, sx, sy, mi["skin"], tag_layer, tag)
+
+    for fi, digit in enumerate(non_thumb):
+        pts = digit_pts[digit]
+        for seg in range(3):
+            tag = 10 + fi * 3 + seg
+            sx, sy = widths[seg]
+            add_digit_box(pts[seg], pts[seg + 1], sx, sy, tag)
+    thumb_pts = digit_pts["thumb"]
+    thumb_widths = [(0.021, 0.021), (0.019, 0.019), (0.017, 0.017)]
+    for seg in range(3):
+        sx, sy = thumb_widths[seg]
+        add_digit_box(thumb_pts[seg], thumb_pts[seg + 1], sx, sy, 30 + seg)
+
+    # Move the whole limb from vertical-authored space into the A-pose rest pose.
+    for v in bm.verts:
+        v.co = arm_rest_point(suffix, v.co)
+
+    return finish_part(bm, f"SK_Ped_Arm_{side}_LOD0", arm_obj, mats_ordered, arm_weights_factory(suffix),
+                       detach_joint=f"shoulder_{suffix}")
 
 
 def build_leg(side, arm_obj, mats, mats_ordered):
+    suffix = side.lower()
     s = 1.0 if side == "L" else -1.0
     mi = {name: i for i, (name, *_rest) in enumerate(MAT_DEFS)}
     bm = bmesh.new()
@@ -836,8 +1253,8 @@ def build_leg(side, arm_obj, mats, mats_ordered):
         add_box(bm, (s * 0.110, y, z), (0.072, 0.012, 0.011), mi["accent"],
                 (math.radians(-15.0 + i * 3.0), 0.0, 0.0))
 
-    return finish_part(bm, f"ped_leg_{side}", arm_obj, mats_ordered, leg_weights_factory(side),
-                       detach_joint=f"hip_{side}")
+    return finish_part(bm, f"SK_Ped_Leg_{side}_LOD0", arm_obj, mats_ordered, leg_weights_factory(suffix),
+                       detach_joint=f"hip_{suffix}")
 
 
 # ---------------------------------------------------------------------------
@@ -882,14 +1299,33 @@ def frame_quat(axis, palm):
 REST_HAND_AXIS_BL = {}
 REST_HAND_PALM_BL = {}
 for _side, _s in (("L", 1.0), ("R", -1.0)):
-    REST_HAND_AXIS_BL[_side] = (BONE_REST_TAIL[f"hand_{_side}"] - BONE_REST_HEAD[f"hand_{_side}"]).normalized()
-    REST_HAND_PALM_BL[_side] = Vector((-_s, 0.0, 0.0))  # palms face medially at rest
+    _sfx = _side.lower()
+    REST_HAND_AXIS_BL[_side] = (
+        BONE_REST_TAIL[f"hand_{_sfx}"] - BONE_REST_HEAD[f"hand_{_sfx}"]
+    ).normalized()
+    # Palms face medially in vertical space, then rotate with the A-posed arm.
+    REST_HAND_PALM_BL[_side] = (arm_rest_rot(_sfx) @ Vector((-_s, 0.0, 0.0))).normalized()
 
-ARM_L1 = {s: BONE_REST_VEC[f"upperarm_{s}"].length for s in ("L", "R")}
-ARM_L2 = {s: BONE_REST_VEC[f"forearm_{s}"].length for s in ("L", "R")}
-LEG_L1 = {s: BONE_REST_VEC[f"thigh_{s}"].length for s in ("L", "R")}
-LEG_L2 = {s: BONE_REST_VEC[f"shin_{s}"].length for s in ("L", "R")}
+ARM_L1 = {s: BONE_REST_VEC[f"upperarm_{s.lower()}"].length for s in ("L", "R")}
+ARM_L2 = {s: BONE_REST_VEC[f"lowerarm_{s.lower()}"].length for s in ("L", "R")}
+LEG_L1 = {s: BONE_REST_VEC[f"thigh_{s.lower()}"].length for s in ("L", "R")}
+LEG_L2 = {s: BONE_REST_VEC[f"calf_{s.lower()}"].length for s in ("L", "R")}
 REST_ROT = {}
+
+
+def finger_curl_pose(rot, side, prox, mid, tip, thumb=None, splay=0.0):
+    """Set a natural curl on all 3-joint fingers (radians) for one hand."""
+    sfx = side.lower()
+    s = 1.0 if side == "L" else -1.0
+    for i, digit in enumerate(("index", "middle", "ring", "pinky")):
+        extra = (i - 1.5) * 0.06 * splay
+        rot[f"{digit}_01_{sfx}"] = local_euler(0.0, s * prox, extra)
+        rot[f"{digit}_02_{sfx}"] = local_euler(0.0, s * mid, 0.0)
+        rot[f"{digit}_03_{sfx}"] = local_euler(0.0, s * tip, 0.0)
+    tp, tm, tt = thumb if thumb is not None else (prox * 0.55, mid * 0.65, tip * 0.55)
+    rot[f"thumb_01_{sfx}"] = local_euler(0.0, s * tp, -s * 0.22)
+    rot[f"thumb_02_{sfx}"] = local_euler(0.0, s * tm, 0.0)
+    rot[f"thumb_03_{sfx}"] = local_euler(0.0, s * tt, 0.0)
 
 
 def compute_bone_basis(arm_obj, pose):
@@ -910,20 +1346,21 @@ def compute_bone_basis(arm_obj, pose):
     arm_skip = set()
     for side in ("L", "R"):
         if side in arms:
-            arm_skip.update((f"upperarm_{side}", f"forearm_{side}", f"hand_{side}"))
+            sfx = side.lower()
+            arm_skip.update((f"upperarm_{sfx}", f"lowerarm_{sfx}", f"hand_{sfx}"))
     leg_skip = set()
     for side in ("L", "R"):
         if side in legs:
-            leg_skip.update((f"thigh_{side}", f"shin_{side}", f"foot_{side}", f"toe_{side}"))
+            sfx = side.lower()
+            leg_skip.update((f"thigh_{sfx}", f"calf_{sfx}", f"foot_{sfx}", f"ball_{sfx}"))
     skip = arm_skip | leg_skip
 
-    # Forward kinematics for non-IK bones
+    # Forward kinematics for non-IK bones (fingers under FK hands are covered here).
     for name in BONE_ORDER:
         if name == "root" or name in skip:
             continue
         parent = BONE_PARENT[name]
         if parent not in Qd:
-            # Parent is an IK-driven chain and should already be solved; fallback
             continue
         q_local = local_rot.get(name, Quaternion())
         Qd[name] = Qd[parent] @ q_local
@@ -934,8 +1371,9 @@ def compute_bone_basis(arm_obj, pose):
         if side not in arms:
             continue
         spec = arms[side]
-        upper, fore, hand = f"upperarm_{side}", f"forearm_{side}", f"hand_{side}"
-        clav = f"clavicle_{side}"
+        sfx = side.lower()
+        upper, fore, hand = f"upperarm_{sfx}", f"lowerarm_{sfx}", f"hand_{sfx}"
+        clav = f"clavicle_{sfx}"
         S = heads[clav] + Qd[clav] @ (BONE_REST_HEAD[upper] - BONE_REST_HEAD[clav])
         T = g2b(spec["wrist"])
         E, T_actual, was_clamped = solve_two_bone(S, T, ARM_L1[side], ARM_L2[side], g2b(spec["pole"]))
@@ -958,7 +1396,8 @@ def compute_bone_basis(arm_obj, pose):
         if side not in legs:
             continue
         spec = legs[side]
-        thigh, shin, foot, toe = f"thigh_{side}", f"shin_{side}", f"foot_{side}", f"toe_{side}"
+        sfx = side.lower()
+        thigh, calf, foot, ball = f"thigh_{sfx}", f"calf_{sfx}", f"foot_{sfx}", f"ball_{sfx}"
         pel = "pelvis"
         S = heads[pel] + Qd[pel] @ (BONE_REST_HEAD[thigh] - BONE_REST_HEAD[pel])
         T = g2b(spec["ankle"])
@@ -966,18 +1405,29 @@ def compute_bone_basis(arm_obj, pose):
         if was_clamped:
             ik_clamped.append(("leg", side))
         d_thigh = (E - S).normalized()
-        d_shin = (T_actual - E).normalized()
+        d_calf = (T_actual - E).normalized()
         Qd[thigh] = BONE_REST_VEC[thigh].normalized().rotation_difference(d_thigh)
         heads[thigh] = S
-        Qd[shin] = BONE_REST_VEC[shin].normalized().rotation_difference(d_shin)
-        heads[shin] = E
+        Qd[calf] = BONE_REST_VEC[calf].normalized().rotation_difference(d_calf)
+        heads[calf] = E
         heads[foot] = T_actual
         pitch = spec.get("pitch", 0.0)
         yaw = spec.get("yaw", 0.0)
         Qd[foot] = Quaternion((0.0, 0.0, 1.0), yaw) @ Quaternion((1.0, 0.0, 0.0), pitch)
-        toe_pitch = spec.get("toe", 0.0)
-        Qd[toe] = Qd[foot] @ Quaternion((1.0, 0.0, 0.0), toe_pitch)
-        heads[toe] = T_actual + Qd[foot] @ (BONE_REST_HEAD[toe] - BONE_REST_HEAD[foot])
+        ball_pitch = spec.get("toe", 0.0)
+        Qd[ball] = Qd[foot] @ Quaternion((1.0, 0.0, 0.0), ball_pitch)
+        heads[ball] = T_actual + Qd[foot] @ (BONE_REST_HEAD[ball] - BONE_REST_HEAD[foot])
+
+    # Resolve finger chains whose hand was driven by IK (and any other deferred children).
+    for name in BONE_ORDER:
+        if name in Qd or name in skip:
+            continue
+        parent = BONE_PARENT[name]
+        if parent not in Qd:
+            continue
+        q_local = local_rot.get(name, Quaternion())
+        Qd[name] = Qd[parent] @ q_local
+        heads[name] = heads[parent] + Qd[parent] @ (BONE_REST_HEAD[name] - BONE_REST_HEAD[parent])
 
     # Convert global delta quaternions to pose-bone local basis rotations
     basis = {}
@@ -1062,8 +1512,42 @@ def standing_leg_spec(side, root_gltf, yaw_deg, pitch=0.0, lift=0.0, forward_off
     }
 
 
+def pose_idle(u):
+    """Standard in-place Idle loop (2.0 s): planted feet, breathing, subtle weight shift."""
+    phase = 2.0 * math.pi * u
+    breath = math.sin(phase)
+    sway = math.sin(phase)
+    root_gltf = (0.0, -0.018 + 0.0025 * breath, 0.0)
+    rot = {
+        "pelvis": local_euler(0.012, 0.006 * sway, 0.0),
+        "spine_01": local_euler(0.012 * breath, -0.004 * sway, 0.0),
+        "spine_02": local_euler(0.018 * breath, -0.003 * sway, 0.0),
+        "spine_03": local_euler(0.016 * breath, 0.0, 0.018 * sway),
+        "neck_01": local_euler(-0.020 - 0.012 * breath, 0.0, -0.020 * sway),
+        "head": local_euler(-0.012 - 0.010 * breath, 0.0, -0.035 * sway),
+    }
+    for side, s in (("L", 1.0), ("R", -1.0)):
+        sfx = side.lower()
+        rot[f"clavicle_{sfx}"] = local_euler(0.0, 0.0, 0.0)
+        # Adduct the A-posed arms back to a relaxed stance at the sides.
+        rot[f"upperarm_{sfx}"] = local_euler(0.035 * breath, s * (A_POSE_ARM_ADD_RAD - 0.075), 0.0)
+        rot[f"lowerarm_{sfx}"] = local_euler(-(0.20 + 0.025 * breath), 0.0, 0.0)
+        rot[f"hand_{sfx}"] = local_euler(0.05, 0.0, 0.0)
+        finger_curl_pose(rot, side, 0.30, 0.38, 0.28, thumb=(0.14, 0.18, 0.12), splay=0.05)
+    legs = {}
+    for side, s in (("L", 1.0), ("R", -1.0)):
+        legs[side] = {
+            "ankle": Vector((s * 0.11, ankle_ground_height(0.0), 0.0)),
+            "pole": Vector((s * 0.06, 0.20, 1.0)),
+            "pitch": 0.0,
+            "yaw": 0.0,
+            "toe": 0.0,
+        }
+    return {"root_loc_gltf": root_gltf, "root_euler": (0.0, 0.0, 0.0), "rot": rot, "legs": legs}
+
+
 def pose_walk_run(u, mode):
-    """In-place walk or run loop. u in [0, 1)."""
+    """In-place walk or run loop. u in [0, 1). Foot IK keeps stance soles planted."""
     is_run = mode == "run"
     if is_run:
         stance = 0.28
@@ -1103,26 +1587,31 @@ def pose_walk_run(u, mode):
     pelvis_yaw = -pelvis_yaw_amp * math.cos(phase)
     pelvis_roll = (0.035 if is_run else 0.022) * math.sin(phase)
     torso_pitch = lean
-    # Distribute torso lean/yaw across pelvis + 3 spine segments
     frac = [0.25, 0.20, 0.25, 0.30]
-    yaws = [pelvis_yaw, -0.35 * pelvis_yaw * 0.5, chest_yaw_amp * 0.55 * math.cos(phase), chest_yaw_amp * 0.45 * math.cos(phase)]
+    yaws = [pelvis_yaw, -0.35 * pelvis_yaw * 0.5,
+            chest_yaw_amp * 0.55 * math.cos(phase), chest_yaw_amp * 0.45 * math.cos(phase)]
     rot = {
         "pelvis": local_euler(torso_pitch * frac[0], pelvis_roll, yaws[0]),
         "spine_01": local_euler(torso_pitch * frac[1], -pelvis_roll * 0.4, yaws[1]),
         "spine_02": local_euler(torso_pitch * frac[2], -pelvis_roll * 0.2, yaws[2]),
         "spine_03": local_euler(torso_pitch * frac[3], 0.0, yaws[3]),
-        "neck": local_euler(-torso_pitch * 0.42 * head_stab, 0.0, -chest_yaw_amp * 0.35 * math.cos(phase)),
+        "neck_01": local_euler(-torso_pitch * 0.42 * head_stab, 0.0, -chest_yaw_amp * 0.35 * math.cos(phase)),
         "head": local_euler(-torso_pitch * 0.34 * head_stab, 0.0, -chest_yaw_amp * 0.25 * math.cos(phase)),
     }
-    # Arms: opposite swing to legs; left arm back (+X pitch) when left leg is forward.
+    # Arms counter-swing the legs; adduct from A-pose rest toward the torso while swinging.
     for side, s, phase_off in (("L", 1.0, 0.0), ("R", -1.0, 0.5)):
+        sfx = side.lower()
         swing = arm_swing * math.cos(phase + 2.0 * math.pi * phase_off)
-        # Left leg front at u=0 -> left arm back (+X positive) -> +arm_swing.
-        rot[f"clavicle_{side}"] = local_euler(0.0, 0.0, 0.0)
-        rot[f"upperarm_{side}"] = local_euler(swing, -s * arm_out, 0.0)
+        rot[f"clavicle_{sfx}"] = local_euler(0.0, 0.0, 0.0)
+        arm_roll = s * (A_POSE_ARM_ADD_RAD - arm_out)
+        rot[f"upperarm_{sfx}"] = local_euler(swing, arm_roll, 0.0)
         elbow_flex = -(elbow_base + (0.22 if is_run else 0.10) * max(0.0, -swing / max(arm_swing, 1e-6)))
-        rot[f"forearm_{side}"] = local_euler(elbow_flex, 0.0, 0.0)
-        rot[f"hand_{side}"] = local_euler(0.10 if is_run else 0.02, 0.0, 0.0)
+        rot[f"lowerarm_{sfx}"] = local_euler(elbow_flex, 0.0, 0.0)
+        rot[f"hand_{sfx}"] = local_euler(0.10 if is_run else 0.02, 0.0, 0.0)
+        if is_run:
+            finger_curl_pose(rot, side, 0.48, 0.58, 0.42, thumb=(0.24, 0.30, 0.20), splay=0.06)
+        else:
+            finger_curl_pose(rot, side, 0.34, 0.42, 0.30, thumb=(0.16, 0.20, 0.14), splay=0.05)
 
     legs = {}
     for side, s, off in (("L", 1.0, 0.0), ("R", -1.0, 0.5)):
@@ -1138,7 +1627,6 @@ def pose_walk_run(u, mode):
                 lift += 0.015 * smoothstep(0.88, 1.0, t_st)
         else:
             t_sw = (p - stance) / (1.0 - stance)
-            # smooth forward recovery with a little overshoot-free ease
             fwd = stride_half * (-1.0 + 2.0 * smoothstep(0.0, 1.0, t_sw))
             lift = lift_h * math.sin(math.pi * t_sw) ** 1.25
             start_pitch = 0.30 if not is_run else 0.42
@@ -1211,11 +1699,16 @@ def seated_pose(mode="sit", u=0.0, steer_deg=0.0):
         "spine_01": local_euler(torso_pitch * frac[1], 0.0, spine_yaw * 0.25),
         "spine_02": local_euler(torso_pitch * frac[2] + 0.002 * breath, 0.0, spine_yaw * 0.35),
         "spine_03": local_euler(torso_pitch * frac[3], 0.0, spine_yaw * 0.40),
-        "neck": local_euler(-torso_pitch * 0.45, 0.0, head_yaw * 0.4),
+        "neck_01": local_euler(-torso_pitch * 0.45, 0.0, head_yaw * 0.4),
         "head": local_euler(-torso_pitch * 0.38 + head_pitch, 0.0, head_yaw * 0.6),
-        "clavicle_L": local_euler(0.0, 0.0, 0.0),
-        "clavicle_R": local_euler(0.0, 0.0, 0.0),
+        "clavicle_l": local_euler(0.0, 0.0, 0.0),
+        "clavicle_r": local_euler(0.0, 0.0, 0.0),
     }
+    for side in ("L", "R"):
+        if is_steer:
+            finger_curl_pose(rot, side, 0.72, 0.92, 0.68, thumb=(0.55, 0.72, 0.52), splay=0.0)
+        else:
+            finger_curl_pose(rot, side, 0.34, 0.44, 0.32, thumb=(0.20, 0.24, 0.18), splay=0.05)
     arms = {}
     if is_steer:
         for side in ("L", "R"):
@@ -1293,7 +1786,6 @@ def enter_car_pose(t):
     yaw_deg = sample_keys(t, yaw_keys)
     yaw = math.radians(yaw_deg)
 
-    # Torso pitch: lean down to reach low coupe handle, duck into cabin, settle into recline.
     torso_deg_keys = [
         (0.00, 2.0), (0.10, 12.0), (0.22, 24.0), (0.32, 18.0),
         (0.42, 10.0), (0.55, 16.0), (0.68, 11.0), (0.82, 1.0),
@@ -1308,16 +1800,22 @@ def enter_car_pose(t):
         "spine_01": local_euler(torso_pitch * frac[1], 0.0, look_yaw * 0.2),
         "spine_02": local_euler(torso_pitch * frac[2], 0.0, look_yaw * 0.3),
         "spine_03": local_euler(torso_pitch * frac[3], 0.0, look_yaw * 0.3),
-        "neck": local_euler(-torso_pitch * 0.45, 0.0, look_yaw * 0.2),
+        "neck_01": local_euler(-torso_pitch * 0.45, 0.0, look_yaw * 0.2),
         "head": local_euler(-torso_pitch * 0.38, 0.0, look_yaw * 0.2),
-        "clavicle_L": local_euler(0.0, 0.0, 0.0),
-        "clavicle_R": local_euler(0.0, 0.0, 0.0),
+        "clavicle_l": local_euler(0.0, 0.0, 0.0),
+        "clavicle_r": local_euler(0.0, 0.0, 0.0),
     }
+    curl_blend = smoothstep(0.66, 0.96, t)
+    for side in ("L", "R"):
+        finger_curl_pose(rot, side,
+                         lerp(0.30, 0.34, curl_blend),
+                         lerp(0.38, 0.44, curl_blend),
+                         lerp(0.28, 0.32, curl_blend),
+                         thumb=(lerp(0.14, 0.20, curl_blend), lerp(0.18, 0.24, curl_blend),
+                                lerp(0.12, 0.18, curl_blend)), splay=0.05)
 
-    # Legs: explicit foot-step paths from roadside to cabin floor.
     def leg_path(side, keys, pole):
         ankle = sample_keys(t, keys)
-        # Foot pitch eases from flat outside to seated pitch; yaw follows root early then plants.
         if t <= 0.92:
             pitch = sample_keys(t, [(0.0, 0.0), (0.40, 0.0), (0.60, -0.08), (0.80, -0.06), (0.92, -0.04)])
             foot_yaw = math.radians(yaw_deg * (1.0 - smoothstep(0.35, 0.80, t)))
@@ -1332,7 +1830,6 @@ def enter_car_pose(t):
             "toe": 0.0,
         }
 
-    # Outside standing feet are rotated with yaw=90 deg: left at z=-.51, right at z=-.29.
     base_pitch = 0.0
     stand_y = ankle_ground_height(base_pitch)
     left_keys = [
@@ -1358,7 +1855,6 @@ def enter_car_pose(t):
         "R": leg_path("R", right_keys, (-0.05, 0.42, 1.0)),
     }
 
-    # Arms: relaxed -> left reaches door handle -> blend to seated lap pose.
     sit = seated_pose("sit", 0.0)
     reach_w = 0.0
     if 0.06 < t < 0.40:
@@ -1396,14 +1892,13 @@ def enter_car_pose(t):
 
 
 def exit_car_pose(t):
-    # Reversed boarding path: starts exactly at SitCar frame 1, ends standing outside.
     if t <= 1e-9:
         return seated_pose("sit", 0.0)
     return enter_car_pose(1.0 - t)
 
 
 def ragdoll_pose(t):
-    """Authored fallback collapse for the physics-driven ragdoll state (non-looping)."""
+    """Authored limp collapse fallback for the physics-driven ragdoll state (non-looping)."""
     root_keys = [
         (0.00, Vector((0.0, 0.0, 0.0))),
         (0.10, Vector((0.0, -0.015, -0.035))),
@@ -1424,8 +1919,6 @@ def ragdoll_pose(t):
     yaw_deg = sample_keys(t, [
         (0.00, 0.0), (0.40, 6.0), (0.70, 13.0), (1.00, 15.0),
     ])
-
-    # Limb flail -> limp sprawl.
     upper_pitch = sample_keys(t, [(0.0, 0.0), (0.18, -1.1), (0.45, -0.35), (0.70, 0.18), (1.0, 0.22)])
     upper_roll = sample_keys(t, [(0.0, 0.0), (0.18, 0.55), (0.50, 0.95), (0.72, 1.16), (1.0, 1.18)])
     elbow = sample_keys(t, [(0.0, -0.15), (0.18, -0.85), (0.55, -0.35), (0.80, -0.22), (1.0, -0.18)])
@@ -1434,25 +1927,32 @@ def ragdoll_pose(t):
     knee = sample_keys(t, [(0.0, 0.05), (0.15, 0.75), (0.46, 1.15), (0.72, 0.85), (1.0, 0.72)])
     spine_curl = sample_keys(t, [(0.0, 0.03), (0.18, -0.15), (0.48, 0.12), (0.75, 0.02), (1.0, 0.01)])
     head_drop = sample_keys(t, [(0.0, 0.0), (0.2, -0.45), (0.55, 0.28), (0.80, 0.42), (1.0, 0.48)])
+    stand_adduct = A_POSE_ARM_ADD_RAD * (1.0 - smoothstep(0.04, 0.34, t))
+    finger_curl = sample_keys(t, [(0.0, 0.32), (0.28, 0.70), (0.65, 0.36), (1.0, 0.30)])
 
     rot = {
         "pelvis": local_euler(spine_curl * 0.35, 0.0, 0.0),
         "spine_01": local_euler(spine_curl * 0.25, 0.0, 0.0),
         "spine_02": local_euler(spine_curl * 0.20, 0.0, 0.0),
         "spine_03": local_euler(spine_curl * 0.20, 0.0, 0.0),
-        "neck": local_euler(head_drop * 0.4, 0.0, 0.0),
+        "neck_01": local_euler(head_drop * 0.4, 0.0, 0.0),
         "head": local_euler(head_drop * 0.6, 0.0, 0.0),
+        "clavicle_l": local_euler(0.0, 0.0, 0.0),
+        "clavicle_r": local_euler(0.0, 0.0, 0.0),
     }
     for side, s in (("L", 1.0), ("R", -1.0)):
+        sfx = side.lower()
         asym = 1.0 if side == "L" else 0.82
-        rot[f"clavicle_{side}"] = local_euler(0.0, 0.0, 0.0)
-        rot[f"upperarm_{side}"] = local_euler(-upper_pitch * asym, -s * upper_roll * asym, 0.0)
-        rot[f"forearm_{side}"] = local_euler(elbow * asym, 0.0, 0.0)
-        rot[f"hand_{side}"] = local_euler(0.15, 0.0, 0.0)
-        rot[f"thigh_{side}"] = local_euler(thigh_pitch * asym, -s * thigh_roll, 0.0)
-        rot[f"shin_{side}"] = local_euler(knee * asym, 0.0, 0.0)
-        rot[f"foot_{side}"] = local_euler(0.25 * asym, 0.0, 0.0)
-        rot[f"toe_{side}"] = local_euler(0.0, 0.0, 0.0)
+        rot[f"upperarm_{sfx}"] = local_euler(
+            -upper_pitch * asym, s * stand_adduct - s * upper_roll * asym, 0.0)
+        rot[f"lowerarm_{sfx}"] = local_euler(elbow * asym, 0.0, 0.0)
+        rot[f"hand_{sfx}"] = local_euler(0.15, 0.0, 0.0)
+        rot[f"thigh_{sfx}"] = local_euler(thigh_pitch * asym, -s * thigh_roll, 0.0)
+        rot[f"calf_{sfx}"] = local_euler(knee * asym, 0.0, 0.0)
+        rot[f"foot_{sfx}"] = local_euler(0.25 * asym, 0.0, 0.0)
+        rot[f"ball_{sfx}"] = local_euler(0.0, 0.0, 0.0)
+        finger_curl_pose(rot, side, finger_curl, finger_curl * 1.2, finger_curl,
+                         thumb=(finger_curl * 0.5, finger_curl * 0.65, finger_curl * 0.5), splay=0.08)
 
     return {
         "root_loc_gltf": root,
@@ -1465,6 +1965,7 @@ def ragdoll_pose(t):
 # Action creation
 # ---------------------------------------------------------------------------
 ACTION_DEFS = [
+    ("Idle", 1, 61, True, "In-place relaxed breathing idle loop (2.0 s)"),
     ("Walk", 1, 31, True, "In-place walk loop (~1.31 m/s authored stride, 1.0 s)"),
     ("Run", 1, 22, True, "In-place run loop (~4.08 m/s authored stride, 0.7 s)"),
     ("EnterCar", 1, 61, False, "Driver-side entry: handle reach, step-in, settle into seat (2.0 s)"),
@@ -1478,6 +1979,9 @@ ACTION_DEFS = [
 def action_pose_fn(name, frame, first, last):
     span = max(last - first, 1)
     u = (frame - first) / span
+    if name == "Idle":
+        uu = 0.0 if frame == last else u
+        return pose_idle(uu % 1.0)
     if name == "Walk":
         return pose_walk_run(u % 1.0, "walk") if frame < last else pose_walk_run(0.0, "walk")
     if name == "Run":
@@ -1642,10 +2146,10 @@ def validate_asset(arm_obj, parts, actions, action_diag):
         "head_top_y": round(sb_max.y, 4),
         "headroom_to_interior_roof_m": round(CAR_ROOF_INTERIOR_MIN_Y - sb_max.y, 4),
         "pelvis_head_gltf": [round(v, 4) for v in sit_measure["bones"]["pelvis"]["head"]],
-        "hand_L_gltf": [round(v, 4) for v in sit_measure["bones"]["hand_L"]["head"]],
-        "hand_R_gltf": [round(v, 4) for v in sit_measure["bones"]["hand_R"]["head"]],
-        "foot_L_gltf": [round(v, 4) for v in sit_measure["bones"]["foot_L"]["head"]],
-        "foot_R_gltf": [round(v, 4) for v in sit_measure["bones"]["foot_R"]["head"]],
+        "hand_l_gltf": [round(v, 4) for v in sit_measure["bones"]["hand_l"]["head"]],
+        "hand_r_gltf": [round(v, 4) for v in sit_measure["bones"]["hand_r"]["head"]],
+        "foot_l_gltf": [round(v, 4) for v in sit_measure["bones"]["foot_l"]["head"]],
+        "foot_r_gltf": [round(v, 4) for v in sit_measure["bones"]["foot_r"]["head"]],
     }
     check("seated head clears coupe roofline", sb_max.y <= CAR_ROOF_INTERIOR_MIN_Y - 0.02,
           f"head top={sb_max.y:.3f}m, roof interior={CAR_ROOF_INTERIOR_MIN_Y:.2f}m")
@@ -1671,7 +2175,7 @@ def validate_asset(arm_obj, parts, actions, action_diag):
         u = (f - 1) / 72.0
         angle = STEER_MAX_DEG * math.sin(2.0 * math.pi * u)
         for side in ("L", "R"):
-            hand = bones[f"hand_{side}"]
+            hand = bones[f"hand_{side.lower()}"]
             palm = hand["head"] + hand["dir"] * 0.075
             grip = steering_grip_gltf(side, angle)
             steer_errors.append((palm - grip).length)
@@ -1702,8 +2206,8 @@ def validate_asset(arm_obj, parts, actions, action_diag):
     def bone_delta(a, b, bone):
         return (a["bones"][bone]["head"] - b["bones"][bone]["head"]).length
 
-    continuity_enter = max(bone_delta(enter_end, sit_measure, b) for b in ("pelvis", "head", "hand_L", "hand_R", "foot_L", "foot_R"))
-    continuity_exit = max(bone_delta(exit_start, sit_measure, b) for b in ("pelvis", "head", "hand_L", "hand_R", "foot_L", "foot_R"))
+    continuity_enter = max(bone_delta(enter_end, sit_measure, b) for b in ("pelvis", "head", "hand_l", "hand_r", "foot_l", "foot_r"))
+    continuity_exit = max(bone_delta(exit_start, sit_measure, b) for b in ("pelvis", "head", "hand_l", "hand_r", "foot_l", "foot_r"))
     metrics["transitions"] = {
         "enter_end_to_sit_max_bone_delta_m": round(continuity_enter, 5),
         "exit_start_to_sit_max_bone_delta_m": round(continuity_exit, 5),
@@ -1768,9 +2272,41 @@ def validate_asset(arm_obj, parts, actions, action_diag):
     metrics["total_triangles"] = total_tris
     metrics["parts"] = part_stats
     check("GTA IV-era low-poly triangle budget", 3500 <= total_tris <= 9000, f"triangles={total_tris}")
-    check("material slot budget", len(MAT_DEFS) <= 10, f"materials={len(MAT_DEFS)}")
+    check("single PBR atlas material (one primitive per part)", MATERIAL_SLOT_COUNT == 1 and all(
+        len([m for m in obj.data.materials if m is not None]) == 1 for obj in parts),
+          f"material_slots={MATERIAL_SLOT_COUNT} (atlas channels={len(MAT_DEFS)})")
+    check("all mesh parts have a UV map", all(len(obj.data.uv_layers) >= 1 for obj in parts),
+          f"uv_layers={[len(obj.data.uv_layers) for obj in parts]}")
     check("six detachable mesh regions present", len(parts) == 6 and sum(1 for p in part_stats if p["detachable"]) == 5,
           f"parts={len(parts)}, detachable={sum(1 for p in part_stats if p['detachable'])}")
+
+    # Production skeleton / rest-pose / naming conventions
+    reset_rest_pose(arm_obj)
+    pose_world_bones_gltf_rest = pose_world_bones_gltf(arm_obj)
+    rest_bones = pose_world_bones_gltf_rest
+    up_arm = rest_bones["upperarm_l"]["dir"]
+    rest_abduction_deg = math.degrees(math.acos(clamp(-up_arm.y, -1.0, 1.0)))
+    metrics["rest_abduction_deg"] = round(rest_abduction_deg, 2)
+    check("A-pose rest arms abducted 30-50 deg", 30.0 <= rest_abduction_deg <= 50.0,
+          f"upperarm_l abduction={rest_abduction_deg:.1f} deg")
+    root_rest = rest_bones["root"]["head"]
+    check("root bone at world origin", root_rest.length <= 1e-5, f"root={list(round(v, 4) for v in root_rest)}")
+    check("identity armature/part transforms (no scale/rotation)", all(
+        max(abs(a) for a in obj.rotation_euler) <= 1e-6 and
+        max(abs(s - 1.0) for s in obj.scale) <= 1e-6 for obj in [arm_obj] + parts),
+          "armature + 6 parts have rotation=0, scale=1")
+    finger_count = sum(1 for b in BONE_NAMES if b.startswith(("thumb_", "index_", "middle_", "ring_", "pinky_")))
+    check("53-bone humanoid rig incl. 30 finger joints", len(BONE_NAMES) == 53 and finger_count == 30,
+          f"bones={len(BONE_NAMES)}, finger_joints={finger_count}")
+    check("consistent _l/_r lowercase production bone names", all(
+        not any(tok.isupper() for tok in b) for b in BONE_NAMES),
+          "all bone names lowercase")
+    check("standard 15-body physics asset metadata", len(PHYSICS_BODY_SPECS) == 15 and
+          all(arm_obj.pose.bones[spec[0]].get("physics") for spec in PHYSICS_BODY_SPECS),
+          f"physics_bodies={len(PHYSICS_BODY_SPECS)}")
+    sockets = [o for o in bpy.data.objects if o.name.startswith("SOCKET_")]
+    check("11 bone-parented SOCKET_* nodes present", len(sockets) == 11 and all(
+        o.parent == arm_obj and o.parent_type == "BONE" for o in sockets), f"sockets={len(sockets)}")
 
     passed = all(c["passed"] for c in checks)
     return {"passed": passed, "checks": checks, "metrics": metrics}
@@ -1779,50 +2315,58 @@ def validate_asset(arm_obj, parts, actions, action_diag):
 # ---------------------------------------------------------------------------
 # Blender rigid-body proxy layout (saved in .blend for artist / physics reference)
 # ---------------------------------------------------------------------------
-RAGDOLL_PROXY_SPECS = [
-    # bone, capsule length, radius, mass, parent, joint limits (deg)
-    ("pelvis", 0.18, 0.135, 12.0, None, None),
-    ("spine_02", 0.24, 0.155, 16.0, "pelvis", (-25.0, 35.0, -35.0, 35.0)),
-    ("head", 0.20, 0.105, 5.0, "spine_02", (-45.0, 45.0, -55.0, 55.0)),
-    ("upperarm_L", 0.24, 0.070, 3.2, "spine_02", (-120.0, 90.0, -70.0, 70.0)),
-    ("forearm_L", 0.21, 0.055, 2.2, "upperarm_L", (0.0, 140.0, -10.0, 10.0)),
-    ("upperarm_R", 0.24, 0.070, 3.2, "spine_02", (-120.0, 90.0, -70.0, 70.0)),
-    ("forearm_R", 0.21, 0.055, 2.2, "upperarm_R", (0.0, 140.0, -10.0, 10.0)),
-    ("thigh_L", 0.36, 0.090, 7.5, "pelvis", (-105.0, 35.0, -45.0, 45.0)),
-    ("shin_L", 0.34, 0.068, 4.0, "thigh_L", (0.0, 145.0, -8.0, 8.0)),
-    ("thigh_R", 0.36, 0.090, 7.5, "pelvis", (-105.0, 35.0, -45.0, 45.0)),
-    ("shin_R", 0.34, 0.068, 4.0, "thigh_R", (0.0, 145.0, -8.0, 8.0)),
-]
-
-
 def ragdoll_physics_metadata():
     proxies = []
-    for bone, length, radius, mass, parent, limits in RAGDOLL_PROXY_SPECS:
+    for bone, radius, length, mass, parent, swing, twist in PHYSICS_BODY_SPECS:
         proxies.append({
             "bone": bone,
             "collider": "capsule",
-            "length_m": length,
             "radius_m": radius,
+            "length_m": length,
             "mass_kg": mass,
             "parent": parent,
-            "swing_limit_deg": list(limits[:2]) if limits else None,
-            "twist_limit_deg": list(limits[2:]) if limits else None,
+            "constraint_type": "cone_limit" if parent else "none",
+            "swing_limit_deg": list(swing) if swing else None,
+            "twist_limit_deg": list(twist) if twist else None,
+            "collision_group": "ragdoll_body",
+            "disable_collision_with_parent": True,
         })
     return {
-        "total_mass_kg": round(sum(p[3] for p in RAGDOLL_PROXY_SPECS), 2),
-        "proxy_count": len(proxies),
+        "asset_name": "PHYS_Pedestrian",
+        "total_mass_kg": round(sum(p[3] for p in PHYSICS_BODY_SPECS), 2),
+        "body_count": len(proxies),
         "proxies": proxies,
-        "notes": "Authoritative limits for runtime Jolt ragdoll constraints; Blender .blend also contains a hidden RAGDOLL_PROXIES collection with active rigid-body capsule proxies and generic constraints.",
+        "notes": "Canonical 15-body physics asset contract. The same per-bone metadata is stored as glTF joint `extras.physics`; the .blend also includes a hidden PHYS_Pedestrian_Ragdoll collection with rigid-body capsule proxies and generic constraints (simulation disabled by default).",
     }
 
 
+def _capsule_mesh(name, radius, length, mat):
+    """Small low-poly capsule mesh aligned along local Z."""
+    bm = bmesh.new()
+    half = max(length * 0.5 - radius, 0.0)
+    segs = 10
+    # center rings + hemisphere-ish caps
+    rings = []
+    for z, rr in ((half + radius, 0.001), (half, radius), (-half, radius), (-half - radius, 0.001)):
+        ring = []
+        for i in range(segs):
+            a = 2.0 * math.pi * i / segs
+            ring.append(Vector((math.cos(a) * rr, math.sin(a) * rr, z)))
+        rings.append(ring)
+    add_loft(bm, rings, 0, cap_start=True, cap_end=True)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(mat)
+    return mesh
+
+
 def build_blend_ragdoll_proxies(arm_obj):
-    """Create a hidden rigid-body proxy layout collection in the .blend (not exported to GLB)."""
-    coll = bpy.data.collections.new("RAGDOLL_PROXIES")
-    bpy.context.scene.collection.children.link(coll)
+    """Create hidden rigid-body capsules + constrained joints in PHYS_Pedestrian_Ragdoll."""
+    coll = ensure_collection("PHYS_Pedestrian_Ragdoll")
     coll.hide_render = True
     coll.hide_viewport = True
-    bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection
     if bpy.context.scene.rigidbody_world is None:
         bpy.ops.rigidbody.world_add()
     rbw = bpy.context.scene.rigidbody_world
@@ -1830,20 +2374,19 @@ def build_blend_ragdoll_proxies(arm_obj):
     rbw.substeps_per_frame = 10
     rbw.solver_iterations = 20
     proxy_objs = {}
-    mat = make_material("_ragdoll_proxy_mat", "#c2452d", roughness=0.8)
-    for bone, length, radius, mass, parent, limits in RAGDOLL_PROXY_SPECS:
-        bm = bmesh.new()
-        bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=6, radius=radius)
-        mesh = bpy.data.meshes.new(f"ragdoll_{bone}_mesh")
-        bm.to_mesh(mesh)
-        bm.free()
-        mesh.materials.append(mat)
-        obj = bpy.data.objects.new(f"ragdoll_{bone}", mesh)
+    mat = make_material("_PHYS_Proxy_Mat", "#c2452d", roughness=0.8)
+    for bone, radius, length, mass, parent, swing, twist in PHYSICS_BODY_SPECS:
+        mesh = _capsule_mesh(f"PHYS_Ped_{bone}_Mesh", radius, length, mat)
+        obj = bpy.data.objects.new(f"PHYS_Ped_{bone}", mesh)
         coll.objects.link(obj)
         rb_head = BONE_REST_HEAD[bone]
         rb_tail = BONE_REST_TAIL[bone]
+        direction = rb_tail - rb_head
         obj.location = (rb_head + rb_tail) * 0.5
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = Vector((0.0, 0.0, 1.0)).rotation_difference(direction.normalized())
         bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         bpy.ops.rigidbody.object_add(type="ACTIVE")
         obj.rigid_body.mass = mass
@@ -1852,29 +2395,30 @@ def build_blend_ragdoll_proxies(arm_obj):
         obj.rigid_body.restitution = 0.05
         obj.rigid_body.linear_damping = 0.12
         obj.rigid_body.angular_damping = 0.25
-        obj["ragdoll_bone"] = bone
+        obj["physics_bone"] = bone
         obj["mass_kg"] = mass
         obj["radius_m"] = radius
         obj["length_m"] = length
+        obj["parent_bone"] = parent or ""
         obj.select_set(False)
         proxy_objs[bone] = obj
-    # Generic constraints between proxies
-    for bone, length, radius, mass, parent, limits in RAGDOLL_PROXY_SPECS:
+
+    # Generic joint constraints between physics bodies (adjacent self-collision disabled).
+    for bone, radius, length, mass, parent, swing, twist in PHYSICS_BODY_SPECS:
         if parent is None or parent not in proxy_objs:
             continue
         child_obj = proxy_objs[bone]
         parent_obj = proxy_objs[parent]
         bpy.ops.object.empty_add(location=(BONE_REST_HEAD[bone] + BONE_REST_TAIL[bone]) * 0.5)
         con = bpy.context.object
-        con.name = f"ragdoll_con_{parent}_to_{bone}"
-        for c in list(con.users_collection):
-            c.objects.unlink(con)
-        coll.objects.link(con)
+        con.name = f"PHYS_Con_{parent}_to_{bone}"
+        move_to_collection(con, coll)
         con["joint_parent_bone"] = parent
         con["joint_child_bone"] = bone
-        if limits:
-            con["swing_limit_deg"] = list(limits[:2])
-            con["twist_limit_deg"] = list(limits[2:])
+        if swing:
+            con["swing_limit_deg"] = list(swing)
+        if twist:
+            con["twist_limit_deg"] = list(twist)
         bpy.ops.object.select_all(action="DESELECT")
         con.select_set(True)
         bpy.context.view_layer.objects.active = con
@@ -1882,18 +2426,19 @@ def build_blend_ragdoll_proxies(arm_obj):
         rbc = con.rigid_body_constraint
         rbc.object1 = parent_obj
         rbc.object2 = child_obj
+        rbc.disable_collisions = True
         rbc.use_limit_ang_x = True
         rbc.use_limit_ang_y = True
         rbc.use_limit_ang_z = True
-        if limits:
-            rbc.limit_ang_x_lower = math.radians(limits[0])
-            rbc.limit_ang_x_upper = math.radians(limits[1])
-            rbc.limit_ang_y_lower = math.radians(limits[2])
-            rbc.limit_ang_y_upper = math.radians(limits[3])
+        if swing:
+            rbc.limit_ang_x_lower = math.radians(swing[0])
+            rbc.limit_ang_x_upper = math.radians(swing[1])
+        if twist:
+            rbc.limit_ang_y_lower = math.radians(twist[0])
+            rbc.limit_ang_y_upper = math.radians(twist[1])
             rbc.limit_ang_z_lower = math.radians(-10.0)
             rbc.limit_ang_z_upper = math.radians(10.0)
         con.select_set(False)
-    # Hide proxy objects in viewport/render
     for obj in coll.objects:
         obj.hide_render = True
         obj.hide_set(True)
@@ -1902,31 +2447,49 @@ def build_blend_ragdoll_proxies(arm_obj):
 # ---------------------------------------------------------------------------
 # Export / previews
 # ---------------------------------------------------------------------------
-def export_glb(arm_obj, parts):
-    os.makedirs(CHAR_DIR, exist_ok=True)
+def reset_rest_pose(arm_obj):
+    """Clear active action and restore exact rest pose before export / bind capture."""
+    if arm_obj.animation_data is not None:
+        arm_obj.animation_data.action = None
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+        pb.scale = (1.0, 1.0, 1.0)
+    bpy.context.scene.frame_set(0)
+    bpy.context.view_layer.update()
+
+
+def export_glb(arm_obj, parts, sockets=None, path=None, include_animations=True):
+    out_path = path or GLB_PATH
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
     arm_obj.select_set(True)
     for obj in parts:
         obj.select_set(True)
+    for obj in sockets or []:
+        obj.select_set(True)
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.export_scene.gltf(
-        filepath=GLB_PATH,
+        filepath=out_path,
         export_format="GLB",
         use_selection=True,
         export_yup=True,
         export_apply=False,
         export_normals=True,
-        export_texcoords=False,
+        export_texcoords=True,
+        export_tangents=False,
         export_materials="EXPORT",
+        export_image_format="AUTO",
         export_extras=True,
-        export_animations=True,
+        export_animations=include_animations,
         export_animation_mode="ACTIONS",
         export_nla_strips_merged_animation_name="Animation",
         export_force_sampling=True,
         export_frame_range=False,
         export_anim_slide_to_zero=True,
         export_optimize_animation_size=True,
-        export_optimize_animation_keep_anim_armature=True,
+        export_optimize_animation_keep_anim_armature=False,
         export_reset_pose_bones=True,
         export_skins=True,
         export_def_bones=False,
@@ -1934,6 +2497,176 @@ def export_glb(arm_obj, parts):
         export_anim_single_armature=True,
         export_bake_animation=False,
     )
+
+
+LOD_DEFS = [
+    (1, 0.46, "public/assets/characters/pedestrian_lod1.glb"),
+    (2, 0.22, "public/assets/characters/pedestrian_lod2.glb"),
+]
+
+
+def enforce_weights(obj, max_influences=4):
+    """Clamp a mesh to glTF's 4 influences/vertex and renormalize weights (for decimated LODs)."""
+    groups = obj.vertex_groups
+    verts = obj.data.vertices
+    kept_per_vertex = []
+    fallback_group = groups.find("pelvis")
+    if fallback_group < 0 and len(groups):
+        fallback_group = 0
+    for v in verts:
+        items = [(g.group, g.weight) for g in v.groups if g.weight > 1e-6]
+        items.sort(key=lambda t: -t[1])
+        items = items[:max_influences]
+        total = sum(w for _, w in items)
+        if total <= 1e-9:
+            items = [(fallback_group, 1.0)] if fallback_group >= 0 else []
+            total = 1.0
+        kept_per_vertex.append([(gi, w / total) for gi, w in items])
+    all_indices = list(range(len(verts)))
+    for vg in groups:
+        vg.remove(all_indices)
+    for vi, items in enumerate(kept_per_vertex):
+        for gi, w in items:
+            groups[gi].add([vi], w, "REPLACE")
+
+
+def decimate_part_copy(obj, arm_lod, lod_index, ratio, lod_coll):
+    """Create a skinned LOD copy of one part using collapse decimation with preserved weights/UVs."""
+    src_mesh = obj.data.copy()
+    tmp = bpy.data.objects.new("_tmp_decimate_source", src_mesh)
+    bpy.context.scene.collection.objects.link(tmp)
+    dec = tmp.modifiers.new("Decimate", "DECIMATE")
+    dec.decimate_type = "COLLAPSE"
+    dec.ratio = ratio
+    dec.use_collapse_triangulate = True
+    bpy.context.view_layer.objects.active = tmp
+    bpy.ops.object.select_all(action="DESELECT")
+    tmp.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=dec.name)
+    tmp.select_set(False)
+    mesh = tmp.data
+    bpy.data.objects.remove(tmp, do_unlink=True)
+
+    new_name = obj.name.replace("_LOD0", f"_LOD{lod_index}")
+    mesh.name = new_name + "_Mesh"
+    new_obj = bpy.data.objects.new(new_name, mesh)
+    lod_coll.objects.link(new_obj)
+    new_obj.parent = arm_lod
+    # Mesh copy preserves weight indices; rebuild matching vertex-group names on the new object.
+    for vg in obj.vertex_groups:
+        new_obj.vertex_groups.new(name=vg.name)
+    new_obj["detachable"] = obj.get("detachable", False)
+    if obj.get("detach_joint"):
+        new_obj["detach_joint"] = obj.get("detach_joint")
+    new_obj["part"] = new_name
+    new_obj["asset_type"] = "SkeletalMesh"
+    new_obj["lod"] = lod_index
+    enforce_weights(new_obj, 4)
+    mod = new_obj.modifiers.new(name="Armature", type="ARMATURE")
+    mod.object = arm_lod
+    mod.use_vertex_groups = True
+    return new_obj
+
+
+def _copy_physics_extras_to_armature(arm_lod):
+    for bone_name, radius, length, mass, parent_bone, swing, twist in PHYSICS_BODY_SPECS:
+        pb = arm_lod.pose.bones.get(bone_name)
+        if pb is None:
+            continue
+        pb["physics"] = arm_obj_physics_extra(radius, length, mass, parent_bone, swing, twist)
+
+
+def arm_obj_physics_extra(radius, length, mass, parent_bone, swing, twist):
+    return {
+        "collider": "capsule",
+        "radius_m": radius,
+        "length_m": length,
+        "mass_kg": mass,
+        "parent_bone": parent_bone,
+        "constraint_type": "cone_limit" if parent_bone else "none",
+        "swing_limit_deg": list(swing) if swing else None,
+        "twist_limit_deg": list(twist) if twist else None,
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": True,
+    }
+
+
+def export_lod_assets(arm_obj, parts, sockets, actions):
+    """Export LOD1 (~46%) and LOD2 (~22%) GLBs sharing the same skeleton, sockets, atlas & clips."""
+    results = []
+    orig_arm_name = arm_obj.name
+    orig_socket_names = [(o, o.name) for o in sockets]
+    for lod_index, ratio, rel_path in LOD_DEFS:
+        lod_coll = ensure_collection(f"_LOD{lod_index}_BUILD")
+        # Temporarily free production node names so the LOD file uses the exact same names.
+        arm_obj.name = "_SRC_SKEL_Pedestrian"
+        for i, (sock, _name) in enumerate(orig_socket_names):
+            sock.name = f"_SRC_SOCKET_{i}"
+
+        arm_lod = arm_obj.copy()
+        arm_lod.data = arm_obj.data.copy()
+        arm_lod.name = "SKEL_Pedestrian"
+        arm_lod.data.name = "SKEL_Pedestrian_Data"
+        lod_coll.objects.link(arm_lod)
+        arm_lod.animation_data_clear()
+        ad = arm_lod.animation_data_create()
+        for action_name, _first, _last, _looped, _desc in ACTION_DEFS:
+            act = actions[action_name]
+            ad.action = act
+            try:
+                if len(act.slots):
+                    ad.action_slot = act.slots[0]
+            except Exception:
+                pass
+        _copy_physics_extras_to_armature(arm_lod)
+
+        lod_parts = [decimate_part_copy(obj, arm_lod, lod_index, ratio, lod_coll) for obj in parts]
+
+        lod_sockets = []
+        for sock, orig_name in orig_socket_names:
+            dup = sock.copy()
+            dup.name = orig_name  # originals temporarily carry _SRC_ names, so exact SOCKET_* names are free
+            lod_coll.objects.link(dup)
+            dup.parent = arm_lod
+            dup.parent_type = "BONE"
+            dup.parent_bone = sock.parent_bone
+            dup.matrix_world = sock.matrix_world.copy()
+            lod_sockets.append(dup)
+
+        reset_rest_pose(arm_lod)
+        abs_path = os.path.join(ROOT_DIR, rel_path)
+        export_glb(arm_lod, lod_parts, lod_sockets, abs_path, include_animations=True)
+
+        tris = 0
+        verts = 0
+        for obj in lod_parts:
+            obj.data.calc_loop_triangles()
+            tris += len(obj.data.loop_triangles)
+            verts += len(obj.data.vertices)
+        results.append({
+            "lod": lod_index,
+            "file": rel_path,
+            "ratio": ratio,
+            "triangles": tris,
+            "vertices": verts,
+            "parts": [o.name for o in lod_parts],
+            "animations": [a[0] for a in ACTION_DEFS],
+        })
+
+        # Cleanup temporary LOD build
+        for obj in [arm_lod] + lod_parts + lod_sockets:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        arm_obj.name = orig_arm_name
+        for sock, name in orig_socket_names:
+            sock.name = name
+        # remove temp collection if empty
+        if lod_coll.users == 0:
+            bpy.data.collections.remove(lod_coll)
+        else:
+            for obj in list(lod_coll.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.collections.remove(lod_coll)
+    return results
 
 
 def setup_preview_studio():
@@ -2007,7 +2740,7 @@ def aim_camera(cam_obj, loc, target, lens=50.0, ortho=False, ortho_scale=2.2):
 
 
 def hide_ragdoll_proxies_for_render():
-    for obj in bpy.data.collections.get("RAGDOLL_PROXIES", bpy.data.collections.new("_empty")).objects:
+    for obj in bpy.data.collections.get("PHYS_Pedestrian_Ragdoll", bpy.data.collections.new("_empty")).objects:
         obj.hide_render = True
 
 
@@ -2027,48 +2760,35 @@ def render_previews(arm_obj, parts, actions, mats):
         bpy.ops.render.render(write_still=True)
         rendered.append(fname)
 
-    # 1. Standing turnaround (rest pose)
-    ad.action = None
-    for pb in arm_obj.pose.bones:
-        pb.rotation_mode = "QUATERNION"
-        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
-        pb.location = (0.0, 0.0, 0.0)
-    bpy.context.view_layer.update()
+    # 1. Standing turnaround (A-pose rest)
+    reset_rest_pose(arm_obj)
     ground.location.z = 0.0
     render_to("01_standing_front_34.jpg", (1.85, -2.75, 1.48), (0.0, 0.0, 0.90), lens=50.0)
     render_to("02_standing_side.jpg", (3.7, 0.0, 1.15), (0.0, 0.0, 0.90), lens=54.0)
     render_to("03_head_closeup.jpg", (0.34, -0.78, 1.72), (0.0, -0.01, 1.66), lens=68.0, res=(900, 900))
 
-    # 2. Removable parts exploded layout (side view)
-    ad.action = actions["SitCar"]
-    set_action_frame(arm_obj, actions["SitCar"], 1)
-    # Evaluate at rest standing pose instead for exploded parts clarity
-    ad.action = None
-    for pb in arm_obj.pose.bones:
-        pb.rotation_mode = "QUATERNION"
-        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
-        pb.location = (0.0, 0.0, 0.0)
-    bpy.context.view_layer.update()
+    # 2. Removable parts exploded layout (A-pose rest, side/front 3/4)
+    reset_rest_pose(arm_obj)
     explode_offsets = {
-        "ped_head": Vector((0.0, 0.0, 0.46)),
-        "ped_arm_L": Vector((0.56, 0.0, 0.0)),
-        "ped_arm_R": Vector((-0.56, 0.0, 0.0)),
-        "ped_leg_L": Vector((0.34, 0.0, 0.0)),
-        "ped_leg_R": Vector((-0.34, 0.0, 0.0)),
+        "SK_Ped_Head_LOD0": Vector((0.0, 0.0, 0.46)),
+        "SK_Ped_Arm_L_LOD0": Vector((0.42, 0.0, 0.12)),
+        "SK_Ped_Arm_R_LOD0": Vector((-0.42, 0.0, 0.12)),
+        "SK_Ped_Leg_L_LOD0": Vector((0.34, 0.0, 0.0)),
+        "SK_Ped_Leg_R_LOD0": Vector((-0.34, 0.0, 0.0)),
     }
     saved_locs = {}
     for obj in parts:
         if obj.name in explode_offsets:
             saved_locs[obj.name] = obj.location.copy()
             obj.location = obj.location + explode_offsets[obj.name]
-    # Hide body? Keep body in center; shift body ground? Render wider ortho
-    render_to("04_detachable_parts_exploded.jpg", (1.1, -4.8, 2.05), (0.0, 0.0, 1.20), lens=45.0, res=(1200, 900))
+    render_to("04_detachable_parts_exploded.jpg", (1.2, -5.6, 2.15), (0.0, 0.0, 1.20), lens=45.0, res=(1200, 900))
     for obj in parts:
         if obj.name in saved_locs:
             obj.location = saved_locs[obj.name]
 
     # 3. Action contact sheet source renders
     action_frames = [
+        ("Idle", 21, "Idle"),
         ("Walk", 9, "Walk"),
         ("Run", 6, "Run"),
         ("EnterCar", 21, "EnterCar"),
@@ -2151,6 +2871,36 @@ def render_previews(arm_obj, parts, actions, mats):
     set_action_frame(arm_obj, actions["Ragdoll"], 46)
     render_to("08_ragdoll_ground.jpg", (1.7, -2.8, 1.5), (0.0, 0.95, 0.2), lens=45.0, res=(1000, 700))
 
+    # 6. LOD chain preview: LOD0 (left), LOD1 (center), LOD2 (right) in A-pose rest
+    lod_imported = []
+    try:
+        reset_rest_pose(arm_obj)
+        arm_obj.location.x = -1.55
+        for lod_level, offset_x, rel in ((1, 0.0, "public/assets/characters/pedestrian_lod1.glb"),
+                                         (2, 1.55, "public/assets/characters/pedestrian_lod2.glb")):
+            before = set(bpy.data.objects)
+            bpy.ops.import_scene.gltf(filepath=os.path.join(ROOT_DIR, rel))
+            new_objs = [o for o in bpy.data.objects if o not in before]
+            lod_imported.extend(new_objs)
+            roots = [o for o in new_objs if o.parent is None]
+            for r in roots:
+                r.location.x = offset_x
+            for o in new_objs:
+                if o.type == "ARMATURE" and o.animation_data:
+                    o.animation_data.action = None
+                    for pb in o.pose.bones:
+                        pb.rotation_mode = "QUATERNION"
+                        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+                        pb.location = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        render_to("10_lod_chain_rest.jpg", (0.25, -6.2, 1.75), (0.0, 0.0, 0.92), lens=45.0, res=(1500, 900))
+    finally:
+        arm_obj.location.x = 0.0
+        for o in lod_imported:
+            if o.name in bpy.data.objects:
+                bpy.data.objects.remove(o, do_unlink=True)
+        bpy.context.view_layer.update()
+
     # Cleanup preview-only objects
     ad.action = actions["SitCar"]
     set_action_frame(arm_obj, actions["SitCar"], 1)
@@ -2161,13 +2911,13 @@ def render_previews(arm_obj, parts, actions, mats):
     return rendered
 
 
-ACTION_SHEET_LABELS = ["Walk (f9)", "Run (f6)", "EnterCar (f21)", "EnterCar (f49)",
+ACTION_SHEET_LABELS = ["Idle (f21)", "Walk (f9)", "Run (f6)", "EnterCar (f21)", "EnterCar (f49)",
                        "SitCar (f1)", "SteerCar (f19)", "ExitCar (f37)", "Ragdoll (f34)"]
 
 
 def _compose_sheet_with_pil(preview_dir, tmp_files, out_path):
     from PIL import Image, ImageDraw, ImageFont
-    cols, rows = 4, 2
+    cols, rows = 3, 3
     cell_w, cell_h = 520, 640
     pad, header = 10, 42
     sheet = Image.new("RGB", (cols * cell_w + (cols + 1) * pad, rows * (cell_h + header) + (rows + 1) * pad), (24, 27, 32))
@@ -2211,7 +2961,7 @@ def combine_action_sheet():
                     "from PIL import Image,ImageDraw,ImageFont\n"
                     "d=sys.argv[1]; files=sorted(f for f in os.listdir(d) if f.startswith('_tmp_action_') and f.endswith('.jpg'))\n"
                     "labels=" + repr(ACTION_SHEET_LABELS) + "\n"
-                    "cols,rows=4,2; cw,ch,pad,hd=520,640,10,42\n"
+                    "cols,rows=3,3; cw,ch,pad,hd=520,640,10,42\n"
                     "sheet=Image.new('RGB',(cols*cw+(cols+1)*pad,rows*(ch+hd)+(rows+1)*pad),(24,27,32)); dr=ImageDraw.Draw(sheet)\n"
                     "try: font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial.ttf',24)\n"
                     "except Exception: font=ImageFont.load_default()\n"
@@ -2242,6 +2992,7 @@ def main():
     clear_scene()
     mats, mats_ordered = create_materials()
     arm_obj = build_armature()
+    sockets = build_sockets(arm_obj)
 
     parts = [
         build_body(arm_obj, mats, mats_ordered),
@@ -2258,13 +3009,16 @@ def main():
         status = "PASS" if check["passed"] else "FAIL"
         print(f"[pedestrian] {status}: {check['name']} ({check['detail']})")
 
-    # Reset to frame 1 of SitCar before export
-    set_action_frame(arm_obj, actions["SitCar"], 1)
-    export_glb(arm_obj, parts)
+    # Export from exact rest pose (A-pose / bind pose); actions stay data-only.
+    reset_rest_pose(arm_obj)
+    export_glb(arm_obj, parts, sockets, GLB_PATH, include_animations=True)
+    lod_meta = export_lod_assets(arm_obj, parts, sockets, actions)
+    for lod in lod_meta:
+        print(f"[pedestrian] LOD{lod['lod']}: {lod['file']} ({lod['triangles']} tris, {lod['vertices']} verts)")
 
     if SAVE_BLEND:
         build_blend_ragdoll_proxies(arm_obj)
-        set_action_frame(arm_obj, actions["SitCar"], 1)
+        reset_rest_pose(arm_obj)
         bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
         # Hide proxy collection in saves after adding; hide state persists.
         # Re-save after hiding flags (blend save already includes them).
@@ -2309,18 +3063,64 @@ def main():
         },
         "files": {
             "glb": "public/assets/characters/pedestrian_hero.glb",
+            "lod1_glb": "public/assets/characters/pedestrian_lod1.glb",
+            "lod2_glb": "public/assets/characters/pedestrian_lod2.glb",
             "blend": "output/pedestrian_hero.blend",
             "spec": "output/pedestrian_spec.json",
+            "textures": ["output/textures/T_Ped_Atlas_BC.png", "output/textures/T_Ped_Atlas_ORM.png"],
             "previews": "output/previews/pedestrian/",
+        },
+        "rig_conventions": {
+            "rig_profile": RIG_PROFILE,
+            "rest_pose": "A-pose",
+            "rest_arm_abduction_deg": metrics.get("rest_abduction_deg"),
+            "units": "meters",
+            "up_axis": "+Y",
+            "forward_axis": "+Z",
+            "side_suffix": "_l/_r",
+            "bone_naming": "UE5 Mannequin-compatible lowercase tokens (pelvis, spine_01..03, neck_01, head, clavicle_l, upperarm_l, lowerarm_l, hand_l, thigh_l, calf_l, foot_l, ball_l, 3-joint fingers)",
+            "root_bone": "root at world origin with identity glTF rest transform; in-place locomotion",
+            "deform_only_skeleton": True,
+            "finger_joints_per_hand": 15,
+            "physics_asset": "PHYS_Pedestrian",
+            "material_slots": MATERIAL_SLOT_COUNT,
+            "texture_atlas": "T_Ped_Atlas (4x4 swatch atlas; BC + ORM channel-packed)",
+            "single_sided": True,
+            "animation_fps": FPS,
+            "lod_count": 1 + len(lod_meta),
         },
         "budgets": {
             "triangles": metrics["total_triangles"],
             "vertices": metrics["total_vertices"],
-            "materials": len(MAT_DEFS),
+            "materials": MATERIAL_SLOT_COUNT,
+            "material_channels": len(MAT_DEFS),
             "bones": len(BONE_NAMES),
             "max_triangles": 9000,
+            "max_bones": 64,
+            "max_lod1_triangle_ratio": 0.55,
+            "max_lod2_triangle_ratio": 0.30,
         },
         "materials": used_materials,
+        "atlas": {
+            "material": MATERIAL_NAME,
+            "grid": [ATLAS_GRID, ATLAS_GRID],
+            "resolution": [ATLAS_SIZE, ATLAS_SIZE],
+            "base_color": "output/textures/T_Ped_Atlas_BC.png",
+            "orm": "output/textures/T_Ped_Atlas_ORM.png",
+            "channel_packing": "ORM (R=AO/G=Roughness/B=Metallic)",
+            "swatches": [{"channel": idx, "name": name, "srgb": hexc, "roughness": rough, "metallic": metal}
+                         for idx, (name, hexc, rough, metal) in enumerate(MAT_DEFS)],
+        },
+        "sockets": [
+            {"name": name, "bone": bone_name, "role": role,
+             "rest_position_gltf": b2g_tuple(Vector(world_pos))}
+            for name, bone_name, world_pos, role in SOCKET_SPECS
+        ],
+        "lod_assets": [
+            {"lod": 0, "file": "public/assets/characters/pedestrian_hero.glb",
+             "triangles": metrics["total_triangles"], "vertices": metrics["total_vertices"],
+             "parts": [p["name"] for p in metrics["parts"]], "animations": [a[0] for a in ACTION_DEFS]},
+        ] + lod_meta,
         "bones": bones_gltf,
         "parts": metrics["parts"],
         "actions": action_meta,
@@ -2359,7 +3159,7 @@ def main():
     with open(SPEC_PATH, "w", encoding="utf-8") as f:
         json.dump(spec, f, indent=2)
 
-    print(f"[pedestrian] GLB: {GLB_PATH} ({metrics['total_triangles']} tris, {metrics['total_vertices']} verts, {len(BONE_NAMES)} bones)")
+    print(f"[pedestrian] GLB: {GLB_PATH} ({metrics['total_triangles']} tris, {metrics['total_vertices']} verts, {len(BONE_NAMES)} bones, {MATERIAL_SLOT_COUNT} material)")
     print(f"[pedestrian] Spec: {SPEC_PATH}")
     print(f"[pedestrian] Validation passed: {validation['passed']}")
 

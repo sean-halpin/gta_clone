@@ -8,27 +8,315 @@
   },
   "files": {
     "glb": "public/assets/characters/pedestrian_hero.glb",
+    "lod1_glb": "public/assets/characters/pedestrian_lod1.glb",
+    "lod2_glb": "public/assets/characters/pedestrian_lod2.glb",
     "blend": "output/pedestrian_hero.blend",
     "spec": "output/pedestrian_spec.json",
+    "textures": [
+      "output/textures/T_Ped_Atlas_BC.png",
+      "output/textures/T_Ped_Atlas_ORM.png"
+    ],
     "previews": "output/previews/pedestrian/"
   },
+  "rig_conventions": {
+    "rig_profile": "Humanoid_A_Pose_UE5_Compatible",
+    "rest_pose": "A-pose",
+    "rest_arm_abduction_deg": 40.92,
+    "units": "meters",
+    "up_axis": "+Y",
+    "forward_axis": "+Z",
+    "side_suffix": "_l/_r",
+    "bone_naming": "UE5 Mannequin-compatible lowercase tokens (pelvis, spine_01..03, neck_01, head, clavicle_l, upperarm_l, lowerarm_l, hand_l, thigh_l, calf_l, foot_l, ball_l, 3-joint fingers)",
+    "root_bone": "root at world origin with identity glTF rest transform; in-place locomotion",
+    "deform_only_skeleton": true,
+    "finger_joints_per_hand": 15,
+    "physics_asset": "PHYS_Pedestrian",
+    "material_slots": 1,
+    "texture_atlas": "T_Ped_Atlas (4x4 swatch atlas; BC + ORM channel-packed)",
+    "single_sided": true,
+    "animation_fps": 30,
+    "lod_count": 3
+  },
   "budgets": {
-    "triangles": 5252,
-    "vertices": 4432,
-    "materials": 9,
-    "bones": 23,
-    "max_triangles": 9000
+    "triangles": 5372,
+    "vertices": 4672,
+    "materials": 1,
+    "material_channels": 9,
+    "bones": 53,
+    "max_triangles": 9000,
+    "max_bones": 64,
+    "max_lod1_triangle_ratio": 0.55,
+    "max_lod2_triangle_ratio": 0.3
   },
   "materials": [
-    "ped_accent",
-    "ped_boots",
-    "ped_denim",
-    "ped_eye_white",
-    "ped_hair",
-    "ped_hoodie",
-    "ped_jacket",
-    "ped_skin",
-    "ped_trim"
+    "M_Ped_Atlas"
+  ],
+  "atlas": {
+    "material": "M_Ped_Atlas",
+    "grid": [
+      4,
+      4
+    ],
+    "resolution": [
+      512,
+      512
+    ],
+    "base_color": "output/textures/T_Ped_Atlas_BC.png",
+    "orm": "output/textures/T_Ped_Atlas_ORM.png",
+    "channel_packing": "ORM (R=AO/G=Roughness/B=Metallic)",
+    "swatches": [
+      {
+        "channel": 0,
+        "name": "skin",
+        "srgb": "#b98263",
+        "roughness": 0.58,
+        "metallic": 0.0
+      },
+      {
+        "channel": 1,
+        "name": "hair",
+        "srgb": "#241b16",
+        "roughness": 0.82,
+        "metallic": 0.0
+      },
+      {
+        "channel": 2,
+        "name": "jacket",
+        "srgb": "#3f493a",
+        "roughness": 0.78,
+        "metallic": 0.0
+      },
+      {
+        "channel": 3,
+        "name": "trim",
+        "srgb": "#2b302b",
+        "roughness": 0.86,
+        "metallic": 0.0
+      },
+      {
+        "channel": 4,
+        "name": "hoodie",
+        "srgb": "#858580",
+        "roughness": 0.9,
+        "metallic": 0.0
+      },
+      {
+        "channel": 5,
+        "name": "denim",
+        "srgb": "#2e3e55",
+        "roughness": 0.86,
+        "metallic": 0.0
+      },
+      {
+        "channel": 6,
+        "name": "boots",
+        "srgb": "#33231a",
+        "roughness": 0.52,
+        "metallic": 0.0
+      },
+      {
+        "channel": 7,
+        "name": "accent",
+        "srgb": "#1a1a1b",
+        "roughness": 0.62,
+        "metallic": 0.0
+      },
+      {
+        "channel": 8,
+        "name": "eye_white",
+        "srgb": "#d7d2c7",
+        "roughness": 0.32,
+        "metallic": 0.0
+      }
+    ]
+  },
+  "sockets": [
+    {
+      "name": "SOCKET_Head",
+      "bone": "head",
+      "role": "hat/head attachment",
+      "rest_position_gltf": [
+        0.0,
+        1.795,
+        -0.006
+      ]
+    },
+    {
+      "name": "SOCKET_Neck",
+      "bone": "neck_01",
+      "role": "head detach socket",
+      "rest_position_gltf": [
+        0.0,
+        1.5,
+        -0.004
+      ]
+    },
+    {
+      "name": "SOCKET_Shoulder_L",
+      "bone": "upperarm_l",
+      "role": "left arm detach socket",
+      "rest_position_gltf": [
+        0.2,
+        1.39,
+        -0.0
+      ]
+    },
+    {
+      "name": "SOCKET_Shoulder_R",
+      "bone": "upperarm_r",
+      "role": "right arm detach socket",
+      "rest_position_gltf": [
+        -0.2,
+        1.39,
+        -0.0
+      ]
+    },
+    {
+      "name": "SOCKET_Hip_L",
+      "bone": "thigh_l",
+      "role": "left leg detach socket",
+      "rest_position_gltf": [
+        0.1,
+        0.94,
+        -0.0
+      ]
+    },
+    {
+      "name": "SOCKET_Hip_R",
+      "bone": "thigh_r",
+      "role": "right leg detach socket",
+      "rest_position_gltf": [
+        -0.1,
+        0.94,
+        -0.0
+      ]
+    },
+    {
+      "name": "SOCKET_Hand_L",
+      "bone": "hand_l",
+      "role": "left palm/weapon attach",
+      "rest_position_gltf": [
+        0.5797,
+        0.9164,
+        0.01
+      ]
+    },
+    {
+      "name": "SOCKET_Hand_R",
+      "bone": "hand_r",
+      "role": "right palm/weapon attach",
+      "rest_position_gltf": [
+        -0.5797,
+        0.9164,
+        0.01
+      ]
+    },
+    {
+      "name": "SOCKET_Foot_L",
+      "bone": "foot_l",
+      "role": "left foot attach",
+      "rest_position_gltf": [
+        0.11,
+        0.035,
+        0.15
+      ]
+    },
+    {
+      "name": "SOCKET_Foot_R",
+      "bone": "foot_r",
+      "role": "right foot attach",
+      "rest_position_gltf": [
+        -0.11,
+        0.035,
+        0.15
+      ]
+    },
+    {
+      "name": "SOCKET_Back",
+      "bone": "spine_03",
+      "role": "back/gear attach",
+      "rest_position_gltf": [
+        0.0,
+        1.33,
+        -0.17
+      ]
+    }
+  ],
+  "lod_assets": [
+    {
+      "lod": 0,
+      "file": "public/assets/characters/pedestrian_hero.glb",
+      "triangles": 5372,
+      "vertices": 4672,
+      "parts": [
+        "SK_Ped_Body_LOD0",
+        "SK_Ped_Head_LOD0",
+        "SK_Ped_Arm_L_LOD0",
+        "SK_Ped_Arm_R_LOD0",
+        "SK_Ped_Leg_L_LOD0",
+        "SK_Ped_Leg_R_LOD0"
+      ],
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "EnterCar",
+        "SitCar",
+        "ExitCar",
+        "SteerCar",
+        "Ragdoll"
+      ]
+    },
+    {
+      "lod": 1,
+      "file": "public/assets/characters/pedestrian_lod1.glb",
+      "ratio": 0.46,
+      "triangles": 2466,
+      "vertices": 3059,
+      "parts": [
+        "SK_Ped_Body_LOD1",
+        "SK_Ped_Head_LOD1",
+        "SK_Ped_Arm_L_LOD1",
+        "SK_Ped_Arm_R_LOD1",
+        "SK_Ped_Leg_L_LOD1",
+        "SK_Ped_Leg_R_LOD1"
+      ],
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "EnterCar",
+        "SitCar",
+        "ExitCar",
+        "SteerCar",
+        "Ragdoll"
+      ]
+    },
+    {
+      "lod": 2,
+      "file": "public/assets/characters/pedestrian_lod2.glb",
+      "ratio": 0.22,
+      "triangles": 1178,
+      "vertices": 2021,
+      "parts": [
+        "SK_Ped_Body_LOD2",
+        "SK_Ped_Head_LOD2",
+        "SK_Ped_Arm_L_LOD2",
+        "SK_Ped_Arm_R_LOD2",
+        "SK_Ped_Leg_L_LOD2",
+        "SK_Ped_Leg_R_LOD2"
+      ],
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "EnterCar",
+        "SitCar",
+        "ExitCar",
+        "SteerCar",
+        "Ragdoll"
+      ]
+    }
   ],
   "bones": [
     {
@@ -102,7 +390,7 @@
       ]
     },
     {
-      "name": "neck",
+      "name": "neck_01",
       "parent": "spine_03",
       "head_gltf": [
         0.0,
@@ -117,7 +405,7 @@
     },
     {
       "name": "head",
-      "parent": "neck",
+      "parent": "neck_01",
       "head_gltf": [
         0.0,
         1.52,
@@ -130,7 +418,7 @@
       ]
     },
     {
-      "name": "clavicle_L",
+      "name": "clavicle_l",
       "parent": "spine_03",
       "head_gltf": [
         0.025,
@@ -144,105 +432,259 @@
       ]
     },
     {
-      "name": "upperarm_L",
-      "parent": "clavicle_L",
+      "name": "upperarm_l",
+      "parent": "clavicle_l",
       "head_gltf": [
         0.2,
         1.39,
         -0.0
       ],
       "tail_gltf": [
-        0.255,
-        1.105,
+        0.3901,
+        1.1707,
         -0.0
       ]
     },
     {
-      "name": "forearm_L",
-      "parent": "upperarm_L",
+      "name": "lowerarm_l",
+      "parent": "upperarm_l",
       "head_gltf": [
-        0.255,
-        1.105,
+        0.3901,
+        1.1707,
         -0.0
       ],
       "tail_gltf": [
-        0.285,
-        0.855,
+        0.5411,
+        0.9692,
         -0.0
       ]
     },
     {
-      "name": "hand_L",
-      "parent": "forearm_L",
+      "name": "hand_l",
+      "parent": "lowerarm_l",
       "head_gltf": [
-        0.285,
-        0.855,
+        0.5411,
+        0.9692,
         -0.0
       ],
       "tail_gltf": [
-        0.295,
-        0.735,
+        0.6098,
+        0.8703,
         0.018
       ]
     },
     {
-      "name": "clavicle_R",
-      "parent": "spine_03",
+      "name": "thumb_01_l",
+      "parent": "hand_l",
       "head_gltf": [
-        -0.025,
-        1.385,
-        -0.0
+        0.5571,
+        0.9195,
+        0.036
       ],
       "tail_gltf": [
-        -0.2,
-        1.39,
-        -0.0
+        0.5605,
+        0.9076,
+        0.046
       ]
     },
     {
-      "name": "upperarm_R",
-      "parent": "clavicle_R",
+      "name": "thumb_02_l",
+      "parent": "thumb_01_l",
       "head_gltf": [
-        -0.2,
-        1.39,
-        -0.0
+        0.5605,
+        0.9076,
+        0.046
       ],
       "tail_gltf": [
-        -0.255,
-        1.105,
-        -0.0
+        0.5654,
+        0.8931,
+        0.055
       ]
     },
     {
-      "name": "forearm_R",
-      "parent": "upperarm_R",
+      "name": "thumb_03_l",
+      "parent": "thumb_02_l",
       "head_gltf": [
-        -0.255,
-        1.105,
-        -0.0
+        0.5654,
+        0.8931,
+        0.055
       ],
       "tail_gltf": [
-        -0.285,
-        0.855,
-        -0.0
+        0.5727,
+        0.8765,
+        0.064
       ]
     },
     {
-      "name": "hand_R",
-      "parent": "forearm_R",
+      "name": "index_01_l",
+      "parent": "hand_l",
       "head_gltf": [
-        -0.285,
-        0.855,
-        -0.0
+        0.5852,
+        0.9069,
+        0.0255
       ],
       "tail_gltf": [
-        -0.295,
-        0.735,
-        0.018
+        0.5932,
+        0.893,
+        0.0285
       ]
     },
     {
-      "name": "thigh_L",
+      "name": "index_02_l",
+      "parent": "index_01_l",
+      "head_gltf": [
+        0.5932,
+        0.893,
+        0.0285
+      ],
+      "tail_gltf": [
+        0.5996,
+        0.8819,
+        0.0345
+      ]
+    },
+    {
+      "name": "index_03_l",
+      "parent": "index_02_l",
+      "head_gltf": [
+        0.5996,
+        0.8819,
+        0.0345
+      ],
+      "tail_gltf": [
+        0.6052,
+        0.8722,
+        0.0455
+      ]
+    },
+    {
+      "name": "middle_01_l",
+      "parent": "hand_l",
+      "head_gltf": [
+        0.5852,
+        0.9069,
+        0.0085
+      ],
+      "tail_gltf": [
+        0.5942,
+        0.8913,
+        0.0115
+      ]
+    },
+    {
+      "name": "middle_02_l",
+      "parent": "middle_01_l",
+      "head_gltf": [
+        0.5942,
+        0.8913,
+        0.0115
+      ],
+      "tail_gltf": [
+        0.6014,
+        0.8788,
+        0.0175
+      ]
+    },
+    {
+      "name": "middle_03_l",
+      "parent": "middle_02_l",
+      "head_gltf": [
+        0.6014,
+        0.8788,
+        0.0175
+      ],
+      "tail_gltf": [
+        0.6077,
+        0.8679,
+        0.0285
+      ]
+    },
+    {
+      "name": "ring_01_l",
+      "parent": "hand_l",
+      "head_gltf": [
+        0.5852,
+        0.9069,
+        -0.0085
+      ],
+      "tail_gltf": [
+        0.5946,
+        0.8906,
+        -0.0055
+      ]
+    },
+    {
+      "name": "ring_02_l",
+      "parent": "ring_01_l",
+      "head_gltf": [
+        0.5946,
+        0.8906,
+        -0.0055
+      ],
+      "tail_gltf": [
+        0.6021,
+        0.8776,
+        0.0005
+      ]
+    },
+    {
+      "name": "ring_03_l",
+      "parent": "ring_02_l",
+      "head_gltf": [
+        0.6021,
+        0.8776,
+        0.0005
+      ],
+      "tail_gltf": [
+        0.6087,
+        0.8662,
+        0.0115
+      ]
+    },
+    {
+      "name": "pinky_01_l",
+      "parent": "hand_l",
+      "head_gltf": [
+        0.5852,
+        0.9069,
+        -0.025
+      ],
+      "tail_gltf": [
+        0.5932,
+        0.893,
+        -0.022
+      ]
+    },
+    {
+      "name": "pinky_02_l",
+      "parent": "pinky_01_l",
+      "head_gltf": [
+        0.5932,
+        0.893,
+        -0.022
+      ],
+      "tail_gltf": [
+        0.5996,
+        0.8819,
+        -0.016
+      ]
+    },
+    {
+      "name": "pinky_03_l",
+      "parent": "pinky_02_l",
+      "head_gltf": [
+        0.5996,
+        0.8819,
+        -0.016
+      ],
+      "tail_gltf": [
+        0.6052,
+        0.8722,
+        -0.005
+      ]
+    },
+    {
+      "name": "thigh_l",
       "parent": "pelvis",
       "head_gltf": [
         0.1,
@@ -256,8 +698,8 @@
       ]
     },
     {
-      "name": "shin_L",
-      "parent": "thigh_L",
+      "name": "calf_l",
+      "parent": "thigh_l",
       "head_gltf": [
         0.105,
         0.51,
@@ -270,8 +712,8 @@
       ]
     },
     {
-      "name": "foot_L",
-      "parent": "shin_L",
+      "name": "foot_l",
+      "parent": "calf_l",
       "head_gltf": [
         0.11,
         0.105,
@@ -284,8 +726,8 @@
       ]
     },
     {
-      "name": "toe_L",
-      "parent": "foot_L",
+      "name": "ball_l",
+      "parent": "foot_l",
       "head_gltf": [
         0.11,
         0.035,
@@ -298,7 +740,273 @@
       ]
     },
     {
-      "name": "thigh_R",
+      "name": "clavicle_r",
+      "parent": "spine_03",
+      "head_gltf": [
+        -0.025,
+        1.385,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.2,
+        1.39,
+        -0.0
+      ]
+    },
+    {
+      "name": "upperarm_r",
+      "parent": "clavicle_r",
+      "head_gltf": [
+        -0.2,
+        1.39,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.3901,
+        1.1707,
+        -0.0
+      ]
+    },
+    {
+      "name": "lowerarm_r",
+      "parent": "upperarm_r",
+      "head_gltf": [
+        -0.3901,
+        1.1707,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.5411,
+        0.9692,
+        -0.0
+      ]
+    },
+    {
+      "name": "hand_r",
+      "parent": "lowerarm_r",
+      "head_gltf": [
+        -0.5411,
+        0.9692,
+        -0.0
+      ],
+      "tail_gltf": [
+        -0.6098,
+        0.8703,
+        0.018
+      ]
+    },
+    {
+      "name": "thumb_01_r",
+      "parent": "hand_r",
+      "head_gltf": [
+        -0.5571,
+        0.9195,
+        0.036
+      ],
+      "tail_gltf": [
+        -0.5605,
+        0.9076,
+        0.046
+      ]
+    },
+    {
+      "name": "thumb_02_r",
+      "parent": "thumb_01_r",
+      "head_gltf": [
+        -0.5605,
+        0.9076,
+        0.046
+      ],
+      "tail_gltf": [
+        -0.5654,
+        0.8931,
+        0.055
+      ]
+    },
+    {
+      "name": "thumb_03_r",
+      "parent": "thumb_02_r",
+      "head_gltf": [
+        -0.5654,
+        0.8931,
+        0.055
+      ],
+      "tail_gltf": [
+        -0.5727,
+        0.8765,
+        0.064
+      ]
+    },
+    {
+      "name": "index_01_r",
+      "parent": "hand_r",
+      "head_gltf": [
+        -0.5852,
+        0.9069,
+        0.0255
+      ],
+      "tail_gltf": [
+        -0.5932,
+        0.893,
+        0.0285
+      ]
+    },
+    {
+      "name": "index_02_r",
+      "parent": "index_01_r",
+      "head_gltf": [
+        -0.5932,
+        0.893,
+        0.0285
+      ],
+      "tail_gltf": [
+        -0.5996,
+        0.8819,
+        0.0345
+      ]
+    },
+    {
+      "name": "index_03_r",
+      "parent": "index_02_r",
+      "head_gltf": [
+        -0.5996,
+        0.8819,
+        0.0345
+      ],
+      "tail_gltf": [
+        -0.6052,
+        0.8722,
+        0.0455
+      ]
+    },
+    {
+      "name": "middle_01_r",
+      "parent": "hand_r",
+      "head_gltf": [
+        -0.5852,
+        0.9069,
+        0.0085
+      ],
+      "tail_gltf": [
+        -0.5942,
+        0.8913,
+        0.0115
+      ]
+    },
+    {
+      "name": "middle_02_r",
+      "parent": "middle_01_r",
+      "head_gltf": [
+        -0.5942,
+        0.8913,
+        0.0115
+      ],
+      "tail_gltf": [
+        -0.6014,
+        0.8788,
+        0.0175
+      ]
+    },
+    {
+      "name": "middle_03_r",
+      "parent": "middle_02_r",
+      "head_gltf": [
+        -0.6014,
+        0.8788,
+        0.0175
+      ],
+      "tail_gltf": [
+        -0.6077,
+        0.8679,
+        0.0285
+      ]
+    },
+    {
+      "name": "ring_01_r",
+      "parent": "hand_r",
+      "head_gltf": [
+        -0.5852,
+        0.9069,
+        -0.0085
+      ],
+      "tail_gltf": [
+        -0.5946,
+        0.8906,
+        -0.0055
+      ]
+    },
+    {
+      "name": "ring_02_r",
+      "parent": "ring_01_r",
+      "head_gltf": [
+        -0.5946,
+        0.8906,
+        -0.0055
+      ],
+      "tail_gltf": [
+        -0.6021,
+        0.8776,
+        0.0005
+      ]
+    },
+    {
+      "name": "ring_03_r",
+      "parent": "ring_02_r",
+      "head_gltf": [
+        -0.6021,
+        0.8776,
+        0.0005
+      ],
+      "tail_gltf": [
+        -0.6087,
+        0.8662,
+        0.0115
+      ]
+    },
+    {
+      "name": "pinky_01_r",
+      "parent": "hand_r",
+      "head_gltf": [
+        -0.5852,
+        0.9069,
+        -0.025
+      ],
+      "tail_gltf": [
+        -0.5932,
+        0.893,
+        -0.022
+      ]
+    },
+    {
+      "name": "pinky_02_r",
+      "parent": "pinky_01_r",
+      "head_gltf": [
+        -0.5932,
+        0.893,
+        -0.022
+      ],
+      "tail_gltf": [
+        -0.5996,
+        0.8819,
+        -0.016
+      ]
+    },
+    {
+      "name": "pinky_03_r",
+      "parent": "pinky_02_r",
+      "head_gltf": [
+        -0.5996,
+        0.8819,
+        -0.016
+      ],
+      "tail_gltf": [
+        -0.6052,
+        0.8722,
+        -0.005
+      ]
+    },
+    {
+      "name": "thigh_r",
       "parent": "pelvis",
       "head_gltf": [
         -0.1,
@@ -312,8 +1020,8 @@
       ]
     },
     {
-      "name": "shin_R",
-      "parent": "thigh_R",
+      "name": "calf_r",
+      "parent": "thigh_r",
       "head_gltf": [
         -0.105,
         0.51,
@@ -326,8 +1034,8 @@
       ]
     },
     {
-      "name": "foot_R",
-      "parent": "shin_R",
+      "name": "foot_r",
+      "parent": "calf_r",
       "head_gltf": [
         -0.11,
         0.105,
@@ -340,8 +1048,8 @@
       ]
     },
     {
-      "name": "toe_R",
-      "parent": "foot_R",
+      "name": "ball_r",
+      "parent": "foot_r",
       "head_gltf": [
         -0.11,
         0.035,
@@ -356,21 +1064,16 @@
   ],
   "parts": [
     {
-      "name": "ped_body",
+      "name": "SK_Ped_Body_LOD0",
       "vertices": 1242,
       "triangles": 1316,
       "materials": [
-        "ped_skin",
-        "ped_jacket",
-        "ped_trim",
-        "ped_hoodie",
-        "ped_denim",
-        "ped_accent"
+        "M_Ped_Atlas"
       ],
       "detachable": false,
       "detach_joint": "",
       "vertex_groups": [
-        "neck",
+        "neck_01",
         "pelvis",
         "spine_01",
         "spine_02",
@@ -378,95 +1081,122 @@
       ]
     },
     {
-      "name": "ped_head",
+      "name": "SK_Ped_Head_LOD0",
       "vertices": 764,
       "triangles": 1168,
       "materials": [
-        "ped_skin",
-        "ped_hair",
-        "ped_accent",
-        "ped_eye_white"
+        "M_Ped_Atlas"
       ],
       "detachable": true,
-      "detach_joint": "neck",
+      "detach_joint": "neck_01",
       "vertex_groups": [
         "head"
       ]
     },
     {
-      "name": "ped_arm_L",
-      "vertices": 562,
-      "triangles": 596,
+      "name": "SK_Ped_Arm_L_LOD0",
+      "vertices": 682,
+      "triangles": 656,
       "materials": [
-        "ped_skin",
-        "ped_jacket",
-        "ped_trim"
+        "M_Ped_Atlas"
       ],
       "detachable": true,
-      "detach_joint": "shoulder_L",
+      "detach_joint": "shoulder_l",
       "vertex_groups": [
-        "forearm_L",
-        "hand_L",
-        "upperarm_L"
+        "hand_l",
+        "index_01_l",
+        "index_02_l",
+        "index_03_l",
+        "lowerarm_l",
+        "middle_01_l",
+        "middle_02_l",
+        "middle_03_l",
+        "pinky_01_l",
+        "pinky_02_l",
+        "pinky_03_l",
+        "ring_01_l",
+        "ring_02_l",
+        "ring_03_l",
+        "thumb_01_l",
+        "thumb_02_l",
+        "thumb_03_l",
+        "upperarm_l"
       ]
     },
     {
-      "name": "ped_arm_R",
-      "vertices": 562,
-      "triangles": 596,
+      "name": "SK_Ped_Arm_R_LOD0",
+      "vertices": 682,
+      "triangles": 656,
       "materials": [
-        "ped_skin",
-        "ped_jacket",
-        "ped_trim"
+        "M_Ped_Atlas"
       ],
       "detachable": true,
-      "detach_joint": "shoulder_R",
+      "detach_joint": "shoulder_r",
       "vertex_groups": [
-        "forearm_R",
-        "hand_R",
-        "upperarm_R"
+        "hand_r",
+        "index_01_r",
+        "index_02_r",
+        "index_03_r",
+        "lowerarm_r",
+        "middle_01_r",
+        "middle_02_r",
+        "middle_03_r",
+        "pinky_01_r",
+        "pinky_02_r",
+        "pinky_03_r",
+        "ring_01_r",
+        "ring_02_r",
+        "ring_03_r",
+        "thumb_01_r",
+        "thumb_02_r",
+        "thumb_03_r",
+        "upperarm_r"
       ]
     },
     {
-      "name": "ped_leg_L",
+      "name": "SK_Ped_Leg_L_LOD0",
       "vertices": 651,
       "triangles": 788,
       "materials": [
-        "ped_trim",
-        "ped_denim",
-        "ped_boots",
-        "ped_accent"
+        "M_Ped_Atlas"
       ],
       "detachable": true,
-      "detach_joint": "hip_L",
+      "detach_joint": "hip_l",
       "vertex_groups": [
-        "foot_L",
-        "shin_L",
-        "thigh_L",
-        "toe_L"
+        "ball_l",
+        "calf_l",
+        "foot_l",
+        "thigh_l"
       ]
     },
     {
-      "name": "ped_leg_R",
+      "name": "SK_Ped_Leg_R_LOD0",
       "vertices": 651,
       "triangles": 788,
       "materials": [
-        "ped_trim",
-        "ped_denim",
-        "ped_boots",
-        "ped_accent"
+        "M_Ped_Atlas"
       ],
       "detachable": true,
-      "detach_joint": "hip_R",
+      "detach_joint": "hip_r",
       "vertex_groups": [
-        "foot_R",
-        "shin_R",
-        "thigh_R",
-        "toe_R"
+        "ball_r",
+        "calf_r",
+        "foot_r",
+        "thigh_r"
       ]
     }
   ],
   "actions": [
+    {
+      "name": "Idle",
+      "start_frame": 1,
+      "end_frame": 61,
+      "fps": 30,
+      "duration_s": 2.0,
+      "loop": true,
+      "description": "In-place relaxed breathing idle loop (2.0 s)",
+      "ik_clamped_frames": 0
+    },
     {
       "name": "Walk",
       "start_frame": 1,
@@ -540,24 +1270,24 @@
   ],
   "detachable_parts": [
     {
-      "node": "ped_head",
-      "joint": "neck"
+      "node": "SK_Ped_Head_LOD0",
+      "joint": "neck_01"
     },
     {
-      "node": "ped_arm_L",
-      "joint": "shoulder_L"
+      "node": "SK_Ped_Arm_L_LOD0",
+      "joint": "shoulder_l"
     },
     {
-      "node": "ped_arm_R",
-      "joint": "shoulder_R"
+      "node": "SK_Ped_Arm_R_LOD0",
+      "joint": "shoulder_r"
     },
     {
-      "node": "ped_leg_L",
-      "joint": "hip_L"
+      "node": "SK_Ped_Leg_L_LOD0",
+      "joint": "hip_l"
     },
     {
-      "node": "ped_leg_R",
-      "joint": "hip_R"
+      "node": "SK_Ped_Leg_R_LOD0",
+      "joint": "hip_r"
     }
   ],
   "driver_fit": {
@@ -596,12 +1326,12 @@
     ],
     "seated_frame_1": {
       "bounds_min": [
-        -0.6964,
+        -0.6968,
         0.2804,
         -0.3944
       ],
       "bounds_max": [
-        -0.0262,
+        -0.0259,
         1.3392,
         0.7517
       ],
@@ -612,22 +1342,22 @@
         0.495,
         -0.13
       ],
-      "hand_L_gltf": [
+      "hand_l_gltf": [
         -0.255,
         0.622,
         0.059
       ],
-      "hand_R_gltf": [
+      "hand_r_gltf": [
         -0.465,
         0.622,
         0.051
       ],
-      "foot_L_gltf": [
+      "foot_l_gltf": [
         -0.26,
         0.3879,
         0.495
       ],
-      "foot_R_gltf": [
+      "foot_r_gltf": [
         -0.46,
         0.3879,
         0.515
@@ -656,24 +1386,24 @@
         "min": [
           -1.4404,
           0.0005,
-          -0.782
+          -0.7824
         ],
         "max": [
           -1.045,
           1.7982,
-          -0.0232
+          -0.0234
         ]
       },
       "exit_end_bounds": {
         "min": [
           -1.4404,
           0.0005,
-          -0.782
+          -0.7824
         ],
         "max": [
           -1.045,
           1.7982,
-          -0.0232
+          -0.0234
         ]
       },
       "enter_start_root_gltf": [
@@ -689,13 +1419,13 @@
     },
     "ragdoll_end": {
       "bounds_min": [
-        -0.9737,
+        -1.1176,
         0.0013,
-        -1.94
+        -1.9537
       ],
       "bounds_max": [
-        0.5302,
-        0.5564,
+        0.5279,
+        0.5477,
         -0.1031
       ],
       "root_head_gltf": [
@@ -706,42 +1436,50 @@
     }
   },
   "ragdoll_physics": {
-    "total_mass_kg": 66.8,
-    "proxy_count": 11,
+    "asset_name": "PHYS_Pedestrian",
+    "total_mass_kg": 72.2,
+    "body_count": 15,
     "proxies": [
       {
         "bone": "pelvis",
         "collider": "capsule",
-        "length_m": 0.18,
         "radius_m": 0.135,
+        "length_m": 0.18,
         "mass_kg": 12.0,
         "parent": null,
+        "constraint_type": "none",
         "swing_limit_deg": null,
-        "twist_limit_deg": null
+        "twist_limit_deg": null,
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
         "bone": "spine_02",
         "collider": "capsule",
-        "length_m": 0.24,
         "radius_m": 0.155,
-        "mass_kg": 16.0,
+        "length_m": 0.24,
+        "mass_kg": 18.0,
         "parent": "pelvis",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           -25.0,
           35.0
         ],
         "twist_limit_deg": [
-          -35.0,
-          35.0
-        ]
+          -30.0,
+          30.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
         "bone": "head",
         "collider": "capsule",
-        "length_m": 0.2,
         "radius_m": 0.105,
+        "length_m": 0.2,
         "mass_kg": 5.0,
         "parent": "spine_02",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           -45.0,
           45.0
@@ -749,31 +1487,37 @@
         "twist_limit_deg": [
           -55.0,
           55.0
-        ]
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "upperarm_L",
+        "bone": "upperarm_l",
         "collider": "capsule",
-        "length_m": 0.24,
         "radius_m": 0.07,
-        "mass_kg": 3.2,
+        "length_m": 0.24,
+        "mass_kg": 2.6,
         "parent": "spine_02",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           -120.0,
           90.0
         ],
         "twist_limit_deg": [
-          -70.0,
-          70.0
-        ]
+          -60.0,
+          60.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "forearm_L",
+        "bone": "lowerarm_l",
         "collider": "capsule",
-        "length_m": 0.21,
         "radius_m": 0.055,
-        "mass_kg": 2.2,
-        "parent": "upperarm_L",
+        "length_m": 0.21,
+        "mass_kg": 1.9,
+        "parent": "upperarm_l",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           0.0,
           140.0
@@ -781,31 +1525,56 @@
         "twist_limit_deg": [
           -10.0,
           10.0
-        ]
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "upperarm_R",
+        "bone": "hand_l",
         "collider": "capsule",
-        "length_m": 0.24,
+        "radius_m": 0.04,
+        "length_m": 0.1,
+        "mass_kg": 0.6,
+        "parent": "lowerarm_l",
+        "constraint_type": "cone_limit",
+        "swing_limit_deg": [
+          -60.0,
+          60.0
+        ],
+        "twist_limit_deg": [
+          -30.0,
+          30.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
+      },
+      {
+        "bone": "upperarm_r",
+        "collider": "capsule",
         "radius_m": 0.07,
-        "mass_kg": 3.2,
+        "length_m": 0.24,
+        "mass_kg": 2.6,
         "parent": "spine_02",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           -120.0,
           90.0
         ],
         "twist_limit_deg": [
-          -70.0,
-          70.0
-        ]
+          -60.0,
+          60.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "forearm_R",
+        "bone": "lowerarm_r",
         "collider": "capsule",
-        "length_m": 0.21,
         "radius_m": 0.055,
-        "mass_kg": 2.2,
-        "parent": "upperarm_R",
+        "length_m": 0.21,
+        "mass_kg": 1.9,
+        "parent": "upperarm_r",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           0.0,
           140.0
@@ -813,88 +1582,159 @@
         "twist_limit_deg": [
           -10.0,
           10.0
-        ]
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "thigh_L",
+        "bone": "hand_r",
         "collider": "capsule",
-        "length_m": 0.36,
+        "radius_m": 0.04,
+        "length_m": 0.1,
+        "mass_kg": 0.6,
+        "parent": "lowerarm_r",
+        "constraint_type": "cone_limit",
+        "swing_limit_deg": [
+          -60.0,
+          60.0
+        ],
+        "twist_limit_deg": [
+          -30.0,
+          30.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
+      },
+      {
+        "bone": "thigh_l",
+        "collider": "capsule",
         "radius_m": 0.09,
-        "mass_kg": 7.5,
+        "length_m": 0.36,
+        "mass_kg": 8.5,
         "parent": "pelvis",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           -105.0,
           35.0
         ],
         "twist_limit_deg": [
-          -45.0,
-          45.0
-        ]
+          -35.0,
+          35.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "shin_L",
+        "bone": "calf_l",
         "collider": "capsule",
-        "length_m": 0.34,
         "radius_m": 0.068,
-        "mass_kg": 4.0,
-        "parent": "thigh_L",
+        "length_m": 0.34,
+        "mass_kg": 3.8,
+        "parent": "thigh_l",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           0.0,
           145.0
         ],
         "twist_limit_deg": [
-          -8.0,
-          8.0
-        ]
+          -6.0,
+          6.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "thigh_R",
+        "bone": "foot_l",
         "collider": "capsule",
-        "length_m": 0.36,
+        "radius_m": 0.06,
+        "length_m": 0.16,
+        "mass_kg": 1.2,
+        "parent": "calf_l",
+        "constraint_type": "cone_limit",
+        "swing_limit_deg": [
+          -35.0,
+          45.0
+        ],
+        "twist_limit_deg": [
+          -15.0,
+          15.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
+      },
+      {
+        "bone": "thigh_r",
+        "collider": "capsule",
         "radius_m": 0.09,
-        "mass_kg": 7.5,
+        "length_m": 0.36,
+        "mass_kg": 8.5,
         "parent": "pelvis",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           -105.0,
           35.0
         ],
         "twist_limit_deg": [
-          -45.0,
-          45.0
-        ]
+          -35.0,
+          35.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       },
       {
-        "bone": "shin_R",
+        "bone": "calf_r",
         "collider": "capsule",
-        "length_m": 0.34,
         "radius_m": 0.068,
-        "mass_kg": 4.0,
-        "parent": "thigh_R",
+        "length_m": 0.34,
+        "mass_kg": 3.8,
+        "parent": "thigh_r",
+        "constraint_type": "cone_limit",
         "swing_limit_deg": [
           0.0,
           145.0
         ],
         "twist_limit_deg": [
-          -8.0,
-          8.0
-        ]
+          -6.0,
+          6.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
+      },
+      {
+        "bone": "foot_r",
+        "collider": "capsule",
+        "radius_m": 0.06,
+        "length_m": 0.16,
+        "mass_kg": 1.2,
+        "parent": "calf_r",
+        "constraint_type": "cone_limit",
+        "swing_limit_deg": [
+          -35.0,
+          45.0
+        ],
+        "twist_limit_deg": [
+          -15.0,
+          15.0
+        ],
+        "collision_group": "ragdoll_body",
+        "disable_collision_with_parent": true
       }
     ],
-    "notes": "Authoritative limits for runtime Jolt ragdoll constraints; Blender .blend also contains a hidden RAGDOLL_PROXIES collection with active rigid-body capsule proxies and generic constraints."
+    "notes": "Canonical 15-body physics asset contract. The same per-bone metadata is stored as glTF joint `extras.physics`; the .blend also includes a hidden PHYS_Pedestrian_Ragdoll collection with rigid-body capsule proxies and generic constraints (simulation disabled by default)."
   },
   "rest_bounds_gltf": {
     "min": [
-      -0.347,
+      -0.6199,
       0.0005,
       -0.16
     ],
     "max": [
-      0.347,
+      0.6199,
       1.798,
       0.235
     ],
     "size": [
-      0.694,
+      1.2399,
       1.7975,
       0.395
     ]
@@ -925,7 +1765,7 @@
       {
         "name": "seated body inside cabin width",
         "passed": true,
-        "detail": "x range [-0.696, -0.026]m"
+        "detail": "x range [-0.697, -0.026]m"
       },
       {
         "name": "seated body inside cabin length",
@@ -975,7 +1815,7 @@
       {
         "name": "ragdoll settles low on ground",
         "passed": true,
-        "detail": "bounds Y [0.001, 0.556]m"
+        "detail": "bounds Y [0.001, 0.548]m"
       },
       {
         "name": "IK targets reachable in authored key poses",
@@ -985,22 +1825,66 @@
       {
         "name": "GTA IV-era low-poly triangle budget",
         "passed": true,
-        "detail": "triangles=5252"
+        "detail": "triangles=5372"
       },
       {
-        "name": "material slot budget",
+        "name": "single PBR atlas material (one primitive per part)",
         "passed": true,
-        "detail": "materials=9"
+        "detail": "material_slots=1 (atlas channels=9)"
+      },
+      {
+        "name": "all mesh parts have a UV map",
+        "passed": true,
+        "detail": "uv_layers=[1, 1, 1, 1, 1, 1]"
       },
       {
         "name": "six detachable mesh regions present",
         "passed": true,
         "detail": "parts=6, detachable=5"
+      },
+      {
+        "name": "A-pose rest arms abducted 30-50 deg",
+        "passed": true,
+        "detail": "upperarm_l abduction=40.9 deg"
+      },
+      {
+        "name": "root bone at world origin",
+        "passed": true,
+        "detail": "root=[0.0, 0.0, -0.0]"
+      },
+      {
+        "name": "identity armature/part transforms (no scale/rotation)",
+        "passed": true,
+        "detail": "armature + 6 parts have rotation=0, scale=1"
+      },
+      {
+        "name": "53-bone humanoid rig incl. 30 finger joints",
+        "passed": true,
+        "detail": "bones=53, finger_joints=30"
+      },
+      {
+        "name": "consistent _l/_r lowercase production bone names",
+        "passed": true,
+        "detail": "all bone names lowercase"
+      },
+      {
+        "name": "standard 15-body physics asset metadata",
+        "passed": true,
+        "detail": "physics_bodies=15"
+      },
+      {
+        "name": "11 bone-parented SOCKET_* nodes present",
+        "passed": true,
+        "detail": "sockets=11"
       }
     ],
     "ik_clamped_frame_count": 0
   },
   "action_diagnostics": {
+    "Idle": {
+      "ik_clamped_frames": [],
+      "clamped_frame_count": 0
+    },
     "Walk": {
       "ik_clamped_frames": [],
       "clamped_frame_count": 0
