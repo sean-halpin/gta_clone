@@ -328,12 +328,12 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float crosswalkMask = max(crossBandX, crossBandZ) * (1.0 - isSidewalk) * markingFade * crosswalkWear;
     float whiteMask = clamp(max(crosswalkMask, max(stopBarMask, dashedMask)), 0.0, 1.0);
 
-    // Bright yellow tactile ADA curb-ramp bump pads at every crosswalk corner.
+    // Bright yellow tactile ADA curb-ramp bump pads at every crosswalk corner (matched to TACTILE_PAD_LAYOUT).
     if (isSidewalk > 0.01 && markingFade > 0.005) {
-      float adaA = filteredBox(absL.x, fw.x, uSidewalkHalf - 1.05, uSidewalkHalf - 0.25)
-                 * filteredBox(absL.y, fw.y, uSidewalkHalf - 2.9, uSidewalkHalf - 1.4);
-      float adaB = filteredBox(absL.y, fw.y, uSidewalkHalf - 1.05, uSidewalkHalf - 0.25)
-                 * filteredBox(absL.x, fw.x, uSidewalkHalf - 2.9, uSidewalkHalf - 1.4);
+      float adaA = filteredBox(absL.x, fw.x, uSidewalkHalf - 0.83, uSidewalkHalf - 0.21)
+                 * filteredBox(absL.y, fw.y, uSidewalkHalf - 3.025, uSidewalkHalf - 1.675);
+      float adaB = filteredBox(absL.y, fw.y, uSidewalkHalf - 0.83, uSidewalkHalf - 0.21)
+                 * filteredBox(absL.x, fw.x, uSidewalkHalf - 3.025, uSidewalkHalf - 1.675);
       float adaMask = max(adaA, adaB) * isSidewalk * markingFade;
       if (adaMask > 0.005) {
         float bumpDot = 0.88 + 0.12 * sin(vWorldPos.x * 48.0) * sin(vWorldPos.z * 48.0) * microDetailFade;

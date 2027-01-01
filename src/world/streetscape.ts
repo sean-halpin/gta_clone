@@ -35,6 +35,46 @@ export const STREET_ELEVATION = {
   lampCurbInset: 0.45,
 } as const;
 
+/** Shared tactile ADA curb-ramp pad dimensions (relative to sidewalk half-extent). */
+export const TACTILE_PAD_LAYOUT = {
+  /** Distance from curb edge inward to pad center. */
+  insetFromCurb: 0.52,
+  /** Distance from adjacent perpendicular curb edge to pad center along the curb. */
+  offsetAlongCurb: 2.35,
+  /** Pad depth perpendicular to the curb. */
+  depth: 0.62,
+  /** Pad width parallel to the curb. */
+  width: 1.35,
+} as const;
+
+export interface TactilePadRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/** Returns all 8 tactile ADA curb-ramp pad AABBs in cell-local XZ coordinates. */
+export function getTactilePadRects(sidewalkExtent: number): TactilePadRect[] {
+  const half = sidewalkExtent / 2;
+  const padInset = half - TACTILE_PAD_LAYOUT.insetFromCurb;
+  const padCross = half - TACTILE_PAD_LAYOUT.offsetAlongCurb;
+  const halfD = TACTILE_PAD_LAYOUT.depth * 0.5;
+  const halfW = TACTILE_PAD_LAYOUT.width * 0.5;
+  const rects: TactilePadRect[] = [];
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      const cxA = sx * padInset;
+      const czA = sz * padCross;
+      rects.push({ minX: cxA - halfD, maxX: cxA + halfD, minZ: czA - halfW, maxZ: czA + halfW });
+      const cxB = sx * padCross;
+      const czB = sz * padInset;
+      rects.push({ minX: cxB - halfW, maxX: cxB + halfW, minZ: czB - halfD, maxZ: czB + halfD });
+    }
+  }
+  return rects;
+}
+
 function configureTexture(
   tex: THREE.Texture,
   repeat: boolean,
@@ -650,12 +690,14 @@ function createChamferedSidewalkGeometry(extent: number, height: number, chamfer
     g.setAttribute('color', new THREE.BufferAttribute(cArr, 3));
     return g;
   };
-  const padInset = half - 0.52;
-  const padCross = half - 2.35;
+  const padInset = half - TACTILE_PAD_LAYOUT.insetFromCurb;
+  const padCross = half - TACTILE_PAD_LAYOUT.offsetAlongCurb;
+  const padDepth = TACTILE_PAD_LAYOUT.depth;
+  const padWidth = TACTILE_PAD_LAYOUT.width;
   for (const sx of [-1, 1] as const) {
     for (const sz of [-1, 1] as const) {
-      parts.push(paintPad(createBoxPart(0.62, 0.018, 1.35, sx * padInset, height + 0.008, sz * padCross)));
-      parts.push(paintPad(createBoxPart(1.35, 0.018, 0.62, sx * padCross, height + 0.008, sz * padInset)));
+      parts.push(paintPad(createBoxPart(padDepth, 0.018, padWidth, sx * padInset, height + 0.008, sz * padCross)));
+      parts.push(paintPad(createBoxPart(padWidth, 0.018, padDepth, sx * padCross, height + 0.008, sz * padInset)));
     }
   }
   const merged = mergeBufferGeometries(parts);
@@ -888,13 +930,17 @@ export function computeCellStreetProps(
   signals.push({ x: lampEdge - 0.8, z: lampEdge - 0.8, rotY: 0, isAve: true });
   signals.push({ x: -lampEdge + 0.8, z: -lampEdge + 0.8, rotY: -Math.PI / 2, isAve: false });
 
-  hydrants.push({ x: -lampEdge + 2.4, z: lampEdge, rotY: 0 });
-  trashBins.push({ x: lampEdge - 2.3, z: lampEdge - 0.15 });
+  // Place hydrants and trash bins well clear of crosswalks, yellow tactile ADA pads, and tree pits.
+  const padInnerDist = curb - (TACTILE_PAD_LAYOUT.offsetAlongCurb + TACTILE_PAD_LAYOUT.width * 0.5);
+  const hydrantOffset = Math.max(2.0, padInnerDist - 1.675);
+  const trashOffset = Math.max(2.0, padInnerDist - 1.275);
+  hydrants.push({ x: -hydrantOffset, z: lampEdge, rotY: 0 });
+  trashBins.push({ x: trashOffset, z: lampEdge - 0.15 });
   if (rand() < 0.7) {
-    hydrants.push({ x: lampEdge - 2.4, z: -lampEdge, rotY: Math.PI });
+    hydrants.push({ x: hydrantOffset, z: -lampEdge, rotY: Math.PI });
   }
   if (rand() < 0.65) {
-    trashBins.push({ x: -lampEdge + 2.3, z: -lampEdge + 0.15 });
+    trashBins.push({ x: -trashOffset, z: -lampEdge + 0.15 });
   }
 
   const treeCandidates: Array<[number, number]> = [
@@ -1302,12 +1348,73 @@ export class StreetscapeLibrary {
       paintColor(createBoxPart(0.24, 0.28, 0.016, 0, 2.72, 0.286), 0x0f1216),
     ]);
     // Readable NYC DOT dark-green street name blades + ONE WAY plaques offset CLEAR of the pole shaft.
-    const aveSignBox = new THREE.BoxGeometry(1.12, 0.44, 0.045);
-    aveSignBox.translate(0.72, 4.08, 0.0);
-    this.streetSignAveGeom = ensureSequentialIndex(aveSignBox);
-    const crossSignBox = new THREE.BoxGeometry(0.045, 0.44, 1.12);
-    crossSignBox.translate(0.0, 4.54, 0.72);
-    this.streetSignCrossGeom = ensureSequentialIndex(crossSignBox);
+    // Split each sign box into vertical textured sign faces (no UV bleed on top/bottom/end edges)
+    // and solid vertex-colored perimeter edge caps merged into signalPoleGeometry (0 extra draw calls).
+    const splitSignBlade = (
+      w: number,
+      h: number,
+      d: number,
+      tx: number,
+      ty: number,
+      tz: number,
+      faceAxis: 'z' | 'x',
+      edgeHex: number,
+    ) => {
+      const box = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      box.translate(tx, ty, tz);
+      const posAttr = box.getAttribute('position');
+      const normAttr = box.getAttribute('normal');
+      const uvAttr = box.getAttribute('uv');
+      const facePos: number[] = [];
+      const faceNorm: number[] = [];
+      const faceUv: number[] = [];
+      const edgePos: number[] = [];
+      const edgeNorm: number[] = [];
+      const edgeUv: number[] = [];
+      const edgeCol = new THREE.Color(edgeHex);
+      const edgeColorArr: number[] = [];
+      // BoxGeometry non-indexed face order: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z (6 verts per face).
+      for (let f = 0; f < 6; f++) {
+        const isFace = faceAxis === 'z' ? (f === 4 || f === 5) : (f === 0 || f === 1);
+        for (let k = 0; k < 6; k++) {
+          const i = f * 6 + k;
+          if (isFace) {
+            facePos.push(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
+            faceNorm.push(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
+            faceUv.push(uvAttr.getX(i), uvAttr.getY(i));
+          } else {
+            edgePos.push(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
+            edgeNorm.push(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
+            edgeUv.push(uvAttr.getX(i), uvAttr.getY(i));
+            edgeColorArr.push(edgeCol.r, edgeCol.g, edgeCol.b);
+          }
+        }
+      }
+      box.dispose();
+      const facesGeom = new THREE.BufferGeometry();
+      facesGeom.setAttribute('position', new THREE.Float32BufferAttribute(facePos, 3));
+      facesGeom.setAttribute('normal', new THREE.Float32BufferAttribute(faceNorm, 3));
+      facesGeom.setAttribute('uv', new THREE.Float32BufferAttribute(faceUv, 2));
+      const edgesGeom = new THREE.BufferGeometry();
+      edgesGeom.setAttribute('position', new THREE.Float32BufferAttribute(edgePos, 3));
+      edgesGeom.setAttribute('normal', new THREE.Float32BufferAttribute(edgeNorm, 3));
+      edgesGeom.setAttribute('uv', new THREE.Float32BufferAttribute(edgeUv, 2));
+      edgesGeom.setAttribute('color', new THREE.Float32BufferAttribute(edgeColorArr, 3));
+      return { facesGeom, edgesGeom };
+    };
+    const aveSign = splitSignBlade(1.12, 0.44, 0.045, 0.72, 4.08, 0.0, 'z', 0x0f4d2e);
+    const crossSign = splitSignBlade(0.045, 0.44, 1.12, 0.0, 4.54, 0.72, 'x', 0x0f4d2e);
+    const prevSignalPoleGeom = this.signalPoleGeometry;
+    this.signalPoleGeometry = mergeBufferGeometries([
+      prevSignalPoleGeom,
+      aveSign.edgesGeom,
+      crossSign.edgesGeom,
+    ]);
+    prevSignalPoleGeom.dispose();
+    aveSign.edgesGeom.dispose();
+    crossSign.edgesGeom.dispose();
+    this.streetSignAveGeom = ensureSequentialIndex(aveSign.facesGeom);
+    this.streetSignCrossGeom = ensureSequentialIndex(crossSign.facesGeom);
 
     // Flattened convex traffic lenses recessed inside the dark bezels + crisp 3D pedestrian icons.
     const redLens = new THREE.SphereGeometry(0.084, 8, 4);

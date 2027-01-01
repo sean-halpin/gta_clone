@@ -1,5 +1,16 @@
 # Experiments
 
+### 2027-01-01 — Park grass/stone seam elimination & organic planting visual loop
+
+- **Goal:** Eliminate grass/stone intersections, lawn wrap seams, flat mulch slabs, and boxy/faceted park bushes inside the existing 3 static park batches (`park-lawn`, `park-paver`, `park-detail`, `0` extra draw calls).
+- **Method:** Captured fixed camera views (`overview`, `corner_bush`, `fountain_seam`, `topdown_lawn`) of park cell `(2, -1)` at `(76, -38)` under `crisp-morning` and `dusk-night` (`1280×720`, DPR `1`) via `window.__calibration.captureRendererFrame` across 3 focused iterations.
+- **Root causes found:**
+  1. `park-lawn` geometry already had box center `y = 0.055` (top `0.11 m`), and `addSingle` applied a second `y = 0.055` translation, raising the lawn to `0.165 m` — burying mulch beds (`0.126–0.128 m`) and cutting through the circular plaza hub (`0.142 m`).
+  2. Non-periodic sine terms (`sin((x+y)*0.11)`) in `createParkLawnTexture()` plus per-sub-box `repeat(3,3)` UV mapping caused visible checkerboard/grid lawn seams and stretched walkway pavers.
+  3. Non-indexed `THREE.IcosahedronGeometry` kept flat per-triangle normals even after `computeVertexNormals()`.
+- **Iterations:** `iter1` fixed the double Y-offset, replaced overlapping boxes with unified extruded hub+walkway pavers and hub-cutout quadrant lawns with world-aligned metric UVs, integer-cycle periodic lawn waves, and edge AO; `iter2` replaced box hedges and dodecahedron rocks with mounded bark-mulch beds, granite landscape edging, non-overlapping L-shaped perimeter beds, and multi-lobe shrub clusters; `iter3` replaced flat normals with smooth analytic perturbed outward normals, closed the L-hedge corner junction, and sharpened mulch bark-chip tonal breakup.
+- **Result:** Zero grass/stone intersections, zero lawn/paver UV seams, grounded smooth organic hedges/shrubs, and finished edged mulch beds in both Day and Dusk/Night with `0` extra draw calls.
+
 ### 2027-01-02 — Blender pedestrian asset & hero-coupe fit calibration
 
 - **Goal / Hypothesis:** Author a deterministic low-poly GTA IV-style pedestrian entirely from a headless Blender Python generator, export a rigged GLB with seven gameplay actions and five removable regions, and fit the seated/steering pose to the existing `sports_coupe_hero.glb` cabin rather than altering the car.

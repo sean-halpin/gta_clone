@@ -5,7 +5,12 @@ import { CityCellBuilder } from '../src/world/cityBuilder';
 import { generateCell } from '../src/world/cityLayout';
 import { DEFAULT_CITY_CONFIG } from '../src/world/config';
 import { createSportCoupeGeometry } from '../src/world/sportCoupe';
-import { STREET_ELEVATION, StreetscapeLibrary } from '../src/world/streetscape';
+import {
+  STREET_ELEVATION,
+  StreetscapeLibrary,
+  computeCellStreetProps,
+  getTactilePadRects,
+} from '../src/world/streetscape';
 import { TREE_ATLAS_REGIONS, createStreetTreeGeometry, createTreeAtlasTexture } from '../src/world/trees';
 
 describe('streetscape', () => {
@@ -177,6 +182,68 @@ describe('streetscape', () => {
     expect(mat.alphaTest).toBeGreaterThan(0.2);
     expect(mat.userData.analyticNightOptions?.treeFoliage).toBe(true);
 
+    // Visual park-tree positions match computeParkLayout 1:1.
+    builder.disposeCell(parkGroup!);
+    builder.dispose();
+  });
+
+  it('keeps park lawn strictly below pavers with zero hub overlap, world-aligned UVs, and organic plantings', () => {
+    const builder = new CityCellBuilder(DEFAULT_CITY_CONFIG);
+    let parkGroup: THREE.Group | undefined;
+    for (let cx = -5; cx <= 5 && !parkGroup; cx++) {
+      for (let cz = -5; cz <= 5 && !parkGroup; cz++) {
+        const cellData = generateCell(cx, cz, DEFAULT_CITY_CONFIG);
+        if (cellData.isPark) {
+          parkGroup = builder.build(cellData);
+        }
+      }
+    }
+    expect(parkGroup).toBeDefined();
+
+    const lawn = parkGroup!.getObjectByName('park-lawn') as THREE.InstancedMesh;
+    const paver = parkGroup!.getObjectByName('park-paver') as THREE.InstancedMesh;
+    const detail = parkGroup!.getObjectByName('park-detail') as THREE.InstancedMesh;
+    expect(lawn).toBeDefined();
+    expect(paver).toBeDefined();
+    expect(detail).toBeDefined();
+
+    // Verify lawn instance sits at y=0 (no double Y-offset) and top is cleanly below paver top.
+    const lm = new THREE.Matrix4();
+    lawn.getMatrixAt(0, lm);
+    expect(lm.elements[13]).toBeCloseTo(0, 4);
+    lawn.geometry.computeBoundingBox();
+    paver.geometry.computeBoundingBox();
+    expect(lawn.geometry.boundingBox!.max.y).toBeCloseTo(0.11, 3);
+    expect(paver.geometry.boundingBox!.max.y).toBeCloseTo(0.14, 3);
+    expect(lawn.geometry.boundingBox!.max.y).toBeLessThan(paver.geometry.boundingBox!.max.y);
+
+    // Every lawn vertex must stay outside the central circular plaza hub (r >= 4.34m)
+    // and outside the axial walkway + granite curb footprint (|x| >= 1.71 and |z| >= 1.71).
+    const lPos = lawn.geometry.getAttribute('position');
+    const lUv = lawn.geometry.getAttribute('uv');
+    for (let i = 0; i < lPos.count; i++) {
+      const x = lPos.getX(i);
+      const z = lPos.getZ(i);
+      expect(Math.hypot(x, z)).toBeGreaterThanOrEqual(4.34);
+      expect(Math.abs(x)).toBeGreaterThanOrEqual(1.71);
+      expect(Math.abs(z)).toBeGreaterThanOrEqual(1.71);
+      // World-aligned metric UVs (tileMeters = 6.0)
+      expect(lUv.getX(i)).toBeCloseTo(x / 6.0, 4);
+      expect(lUv.getY(i)).toBeCloseTo(z / 6.0, 4);
+    }
+
+    // Paver UVs are world-aligned (tileMeters = 2.4) with vertex colors on lawn for contact AO.
+    const pPos = paver.geometry.getAttribute('position');
+    const pUv = paver.geometry.getAttribute('uv');
+    for (let i = 0; i < pPos.count; i++) {
+      expect(pUv.getX(i)).toBeCloseTo(pPos.getX(i) / 2.4, 4);
+      expect(pUv.getY(i)).toBeCloseTo(pPos.getZ(i) / 2.4, 4);
+    }
+    expect(lawn.geometry.getAttribute('color')).toBeDefined();
+    expect((lawn.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+    expect((lawn.material as THREE.MeshStandardMaterial).map!.repeat.x).toBe(1);
+    expect((paver.material as THREE.MeshStandardMaterial).map!.repeat.x).toBe(1);
+
     builder.disposeCell(parkGroup!);
     builder.dispose();
   });
@@ -207,6 +274,75 @@ describe('streetscape', () => {
     }
     expect(maxSeen).toBe(1);
     lib.dispose();
+  });
+
+  it('keeps all street props clear of yellow tactile ADA curb-ramp pads', () => {
+    const sidewalkExtent = DEFAULT_CITY_CONFIG.buildingSize + STREET_ELEVATION.sidewalkWidth * 2;
+    const pads = getTactilePadRects(sidewalkExtent);
+    expect(pads).toHaveLength(8);
+
+    const overlapsPad = (x: number, z: number, radius: number) =>
+      pads.some((p) => {
+        const cx = Math.max(p.minX, Math.min(x, p.maxX));
+        const cz = Math.max(p.minZ, Math.min(z, p.maxZ));
+        return Math.hypot(x - cx, z - cz) < radius;
+      });
+
+    const prevSpacing = CITY_CONFIG.streetscape.streetlampSpacing;
+    try {
+      for (const spacing of [20, 10]) {
+        CITY_CONFIG.streetscape.streetlampSpacing = spacing;
+        for (let seed = 100; seed < 125; seed++) {
+          const props = computeCellStreetProps(seed * 31, sidewalkExtent);
+          for (const lp of props.lamps) {
+            expect(overlapsPad(lp.x, lp.z, 0.35), `lamp at (${lp.x}, ${lp.z})`).toBe(false);
+          }
+          for (const sig of props.signals) {
+            expect(overlapsPad(sig.x, sig.z, 0.35), `signal at (${sig.x}, ${sig.z})`).toBe(false);
+          }
+          for (const h of props.hydrants) {
+            expect(overlapsPad(h.x, h.z, 0.45), `hydrant at (${h.x}, ${h.z})`).toBe(false);
+          }
+          for (const tr of props.trashBins) {
+            expect(overlapsPad(tr.x, tr.z, 0.45), `trash bin at (${tr.x}, ${tr.z})`).toBe(false);
+          }
+          for (const t of props.trees) {
+            expect(overlapsPad(t.x, t.z, 0.8), `tree pit at (${t.x}, ${t.z})`).toBe(false);
+          }
+        }
+      }
+    } finally {
+      CITY_CONFIG.streetscape.streetlampSpacing = prevSpacing;
+    }
+  });
+
+  it('restricts textured street sign geometry to vertical front/back faces with no top-edge UV bleed', () => {
+    const lib = new StreetscapeLibrary(DEFAULT_CITY_CONFIG);
+    try {
+      const street = lib.buildCellStreetscape(42);
+      const ave = street.getObjectByName('prop-street-sign-ave') as THREE.InstancedMesh;
+      const cross = street.getObjectByName('prop-street-sign-cross') as THREE.InstancedMesh;
+      expect(ave).toBeDefined();
+      expect(cross).toBeDefined();
+
+      const aveNorm = ave.geometry.getAttribute('normal');
+      expect(ave.geometry.index!.count).toBe(12); // 2 faces * 2 tris * 3 indices
+      for (let i = 0; i < aveNorm.count; i++) {
+        expect(Math.abs(aveNorm.getY(i))).toBeLessThan(0.01);
+        expect(Math.abs(aveNorm.getX(i))).toBeLessThan(0.01);
+        expect(Math.abs(aveNorm.getZ(i))).toBeGreaterThan(0.99);
+      }
+
+      const crossNorm = cross.geometry.getAttribute('normal');
+      expect(cross.geometry.index!.count).toBe(12);
+      for (let i = 0; i < crossNorm.count; i++) {
+        expect(Math.abs(crossNorm.getY(i))).toBeLessThan(0.01);
+        expect(Math.abs(crossNorm.getZ(i))).toBeLessThan(0.01);
+        expect(Math.abs(crossNorm.getX(i))).toBeGreaterThan(0.99);
+      }
+    } finally {
+      lib.dispose();
+    }
   });
 
   it('uses ClampToEdgeWrapping, padded atlas UV regions, non-degenerate triangles, and tight canopy bounds for trees', () => {

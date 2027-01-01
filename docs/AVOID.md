@@ -2,6 +2,10 @@
 
 ## HLOD silhouette checks
 
+- **Do not double-offset merged park geometry inside `addSingle(...)`.** `createBoxPart(..., y)` already bakes vertical elevation; translating `park-lawn` up a second time by `+0.055 m` raised it to `0.165 m`, burying mulch beds and cutting through the circular stone plaza hub.
+- **Do not use non-periodic sine waves or per-sub-box UVs on tiled park textures.** Keep `CanvasTexture` waves strictly integer multiples of `2π` over the tile size and apply world-aligned metric UVs (`x / tileMeters, z / tileMeters`) with `repeat.set(1, 1)` so seams never appear between walkways, hubs, or lawn strips.
+- **Do not rely on `computeVertexNormals()` on non-indexed `IcosahedronGeometry` for smooth shrubs.** Non-indexed geometries compute flat per-triangle normals; assign smooth analytic outward ellipsoid normals directly per vertex.
+
 - Do not infer LOD2/LOD1 silhouette parity from one full-height box or a vertex morph band. Share the canonical tier/crown box list and compare raster masks. The browser Canvas2D audit is geometry-only; use actual gameplay captures separately to investigate materials, occlusion, or live movement.
 
 - Do not cap background uploads so low that a completed urgent chunk strands the rest of the frame budget. Pack completed nearest chunks depth-first, keep one shared byte ceiling for city+horizon writes, and avoid opening partial writes across an unbounded set of chunks.

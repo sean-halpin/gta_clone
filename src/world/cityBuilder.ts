@@ -65,15 +65,21 @@ function createParkLawnTexture(): THREE.Texture {
   if (ctx) {
     const img = ctx.createImageData(size, size);
     const data = img.data;
+    const TWO_PI = Math.PI * 2;
     for (let y = 0; y < size; y++) {
-      // Subtle diagonal mown-lawn striping + organic moss/clover mottling
+      const v = (y / size) * TWO_PI;
       for (let x = 0; x < size; x++) {
-        const stripe = Math.sin((x + y) * 0.11) * 5.0;
-        const mottle = Math.sin(x * 0.045) * Math.cos(y * 0.052) * 7.5;
-        const grain = (rand() - 0.5) * 18.0;
-        const r = Math.max(36, Math.min(110, Math.round(64 + stripe * 0.7 + mottle * 0.7 + grain * 0.8)));
-        const g = Math.max(58, Math.min(148, Math.round(101 + stripe + mottle + grain)));
-        const b = Math.max(28, Math.min(82, Math.round(48 + stripe * 0.4 + mottle * 0.4 + grain * 0.6)));
+        const u = (x / size) * TWO_PI;
+        // Strictly integer-cycle periodic waves -> mathematically seamless tiling (zero wrap seams).
+        const stripe = Math.sin(u * 2 + v * 2) * 3.0;
+        const mottle =
+          Math.sin(u + 0.7) * Math.cos(v - 0.4) * 5.2 +
+          Math.sin(u * 3 - v * 2 + 1.1) * 3.0 +
+          Math.cos(u * 2 + v * 4) * 1.8;
+        const grain = (rand() - 0.5) * 16.0;
+        const r = Math.max(40, Math.min(108, Math.round(68 + stripe * 0.65 + mottle * 0.75 + grain * 0.7)));
+        const g = Math.max(62, Math.min(146, Math.round(104 + stripe + mottle + grain)));
+        const b = Math.max(30, Math.min(82, Math.round(50 + stripe * 0.4 + mottle * 0.45 + grain * 0.55)));
         const idx = (y * size + x) * 4;
         data[idx] = r;
         data[idx + 1] = g;
@@ -86,7 +92,7 @@ function createParkLawnTexture(): THREE.Texture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
+  tex.repeat.set(1, 1); // Metric scale applied directly in world-aligned UVs
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -139,7 +145,7 @@ function createParkPaverTexture(): THREE.Texture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
+  tex.repeat.set(1, 1); // Metric scale applied directly in world-aligned UVs
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -201,7 +207,7 @@ export class CityCellBuilder {
   private readonly tmpWorldHashPos = new THREE.Vector3();
   private readonly parkDummy = new THREE.Object3D();
   private readonly parkGeoms: {
-    lawn: THREE.BoxGeometry;
+    lawn: THREE.BufferGeometry;
     paver: THREE.BufferGeometry;
     detail: THREE.BufferGeometry;
     bench: THREE.BufferGeometry;
@@ -228,12 +234,94 @@ export class CityCellBuilder {
     const paverTex = createParkPaverTexture();
     this.parkTextures.push(lawnTex, paverTex);
 
-    // 1. Pavers: cross-walkways + central circular plaza hub (sits cleanly at top y = 0.14m above lawn y = 0.11m).
-    const paverParts: THREE.BufferGeometry[] = [
-      createBoxPart(pad, 0.14, 3.0, 0, 0.07, 0),
-      createBoxPart(3.0, 0.14, pad, 0, 0.07, 0),
-      createCylinderPart(4.35, 4.35, 0.142, 20, 0, 0.071, 0),
-    ];
+    // 1. Pavers: single unified cross-walkway + central circular plaza hub shape (top y = 0.14m, zero coplanar overlap).
+    const pathHalfW = 1.5;
+    const curbW = 0.22;
+    const curbH = 0.19;
+    const hubR = 4.35;
+    const wallInnerEdge = half - 0.46;
+    const armAngle = Math.asin(pathHalfW / hubR);
+    const armJoin = Math.sqrt(hubR * hubR - pathHalfW * pathHalfW);
+    const paverShape = new THREE.Shape();
+    // Trace counter-clockwise in XY (after rotateX(-PI/2): shape X -> +X, shape Y -> -Z).
+    paverShape.moveTo(half, -pathHalfW);
+    paverShape.lineTo(half, pathHalfW);
+    paverShape.lineTo(armJoin, pathHalfW);
+    paverShape.absarc(0, 0, hubR, armAngle, Math.PI * 0.5 - armAngle, false);
+    paverShape.lineTo(pathHalfW, half);
+    paverShape.lineTo(-pathHalfW, half);
+    paverShape.lineTo(-pathHalfW, armJoin);
+    paverShape.absarc(0, 0, hubR, Math.PI * 0.5 + armAngle, Math.PI - armAngle, false);
+    paverShape.lineTo(-half, pathHalfW);
+    paverShape.lineTo(-half, -pathHalfW);
+    paverShape.lineTo(-armJoin, -pathHalfW);
+    paverShape.absarc(0, 0, hubR, Math.PI + armAngle, Math.PI * 1.5 - armAngle, false);
+    paverShape.lineTo(-pathHalfW, -half);
+    paverShape.lineTo(pathHalfW, -half);
+    paverShape.lineTo(pathHalfW, -armJoin);
+    paverShape.absarc(0, 0, hubR, Math.PI * 1.5 + armAngle, Math.PI * 2 - armAngle, false);
+    paverShape.closePath();
+
+    const applyWorldPlanarUVs = (geom: THREE.BufferGeometry, tileMeters: number) => {
+      const pos = geom.getAttribute('position');
+      const uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        uv[i * 2] = pos.getX(i) / tileMeters;
+        uv[i * 2 + 1] = pos.getZ(i) / tileMeters;
+      }
+      geom.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      return geom;
+    };
+
+    const paverGeom = new THREE.ExtrudeGeometry(paverShape, { depth: 0.14, bevelEnabled: false, curveSegments: 24 });
+    paverGeom.rotateX(-Math.PI / 2);
+    applyWorldPlanarUVs(paverGeom, 2.4);
+    const paverParts: THREE.BufferGeometry[] = [paverGeom];
+
+    // Grass occupies only the four planting quadrants outside the circular plaza hub (r = 4.35),
+    // walkway curbs (1.72), and perimeter seat-walls (half - 0.46). Top sits cleanly at y = 0.11m.
+    const curbOuterEdge = pathHalfW + curbW;
+    const curbStart = Math.sqrt(hubR * hubR - curbOuterEdge * curbOuterEdge);
+    const lawnArcAngle = Math.asin(curbOuterEdge / hubR);
+    const lawnParts: THREE.BufferGeometry[] = [];
+    for (let qIdx = 0; qIdx < 4; qIdx++) {
+      const baseAngle = qIdx * (Math.PI * 0.5);
+      const qShape = new THREE.Shape();
+      // Start at hub arc near +X edge of this quadrant, go out to wall corner, back to +Y edge, arc back.
+      const ax0 = Math.cos(lawnArcAngle) * hubR;
+      const ay0 = Math.sin(lawnArcAngle) * hubR;
+      qShape.moveTo(ax0, ay0);
+      qShape.lineTo(wallInnerEdge, curbOuterEdge);
+      qShape.lineTo(wallInnerEdge, wallInnerEdge);
+      qShape.lineTo(curbOuterEdge, wallInnerEdge);
+      qShape.lineTo(curbOuterEdge, Math.sqrt(hubR * hubR - curbOuterEdge * curbOuterEdge));
+      qShape.absarc(0, 0, hubR, Math.PI * 0.5 - lawnArcAngle, lawnArcAngle, true);
+      qShape.closePath();
+
+      const qGeom = new THREE.ExtrudeGeometry(qShape, { depth: 0.11, bevelEnabled: false, curveSegments: 20 });
+      qGeom.rotateX(-Math.PI / 2);
+      qGeom.rotateY(baseAngle);
+      applyWorldPlanarUVs(qGeom, 6.0);
+
+      // Subtle baked vertex AO darkening grass slightly where it meets stone curbs, plaza hub, and walls.
+      const pos = qGeom.getAttribute('position');
+      const cols = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const px = Math.abs(pos.getX(i));
+        const pz = Math.abs(pos.getZ(i));
+        const r = Math.hypot(px, pz);
+        const distCurb = Math.min(px - curbOuterEdge, pz - curbOuterEdge);
+        const distWall = Math.min(wallInnerEdge - px, wallInnerEdge - pz);
+        const distHub = r - hubR;
+        const edgeDist = Math.max(0, Math.min(distCurb, distWall, distHub));
+        const ao = 0.78 + 0.22 * Math.min(1, edgeDist / 0.9);
+        cols[i * 3] = ao;
+        cols[i * 3 + 1] = ao;
+        cols[i * 3 + 2] = ao;
+      }
+      qGeom.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      lawnParts.push(qGeom);
+    }
 
     // 2. Stone: path curbing, perimeter seat-walls w/ coping caps, entrance piers, and central pocket-park fountain.
     const stoneParts: THREE.BufferGeometry[] = [];
@@ -241,11 +329,7 @@ export class CityCellBuilder {
     const wallHex = 0x6f7277;
     const capHex = 0x93979c;
     const pierHex = 0x8e9195;
-    const pathHalfW = 1.5;
-    const curbW = 0.22;
-    const curbH = 0.19;
     // Raised granite curbing flanking all 4 walkway quadrants
-    const curbStart = 4.15;
     const curbLen = Math.max(1.5, half - curbStart - 0.1);
     const curbMid = curbStart + curbLen * 0.5;
     for (const s of [-1, 1] as const) {
@@ -281,53 +365,283 @@ export class CityCellBuilder {
     stoneParts.push(paintVertexColor(createCylinderPart(0.56, 0.26, 0.12, 12, 0, 0.88, 0), 0x767b80, 0.82, 1.0));
     stoneParts.push(paintVertexColor(createCylinderPart(0.10, 0.16, 0.30, 8, 0, 1.05, 0), 0x4b534c, 0.8, 1.0));
 
-    // 3. Layered planting: dark mulch beds, manicured boxwood hedges, organic shrubs, and muted flower tufts.
+    // 3. Finished layered planting: mounded bark-mulch beds with dark-stone edging,
+    // organic sculpted multi-lobe boxwood hedges & shrubs, and grounded perennial tufts.
     const plantParts: THREE.BufferGeometry[] = [];
-    const mulchHex = 0x3b2c20;
-    const hedgeDark = 0x2f4d27;
-    const hedgeMid = 0x3c6231;
-    const shrubLight = 0x4b743a;
-    const flowerColors = [0x816f9e, 0xd8d0b0, 0xbc7468];
+    const mulchPalette = [0x35261b, 0x453122, 0x2a1d14, 0x4d3726];
+    const edgingHex = 0x52575c;
+    const hedgePalette = [0x2a4822, 0x345729, 0x3f6531, 0x2f4e25];
+    const shrubPalette = [0x325528, 0x3e6632, 0x487239, 0x2c4b23];
+    const flowerColors = [0x8c77a8, 0xe0d8b6, 0xc2796c, 0xa892be];
     const pRng = createSeededRandom(5519);
     const q = half * 0.56;
+
+    // Creates an organic subdivided shrub lobe with deterministic vertex perturbation,
+    // TRUE smooth normals (IcosahedronGeometry is non-indexed, so compute analytic outward
+    // normals instead of flat per-triangle normals), and baked vertical + cavity vertex AO.
+    const makeOrganicLobe = (
+      cx: number,
+      baseY: number,
+      cz: number,
+      rx: number,
+      ry: number,
+      rz: number,
+      hex: number,
+      seedOffset: number,
+      detail = 1,
+    ): THREE.BufferGeometry => {
+      const g = new THREE.IcosahedronGeometry(1, detail);
+      const pos = g.getAttribute('position');
+      const norm = g.getAttribute('normal');
+      const baseCol = new THREE.Color(hex);
+      const darkCol = baseCol.clone().multiplyScalar(0.46);
+      const tipCol = baseCol.clone().lerp(new THREE.Color(0x6d9348), 0.24);
+      const colors = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const ux = pos.getX(i);
+        const uy = pos.getY(i);
+        const uz = pos.getZ(i);
+        // Gentle multi-harmonic organic displacement so silhouettes read as leafy clusters, never spheres/boxes.
+        const bump =
+          1.0 +
+          Math.sin(ux * 3.7 + seedOffset * 1.9 + uz * 2.1) * 0.14 +
+          Math.cos(uy * 4.3 - ux * 2.9 + seedOffset * 0.7) * 0.11 +
+          Math.sin(uz * 5.1 + uy * 3.1 - seedOffset * 1.3) * 0.08;
+        // Flatten underside so shrubs seat naturally into mulch with zero floating gaps.
+        const squashY = uy < 0 ? uy * 0.35 : uy;
+        const vx = ux * rx * bump;
+        const vy = squashY * ry * bump;
+        const vz = uz * rz * bump;
+        pos.setXYZ(i, vx + cx, vy + baseY + ry * 0.36, vz + cz);
+        // Smooth perturbed outward ellipsoid normal (zero faceted polygon seams).
+        let nx = ux / Math.max(0.01, rx);
+        let ny = (squashY + 0.18) / Math.max(0.01, ry);
+        let nz = uz / Math.max(0.01, rz);
+        const nPerturb = Math.sin(ux * 7.3 + uz * 6.1 + seedOffset) * 0.12;
+        nx += nPerturb;
+        nz -= nPerturb * 0.7;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        norm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
+        // Vertical AO gradient: dark tucked cavity at base, warm sunlit leaf crown on top.
+        const hNorm = Math.max(0, Math.min(1, (squashY + 0.35) / 1.35));
+        const lobeNoise = 0.88 + 0.24 * Math.sin(vx * 6.5 + vz * 5.8 + seedOffset);
+        const col = darkCol.clone().lerp(baseCol, Math.min(1, hNorm * 1.35));
+        if (hNorm > 0.60) col.lerp(tipCol, (hNorm - 0.60) / 0.40);
+        colors[i * 3] = Math.min(1, col.r * lobeNoise);
+        colors[i * 3 + 1] = Math.min(1, col.g * lobeNoise);
+        colors[i * 3 + 2] = Math.min(1, col.b * lobeNoise);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return g;
+    };
+
+    // Builds a softly mounded, non-flat mulch bed surface with organic bark/soil color breakup.
+    const makeMoundedMulchBed = (
+      cx: number,
+      cz: number,
+      width: number,
+      depth: number,
+      baseTopY: number,
+      moundRise: number,
+      seedOffset: number,
+      segsX = 4,
+      segsZ = 4,
+    ): THREE.BufferGeometry => {
+      const g = new THREE.BoxGeometry(width, baseTopY, depth, segsX, 1, segsZ);
+      const pos = g.getAttribute('position');
+      const colors = new Float32Array(pos.count * 3);
+      const cA = new THREE.Color(mulchPalette[0]);
+      const cB = new THREE.Color(mulchPalette[1]);
+      const cDark = new THREE.Color(mulchPalette[2]);
+      const cDry = new THREE.Color(mulchPalette[3]);
+      for (let i = 0; i < pos.count; i++) {
+        const lx = pos.getX(i);
+        const ly = pos.getY(i);
+        const lz = pos.getZ(i);
+        const nx = lx / Math.max(0.01, width * 0.5);
+        const nz = lz / Math.max(0.01, depth * 0.5);
+        const edgeDist = Math.max(0, 1 - Math.max(Math.abs(nx), Math.abs(nz)));
+        const crown = Math.sin(edgeDist * Math.PI * 0.5);
+        const ripple =
+          Math.sin(lx * 3.1 + seedOffset) * Math.cos(lz * 3.7 - seedOffset * 0.6) * 0.014 +
+          Math.sin((lx + lz) * 5.2 + seedOffset * 1.4) * 0.008;
+        const isTop = ly > 0;
+        const wy = isTop ? baseTopY + crown * moundRise + ripple * edgeDist : 0.0;
+        pos.setXYZ(i, cx + lx, wy, cz + lz);
+
+        // Varied bark-chip / damp-soil tone breakup so beds never read as flat brown slabs.
+        const nVal = 0.5 + 0.5 * Math.sin(lx * 4.7 - lz * 3.9 + seedOffset * 2.1);
+        const chipHash = Math.sin((lx + seedOffset) * 19.7 + (lz - seedOffset) * 31.3) * 43758.5453;
+        const chip = chipHash - Math.floor(chipHash);
+        const col = cA.clone().lerp(cB, nVal);
+        if (chip > 0.62) col.lerp(cDry, (chip - 0.62) * 1.9);
+        else if (chip < 0.34) col.lerp(cDark, (0.34 - chip) * 1.9);
+        const edgeAo = isTop ? 0.76 + 0.24 * Math.min(1, edgeDist / 0.35) : 0.62;
+        colors[i * 3] = col.r * edgeAo;
+        colors[i * 3 + 1] = col.g * edgeAo;
+        colors[i * 3 + 2] = col.b * edgeAo;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      g.computeVertexNormals();
+      return g;
+    };
+
+    // Low dark-granite landscape edging border framing a mulch bed cleanly against lawn.
+    const addBedEdging = (cx: number, cz: number, w: number, d: number) => {
+      const ew = 0.075;
+      const eh = 0.148;
+      plantParts.push(paintVertexColor(createBoxPart(w + ew * 2, eh, ew, cx, eh * 0.5, cz - d * 0.5 - ew * 0.5), edgingHex, 0.72, 1.0));
+      plantParts.push(paintVertexColor(createBoxPart(w + ew * 2, eh, ew, cx, eh * 0.5, cz + d * 0.5 + ew * 0.5), edgingHex, 0.72, 1.0));
+      plantParts.push(paintVertexColor(createBoxPart(ew, eh, d, cx - w * 0.5 - ew * 0.5, eh * 0.5, cz), edgingHex, 0.72, 1.0));
+      plantParts.push(paintVertexColor(createBoxPart(ew, eh, d, cx + w * 0.5 + ew * 0.5, eh * 0.5, cz), edgingHex, 0.72, 1.0));
+    };
+
+    // Adds a natural 3–4 lobe shrub cluster grounded into its bed.
+    const addShrubCluster = (cx: number, baseY: number, cz: number, radius: number, seedBase: number) => {
+      const lobes = 3 + (Math.floor(seedBase) & 1);
+      plantParts.push(
+        makeOrganicLobe(
+          cx,
+          baseY,
+          cz,
+          radius * 0.92,
+          radius * 0.68,
+          radius * 0.88,
+          shrubPalette[Math.floor(seedBase) % shrubPalette.length],
+          seedBase,
+          1,
+        ),
+      );
+      for (let l = 1; l < lobes; l++) {
+        const ang = (l / (lobes - 1)) * Math.PI * 1.45 + seedBase * 0.9;
+        const dist = radius * (0.42 + ((seedBase + l * 13) % 7) * 0.04);
+        const lr = radius * (0.58 + ((seedBase + l * 7) % 5) * 0.06);
+        plantParts.push(
+          makeOrganicLobe(
+            cx + Math.cos(ang) * dist,
+            baseY,
+            cz + Math.sin(ang) * dist,
+            lr * 0.96,
+            lr * 0.62,
+            lr * 0.90,
+            shrubPalette[(Math.floor(seedBase) + l) % shrubPalette.length],
+            seedBase + l * 2.3,
+            1,
+          ),
+        );
+      }
+    };
+
+    const hedgeStripW = 1.18;
+    const hedgeStripCenter = wallInnerEdge - hedgeStripW * 0.5 - 0.02;
+    const hedgeSpan = wallLen * 0.78;
     for (const sx of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
-        // Dark mulch bed framing the corner quadrant tree & shrub cluster
-        plantParts.push(paintVertexColor(createBoxPart(4.2, 0.126, 4.2, sx * (q + 0.8), 0.063, sz * (q + 0.8)), mulchHex, 0.8, 1.0));
-        // L-shaped hedge strip along outer perimeter wall
-        plantParts.push(paintVertexColor(createBoxPart(wallLen * 0.78, 0.128, 1.35, sx * wallOffset, 0.064, sz * (half - 1.15)), mulchHex, 0.8, 1.0));
-        plantParts.push(paintVertexColor(createBoxPart(wallLen * 0.72, 0.62, 0.82, sx * wallOffset, 0.42, sz * (half - 1.12)), hedgeDark, 0.68, 1.02));
-        plantParts.push(paintVertexColor(createBoxPart(wallLen * 0.66, 0.24, 0.64, sx * wallOffset, 0.76, sz * (half - 1.12)), hedgeMid, 0.82, 1.05));
+        const qSeed = (sx > 0 ? 10 : 30) + (sz > 0 ? 1 : 5);
 
-        plantParts.push(paintVertexColor(createBoxPart(1.35, 0.128, wallLen * 0.78, sx * (half - 1.15), 0.064, sz * wallOffset), mulchHex, 0.8, 1.0));
-        plantParts.push(paintVertexColor(createBoxPart(0.82, 0.62, wallLen * 0.72, sx * (half - 1.12), 0.42, sz * wallOffset), hedgeDark, 0.68, 1.02));
-        plantParts.push(paintVertexColor(createBoxPart(0.64, 0.24, wallLen * 0.66, sx * (half - 1.12), 0.76, sz * wallOffset), hedgeMid, 0.82, 1.05));
+        // 1. Corner mounded bark-mulch tree bed with crisp granite edging (never intersects wall strips).
+        const bedCx = sx * (q + 0.55);
+        const bedCz = sz * (q + 0.55);
+        const bedSize = 3.65;
+        plantParts.push(makeMoundedMulchBed(bedCx, bedCz, bedSize, bedSize, 0.126, 0.048, qSeed, 5, 5));
+        addBedEdging(bedCx, bedCz, bedSize, bedSize);
 
-        // Layered rounded shrubs near walkway intersections & quadrant corners
-        const shrubSpots: Array<[number, number, number]> = [
-          [sx * 2.55, sz * (half - 2.3), 0.62],
-          [sx * (half - 2.3), sz * 2.55, 0.62],
-          [sx * 3.85, sz * 3.85, 0.48],
-          [sx * (q - 0.5), sz * (q + 1.4), 0.56],
-          [sx * (q + 1.4), sz * (q - 0.5), 0.52],
-        ];
-        shrubSpots.forEach(([bx, bz, r], idx) => {
-          const g = new THREE.DodecahedronGeometry(r, 0);
-          g.scale(1.15, 0.72, 1.1);
-          g.translate(bx, 0.12 + r * 0.48, bz);
-          plantParts.push(paintVertexColor(g, idx % 2 === 0 ? hedgeMid : shrubLight, 0.62, 1.06));
-        });
+        // Low organic bark-chip clumps tucked around tree root zone for close-up surface texture.
+        for (let c = 0; c < 6; c++) {
+          const ca = (c / 6) * Math.PI * 2 + qSeed * 0.4;
+          const cr = 0.72 + pRng() * 0.75;
+          const mg = new THREE.IcosahedronGeometry(0.10 + pRng() * 0.06, 0);
+          mg.scale(1.4, 0.35, 1.1);
+          mg.translate(bedCx + Math.cos(ca) * cr, 0.145, bedCz + Math.sin(ca) * cr);
+          plantParts.push(paintVertexColor(mg, mulchPalette[(c + qSeed) % mulchPalette.length], 0.72, 1.0));
+        }
 
-        // Subtle muted flower tufts along bed corners
-        for (let f = 0; f < 3; f++) {
-          const fg = new THREE.DodecahedronGeometry(0.19, 0);
-          fg.scale(1.2, 0.68, 1.2);
-          fg.translate(
-            sx * (2.6 + pRng() * 1.4),
-            0.22,
-            sz * (half - 1.85 - f * 0.55),
+        // 2. Non-overlapping L-shaped perimeter mulch bed along outer seat-walls + organic sculpted hedge run.
+        const nsCx = sx * wallOffset;
+        const nsCz = sz * hedgeStripCenter;
+        plantParts.push(makeMoundedMulchBed(nsCx, nsCz, hedgeSpan, hedgeStripW, 0.126, 0.026, qSeed + 11, 5, 2));
+
+        const ewLen = Math.max(1.2, hedgeSpan - hedgeStripW);
+        const ewCx = sx * hedgeStripCenter;
+        const ewCz = sz * (wallOffset - hedgeStripW * 0.5);
+        plantParts.push(makeMoundedMulchBed(ewCx, ewCz, hedgeStripW, ewLen, 0.126, 0.026, qSeed + 23, 2, 5));
+
+        // Continuous organic sculpted boxwood hedge mounds replacing the stacked rectangular boxes.
+        // Corner junction cluster ties the N/S and E/W hedge runs together cleanly.
+        plantParts.push(
+          makeOrganicLobe(
+            sx * hedgeStripCenter,
+            0.125,
+            sz * hedgeStripCenter,
+            0.54,
+            0.58,
+            0.54,
+            hedgePalette[qSeed % hedgePalette.length],
+            qSeed * 2.7,
+            1,
+          ),
+        );
+        const nsCount = 7;
+        for (let hi = 0; hi < nsCount; hi++) {
+          const t = (hi / (nsCount - 1)) * 2 - 1;
+          const hx = nsCx + t * (hedgeSpan * 0.43);
+          const hz = nsCz + (pRng() - 0.5) * 0.08;
+          const rScale = 0.94 + pRng() * 0.20;
+          plantParts.push(
+            makeOrganicLobe(
+              hx,
+              0.125,
+              hz,
+              0.62 * rScale,
+              0.56 * (0.92 + pRng() * 0.16),
+              0.48 * rScale,
+              hedgePalette[(hi + qSeed) % hedgePalette.length],
+              qSeed * 3.1 + hi * 1.7,
+              1,
+            ),
           );
-          plantParts.push(paintVertexColor(fg, flowerColors[(f + (sx > 0 ? 1 : 0)) % flowerColors.length], 0.75, 1.08));
+        }
+        const ewCount = 6;
+        for (let hi = 0; hi < ewCount; hi++) {
+          const t = (hi / (ewCount - 1)) * 2 - 1;
+          const hx = ewCx + (pRng() - 0.5) * 0.08;
+          const hz = ewCz + t * (ewLen * 0.41);
+          const rScale = 0.94 + pRng() * 0.20;
+          plantParts.push(
+            makeOrganicLobe(
+              hx,
+              0.125,
+              hz,
+              0.48 * rScale,
+              0.56 * (0.92 + pRng() * 0.16),
+              0.62 * rScale,
+              hedgePalette[(hi + qSeed + 2) % hedgePalette.length],
+              qSeed * 4.3 + hi * 1.9,
+              1,
+            ),
+          );
+        }
+
+        // 3. Multi-lobe organic shrubs anchored inside the mulch beds (no bare rocks on grass!).
+        addShrubCluster(sx * (q - 0.65), 0.128, sz * (q + 1.05), 0.50, qSeed + 41);
+        addShrubCluster(sx * (q + 1.05), 0.128, sz * (q - 0.65), 0.46, qSeed + 53);
+        // Entrance framing shrubs seated inside the perimeter hedge ends
+        addShrubCluster(sx * 2.55, 0.128, sz * hedgeStripCenter, 0.48, qSeed + 61);
+        addShrubCluster(sx * hedgeStripCenter, 0.128, sz * 2.55, 0.48, qSeed + 71);
+
+        // 4. Grounded perennial foliage + blossom clusters nestled along the corner mulch bed edge.
+        for (let f = 0; f < 4; f++) {
+          const fx = sx * (q - 1.25 + f * 0.72 + (pRng() - 0.5) * 0.18);
+          const fz = sz * (q - 1.30 + (f % 2) * 0.22);
+          // Leafy base mound
+          plantParts.push(makeOrganicLobe(fx, 0.126, fz, 0.20, 0.15, 0.18, shrubPalette[(f + qSeed) % shrubPalette.length], qSeed + f * 5.7, 0));
+          // Cluster of 3 small blossom tufts on top of the foliage
+          for (let b = 0; b < 3; b++) {
+            const ba = (b / 3) * Math.PI * 2 + f;
+            const bg = new THREE.IcosahedronGeometry(0.055 + pRng() * 0.02, 0);
+            bg.translate(fx + Math.cos(ba) * 0.08, 0.24 + pRng() * 0.04, fz + Math.sin(ba) * 0.08);
+            plantParts.push(paintVertexColor(bg, flowerColors[(f + b + qSeed) % flowerColors.length], 0.85, 1.06));
+          }
         }
       }
     }
@@ -351,7 +665,7 @@ export class CityCellBuilder {
 
     const localLamp = makeParkLampPostParts(0, 0, 0);
     this.parkGeoms = {
-      lawn: new THREE.BoxGeometry(pad, 0.11, pad),
+      lawn: mergeBufferGeometries(lawnParts),
       paver: mergeBufferGeometries(paverParts),
       detail: mergeBufferGeometries([...stoneParts, ...plantParts, ...furnishParts]),
       bench: mergeBufferGeometries(makeBenchParts(0, 0, 0, 0)),
@@ -359,7 +673,7 @@ export class CityCellBuilder {
     };
     this.parkMats = {
       lawn: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
-        map: lawnTex, color: 0xffffff, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.35,
+        map: lawnTex, color: 0xffffff, vertexColors: true, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.35,
       }), { streetScale: 0.45, storefrontScale: 0.0 }),
       paver: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
         map: paverTex, color: 0xffffff, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.42,
@@ -388,7 +702,7 @@ export class CityCellBuilder {
       park.add(m);
     };
 
-    addSingle('park-lawn', this.parkGeoms.lawn, this.parkMats.lawn, 0, 0.055, 0);
+    addSingle('park-lawn', this.parkGeoms.lawn, this.parkMats.lawn, 0, 0, 0);
     addSingle('park-paver', this.parkGeoms.paver, this.parkMats.paver, 0, 0, 0);
     addSingle('park-detail', this.parkGeoms.detail, this.parkMats.detail, 0, 0, 0);
 
