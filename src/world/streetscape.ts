@@ -672,6 +672,45 @@ export interface CellStreetPropPlacement {
   parkedCars: Array<{ x: number; z: number; rotY: number; colorHex: number }>;
 }
 
+export interface ParkFurnishingPlacement {
+  benches: Array<{ x: number; y: number; z: number; rotY: number }>;
+  lamps: Array<{ x: number; y: number; z: number }>;
+  trashBins: Array<{ x: number; y: number; z: number }>;
+}
+
+/**
+ * Single deterministic source of truth for breakable park furnishings (benches,
+ * globe lamps, trash receptacles). Shared by both CityCellBuilder visual meshes
+ * and JoltPhysicsWorld colliders so physics never drifts from rendering.
+ * Park trees remain separate and unbreakable.
+ */
+export function computeParkFurnishings(buildingSize: number): ParkFurnishingPlacement {
+  const pad = Math.max(12, buildingSize - 1.2);
+  const half = pad * 0.5;
+  const benches: ParkFurnishingPlacement['benches'] = [];
+  const benchAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.75, -Math.PI * 0.25];
+  const r = 3.55;
+  for (const a of benchAngles) {
+    benches.push({
+      x: Math.sin(a) * r,
+      y: 0.142,
+      z: Math.cos(a) * r,
+      rotY: a + Math.PI,
+    });
+  }
+  const lamps: ParkFurnishingPlacement['lamps'] = [
+    { x: 2.15, y: 0.14, z: 5.2 },
+    { x: -2.15, y: 0.14, z: -5.2 },
+    { x: 5.2, y: 0.14, z: -2.15 },
+    { x: -5.2, y: 0.14, z: 2.15 },
+  ];
+  const trashBins: ParkFurnishingPlacement['trashBins'] = [
+    { x: 2.15, y: 0.14, z: half - 1.2 },
+    { x: -2.15, y: 0.14, z: -half + 1.2 },
+  ];
+  return { benches, lamps, trashBins };
+}
+
 /**
  * Single deterministic source of truth for street-level props & parked BMW placement.
  * Shared by both visual InstancedMesh rendering and JoltPhysics.js 3×3 static colliders
@@ -1347,16 +1386,25 @@ export class StreetscapeLibrary {
     }
 
     // Corner traffic signals oriented to face oncoming traffic lanes:
-    for (const sig of props.signals) {
+    const signalAveUids: string[] = [];
+    const signalCrossUids: string[] = [];
+    const signalUids: string[] = [];
+    for (let i = 0; i < props.signals.length; i++) {
+      const sig = props.signals[i];
+      const uid = `${seed}:signal:${i}`;
+      signalUids.push(uid);
       if (sig.isAve) {
         signalAveMats.push(makeMat(sig.x, sy, sig.z, sig.rotY));
+        signalAveUids.push(uid);
         signalGreenSpillMats.push(makeMat(lampEdge - 0.4, 0.014, lampEdge + 1.4, 0));
       } else {
         signalCrossMats.push(makeMat(sig.x, sy, sig.z, sig.rotY));
+        signalCrossUids.push(uid);
         signalRedSpillMats.push(makeMat(-lampEdge - 1.4, 0.014, -lampEdge + 0.4, 0));
       }
       streetSignMats.push(makeMat(sig.x, sy, sig.z, sig.rotY));
     }
+    const signalAllUids = [...signalAveUids, ...signalCrossUids];
 
     const hydrantUids: string[] = [];
     for (let i = 0; i < props.hydrants.length; i++) {
@@ -1364,8 +1412,11 @@ export class StreetscapeLibrary {
       hydrantMats.push(makeMat(h.x, sy, h.z, h.rotY));
       hydrantUids.push(`${seed}:hydrant:${i}`);
     }
-    for (const tr of props.trashBins) {
+    const trashUids: string[] = [];
+    for (let i = 0; i < props.trashBins.length; i++) {
+      const tr = props.trashBins[i];
       trashMats.push(makeMat(tr.x, sy, tr.z, 0));
+      trashUids.push(`${seed}:trash:${i}`);
     }
 
     // Manhole covers along lane centers & storm grates near curb corners
@@ -1432,25 +1483,25 @@ export class StreetscapeLibrary {
     ];
     addInst('prop-lamp-post', this.lampPostGeometry, this.ironMaterial, lampMats, undefined, lampUids);
     addInst('prop-lamp-lens', this.lampLensGeometry, this.lampLensMaterial, lampMats, undefined, lampUids);
-    addInst('prop-lamp-pool', this.lightPoolGeometry, this.lightPoolMaterial, poolMats);
-    addInst('prop-lamp-cone', this.lampConeGeometry, this.lampConeMaterial, coneMats);
-    addInst('prop-signal-spill', this.signalSpillGeometry, this.signalGreenSpillMat, signalSpillMats, signalSpillColors);
+    addInst('prop-lamp-pool', this.lightPoolGeometry, this.lightPoolMaterial, poolMats, undefined, poolMats.length === lampUids.length ? lampUids : undefined);
+    addInst('prop-lamp-cone', this.lampConeGeometry, this.lampConeMaterial, coneMats, undefined, lampUids);
+    addInst('prop-signal-spill', this.signalSpillGeometry, this.signalGreenSpillMat, signalSpillMats, signalSpillColors, signalAllUids);
 
     addInst('prop-hydrant-red', this.hydrantRedGeometry, this.hydrantRedMaterial, hydrantMats, undefined, hydrantUids);
 
     // Avenue & cross-street traffic signals share vertex-colored pole/yellow-housing mesh (0 extra draw calls).
-    addInst('prop-signal-pole', this.signalPoleGeometry, this.signalPoleMaterial, [...signalAveMats, ...signalCrossMats]);
-    addInst('prop-signal-green-ave', this.signalGreenGeom, this.signalGreenLitMat, signalAveMats);
-    addInst('prop-signal-red-cross', this.signalRedGeom, this.signalRedLitMat, signalCrossMats);
+    addInst('prop-signal-pole', this.signalPoleGeometry, this.signalPoleMaterial, [...signalAveMats, ...signalCrossMats], undefined, signalAllUids);
+    addInst('prop-signal-green-ave', this.signalGreenGeom, this.signalGreenLitMat, signalAveMats, undefined, signalAveUids);
+    addInst('prop-signal-red-cross', this.signalRedGeom, this.signalRedLitMat, signalCrossMats, undefined, signalCrossUids);
 
-    addInst('prop-street-sign-ave', this.streetSignAveGeom, this.streetSignAveMaterial, streetSignMats);
-    addInst('prop-street-sign-cross', this.streetSignCrossGeom, this.streetSignCrossMaterial, streetSignMats);
+    addInst('prop-street-sign-ave', this.streetSignAveGeom, this.streetSignAveMaterial, streetSignMats, undefined, signalUids);
+    addInst('prop-street-sign-cross', this.streetSignCrossGeom, this.streetSignCrossMaterial, streetSignMats, undefined, signalUids);
     addInst('prop-tree-pit', this.treePitGeometry, this.treePitMaterial, treePitMats);
     addInst('prop-tree-canopy', this.treeCanopyGeometry, this.foliageMaterial, treeCanopyMats, treeCanopyColors);
 
     addInst('prop-manhole', this.manholeGeometry, this.ironMaterial, manholeMats);
     addInst('prop-storm-grate', this.stormGrateGeometry, this.ironMaterial, grateMats);
-    addInst('prop-trash-bin', this.trashBinGeometry, this.ironMaterial, trashMats);
+    addInst('prop-trash-bin', this.trashBinGeometry, this.ironMaterial, trashMats, undefined, trashUids);
 
     addInst('prop-parked-car-coupe', this.carCoupeGeometry, this.carCoupeMaterial, carMats, carColors, carUids);
     if (CITY_CONFIG.ultraRealism.carContactShadows) {
@@ -1483,6 +1534,11 @@ export class StreetscapeLibrary {
   /** Shared alpha-card tree geometry + material (also used by park/plaza blocks). */
   getStreetTreeAssets(): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
     return { geometry: this.treeCanopyGeometry, material: this.foliageMaterial };
+  }
+
+  /** Shared trash-bin geometry + material so park receptacles batch into `prop-trash-bin` (0 extra draw calls). */
+  getTrashBinAssets(): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
+    return { geometry: this.trashBinGeometry, material: this.ironMaterial };
   }
 
   applyLiveConfig(): void {

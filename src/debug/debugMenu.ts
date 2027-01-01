@@ -616,7 +616,7 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'combinedSlipCoupling', label: 'Combined Slip (k)', min: 0.0, max: 1.2, step: 0.05, tooltip: 'Couples braking/throttle slip with cornering grip (friction circle falloff; 0 disables coupling).' },
       { kind: 'bool', key: 'skidmarksEnabled', label: 'Skidmarks On/Off', tooltip: 'Renders persistent tire skidmark ribbons on asphalt when wheels lock or slip.' },
       { kind: 'range', key: 'skidmarksOpacity', label: 'Skidmarks Opacity', min: 0.1, max: 1.0, step: 0.05, tooltip: 'Maximum alpha darkness of rendered tire skidmarks.' },
-      { kind: 'bool', key: 'breakablePropsEnabled', label: 'Breakable Street Props', tooltip: 'Allows dynamic street props (lamps, hydrants, bins, signs) to break loose on high-speed impact.' },
+      { kind: 'bool', key: 'breakablePropsEnabled', label: 'Breakable Street Props', tooltip: 'Allows dynamic street & park props (lamps, hydrants, traffic signals/signs, bins, benches, park lamps) to break loose on impact. Trees stay unbreakable.' },
       { kind: 'range', key: 'breakSpeedThresholdKmh', label: 'Break Threshold (km/h)', min: 8, max: 60, step: 1, tooltip: 'Minimum vehicle speed (km/h) required to shear breakable street props off their mounts.' },
       { kind: 'range', key: 'impactBleedScale', label: 'Impact Speed Bleed', min: 0.2, max: 2.0, step: 0.05, tooltip: 'Scales how much momentum is scrubbed from the player car when smashing breakable props.' },
       { kind: 'range', key: 'parkedCarDrag', label: 'Parked Car Drag', min: 0.3, max: 2.0, step: 0.05, tooltip: 'Linear/angular damping on knocked parked cars so they settle naturally instead of sliding forever.' },

@@ -331,7 +331,7 @@ export class VehicleAudioEngine {
    * Kind 'parkedCar' plays the multi-layer car crash bank; lampPost/hydrant use modal metal clangs.
    */
   playImpact(
-    kind: 'parkedCar' | 'lampPost' | 'hydrant',
+    kind: 'parkedCar' | 'lampPost' | 'hydrant' | 'trafficSignal' | 'trashBin' | 'parkBench' | 'parkLamp',
     intensity: number,
     pan = 0,
     distanceMeters = 0,
@@ -365,9 +365,22 @@ export class VehicleAudioEngine {
       if (this.clangBuffers.length === 0) return;
       const idx = this.pickVariant(this.clangBuffers.length, this.lastClangVariant);
       this.lastClangVariant = idx;
-      const gain = Math.pow(clamped, 0.7) * (cfg.impactMix ?? 1) * 0.8 * distAtten;
-      const rate = jitterRate * (kind === 'hydrant' ? 1.22 : 0.92);
-      this.duckEngine(0.76, 0.05);
+      const kindPitch =
+        kind === 'hydrant'
+          ? 1.22
+          : kind === 'trashBin'
+            ? 1.38
+            : kind === 'parkLamp'
+              ? 1.06
+              : kind === 'trafficSignal'
+                ? 0.84
+                : kind === 'parkBench'
+                  ? 0.78
+                  : 0.92;
+      const kindGain = kind === 'trashBin' ? 0.62 : kind === 'parkBench' ? 0.70 : 0.80;
+      const gain = Math.pow(clamped, 0.7) * (cfg.impactMix ?? 1) * kindGain * distAtten;
+      const rate = jitterRate * kindPitch;
+      this.duckEngine(kind === 'trashBin' ? 0.88 : 0.76, 0.05);
       if (this.triggerSfxBuffer(this.clangBuffers[idx], gain, rate, pan, distanceMeters)) {
         this.status.impactsPlayed += 1;
       }

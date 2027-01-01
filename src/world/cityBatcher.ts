@@ -75,7 +75,25 @@ const DYNAMIC_PROP_NAMES = new Set([
   'prop-car-contact-shadow',
   'prop-lamp-post',
   'prop-lamp-lens',
+  'prop-lamp-pool',
+  'prop-lamp-cone',
   'prop-hydrant-red',
+  'prop-signal-pole',
+  'prop-signal-green-ave',
+  'prop-signal-red-cross',
+  'prop-signal-spill',
+  'prop-street-sign-ave',
+  'prop-street-sign-cross',
+  'prop-trash-bin',
+  'prop-park-bench',
+  'prop-park-lamp',
+]);
+// Overlay/light-effect meshes that zero-scale (hide) when their parent prop is displaced or broken.
+const ZERO_ON_DISPLACE_NAMES = new Set([
+  'prop-car-contact-shadow',
+  'prop-lamp-pool',
+  'prop-lamp-cone',
+  'prop-signal-spill',
 ]);
 const ZERO_SCALE_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 const IDENTITY_MATRIX = new THREE.Matrix4();
@@ -538,7 +556,7 @@ export function* buildGlobalInstancedBatchesIncremental(
     }
 
     const isDynProp = DYNAMIC_PROP_NAMES.has(bucket.name);
-    const isShadowMesh = bucket.name === 'prop-car-contact-shadow';
+    const isShadowMesh = ZERO_ON_DISPLACE_NAMES.has(bucket.name);
     for (let i = 0; i < count; i++) {
       if ((i & 1023) === 1023 && budget?.over()) yield;
       const src = indices ? indices[i] : i;

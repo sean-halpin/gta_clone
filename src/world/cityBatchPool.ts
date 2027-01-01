@@ -35,7 +35,25 @@ const DYNAMIC_PROP_NAMES = new Set([
   'prop-car-contact-shadow',
   'prop-lamp-post',
   'prop-lamp-lens',
+  'prop-lamp-pool',
+  'prop-lamp-cone',
   'prop-hydrant-red',
+  'prop-signal-pole',
+  'prop-signal-green-ave',
+  'prop-signal-red-cross',
+  'prop-signal-spill',
+  'prop-street-sign-ave',
+  'prop-street-sign-cross',
+  'prop-trash-bin',
+  'prop-park-bench',
+  'prop-park-lamp',
+]);
+// Overlay/light-effect meshes that zero-scale (hide) when their parent prop is displaced or broken.
+const ZERO_ON_DISPLACE_NAMES = new Set([
+  'prop-car-contact-shadow',
+  'prop-lamp-pool',
+  'prop-lamp-cone',
+  'prop-signal-spill',
 ]);
 // Chunk-local index groups are selected from all merged pools under a strict
 // draw-call budget. They omit both allocator holes and chunks outside the main
@@ -640,7 +658,7 @@ class InstancedPool implements PoolEntryBase {
     this.receiveShadow = receiveShadow;
     this.isWindow = isWindow;
     this.isDynamic = isDynamic;
-    this.isShadowMesh = name === 'prop-car-contact-shadow';
+    this.isShadowMesh = ZERO_ON_DISPLACE_NAMES.has(name);
     this.ownsGeometry = true;
     this.capacity = Math.max(32, initialCapacity);
     this.slotPool = new ChunkSlotPool(this.capacity);
@@ -1582,7 +1600,7 @@ export class CityBatchPool {
   private readonly chunkSlices = new Map<string, ChunkSlice[]>();
   private readonly chunkTiers = new Map<string, number>();
   private readonly uploads = new DirtyUploadQueue();
-  private readonly maxMergedGroupExtraCalls = 25;
+  private readonly maxMergedGroupExtraCalls = 22;
 
   /** Apply a strict draw-group overhead budget to merged pools' active camera-visible index ranges. */
   private applyFrustumGroupBudget(): void {

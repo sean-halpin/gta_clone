@@ -25,6 +25,7 @@ import { createSeededRandom } from './manhattan/types';
 import { registerAnisotropyTexture } from './textureQuality';
 import {
   StreetscapeLibrary,
+  computeParkFurnishings,
 } from './streetscape';
 
 function paintVertexColor(g: THREE.BufferGeometry, hex: number, bottomAo = 1.0, topAo = 1.0): THREE.BufferGeometry {
@@ -202,6 +203,8 @@ export class CityCellBuilder {
     lawn: THREE.BoxGeometry;
     paver: THREE.BufferGeometry;
     detail: THREE.BufferGeometry;
+    bench: THREE.BufferGeometry;
+    lamp: THREE.BufferGeometry;
   };
   private readonly parkMats: {
     lawn: THREE.MeshStandardMaterial;
@@ -328,15 +331,9 @@ export class CityCellBuilder {
       }
     }
 
-    // 4. Furnishings: 4 NYC benches facing the fountain, 4 park globe lamp posts, wrought-iron perimeter fence rails, 2 trash bins.
+    // 4. Perimeter wrought-iron low fence rail topping the stone seat-walls.
+    // Benches, globe lamp posts, and trash bins are emitted separately as breakable props.
     const furnishParts: THREE.BufferGeometry[] = [];
-    const globeParts: THREE.BufferGeometry[] = [];
-    const benchAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.75, -Math.PI * 0.25];
-    for (const a of benchAngles) {
-      const r = 3.55;
-      furnishParts.push(...makeBenchParts(Math.sin(a) * r, 0.142, Math.cos(a) * r, a + Math.PI));
-    }
-    // Perimeter wrought-iron low fence rail topping the stone seat-walls
     const ironHex = 0x1f252a;
     for (const side of [-1, 1] as const) {
       for (const s of [-1, 1] as const) {
@@ -350,28 +347,14 @@ export class CityCellBuilder {
         }
       }
     }
-    // 4 park globe lamp posts beside the axial walkway hubs
-    const lampSpots: Array<[number, number]> = [
-      [2.15, 5.2],
-      [-2.15, -5.2],
-      [5.2, -2.15],
-      [-5.2, 2.15],
-    ];
-    for (const [lx, lz] of lampSpots) {
-      const lp = makeParkLampPostParts(lx, 0.14, lz);
-      furnishParts.push(...lp.metal);
-      globeParts.push(paintVertexColor(lp.globe, 0xfff0cc, 0.95, 1.0));
-    }
-    // 2 classic dark-iron park trash receptacles near opposite walkway entrances
-    for (const [tx, tz] of [[2.15, half - 1.2], [-2.15, -half + 1.2]]) {
-      furnishParts.push(paintVertexColor(createCylinderPart(0.27, 0.23, 0.86, 10, tx, 0.14 + 0.43, tz), 0x22272c, 0.70, 1.0));
-      furnishParts.push(paintVertexColor(createCylinderPart(0.29, 0.29, 0.06, 10, tx, 0.14 + 0.86, tz), 0x2d3339, 0.85, 1.0));
-    }
 
+    const localLamp = makeParkLampPostParts(0, 0, 0);
     this.parkGeoms = {
       lawn: new THREE.BoxGeometry(pad, 0.11, pad),
       paver: mergeBufferGeometries(paverParts),
-      detail: mergeBufferGeometries([...stoneParts, ...plantParts, ...furnishParts, ...globeParts]),
+      detail: mergeBufferGeometries([...stoneParts, ...plantParts, ...furnishParts]),
+      bench: mergeBufferGeometries(makeBenchParts(0, 0, 0, 0)),
+      lamp: mergeBufferGeometries([...localLamp.metal, paintVertexColor(localLamp.globe, 0xfff0cc, 0.95, 1.0)]),
     };
     this.parkMats = {
       lawn: injectAnalyticNightLighting(new THREE.MeshStandardMaterial({
@@ -408,6 +391,71 @@ export class CityCellBuilder {
     addSingle('park-lawn', this.parkGeoms.lawn, this.parkMats.lawn, 0, 0.055, 0);
     addSingle('park-paver', this.parkGeoms.paver, this.parkMats.paver, 0, 0, 0);
     addSingle('park-detail', this.parkGeoms.detail, this.parkMats.detail, 0, 0, 0);
+
+    // Breakable park furnishings from shared deterministic layout (zero drift vs Jolt colliders).
+    const furnishings = computeParkFurnishings(buildingSize);
+    if (furnishings.benches.length > 0) {
+      const benchMesh = new THREE.InstancedMesh(this.parkGeoms.bench, this.parkMats.detail, furnishings.benches.length);
+      benchMesh.name = 'prop-park-bench';
+      benchMesh.castShadow = false;
+      benchMesh.receiveShadow = true;
+      const uids: string[] = [];
+      for (let i = 0; i < furnishings.benches.length; i++) {
+        const b = furnishings.benches[i];
+        d.position.set(b.x, b.y, b.z);
+        d.rotation.set(0, b.rotY, 0);
+        d.scale.set(1, 1, 1);
+        d.updateMatrix();
+        benchMesh.setMatrixAt(i, d.matrix);
+        uids.push(`${seed}:parkBench:${i}`);
+      }
+      benchMesh.userData.propUids = uids;
+      benchMesh.instanceMatrix.needsUpdate = true;
+      benchMesh.computeBoundingSphere();
+      park.add(benchMesh);
+    }
+    if (furnishings.lamps.length > 0) {
+      const lampMesh = new THREE.InstancedMesh(this.parkGeoms.lamp, this.parkMats.detail, furnishings.lamps.length);
+      lampMesh.name = 'prop-park-lamp';
+      lampMesh.castShadow = false;
+      lampMesh.receiveShadow = true;
+      const uids: string[] = [];
+      for (let i = 0; i < furnishings.lamps.length; i++) {
+        const lp = furnishings.lamps[i];
+        d.position.set(lp.x, lp.y, lp.z);
+        d.rotation.set(0, 0, 0);
+        d.scale.set(1, 1, 1);
+        d.updateMatrix();
+        lampMesh.setMatrixAt(i, d.matrix);
+        uids.push(`${seed}:parkLamp:${i}`);
+      }
+      lampMesh.userData.propUids = uids;
+      lampMesh.instanceMatrix.needsUpdate = true;
+      lampMesh.computeBoundingSphere();
+      park.add(lampMesh);
+    }
+    if (furnishings.trashBins.length > 0) {
+      // Reuse street trash-bin geometry/material so park bins batch into `prop-trash-bin` (0 extra draw calls).
+      const binAssets = this.streetscape.getTrashBinAssets();
+      const binMesh = new THREE.InstancedMesh(binAssets.geometry, binAssets.material, furnishings.trashBins.length);
+      binMesh.name = 'prop-trash-bin';
+      binMesh.castShadow = false;
+      binMesh.receiveShadow = true;
+      const uids: string[] = [];
+      for (let i = 0; i < furnishings.trashBins.length; i++) {
+        const tr = furnishings.trashBins[i];
+        d.position.set(tr.x, tr.y, tr.z);
+        d.rotation.set(0, 0, 0);
+        d.scale.set(1, 1, 1);
+        d.updateMatrix();
+        binMesh.setMatrixAt(i, d.matrix);
+        uids.push(`${seed}:parkTrash:${i}`);
+      }
+      binMesh.userData.propUids = uids;
+      binMesh.instanceMatrix.needsUpdate = true;
+      binMesh.computeBoundingSphere();
+      park.add(binMesh);
+    }
 
     // Four quadrant park trees sharing the alpha-card street-tree asset + impostor batch,
     // with gentle per-instance tint & silhouette variety.

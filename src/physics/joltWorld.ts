@@ -6,7 +6,7 @@ import { getHandlingPreset } from './handlingPresets';
 import { SteeringFilter, type SteeringFilterTuning, type SteeringInputDevice } from './steeringFilter';
 import { cellKey, generateCell, parseCellKey, worldToCell } from '../world/cityLayout';
 import { type CityConfig, getCellSize } from '../world/config';
-import { computeCellStreetProps, STREET_ELEVATION } from '../world/streetscape';
+import { computeCellStreetProps, computeParkFurnishings, STREET_ELEVATION } from '../world/streetscape';
 import { shouldKeepSleepingParkedCarCollider } from '../world/parkedCarVisualContract';
 import {
   PARKED_CAR_BODY_CENTER_Y,
@@ -142,10 +142,127 @@ export interface ColliderAuditReport {
   } | null;
 }
 
-export type BreakablePropKind = 'lampPost' | 'hydrant';
+export type BreakablePropKind =
+  | 'lampPost'
+  | 'hydrant'
+  | 'trafficSignal'
+  | 'trashBin'
+  | 'parkBench'
+  | 'parkLamp';
+
+export const BREAKABLE_PROP_KINDS: readonly BreakablePropKind[] = [
+  'lampPost',
+  'hydrant',
+  'trafficSignal',
+  'trashBin',
+  'parkBench',
+  'parkLamp',
+];
+
+export interface BreakablePropPhysicsSpec {
+  mass: number;
+  poolCap: number;
+  speedThresholdMult: number;
+  bleed: number;
+  friction: number;
+  restitution: number;
+  linearDamping: number;
+  angularDamping: number;
+  launchScale: number;
+  liftMin: number;
+  liftSpeedScale: number;
+  spinScale: number;
+}
+
+export const BREAKABLE_PROP_SPECS: Record<BreakablePropKind, BreakablePropPhysicsSpec> = {
+  lampPost: {
+    mass: 110,
+    poolCap: 16,
+    speedThresholdMult: 1.0,
+    bleed: 0.16,
+    friction: 0.55,
+    restitution: 0.25,
+    linearDamping: 0.22,
+    angularDamping: 0.28,
+    launchScale: 0.85,
+    liftMin: 1.8,
+    liftSpeedScale: 0.22,
+    spinScale: 0.38,
+  },
+  hydrant: {
+    mass: 70,
+    poolCap: 12,
+    speedThresholdMult: 1.0,
+    bleed: 0.22,
+    friction: 0.60,
+    restitution: 0.20,
+    linearDamping: 0.22,
+    angularDamping: 0.28,
+    launchScale: 1.05,
+    liftMin: 1.8,
+    liftSpeedScale: 0.34,
+    spinScale: 0.65,
+  },
+  trafficSignal: {
+    mass: 160,
+    poolCap: 12,
+    speedThresholdMult: 1.25,
+    bleed: 0.20,
+    friction: 0.58,
+    restitution: 0.18,
+    linearDamping: 0.24,
+    angularDamping: 0.30,
+    launchScale: 0.72,
+    liftMin: 1.4,
+    liftSpeedScale: 0.18,
+    spinScale: 0.32,
+  },
+  trashBin: {
+    mass: 22,
+    poolCap: 24,
+    speedThresholdMult: 0.65,
+    bleed: 0.06,
+    friction: 0.50,
+    restitution: 0.32,
+    linearDamping: 0.18,
+    angularDamping: 0.22,
+    launchScale: 1.25,
+    liftMin: 2.2,
+    liftSpeedScale: 0.42,
+    spinScale: 0.90,
+  },
+  parkBench: {
+    mass: 48,
+    poolCap: 16,
+    speedThresholdMult: 0.75,
+    bleed: 0.10,
+    friction: 0.62,
+    restitution: 0.16,
+    linearDamping: 0.24,
+    angularDamping: 0.28,
+    launchScale: 1.0,
+    liftMin: 1.6,
+    liftSpeedScale: 0.28,
+    spinScale: 0.55,
+  },
+  parkLamp: {
+    mass: 65,
+    poolCap: 16,
+    speedThresholdMult: 0.85,
+    bleed: 0.12,
+    friction: 0.55,
+    restitution: 0.24,
+    linearDamping: 0.22,
+    angularDamping: 0.26,
+    launchScale: 0.95,
+    liftMin: 1.7,
+    liftSpeedScale: 0.25,
+    spinScale: 0.45,
+  },
+};
 
 export interface ImpactEvent {
-  kind: 'parkedCar' | 'lampPost' | 'hydrant' | 'static' | 'ground';
+  kind: 'parkedCar' | BreakablePropKind | 'static' | 'ground';
   intensity: number; // 0..1
   localX: number;
   localY: number;
@@ -286,6 +403,7 @@ export interface DynamicPropRecord {
   colorHex?: number;
   radius: number;
   halfH: number;
+  baseOffsetY: number;
 }
 
 export interface DynamicParkedCarRecord {
@@ -313,16 +431,17 @@ interface BreakableStaticMeta {
   chunkKey: string;
   propKey: string;
   kind: BreakablePropKind;
+  shapeKind: 'cylinder' | 'box';
   x: number;
   y: number;
   z: number;
   radius: number;
   halfH: number;
+  hx?: number;
+  hy?: number;
+  hz?: number;
   rotY: number;
 }
-
-const MAX_BROKEN_LAMPS = 16;
-const MAX_BROKEN_HYDRANTS = 12;
 
 export interface LiveBodyRecord {
   id: JoltNS.BodyID;
@@ -428,8 +547,16 @@ export class JoltPhysicsWorld {
   readonly dynamicParkedCars: DynamicParkedCarRecord[] = [];
   private readonly parkedCarByUid = new Map<string, DynamicParkedCarRecord>();
   readonly detachedPartBodies: DetachedPartBodyRecord[] = [];
-  readonly brokenLamps: DynamicPropRecord[] = [];
-  readonly brokenHydrants: DynamicPropRecord[] = [];
+  readonly brokenPropsByKind: Record<BreakablePropKind, DynamicPropRecord[]> = {
+    lampPost: [],
+    hydrant: [],
+    trafficSignal: [],
+    trashBin: [],
+    parkBench: [],
+    parkLamp: [],
+  };
+  readonly brokenLamps: DynamicPropRecord[];
+  readonly brokenHydrants: DynamicPropRecord[];
   private readonly breakQueue: BreakableStaticMeta[] = [];
   private readonly impactEvents: ImpactEvent[] = [];
   private readonly preStepVel = new THREE.Vector3();
@@ -560,6 +687,8 @@ export class JoltPhysicsWorld {
     this.config = config;
     this.hasParkedCarVisual = hasParkedCarVisual;
     this.cellSize = getCellSize(config);
+    this.brokenLamps = this.brokenPropsByKind.lampPost;
+    this.brokenHydrants = this.brokenPropsByKind.hydrant;
 
     // 1. Setup Jolt object & broad-phase layers (NON_MOVING static city vs MOVING vehicles).
     const settings = new Jolt.JoltSettings();
@@ -917,7 +1046,7 @@ export class JoltPhysicsWorld {
           const otherIdx = idx1 === playerIdx ? idx2 : idx1;
           const meta = this.breakableByBodyIdx.get(otherIdx);
           if (meta && CITY_CONFIG.driving.breakablePropsEnabled) {
-            if (this.breakQueue.length < 16) this.breakQueue.push(meta);
+            if (this.breakQueue.length < 24) this.breakQueue.push(meta);
           }
         }
 
@@ -1325,7 +1454,11 @@ export class JoltPhysicsWorld {
         const rec = this.chunks.get(key);
         if (rec) {
           for (let i = 0; i < rec.bodyIds.length; i++) {
-            this.pendingRemoveBodies.push(rec.bodyIds[i]);
+            const id = rec.bodyIds[i];
+            const idx = id.GetIndex();
+            this.breakableByBodyIdx.delete(idx);
+            this.parkedCarByBodyIdx.delete(idx);
+            this.pendingRemoveBodies.push(id);
           }
           for (let i = this.dynamicParkedCars.length - 1; i >= 0; i--) {
             if (this.dynamicParkedCars[i].chunkKey === key) {
@@ -1347,8 +1480,7 @@ export class JoltPhysicsWorld {
       const idx = id.GetIndex();
       this.breakableByBodyIdx.delete(idx);
       this.parkedCarByBodyIdx.delete(idx);
-      this.bodyInterface.RemoveBody(id);
-      this.bodyInterface.DestroyBody(id);
+      this.destroyLiveBody(id);
       removedCount += 1;
     }
 
@@ -1414,7 +1546,7 @@ export class JoltPhysicsWorld {
     rotX = 0,
     rotZ = 0,
     friction = 0.55,
-  ): void {
+  ): JoltNS.BodyID {
     const { Jolt } = this;
     const shape = this.getCachedBoxShape(hx, hy, hz);
     const e = new THREE.Euler(rotX, rotY, rotZ, 'YXZ');
@@ -1434,6 +1566,7 @@ export class JoltPhysicsWorld {
     Jolt.destroy(settings);
     rec.bodyIds.push(id);
     rec.bodies.push({ id, category, kind: 'box', hx, hy, hz });
+    return id;
   }
 
   private addStaticCylinder(
@@ -1574,6 +1707,7 @@ export class JoltPhysicsWorld {
         chunkKey: rec.key,
         propKey,
         kind: 'lampPost',
+        shapeKind: 'cylinder',
         x: bx + lp.x,
         y: sy + 2.5,
         z: bz + lp.z,
@@ -1582,8 +1716,24 @@ export class JoltPhysicsWorld {
         rotY: lp.rotY,
       });
     }
-    for (const sig of props.signals) {
-      this.addStaticCylinder(rec, 'pole', bx + sig.x, sy + 2.6, bz + sig.z, 0.11, 2.6);
+    for (let i = 0; i < props.signals.length; i++) {
+      const sig = props.signals[i];
+      const propKey = `${cell.building.seed}:signal:${i}`;
+      if (this.brokenPropIds.has(propKey)) continue;
+      const id = this.addStaticCylinder(rec, 'pole', bx + sig.x, sy + 2.6, bz + sig.z, 0.11, 2.6);
+      this.breakableByBodyIdx.set(id.GetIndex(), {
+        bodyId: id,
+        chunkKey: rec.key,
+        propKey,
+        kind: 'trafficSignal',
+        shapeKind: 'cylinder',
+        x: bx + sig.x,
+        y: sy + 2.6,
+        z: bz + sig.z,
+        radius: 0.11,
+        halfH: 2.6,
+        rotY: sig.rotY,
+      });
     }
     for (let i = 0; i < props.hydrants.length; i++) {
       const h = props.hydrants[i];
@@ -1595,6 +1745,7 @@ export class JoltPhysicsWorld {
         chunkKey: rec.key,
         propKey,
         kind: 'hydrant',
+        shapeKind: 'cylinder',
         x: bx + h.x,
         y: sy + 0.42,
         z: bz + h.z,
@@ -1603,11 +1754,95 @@ export class JoltPhysicsWorld {
         rotY: h.rotY,
       });
     }
-    for (const tr of props.trashBins) {
-      this.addStaticCylinder(rec, 'pole', bx + tr.x, sy + 0.48, bz + tr.z, 0.24, 0.48);
+    for (let i = 0; i < props.trashBins.length; i++) {
+      const tr = props.trashBins[i];
+      const propKey = `${cell.building.seed}:trash:${i}`;
+      if (this.brokenPropIds.has(propKey)) continue;
+      const id = this.addStaticCylinder(rec, 'pole', bx + tr.x, sy + 0.43, bz + tr.z, 0.24, 0.43);
+      this.breakableByBodyIdx.set(id.GetIndex(), {
+        bodyId: id,
+        chunkKey: rec.key,
+        propKey,
+        kind: 'trashBin',
+        shapeKind: 'cylinder',
+        x: bx + tr.x,
+        y: sy + 0.43,
+        z: bz + tr.z,
+        radius: 0.24,
+        halfH: 0.43,
+        rotY: 0,
+      });
     }
+    // Trees are STRICTLY unbreakable and remain static cylinders.
     for (const t of props.trees) {
       this.addStaticCylinder(rec, 'pole', bx + t.x, sy + 1.8, bz + t.z, 0.18 * t.scale, 1.8);
+    }
+    // Breakable park furnishings from the shared deterministic layout (park trees excluded).
+    if (cell.isPark) {
+      const furnishings = computeParkFurnishings(this.config.buildingSize);
+      for (let i = 0; i < furnishings.benches.length; i++) {
+        const b = furnishings.benches[i];
+        const propKey = `${cell.building.seed}:parkBench:${i}`;
+        if (this.brokenPropIds.has(propKey)) continue;
+        const hx = 0.84;
+        const hy = 0.44;
+        const hz = 0.28;
+        const id = this.addStaticBox(rec, 'pole', bx + b.x, sy + b.y + hy, bz + b.z, hx, hy, hz, b.rotY, 0, 0, 0.35);
+        this.breakableByBodyIdx.set(id.GetIndex(), {
+          bodyId: id,
+          chunkKey: rec.key,
+          propKey,
+          kind: 'parkBench',
+          shapeKind: 'box',
+          x: bx + b.x,
+          y: sy + b.y + hy,
+          z: bz + b.z,
+          radius: 0.3,
+          halfH: hy,
+          hx,
+          hy,
+          hz,
+          rotY: b.rotY,
+        });
+      }
+      for (let i = 0; i < furnishings.lamps.length; i++) {
+        const lp = furnishings.lamps[i];
+        const propKey = `${cell.building.seed}:parkLamp:${i}`;
+        if (this.brokenPropIds.has(propKey)) continue;
+        const id = this.addStaticCylinder(rec, 'pole', bx + lp.x, sy + lp.y + 1.65, bz + lp.z, 0.11, 1.65);
+        this.breakableByBodyIdx.set(id.GetIndex(), {
+          bodyId: id,
+          chunkKey: rec.key,
+          propKey,
+          kind: 'parkLamp',
+          shapeKind: 'cylinder',
+          x: bx + lp.x,
+          y: sy + lp.y + 1.65,
+          z: bz + lp.z,
+          radius: 0.11,
+          halfH: 1.65,
+          rotY: 0,
+        });
+      }
+      for (let i = 0; i < furnishings.trashBins.length; i++) {
+        const tr = furnishings.trashBins[i];
+        const propKey = `${cell.building.seed}:parkTrash:${i}`;
+        if (this.brokenPropIds.has(propKey)) continue;
+        const id = this.addStaticCylinder(rec, 'pole', bx + tr.x, sy + tr.y + 0.43, bz + tr.z, 0.24, 0.43);
+        this.breakableByBodyIdx.set(id.GetIndex(), {
+          bodyId: id,
+          chunkKey: rec.key,
+          propKey,
+          kind: 'trashBin',
+          shapeKind: 'cylinder',
+          x: bx + tr.x,
+          y: sy + tr.y + 0.43,
+          z: bz + tr.z,
+          radius: 0.24,
+          halfH: 0.43,
+          rotY: 0,
+        });
+      }
     }
     for (let i = 0; i < props.parkedCars.length; i++) {
       const c = props.parkedCars[i];
@@ -1660,19 +1895,26 @@ export class JoltPhysicsWorld {
 
       const rec = this.chunks.get(car.chunkKey);
       const bodyIndex = car.id.GetIndex();
+      const bodyKey = car.id.GetIndexAndSequenceNumber();
       if (rec) {
-        const index = rec.bodyIds.findIndex((id) => id.GetIndex() === bodyIndex);
+        const index = rec.bodyIds.findIndex((id) => id.GetIndexAndSequenceNumber() === bodyKey);
         if (index >= 0) {
           rec.bodyIds.splice(index, 1);
           rec.bodies.splice(index, 1);
         }
       }
-      this.bodyInterface.RemoveBody(car.id);
-      this.bodyInterface.DestroyBody(car.id);
       this.parkedCarByBodyIdx.delete(bodyIndex);
       this.parkedCarByUid.delete(car.propUid);
       this.dynamicParkedCars.splice(i, 1);
+      this.destroyLiveBody(car.id);
     }
+  }
+
+  /** Removes and destroys an added Jolt body exactly once (IsAdded checks BodyID sequence number). */
+  private destroyLiveBody(id: JoltNS.BodyID): void {
+    if (!this.bodyInterface.IsAdded(id)) return;
+    this.bodyInterface.RemoveBody(id);
+    this.bodyInterface.DestroyBody(id);
   }
 
   /** Fixed 1/120 s physics step with 80ms frame cap (full 1.00× real-time down to ~12.5 FPS). */
@@ -2168,6 +2410,14 @@ export class JoltPhysicsWorld {
     }
   }
 
+  getBrokenPropCount(): number {
+    let total = 0;
+    for (let k = 0; k < BREAKABLE_PROP_KINDS.length; k++) {
+      total += this.brokenPropsByKind[BREAKABLE_PROP_KINDS[k]].length;
+    }
+    return total;
+  }
+
   private drainBreakQueue(): void {
     const preSpeedMs = this.preStepVel.length();
     const minBreakMs = CITY_CONFIG.driving.breakSpeedThresholdKmh / 3.6;
@@ -2176,37 +2426,37 @@ export class JoltPhysicsWorld {
     while (this.breakQueue.length > 0) {
       const meta = this.breakQueue.pop()!;
       if (this.brokenPropIds.has(meta.propKey)) continue;
-      if (preSpeedMs < minBreakMs) continue;
+      const spec = BREAKABLE_PROP_SPECS[meta.kind];
+      if (preSpeedMs < minBreakMs * spec.speedThresholdMult) continue;
+
+      const cRec = this.chunks.get(meta.chunkKey);
+      if (!cRec) continue;
 
       this.brokenPropIds.add(meta.propKey);
       this.breakableByBodyIdx.delete(meta.bodyId.GetIndex());
 
       // Remove intact static body from Jolt & chunk record.
-      this.bodyInterface.RemoveBody(meta.bodyId);
-      this.bodyInterface.DestroyBody(meta.bodyId);
-      const cRec = this.chunks.get(meta.chunkKey);
-      if (cRec) {
-        const bi = cRec.bodyIds.indexOf(meta.bodyId);
-        if (bi >= 0) cRec.bodyIds.splice(bi, 1);
-        const mi = cRec.bodies.findIndex((b) => b.id === meta.bodyId);
-        if (mi >= 0) cRec.bodies.splice(mi, 1);
-      }
+      const bodyKey = meta.bodyId.GetIndexAndSequenceNumber();
+      const bi = cRec.bodyIds.findIndex((id) => id.GetIndexAndSequenceNumber() === bodyKey);
+      if (bi >= 0) cRec.bodyIds.splice(bi, 1);
+      const mi = cRec.bodies.findIndex((b) => b.id.GetIndexAndSequenceNumber() === bodyKey);
+      if (mi >= 0) cRec.bodies.splice(mi, 1);
+      this.destroyLiveBody(meta.bodyId);
 
-      // Spawn dynamic tumbling pole/hydrant inside capped ring pool.
+      // Spawn dynamic tumbling prop inside its capped ring pool.
       this.spawnBrokenProp(meta);
 
       // Moderate momentum bleed instead of 1-frame dead stop.
-      const baseBleed = meta.kind === 'hydrant' ? 0.22 : 0.16;
-      const keep = Math.max(0.45, 1.0 - Math.min(0.55, baseBleed * bleedScale));
+      const keep = Math.max(0.45, 1.0 - Math.min(0.55, spec.bleed * bleedScale));
       this.scratchVec.Set(
         this.preStepVel.x * keep,
-        this.preStepVel.y * keep + (meta.kind === 'hydrant' ? 0.35 : 0.18),
+        this.preStepVel.y * keep + (meta.kind === 'hydrant' ? 0.35 : meta.kind === 'trashBin' ? 0.08 : 0.18),
         this.preStepVel.z * keep,
       );
       this.bodyInterface.SetLinearVelocity(this.carBodyId, this.scratchVec);
       this.scratchVec.Set(
         this.preStepAngVel.x * 0.9,
-        this.preStepAngVel.y + (Math.random() - 0.5) * 0.28 * bleedScale,
+        this.preStepAngVel.y + (Math.random() - 0.5) * 0.28 * bleedScale * (spec.bleed / 0.16),
         this.preStepAngVel.z * 0.9,
       );
       this.bodyInterface.SetAngularVelocity(this.carBodyId, this.scratchVec);
@@ -2228,17 +2478,25 @@ export class JoltPhysicsWorld {
 
   private spawnBrokenProp(meta: BreakableStaticMeta): void {
     const { Jolt } = this;
-    const isLamp = meta.kind === 'lampPost';
-    const pool = isLamp ? this.brokenLamps : this.brokenHydrants;
-    const maxCap = isLamp ? MAX_BROKEN_LAMPS : MAX_BROKEN_HYDRANTS;
+    const spec = BREAKABLE_PROP_SPECS[meta.kind];
+    const pool = this.brokenPropsByKind[meta.kind];
 
-    if (pool.length >= maxCap) {
+    if (pool.length >= spec.poolCap) {
       const oldest = pool.shift()!;
       this.bodyInterface.RemoveBody(oldest.id);
       this.bodyInterface.DestroyBody(oldest.id);
     }
 
-    const shape = new Jolt.CylinderShape(meta.halfH, meta.radius, Math.min(0.02, meta.radius * 0.25));
+    const isBox = meta.shapeKind === 'box';
+    let boxSettings: JoltNS.BoxShapeSettings | null = null;
+    const shape: JoltNS.Shape = isBox
+      ? (() => {
+          boxSettings = new Jolt.BoxShapeSettings(
+            new Jolt.Vec3(meta.hx ?? 0.5, meta.hy ?? meta.halfH, meta.hz ?? 0.3),
+          );
+          return boxSettings.Create().Get();
+        })()
+      : new Jolt.CylinderShape(meta.halfH, meta.radius, Math.min(0.02, meta.radius * 0.25));
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), meta.rotY);
     const settings = new Jolt.BodyCreationSettings(
       shape,
@@ -2248,35 +2506,36 @@ export class JoltPhysicsWorld {
       LAYER_MOVING,
     );
     settings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
-    settings.mMassPropertiesOverride.mMass = isLamp ? 110 : 70;
+    settings.mMassPropertiesOverride.mMass = spec.mass;
     settings.mAllowSleeping = true;
-    settings.mFriction = isLamp ? 0.55 : 0.60;
-    settings.mRestitution = isLamp ? 0.25 : 0.20;
-    settings.mLinearDamping = 0.22;
-    settings.mAngularDamping = 0.28;
+    settings.mFriction = spec.friction;
+    settings.mRestitution = spec.restitution;
+    settings.mLinearDamping = spec.linearDamping;
+    settings.mAngularDamping = spec.angularDamping;
 
     const body = this.bodyInterface.CreateBody(settings);
     const id = body.GetID();
     this.bodyInterface.AddBody(id, Jolt.EActivation_Activate);
     Jolt.destroy(settings);
+    if (boxSettings) Jolt.destroy(boxSettings);
 
     // Apply topple impulse + angular launch kick from player velocity.
-    const launchScale = isLamp ? 0.85 : 1.05;
     this.scratchVec.Set(
-      this.preStepVel.x * launchScale,
-      Math.max(1.8, this.preStepVel.length() * (isLamp ? 0.22 : 0.34)),
-      this.preStepVel.z * launchScale,
+      this.preStepVel.x * spec.launchScale,
+      Math.max(spec.liftMin, this.preStepVel.length() * spec.liftSpeedScale),
+      this.preStepVel.z * spec.launchScale,
     );
     this.bodyInterface.SetLinearVelocity(id, this.scratchVec);
-    // Perpendicular spin vector so tall lamp post shears & pivots naturally away from bumper.
+    // Perpendicular spin vector so tall poles shear & pivot naturally away from bumper.
     this.scratchVec.Set(
-      this.preStepVel.z * (isLamp ? 0.38 : 0.65),
-      (Math.random() - 0.5) * 1.4,
-      -this.preStepVel.x * (isLamp ? 0.38 : 0.65),
+      this.preStepVel.z * spec.spinScale,
+      (Math.random() - 0.5) * (isBox ? 2.2 : 1.4),
+      -this.preStepVel.x * spec.spinScale,
     );
     this.bodyInterface.SetAngularVelocity(id, this.scratchVec);
 
-    pool.push({ id, propUid: meta.propKey, kind: meta.kind, radius: meta.radius, halfH: meta.halfH });
+    const baseOffsetY = isBox ? -(meta.hy ?? meta.halfH) : -meta.halfH;
+    pool.push({ id, propUid: meta.propKey, kind: meta.kind, radius: meta.radius, halfH: meta.halfH, baseOffsetY });
   }
 
   /** Spawns a dynamic rigid body for a detached body panel inheriting its owner's velocity. */
@@ -2415,16 +2674,14 @@ export class JoltPhysicsWorld {
 
   /** Restores all broken lamp posts/hydrants and resets displaced parked cars cleanly. */
   resetDynamicProps(): void {
-    for (const p of this.brokenLamps) {
-      this.bodyInterface.RemoveBody(p.id);
-      this.bodyInterface.DestroyBody(p.id);
+    for (let k = 0; k < BREAKABLE_PROP_KINDS.length; k++) {
+      const pool = this.brokenPropsByKind[BREAKABLE_PROP_KINDS[k]];
+      for (let i = 0; i < pool.length; i++) {
+        this.bodyInterface.RemoveBody(pool[i].id);
+        this.bodyInterface.DestroyBody(pool[i].id);
+      }
+      pool.length = 0;
     }
-    this.brokenLamps.length = 0;
-    for (const p of this.brokenHydrants) {
-      this.bodyInterface.RemoveBody(p.id);
-      this.bodyInterface.DestroyBody(p.id);
-    }
-    this.brokenHydrants.length = 0;
     this.brokenPropIds.clear();
     this.breakQueue.length = 0;
     this.impactEvents.length = 0;
@@ -2511,16 +2768,14 @@ export class JoltPhysicsWorld {
     if (this.disposed) return;
     this.disposed = true;
     const { Jolt } = this;
-    for (const p of this.brokenLamps) {
-      this.bodyInterface.RemoveBody(p.id);
-      this.bodyInterface.DestroyBody(p.id);
+    for (let k = 0; k < BREAKABLE_PROP_KINDS.length; k++) {
+      const pool = this.brokenPropsByKind[BREAKABLE_PROP_KINDS[k]];
+      for (let i = 0; i < pool.length; i++) {
+        this.bodyInterface.RemoveBody(pool[i].id);
+        this.bodyInterface.DestroyBody(pool[i].id);
+      }
+      pool.length = 0;
     }
-    this.brokenLamps.length = 0;
-    for (const p of this.brokenHydrants) {
-      this.bodyInterface.RemoveBody(p.id);
-      this.bodyInterface.DestroyBody(p.id);
-    }
-    this.brokenHydrants.length = 0;
     this.clearAllDetachedPartBodies();
     for (const rec of this.chunks.values()) {
       for (const id of rec.bodyIds) {

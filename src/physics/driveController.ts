@@ -51,6 +51,7 @@ import {
   type DriveInput,
   type ImpactEvent,
   JoltPhysicsWorld,
+  BREAKABLE_PROP_KINDS,
 } from './joltWorld';
 import { VehicleCameraRig, type VehicleCameraInputs } from './vehicleCamera';
 
@@ -1259,7 +1260,7 @@ export class DriveModeController {
     this.tmpEuler.setFromQuaternion(this.carQuat, 'YXZ');
     return {
       awakeCars: this.jolt.awakeParkedCarCount,
-      brokenProps: this.jolt.brokenLamps.length + this.jolt.brokenHydrants.length,
+      brokenProps: this.jolt.getBrokenPropCount(),
       pitchDeg: THREE.MathUtils.radToDeg(this.tmpEuler.x),
       rollDeg: THREE.MathUtils.radToDeg(this.tmpEuler.z),
     };
@@ -1530,10 +1531,10 @@ export class DriveModeController {
           continue;
         }
         const impactPan = Math.max(-0.55, Math.min(0.55, (ev.localX / 1.1) * 0.45));
-        if (ev.kind === 'parkedCar' || ev.kind === 'lampPost' || ev.kind === 'hydrant') {
-          this.audio.playImpact(ev.kind, ev.intensity, impactPan, 0);
-        } else if (ev.kind === 'static' || ev.kind === 'ground') {
+        if (ev.kind === 'static' || ev.kind === 'ground') {
           this.audio.playImpact('parkedCar', ev.intensity * (ev.kind === 'ground' ? 0.72 : 0.85), impactPan, 0);
+        } else {
+          this.audio.playImpact(ev.kind, ev.intensity, impactPan, 0);
         }
         this.camShakeAmp = Math.max(this.camShakeAmp, ev.intensity * (ev.kind === 'parkedCar' ? 0.22 : 0.14));
         if (ev.closingSpeedKmh > 0) {
@@ -1571,27 +1572,19 @@ export class DriveModeController {
 
     // Single-owner in-place sync: move the EXACT original InstancedMesh slot(s) directly from Jolt.
     if (this.propSink) {
-      for (let i = 0; i < this.jolt.brokenLamps.length; i++) {
-        const lp = this.jolt.brokenLamps[i];
-        this.jolt.getBodyWorldTransform(lp.id, this.tmpDynPos, this.tmpDynQuat);
-        this.tmpLocalOff.set(0, -lp.halfH, 0).applyQuaternion(this.tmpDynQuat);
-        this.tmpDynPos.add(this.tmpLocalOff);
-        this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
-        if (!this.propSink.updateDynamicProp(lp.propUid, this.tmpDynMat) && !this.missingUidLogged.has(lp.propUid)) {
-          this.missingUidLogged.add(lp.propUid);
-          console.error('[SingleOwnerProp] Missing static slot for broken lampPost:', lp.propUid);
-        }
-      }
-
-      for (let i = 0; i < this.jolt.brokenHydrants.length; i++) {
-        const h = this.jolt.brokenHydrants[i];
-        this.jolt.getBodyWorldTransform(h.id, this.tmpDynPos, this.tmpDynQuat);
-        this.tmpLocalOff.set(0, -h.halfH, 0).applyQuaternion(this.tmpDynQuat);
-        this.tmpDynPos.add(this.tmpLocalOff);
-        this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
-        if (!this.propSink.updateDynamicProp(h.propUid, this.tmpDynMat) && !this.missingUidLogged.has(h.propUid)) {
-          this.missingUidLogged.add(h.propUid);
-          console.error('[SingleOwnerProp] Missing static slot for broken hydrant:', h.propUid);
+      const pools = this.jolt.brokenPropsByKind;
+      for (let k = 0; k < BREAKABLE_PROP_KINDS.length; k++) {
+        const pool = pools[BREAKABLE_PROP_KINDS[k]];
+        for (let i = 0; i < pool.length; i++) {
+          const p = pool[i];
+          this.jolt.getBodyWorldTransform(p.id, this.tmpDynPos, this.tmpDynQuat);
+          this.tmpLocalOff.set(0, p.baseOffsetY, 0).applyQuaternion(this.tmpDynQuat);
+          this.tmpDynPos.add(this.tmpLocalOff);
+          this.tmpDynMat.compose(this.tmpDynPos, this.tmpDynQuat, this.tmpDynScale);
+          if (!this.propSink.updateDynamicProp(p.propUid, this.tmpDynMat) && !this.missingUidLogged.has(p.propUid)) {
+            this.missingUidLogged.add(p.propUid);
+            console.error(`[SingleOwnerProp] Missing static slot for broken ${p.kind}:`, p.propUid);
+          }
         }
       }
     }

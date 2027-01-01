@@ -1,5 +1,11 @@
 # Experiments
 
+### 2027-01-01 — Breakable street & park props (trees excluded)
+
+- **Goal:** Extend single-owner breakable prop physics beyond lamp posts and hydrants to traffic signals with mounted street signs, street and park trash bins, park benches, and park globe lamps while keeping all trees strictly unbreakable and avoiding per-prop draw calls or per-frame allocations.
+- **Changes:** Added pure shared `computeParkFurnishings()` in `src/world/streetscape.ts`; split park benches, globe lamps, and trash bins out of `park-detail` in `src/world/cityBuilder.ts` (park trash bins reuse street `prop-trash-bin` geometry/material for 0 extra draw calls); added `ZERO_ON_DISPLACE_NAMES` in `src/world/cityBatcher.ts` and `src/world/cityBatchPool.ts` so `prop-lamp-pool`, `prop-lamp-cone`, and `prop-signal-spill` hide cleanly when their pole breaks; generalized `BREAKABLE_PROP_SPECS` / `brokenPropsByKind` in `src/physics/joltWorld.ts` (cylinder + oriented box shapes, per-kind mass/cap/threshold/bleed/damping); added distinct impact audio pitch/gain scaling in `src/audio/vehicleAudio.ts`; replaced hardcoded lamp/hydrant loops in `src/physics/driveController.ts` with a single allocation-free pool loop.
+- **Verification:** `npm run typecheck`, `npm test` (52 files / 269 tests including `tests/breakableProps.test.ts`), `npm run build`, and `npm run audit:motion` checked.
+
 ### 2027-01-01 — Shaft-core hidden top caps
 
 - **Hypothesis:** Shaft-core top faces are fully occluded by roof slabs that overlap the core vertically and extend 0.04m farther on each horizontal side.
