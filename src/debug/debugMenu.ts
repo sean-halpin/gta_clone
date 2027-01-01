@@ -54,6 +54,9 @@ export interface DebugMenuCallbacks {
   onGetLastBenchReport?: () => IntersectionBenchReport | null;
   onRunImpostorAudit?: () => Promise<ImpostorAuditResult | null>;
   onRunPropTransitionAudit?: () => PropTransitionAuditReport;
+  onToggleInspectorMode?: (force?: boolean) => boolean;
+  getInspectorMode?: () => boolean;
+  onResetInspectorPose?: () => void;
   onStartFlyby: () => void;
   onRestartFlyby?: () => void;
   onSeekFlyby?: (progress: number) => void;
@@ -173,6 +176,7 @@ interface RangeControlDef {
   kind: 'range';
   key: string;
   label: string;
+  tooltip: string;
   min: number;
   max: number;
   step: number;
@@ -184,6 +188,7 @@ interface BoolControlDef {
   kind: 'bool';
   key: string;
   label: string;
+  tooltip: string;
   requiresRebuild?: boolean;
   repack?: boolean;
 }
@@ -192,6 +197,7 @@ interface ColorControlDef {
   kind: 'color';
   key: string;
   label: string;
+  tooltip: string;
   requiresRebuild?: boolean;
   repack?: boolean;
 }
@@ -200,12 +206,14 @@ interface SelectControlDef {
   kind: 'select';
   key: string;
   label: string;
+  tooltip: string;
   options: Array<{ value: string; label: string }>;
   requiresRebuild?: boolean;
   repack?: boolean;
 }
 
-type ControlDef = RangeControlDef | BoolControlDef | ColorControlDef | SelectControlDef;
+export type DebugMenuControlDef = RangeControlDef | BoolControlDef | ColorControlDef | SelectControlDef;
+type ControlDef = DebugMenuControlDef;
 
 interface SectionDef {
   id: CityConfigSection;
@@ -228,38 +236,38 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     defaultExpanded: true,
     controls: [
-      { kind: 'range', key: 'timeOfDay', label: 'Time of Day (0–24h)', min: 0, max: 24, step: 0.1 },
-      { kind: 'range', key: 'autoCycleSpeed', label: 'Cycle Speed (h/s)', min: 0, max: 2, step: 0.05 },
-      { kind: 'color', key: 'sunColor', label: 'Sun Color' },
-      { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 6, step: 0.05 },
-      { kind: 'range', key: 'sunContrastScale', label: 'Sun Contrast Scale', min: 0.5, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1 },
-      { kind: 'range', key: 'sunElevation', label: 'Sun Elevation (°)', min: 5, max: 85, step: 1 },
-      { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.02 },
-      { kind: 'color', key: 'hemiSkyColor', label: 'Hemi Sky Color' },
-      { kind: 'color', key: 'hemiGroundColor', label: 'Hemi Ground Color' },
-      { kind: 'range', key: 'ambientIntensity', label: 'Ambient Fill', min: 0, max: 1.5, step: 0.02 },
-      { kind: 'range', key: 'ambientFillScale', label: 'Ambient Fill Scale', min: 0.2, max: 2.0, step: 0.05 },
-      { kind: 'color', key: 'ambientColor', label: 'Ambient Color' },
-      { kind: 'range', key: 'upperFacadeBrightness', label: 'Upper Facade Brightness', min: 0.4, max: 1.4, step: 0.02 },
-      { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 1.5, step: 0.02 },
-      { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.4, max: 2.0, step: 0.02 },
-      { kind: 'bool', key: 'lutEnabled', label: 'Color Grading LUT' },
-      { kind: 'range', key: 'lutIntensity', label: 'Grade Intensity', min: 0, max: 1, step: 0.02 },
-      { kind: 'select', key: 'shadowMode', label: 'Shadow Mode (K)', options: [
+      { kind: 'range', key: 'timeOfDay', label: 'Time of Day (0–24h)', min: 0, max: 24, step: 0.1, tooltip: 'Drives the procedural sun angle, sky LUT, fog, and night factor across a 0–24h cycle. Live uniform update; triggers one shadow rebake when sun angle moves.' },
+      { kind: 'range', key: 'autoCycleSpeed', label: 'Cycle Speed (h/s)', min: 0, max: 2, step: 0.05, tooltip: 'Advances Time of Day continuously in hours per second (0 pauses). Continuous sun movement triggers periodic shadow map rebakes.' },
+      { kind: 'color', key: 'sunColor', label: 'Sun Color', tooltip: 'Tint of the primary directional sunlight/moonlight. Live update with zero rebuild or extra draw calls.' },
+      { kind: 'range', key: 'sunIntensity', label: 'Sun Intensity', min: 0, max: 6, step: 0.05, tooltip: 'Strength of the primary directional light. Too high clips bright masonry highlights under ACES tone mapping; live uniform update.' },
+      { kind: 'range', key: 'sunContrastScale', label: 'Sun Contrast Scale', min: 0.5, max: 2.0, step: 0.05, tooltip: 'Multiplies directional sun contrast relative to ambient fill to sharpen or flatten sunlit vs. shaded facades. Live update.' },
+      { kind: 'range', key: 'sunAzimuth', label: 'Sun Azimuth (°)', min: 0, max: 360, step: 1, tooltip: 'Compass bearing of the sun (0–360°) that sets street canyon shadow angles. Changing it triggers one shadow map rebake.' },
+      { kind: 'range', key: 'sunElevation', label: 'Sun Elevation (°)', min: 5, max: 85, step: 1, tooltip: 'Sun altitude above the horizon (5–85°). Low angles cast dramatic long canyon shadows and trigger one shadow map rebake.' },
+      { kind: 'range', key: 'hemiIntensity', label: 'Hemi Intensity', min: 0, max: 2, step: 0.02, tooltip: 'Strength of cool-sky / warm-ground hemisphere fill. Prevents black shadow crush without flattening directional contrast; live update.' },
+      { kind: 'color', key: 'hemiSkyColor', label: 'Hemi Sky Color', tooltip: 'Upper hemisphere sky bounce color illuminating upward-facing roofs and open facades. Live update.' },
+      { kind: 'color', key: 'hemiGroundColor', label: 'Hemi Ground Color', tooltip: 'Lower hemisphere ground bounce color filling undersides of cornices and shaded walls. Live update.' },
+      { kind: 'range', key: 'ambientIntensity', label: 'Ambient Fill', min: 0, max: 1.5, step: 0.02, tooltip: 'Global ambient fill light intensity. Keep restrained in daylight so roofs retain crisp sun contrast; essential at night to prevent #000000 canyons.' },
+      { kind: 'range', key: 'ambientFillScale', label: 'Ambient Fill Scale', min: 0.2, max: 2.0, step: 0.05, tooltip: 'Secondary multiplier on ambient fill for quick preset balancing without overwriting base ambientIntensity. Live update.' },
+      { kind: 'color', key: 'ambientColor', label: 'Ambient Color', tooltip: 'Color tint of global ambient fill (cool twilight blue at night keeps shaded masonry legible). Live update.' },
+      { kind: 'range', key: 'upperFacadeBrightness', label: 'Upper Facade Brightness', min: 0.4, max: 1.4, step: 0.02, tooltip: 'Lifts upper skyscraper facade brightness above street canyon level at night so towers read cleanly against the sky. Live shader update.' },
+      { kind: 'range', key: 'envMapIntensity', label: 'Env Map Intensity', min: 0, max: 1.5, step: 0.02, tooltip: 'Strength of baked PMREM environment reflections on masonry, glass, and cars. Higher values boost wet/metallic sheen; live update.' },
+      { kind: 'range', key: 'exposure', label: 'Exposure', min: 0.4, max: 2.0, step: 0.02, tooltip: 'ACES Filmic renderer tone-mapping exposure. Adjusts overall image luminance before bloom/grading; zero GPU overhead.' },
+      { kind: 'bool', key: 'lutEnabled', label: 'Color Grading LUT', tooltip: 'Enables the 3D color-grading LUT post-processing pass for final cinematic contrast and tint. Adds one lightweight fullscreen pass.' },
+      { kind: 'range', key: 'lutIntensity', label: 'Grade Intensity', min: 0, max: 1, step: 0.02, tooltip: 'Blends between ungraded linear-ACES output (0) and full LUT look-dev grading (1). Live update.' },
+      { kind: 'select', tooltip: 'Switches directional shadow map budget: Legacy (2K / ±110m frustum) vs. AAA Extended (4K / ±165m frustum). AAA Extended sharpens mid-range shadows at higher fill cost.', key: 'shadowMode', label: 'Shadow Mode (K)', options: [
         { value: 'legacy', label: 'LEGACY (2K / ±110m)' },
         { value: 'aaa-extended', label: 'AAA EXTENDED (4K / ±165m)' },
       ] },
-      { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled' },
-      { kind: 'range', key: 'shadowDarkness', label: 'Shadow Darkness', min: 0.2, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'shadowFadeStart', label: 'Shadow Fade Start (m)', min: 0, max: 229, step: 1 },
-      { kind: 'range', key: 'shadowFadeEnd', label: 'Shadow Fade End (m)', min: 1, max: 230, step: 1 },
-      { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update' },
-      { kind: 'range', key: 'pixelRatioCap', label: 'Manual DPR Cap (Override)', min: 1, max: 2, step: 0.05 },
-      { kind: 'bool', key: 'adaptiveDpr', label: 'Adaptive DPR (1.0–1.5)' },
-      { kind: 'range', key: 'adaptiveDprMin', label: 'Adaptive DPR Min', min: 1.0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'adaptiveDprMax', label: 'Adaptive DPR Max', min: 1.0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'cameraNear', label: 'Camera Near (m)', min: 0.2, max: 1.0, step: 0.05 },
+      { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled', tooltip: 'Enables or disables directional PCF shadow casting across the city. Disabling eliminates shadow-pass rasterization for quick FPS comparison.' },
+      { kind: 'range', key: 'shadowDarkness', label: 'Shadow Darkness', min: 0.2, max: 1.5, step: 0.05, tooltip: 'Controls effective shadow contrast/darkening factor in the lit shaders. Live update with no shadow rebake.' },
+      { kind: 'range', key: 'shadowFadeStart', label: 'Shadow Fade Start (m)', min: 0, max: 229, step: 1, tooltip: 'Distance (m) from the snapped shadow frustum center where PCF shadows begin fading out into macro horizon shadows. Live update.' },
+      { kind: 'range', key: 'shadowFadeEnd', label: 'Shadow Fade End (m)', min: 1, max: 230, step: 1, tooltip: 'Distance (m) from the snapped shadow frustum center where PCF shadows fully hand off to the macro height-map shadow. Must exceed Fade Start.' },
+      { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update', tooltip: 'Re-renders the shadow map every frame (expensive debug toggle). Keep OFF in production so shadows only rebake on chunk stream or target snap.' },
+      { kind: 'range', key: 'pixelRatioCap', label: 'Manual DPR Cap (Override)', min: 1, max: 2, step: 0.05, tooltip: 'Manual upper cap on renderer device pixel ratio when Adaptive DPR is off. Higher DPR sharpens thin mullions/foliage but increases fragment cost quadratically.' },
+      { kind: 'bool', key: 'adaptiveDpr', label: 'Adaptive DPR (1.0–1.5)', tooltip: 'Automatically scales DPR between Min and Max using smoothed 0.75s frame windows to hold target FPS. Suspends during flyby and ignores streaming hitches.' },
+      { kind: 'range', key: 'adaptiveDprMin', label: 'Adaptive DPR Min', min: 1.0, max: 1.5, step: 0.05, tooltip: 'Lowest DPR Adaptive DPR may drop to under sustained GPU load. Lower values save fragment fill-rate at the cost of softer distant edges.' },
+      { kind: 'range', key: 'adaptiveDprMax', label: 'Adaptive DPR Max', min: 1.0, max: 1.5, step: 0.05, tooltip: 'Highest DPR Adaptive DPR may climb to when GPU headroom is available. Higher values sharpen edges at increased fill-rate cost.' },
+      { kind: 'range', key: 'cameraNear', label: 'Camera Near (m)', min: 0.2, max: 1.0, step: 0.05, tooltip: 'Base near clip plane (m) of the perspective camera (altitude-scaled at height). Increasing reduces Z-fighting on distant seams; decreasing prevents close clipping.' },
     ],
   },
   {
@@ -267,9 +275,9 @@ const SECTIONS: SectionDef[] = [
     title: 'Scene Fog & Visibility Sync',
     toggleKey: 'enabled',
     controls: [
-      { kind: 'color', key: 'fogColor', label: 'Fog Color' },
-      { kind: 'range', key: 'fogNear', label: 'Fog Near (m)', min: 10, max: 300, step: 1 },
-      { kind: 'range', key: 'fogFar', label: 'Fog Far (m)', min: 100, max: 1000, step: 5 },
+      { kind: 'color', key: 'fogColor', label: 'Fog Color', tooltip: 'Fallback linear scene fog color when directional Sky-View LUT fog is disabled. Live uniform update synced across buildings and impostors.' },
+      { kind: 'range', key: 'fogNear', label: 'Fog Near (m)', min: 10, max: 300, step: 1, tooltip: 'Start distance (m) for legacy linear Three.js fog (used by non-height-fog materials). Live update.' },
+      { kind: 'range', key: 'fogFar', label: 'Fog Far (m)', min: 100, max: 1000, step: 5, tooltip: 'End distance (m) for legacy linear Three.js fog. Keep synced with horizon fade to avoid visible silhouettes against the sky.' },
     ],
   },
   {
@@ -278,21 +286,21 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     toggleRequiresRebuild: false,
     controls: [
-      { kind: 'range', key: 'roomDepth', label: 'Room Depth', min: 0.5, max: 4.0, step: 0.05 },
-      { kind: 'range', key: 'windowEmissiveScale', label: 'Shared Window Emissive Scale', min: 0, max: 2, step: 0.05 },
-      { kind: 'range', key: 'litWindowBrightness', label: 'Lit Brightness', min: 0.1, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'unlitWindowBrightness', label: 'Unlit Brightness', min: 0, max: 0.5, step: 0.01 },
-      { kind: 'range', key: 'glassReflection', label: 'Glass Reflection', min: 0, max: 1, step: 0.02 },
-      { kind: 'range', key: 'paneWarpStrength', label: 'Per-Pane Optical Warp', min: 0, max: 0.05, step: 0.002 },
-      { kind: 'bool', key: 'colorTempVariation', label: 'Color Temp Variation' },
-      { kind: 'bool', key: 'officeFloorBanding', label: 'Office Floor Bands' },
-      { kind: 'range', key: 'windowRecessDepth', label: 'Window Recess (m)', min: 0.02, max: 0.35, step: 0.01 },
-      { kind: 'range', key: 'mullionBevelStrength', label: 'Mullion Bevel', min: 0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'blindParallaxOffset', label: 'Blind Parallax (m)', min: 0, max: 0.3, step: 0.01 },
-      { kind: 'range', key: 'mullionShadowStrength', label: 'Mullion Shadow', min: 0, max: 0.8, step: 0.02 },
-      { kind: 'range', key: 'litRatioUpper', label: 'Lit Ratio (Upper)', min: 0, max: 1, step: 0.01 },
-      { kind: 'range', key: 'litRatioStorefront', label: 'Lit Ratio (Storefront)', min: 0, max: 1, step: 0.01 },
-      { kind: 'range', key: 'blindClosedRatio', label: 'Blind Closed Ratio', min: 0, max: 1, step: 0.01 },
+      { kind: 'range', key: 'roomDepth', label: 'Room Depth', min: 0.5, max: 4.0, step: 0.05, tooltip: 'Virtual depth of raycast interior parallax rooms behind each window pane. Deeper rooms increase perspective shift at grazing angles; zero geometry cost.' },
+      { kind: 'range', key: 'windowEmissiveScale', label: 'Shared Window Emissive Scale', min: 0, max: 2, step: 0.05, tooltip: 'Shared multiplier applied to both real parallax windows and horizon impostor emissive rooms so night brightness matches across the LOD seam.' },
+      { kind: 'range', key: 'litWindowBrightness', label: 'Lit Brightness', min: 0.1, max: 1.5, step: 0.05, tooltip: 'Emission intensity of lit interior room panes. Higher values trigger selective bloom halos at night; live uniform update.' },
+      { kind: 'range', key: 'unlitWindowBrightness', label: 'Unlit Brightness', min: 0, max: 0.5, step: 0.01, tooltip: 'Ambient brightness inside unlit rooms so dark offices still show faint interior depth instead of flat black holes.' },
+      { kind: 'range', key: 'glassReflection', label: 'Glass Reflection', min: 0, max: 1, step: 0.02, tooltip: 'Strength of sky Fresnel reflections on window panes. Automatically damped by uNightFactor at night so unlit glass stays darker than masonry.' },
+      { kind: 'range', key: 'paneWarpStrength', label: 'Per-Pane Optical Warp', min: 0, max: 0.05, step: 0.002, tooltip: 'Subtle per-pane optical normal distortion simulating slight architectural glass waviness in reflections. Zero extra texture fetches.' },
+      { kind: 'bool', key: 'colorTempVariation', label: 'Color Temp Variation', tooltip: 'Enables realistic warm-to-cool Kelvin tint diversity across lit office and apartment rooms. Live uniform toggle.' },
+      { kind: 'bool', key: 'officeFloorBanding', label: 'Office Floor Bands', tooltip: 'Adds subtle rhythmic brightness/occupancy banding by floor to break up repetitive tower facades. Shared with horizon impostors.' },
+      { kind: 'range', key: 'windowRecessDepth', label: 'Window Recess (m)', min: 0.02, max: 0.35, step: 0.01, tooltip: 'Shader-raycast exterior reveal/jamb depth (m) for recessed sills and side jambs without adding real 3D geometry.' },
+      { kind: 'range', key: 'mullionBevelStrength', label: 'Mullion Bevel', min: 0, max: 1.5, step: 0.05, tooltip: 'Strength of analytical specular/shadow bevel shading on virtual window mullions. Enhances close-up crispness at minimal ALU cost.' },
+      { kind: 'range', key: 'blindParallaxOffset', label: 'Blind Parallax (m)', min: 0, max: 0.3, step: 0.01, tooltip: 'Sets interior blinds slightly behind the outer glass plane (m) so they shift realistically with viewing angle.' },
+      { kind: 'range', key: 'mullionShadowStrength', label: 'Mullion Shadow', min: 0, max: 0.8, step: 0.02, tooltip: 'Darkens interior rooms directly beneath virtual mullions and upper lintels for believable recessed window depth.' },
+      { kind: 'range', key: 'litRatioUpper', label: 'Lit Ratio (Upper)', min: 0, max: 1, step: 0.01, tooltip: 'Fraction of upper-floor rooms switched ON (0–1). Updates shared occupancy thresholds live with zero geometry rebuild.' },
+      { kind: 'range', key: 'litRatioStorefront', label: 'Lit Ratio (Storefront)', min: 0, max: 1, step: 0.01, tooltip: 'Fraction of ground-floor retail storefronts switched ON (0–1). Live uniform update.' },
+      { kind: 'range', key: 'blindClosedRatio', label: 'Blind Closed Ratio', min: 0, max: 1, step: 0.01, tooltip: 'Fraction of windows with lowered venetian blinds (0–1). Live uniform update.' },
     ],
   },
   {
@@ -301,13 +309,13 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     toggleRequiresRebuild: true,
     controls: [
-      { kind: 'range', key: 'spireMinFloors', label: 'Spire Min Floors', min: 15, max: 50, step: 1, requiresRebuild: true },
-      { kind: 'range', key: 'spireProbability', label: 'Spire Probability', min: 0, max: 1, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'spireMinHeight', label: 'Spire Min Height (m)', min: 4, max: 20, step: 0.5, requiresRebuild: true },
-      { kind: 'range', key: 'spireMaxHeight', label: 'Spire Max Height (m)', min: 10, max: 40, step: 0.5, requiresRebuild: true },
-      { kind: 'range', key: 'zigguratProbability', label: 'Ziggurat Probability', min: 0, max: 1, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'crownUplighting', label: 'Crown Uplighting', min: 0, max: 2.0, step: 0.05 },
-      { kind: 'bool', key: 'faaBeaconsEnabled', label: 'FAA Rooftop Beacons' },
+      { kind: 'range', key: 'spireMinFloors', label: 'Spire Min Floors', min: 15, max: 50, step: 1, requiresRebuild: true, tooltip: 'Minimum floor count required before an Art Deco tower may receive a landmark needle spire (keeps spires reserved for hero towers). Requires rebuild.' },
+      { kind: 'range', key: 'spireProbability', label: 'Spire Probability', min: 0, max: 1, step: 0.01, requiresRebuild: true, tooltip: 'Chance (0–1) that a qualifying tall Art Deco tower spawns a needle spire instead of a flat parapet or ziggurat. Requires rebuild.' },
+      { kind: 'range', key: 'spireMinHeight', label: 'Spire Min Height (m)', min: 4, max: 20, step: 0.5, requiresRebuild: true, tooltip: 'Minimum tapered spire needle height (m) for qualifying landmark towers. Requires rebuild.' },
+      { kind: 'range', key: 'spireMaxHeight', label: 'Spire Max Height (m)', min: 10, max: 40, step: 0.5, requiresRebuild: true, tooltip: 'Maximum tapered spire needle height (m) for qualifying landmark towers. Requires rebuild.' },
+      { kind: 'range', key: 'zigguratProbability', label: 'Ziggurat Probability', min: 0, max: 1, step: 0.01, requiresRebuild: true, tooltip: 'Chance (0–1) an Art Deco tower uses a stepped ziggurat crown cap instead of a flat bulkhead parapet. Requires rebuild.' },
+      { kind: 'range', key: 'crownUplighting', label: 'Crown Uplighting', min: 0, max: 2.0, step: 0.05, tooltip: 'Intensity of architectural night uplighting washing the upper setbacks and crowns of tall towers. Shared uniform; live update.' },
+      { kind: 'bool', key: 'faaBeaconsEnabled', label: 'FAA Rooftop Beacons', tooltip: 'Toggles blinking red FAA aviation warning beacons on tall rooftop spires and crowns. Live uniform/visibility toggle.' },
     ],
   },
   {
@@ -316,11 +324,11 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'proceduralTextures',
     toggleRequiresRebuild: false,
     controls: [
-      { kind: 'bool', key: 'bakedVertexAO', label: 'Baked Vertex AO' },
-      { kind: 'range', key: 'groundGrimeHeight', label: 'Grime Height (m)', min: 0, max: 10, step: 0.25, requiresRebuild: true },
-      { kind: 'range', key: 'groundGrimeDarkness', label: 'Grime Brightness', min: 0.2, max: 1.0, step: 0.02, requiresRebuild: true },
-      { kind: 'range', key: 'masonryWeathering', label: 'Masonry Weathering', min: 0, max: 1.2, step: 0.05 },
-      { kind: 'select', key: 'anisotropyCap', label: 'Texture Anisotropy Cap', options: [
+      { kind: 'bool', key: 'bakedVertexAO', label: 'Baked Vertex AO', tooltip: 'Enables baked vertex-color ambient occlusion (ground grime, overhang contact shadows, window recesses) on primary masonry. Zero per-frame GPU cost.' },
+      { kind: 'range', key: 'groundGrimeHeight', label: 'Grime Height (m)', min: 0, max: 10, step: 0.25, requiresRebuild: true, tooltip: 'Height (m) above the sidewalk where baked contact grime and street splash darkening fade out. Requires city rebuild.' },
+      { kind: 'range', key: 'groundGrimeDarkness', label: 'Grime Brightness', min: 0.2, max: 1.0, step: 0.02, requiresRebuild: true, tooltip: 'Brightness floor of baked ground grime at y = 0 (lower = dirtier base). Requires city rebuild.' },
+      { kind: 'range', key: 'masonryWeathering', label: 'Masonry Weathering', min: 0, max: 1.2, step: 0.05, tooltip: 'Analytical world-space rainwater mottling, mortar course grooves, and streak contrast on building walls. Zero extra texture lookups; live update.' },
+      { kind: 'select', tooltip: 'Maximum anisotropic texture filtering for road/masonry maps. Higher values sharpen grazing avenue textures at modest memory-bandwidth cost.', key: 'anisotropyCap', label: 'Texture Anisotropy Cap', options: [
         { value: '1', label: '1×' },
         { value: '2', label: '2×' },
         { value: '4', label: '4×' },
@@ -334,10 +342,10 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     toggleRequiresRebuild: true,
     controls: [
-      { kind: 'range', key: 'zoningHeightContrast', label: 'Zoning Height Contrast', min: 0, max: 1, step: 0.02, requiresRebuild: true },
-      { kind: 'range', key: 'heroTowerProbability', label: 'Hero Tower Frequency', min: 0, max: 0.3, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'heroTowerMultiplier', label: 'Hero Tower Height ×', min: 1.0, max: 2.2, step: 0.05, requiresRebuild: true },
-      { kind: 'range', key: 'parkDensity', label: 'Park / Plaza Density', min: 0, max: 0.35, step: 0.01, requiresRebuild: true },
+      { kind: 'range', key: 'zoningHeightContrast', label: 'Zoning Height Contrast', min: 0, max: 1, step: 0.02, requiresRebuild: true, tooltip: 'Exaggerates height difference between Midtown/Downtown skyline peaks and lower residential valleys. Requires city rebuild.' },
+      { kind: 'range', key: 'heroTowerProbability', label: 'Hero Tower Frequency', min: 0, max: 0.3, step: 0.01, requiresRebuild: true, tooltip: 'Frequency (0–0.3) of oversized landmark hero towers standing out above surrounding zoning. Requires city rebuild.' },
+      { kind: 'range', key: 'heroTowerMultiplier', label: 'Hero Tower Height ×', min: 1.0, max: 2.2, step: 0.05, requiresRebuild: true, tooltip: 'Height multiplier applied to selected hero towers. Requires city rebuild.' },
+      { kind: 'range', key: 'parkDensity', label: 'Park / Plaza Density', min: 0, max: 0.35, step: 0.01, requiresRebuild: true, tooltip: 'Fraction of city blocks converted into green parks/plazas (0–0.35), shared deterministically between real chunks and horizon impostors. Requires rebuild.' },
     ],
   },
   {
@@ -346,48 +354,48 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'enabled',
     toggleRequiresRebuild: true,
     controls: [
-      { kind: 'range', key: 'sidewalkHeight', label: 'Sidewalk Height (m)', min: 0.05, max: 0.3, step: 0.01, requiresRebuild: true },
-      { kind: 'range', key: 'streetlampSpacing', label: 'Lamp Spacing (m)', min: 10, max: 40, step: 1, requiresRebuild: true },
-      { kind: 'bool', key: 'analyticNightLighting', label: 'Analytic Night Grid Light' },
-      { kind: 'range', key: 'streetLightIntensity', label: 'Streetlight Intensity', min: 0, max: 3.0, step: 0.05 },
-      { kind: 'range', key: 'avenueGlowIntensity', label: 'Avenue River Glow', min: 0, max: 2.5, step: 0.05 },
-      { kind: 'range', key: 'storefrontSpillIntensity', label: 'Storefront Spill', min: 0, max: 3.0, step: 0.05 },
-      { kind: 'bool', key: 'lightPoolsEnabled', label: 'Legacy Light Decals', requiresRebuild: true },
-      { kind: 'range', key: 'lightPoolIntensity', label: 'Legacy Decal Opacity', min: 0, max: 2.5, step: 0.05 },
-      { kind: 'bool', key: 'volumetricCones', label: 'Volumetric Lamp Cones' },
-      { kind: 'range', key: 'volumetricConeOpacity', label: 'Cone Opacity', min: 0, max: 0.4, step: 0.01 },
-      { kind: 'range', key: 'awningCoverage', label: 'Awning Coverage', min: 0, max: 1, step: 0.05, requiresRebuild: true },
-      { kind: 'bool', key: 'treesEnabled', label: 'Street Trees', requiresRebuild: true },
-      { kind: 'bool', key: 'parkedCarsEnabled', label: 'Parked Sport Coupes', requiresRebuild: true },
-      { kind: 'range', key: 'carSpawnChance', label: 'Car Spawn Chance (max 1/street)', min: 0, max: 1, step: 0.05, requiresRebuild: true },
-      { kind: 'range', key: 'carMetallic', label: 'Car Metallic / Clearcoat', min: 0, max: 1, step: 0.02 },
-      { kind: 'range', key: 'headlightIntensity', label: 'Car Night Lights', min: 0.2, max: 4.0, step: 0.1 },
-      { kind: 'range', key: 'carFadeDistance', label: 'Car LOD / Fade Distance (m)', min: 80, max: 260, step: 5 },
-      { kind: 'range', key: 'tireTrackContrast', label: 'Tire Track Contrast', min: 0, max: 1, step: 0.05, requiresRebuild: true },
-      { kind: 'range', key: 'markingWear', label: 'Marking Wear', min: 0, max: 1, step: 0.05, requiresRebuild: true },
-      { kind: 'range', key: 'canyonBounceIntensity', label: 'Canyon Bounce Fill', min: 0, max: 1.5, step: 0.02 },
-      { kind: 'color', key: 'canyonBounceColor', label: 'Canyon Bounce Tint' },
-      { kind: 'range', key: 'asphaltAlbedoScale', label: 'Asphalt Albedo Scale', min: 0.5, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'sidewalkAlbedoScale', label: 'Sidewalk Albedo Scale', min: 0.5, max: 1.6, step: 0.05 },
-      { kind: 'range', key: 'roadGrimeStrength', label: 'Tire-Wear / Road Grime', min: 0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'ambientShadowFloor', label: 'Shadow Floor (Ambient Only)', min: 0, max: 0.3, step: 0.01 },
-      { kind: 'range', key: 'storefrontSidewalkSpill', label: 'Storefront Sidewalk Spill', min: 0, max: 1.5, step: 0.05 },
+      { kind: 'range', key: 'sidewalkHeight', label: 'Sidewalk Height (m)', min: 0.05, max: 0.3, step: 0.01, requiresRebuild: true, tooltip: 'Vertical elevation (m) of raised chamfered sidewalks and building bases above the y = 0 roadbed. Requires rebuild (keep matched with Jolt curb colliders).' },
+      { kind: 'range', key: 'streetlampSpacing', label: 'Lamp Spacing (m)', min: 10, max: 40, step: 1, requiresRebuild: true, tooltip: 'Longitudinal spacing (m) between cobra-head streetlamps along avenues and cross streets. Requires city rebuild.' },
+      { kind: 'bool', key: 'analyticNightLighting', label: 'Analytic Night Grid Light', tooltip: 'Enables the C1-continuous analytic street/avenue night lighting shader replacing heavy dynamic PointLights. Zero extra lights or draw calls.' },
+      { kind: 'range', key: 'streetLightIntensity', label: 'Streetlight Intensity', min: 0, max: 3.0, step: 0.05, tooltip: 'Brightness of analytic downward streetlamp illumination pools on asphalt and sidewalks at night. Live uniform update.' },
+      { kind: 'range', key: 'avenueGlowIntensity', label: 'Avenue River Glow', min: 0, max: 2.5, step: 0.05, tooltip: 'Intensity of warm golden canyon river glow bouncing between flanking buildings along avenues at night. Live uniform update.' },
+      { kind: 'range', key: 'storefrontSpillIntensity', label: 'Storefront Spill', min: 0, max: 3.0, step: 0.05, tooltip: 'Intensity of warm light spilling from lit ground-floor storefronts onto adjacent sidewalks and facades. Live uniform update.' },
+      { kind: 'bool', key: 'lightPoolsEnabled', label: 'Legacy Light Decals', requiresRebuild: true, tooltip: 'Toggles legacy additive decal quads under streetlamps (normally superseded by analytic night lighting). Adds instanced overdraw; requires rebuild.' },
+      { kind: 'range', key: 'lightPoolIntensity', label: 'Legacy Decal Opacity', min: 0, max: 2.5, step: 0.05, tooltip: 'Opacity multiplier for legacy additive streetlamp light-pool decals when enabled. Live update.' },
+      { kind: 'bool', key: 'volumetricCones', label: 'Volumetric Lamp Cones', tooltip: 'Toggles soft transparent volumetric light-cone meshes hanging beneath streetlamps at night. Adds transparent overdraw.' },
+      { kind: 'range', key: 'volumetricConeOpacity', label: 'Cone Opacity', min: 0, max: 0.4, step: 0.01, tooltip: 'Opacity of night volumetric lamp cones. High values can wash out street contrast; live update.' },
+      { kind: 'range', key: 'awningCoverage', label: 'Awning Coverage', min: 0, max: 1, step: 0.05, requiresRebuild: true, tooltip: 'Fraction of ground-floor retail bays receiving 3D pitched fabric awnings (0–1). Requires city rebuild.' },
+      { kind: 'bool', key: 'treesEnabled', label: 'Street Trees', requiresRebuild: true, tooltip: 'Spawns street trees inside sunken soil/iron grates (maintaining awning clearance). Shares one instanced alpha-card batch; requires rebuild.' },
+      { kind: 'bool', key: 'parkedCarsEnabled', label: 'Parked Sport Coupes', requiresRebuild: true, tooltip: 'Spawns up to one parked sport coupe per street block along the right-hand curb using a single instanced multi-part batch. Requires rebuild.' },
+      { kind: 'range', key: 'carSpawnChance', label: 'Car Spawn Chance (max 1/street)', min: 0, max: 1, step: 0.05, requiresRebuild: true, tooltip: 'Probability (0–1) a block spawns its single allowed parked sport coupe. Requires city rebuild.' },
+      { kind: 'range', key: 'carMetallic', label: 'Car Metallic / Clearcoat', min: 0, max: 1, step: 0.02, tooltip: 'Metallic clearcoat sheen of parked sport coupe paint reflecting the PMREM environment map. Live uniform update.' },
+      { kind: 'range', key: 'headlightIntensity', label: 'Car Night Lights', min: 0.2, max: 4.0, step: 0.1, tooltip: 'HDR emissive intensity of parked car LED headlights and taillights at night (drives selective bloom). Live uniform update.' },
+      { kind: 'range', key: 'carFadeDistance', label: 'Car LOD / Fade Distance (m)', min: 80, max: 260, step: 5, tooltip: 'Distance (m) where parked sport coupes finish fading/shrinking out to save vertex and fragment work. Live uniform update.' },
+      { kind: 'range', key: 'tireTrackContrast', label: 'Tire Track Contrast', min: 0, max: 1, step: 0.05, requiresRebuild: true, tooltip: 'Darkness of baked longitudinal tire-track wear paths in driving lanes. Requires city rebuild.' },
+      { kind: 'range', key: 'markingWear', label: 'Marking Wear', min: 0, max: 1, step: 0.05, requiresRebuild: true, tooltip: 'Weathering/scuff wear applied to non-emissive road lane lines and crosswalk paint. Requires city rebuild.' },
+      { kind: 'range', key: 'canyonBounceIntensity', label: 'Canyon Bounce Fill', min: 0, max: 1.5, step: 0.02, tooltip: 'Warm urban bounce light lifting shaded street trenches below y = 26m so canyons stay readable without washing out rooftops. Live update.' },
+      { kind: 'color', key: 'canyonBounceColor', label: 'Canyon Bounce Tint', tooltip: 'Tint of street-canyon bounce fill below y = 26m (typically warm amber/sodium at night). Live update.' },
+      { kind: 'range', key: 'asphaltAlbedoScale', label: 'Asphalt Albedo Scale', min: 0.5, max: 2.0, step: 0.05, tooltip: 'Diffuse brightness multiplier for weathered charcoal-slate asphalt across chunk roads and infinite ground. Live update.' },
+      { kind: 'range', key: 'sidewalkAlbedoScale', label: 'Sidewalk Albedo Scale', min: 0.5, max: 1.6, step: 0.05, tooltip: 'Diffuse brightness multiplier for mid-grey concrete sidewalks. Avoid over-bright values that reflect excessive sky light.' },
+      { kind: 'range', key: 'roadGrimeStrength', label: 'Tire-Wear / Road Grime', min: 0, max: 1.5, step: 0.05, tooltip: 'World-space road grime, oil staining, and tire-wear breakup strength synced with infiniteGround. Live update.' },
+      { kind: 'range', key: 'ambientShadowFloor', label: 'Shadow Floor (Ambient Only)', min: 0, max: 0.3, step: 0.01, tooltip: 'Ambient-only minimum radiance floor inside deep shaded street trenches to prevent pure black crush without altering sunlit roofs.' },
+      { kind: 'range', key: 'storefrontSidewalkSpill', label: 'Storefront Sidewalk Spill', min: 0, max: 1.5, step: 0.05, tooltip: 'Warm sidewalk splash immediately outside retail windows during Golden Hour and Dusk presets. Live update.' },
     ],
   },
   {
     id: 'trees',
     title: 'Street Trees & Impostors',
     controls: [
-      { kind: 'range', key: 'canopyScale', label: 'Canopy Scale', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true },
-      { kind: 'range', key: 'leafCardCount', label: 'Leaf Card Count', min: 3, max: 8, step: 1, requiresRebuild: true },
-      { kind: 'range', key: 'leafCardSize', label: 'Leaf Card Size', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true },
-      { kind: 'range', key: 'alphaTest', label: 'Leaf Alpha Test', min: 0.1, max: 0.8, step: 0.01 },
-      { kind: 'bool', key: 'alphaToCoverage', label: 'Alpha-to-Coverage' },
-      { kind: 'color', key: 'leafTint', label: 'Leaf Tint' },
-      { kind: 'range', key: 'leafBrightness', label: 'Leaf Brightness', min: 0.5, max: 1.6, step: 0.05 },
-      { kind: 'bool', key: 'impostorEnabled', label: 'Distant Impostor' },
-      { kind: 'range', key: 'impostorDistance', label: 'Impostor Distance (m)', min: 20, max: 160, step: 1 },
-      { kind: 'range', key: 'impostorTransition', label: 'Impostor Crossfade (m)', min: 0, max: 40, step: 1 },
+      { kind: 'range', key: 'canopyScale', label: 'Canopy Scale', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true, tooltip: 'Overall scale multiplier for street and park tree crowns. Requires cache rebuild.' },
+      { kind: 'range', key: 'leafCardCount', label: 'Leaf Card Count', min: 3, max: 8, step: 1, requiresRebuild: true, tooltip: 'Number of alpha-tested foliage cards per tree crown (higher looks fuller but increases overdraw). Requires cache rebuild.' },
+      { kind: 'range', key: 'leafCardSize', label: 'Leaf Card Size', min: 0.75, max: 1.3, step: 0.05, requiresRebuild: true, tooltip: 'Size multiplier of individual foliage cards within each tree crown. Requires cache rebuild.' },
+      { kind: 'range', key: 'alphaTest', label: 'Leaf Alpha Test', min: 0.1, max: 0.8, step: 0.01, tooltip: 'Alpha cutoff threshold for crisp foliage card edges (default 0.42). Higher thins leaves; lower can introduce blocky fringes.' },
+      { kind: 'bool', key: 'alphaToCoverage', label: 'Alpha-to-Coverage', tooltip: 'Uses 4× MSAA alpha-to-coverage for smooth anti-aliased leaf silhouettes without sorting overhead. Requires WebGL2 MSAA scene pass.' },
+      { kind: 'color', key: 'leafTint', label: 'Leaf Tint', tooltip: 'Color tint multiplier applied to foliage card and crossed-impostor leaf pixels. Live uniform update.' },
+      { kind: 'range', key: 'leafBrightness', label: 'Leaf Brightness', min: 0.5, max: 1.6, step: 0.05, tooltip: 'Brightness multiplier on tree foliage to match daylight or night ambient levels. Live uniform update.' },
+      { kind: 'bool', key: 'impostorEnabled', label: 'Distant Impostor', tooltip: 'Swaps distant tree crowns to crossed-quad impostors inside the same single opaque draw call to cut close-up foliage overdraw.' },
+      { kind: 'range', key: 'impostorDistance', label: 'Impostor Distance (m)', min: 20, max: 160, step: 1, tooltip: 'Distance (m) from the gameplay camera where leaf cards crossfade to crossed-quad tree impostors (default ~82m). Live uniform update.' },
+      { kind: 'range', key: 'impostorTransition', label: 'Impostor Crossfade (m)', min: 0, max: 40, step: 1, tooltip: 'Transition band width (m) over which close leaf cards and distant tree impostors cross-dissolve. Wider bands soften swaps.' },
     ],
   },
   {
@@ -395,38 +403,38 @@ const SECTIONS: SectionDef[] = [
     title: 'Atmospheric Sky & Weather',
     toggleKey: 'enabled',
     controls: [
-      { kind: 'color', key: 'zenithColor', label: 'Zenith Color' },
-      { kind: 'color', key: 'horizonColor', label: 'Horizon Color' },
-      { kind: 'select', key: 'cloudMode', label: 'Cloud Mode', options: [
+      { kind: 'color', key: 'zenithColor', label: 'Zenith Color', tooltip: 'Fallback sky color straight overhead when procedural atmospheric LUT is overridden. Live update.' },
+      { kind: 'color', key: 'horizonColor', label: 'Horizon Color', tooltip: 'Fallback sky color along the horizon line. Live update.' },
+      { kind: 'select', tooltip: 'Preset selector for sky cloud layer (none, light-high cirrus, thick-fluffy cumulus, or dark-stormy). Higher coverage increases sky-slice compute cost.', key: 'cloudMode', label: 'Cloud Mode', options: [
         { value: 'none', label: 'No Clouds' },
         { value: 'light-high', label: 'Light High' },
         { value: 'thick-fluffy', label: 'Thick Fluffy' },
         { value: 'dark-stormy', label: 'Dark Stormy' },
       ] },
-      { kind: 'range', key: 'cirrusCoverage', label: 'Cirrus Coverage', min: 0, max: 1, step: 0.01 },
-      { kind: 'range', key: 'cirrusSpeed', label: 'Cirrus Drift (m/s)', min: 0, max: 55, step: 1 },
-      { kind: 'range', key: 'cloudCoverage', label: 'Volumetric Coverage', min: 0, max: 1, step: 0.01 },
-      { kind: 'range', key: 'cloudDensity', label: 'Cloud Density', min: 0.15, max: 2, step: 0.02 },
-      { kind: 'range', key: 'cloudErosion', label: 'Worley Erosion', min: 0, max: 1, step: 0.02 },
-      { kind: 'range', key: 'cloudBase', label: 'Cloud Base (m)', min: 400, max: 6000, step: 50 },
-      { kind: 'range', key: 'cloudThickness', label: 'Cloud Thickness (m)', min: 400, max: 4500, step: 50 },
-      { kind: 'range', key: 'windSpeed', label: 'Wind (m/s)', min: 0, max: 70, step: 1 },
-      { kind: 'range', key: 'stormAbsorption', label: 'Storm Absorption', min: 0.5, max: 4, step: 0.05 },
-      { kind: 'bool', key: 'sheetLightning', label: 'Sheet Lightning' },
-      { kind: 'range', key: 'lightningFrequency', label: 'Lightning Flashes / Min', min: 0, max: 14, step: 0.5 },
-      { kind: 'bool', key: 'sunOverride', label: 'Override Solar Direction' },
-      { kind: 'range', key: 'sunElevation', label: 'Solar Override Elevation (°)', min: 1, max: 89, step: 1 },
-      { kind: 'range', key: 'sunAzimuth', label: 'Solar Override Azimuth (°)', min: 0, max: 360, step: 1 },
-      { kind: 'range', key: 'turbidity', label: 'Turbidity', min: 1, max: 10, step: 0.1 },
-      { kind: 'range', key: 'mieScale', label: 'Mie Scale', min: 0, max: 3, step: 0.05 },
-      { kind: 'range', key: 'moonPhase', label: 'Moon Phase', min: 0, max: 1, step: 0.01 },
-      { kind: 'range', key: 'starIntensity', label: 'Stars', min: 0, max: 2, step: 0.02 },
-      { kind: 'range', key: 'cityGlowIntensity', label: 'Metropolitan Night Glow', min: 0, max: 2, step: 0.02 },
-      { kind: 'bool', key: 'lensFlareEnabled', label: 'Lens Flare' },
-      { kind: 'range', key: 'lensFlareIntensity', label: 'Lens Flare Intensity', min: 0, max: 1, step: 0.02 },
-      { kind: 'bool', key: 'directionalFog', label: 'Directional Horizon Fog' },
-      { kind: 'range', key: 'cloudShadowStrength', label: 'City Cloud Shadows', min: 0, max: 1, step: 0.02 },
-      { kind: 'select', key: 'cloudSliceDivisor', label: 'Cloud Slice Divisor', options: [
+      { kind: 'range', key: 'cirrusCoverage', label: 'Cirrus Coverage', min: 0, max: 1, step: 0.01, tooltip: 'Amount of thin high-altitude cirrus streaks in the procedural sky. Very low GPU cost.' },
+      { kind: 'range', key: 'cirrusSpeed', label: 'Cirrus Drift (m/s)', min: 0, max: 55, step: 1, tooltip: 'Drift speed (m/s) of high-altitude cirrus cloud layers. Live update.' },
+      { kind: 'range', key: 'cloudCoverage', label: 'Volumetric Coverage', min: 0, max: 1, step: 0.01, tooltip: 'Volumetric cumulus cloud coverage (0–1). Increases raymarched cloud fill and casts moving shadows onto the city.' },
+      { kind: 'range', key: 'cloudDensity', label: 'Cloud Density', min: 0.15, max: 2, step: 0.02, tooltip: 'Optical thickness of volumetric clouds (affects self-shadowing and silver lining contrast). Live update.' },
+      { kind: 'range', key: 'cloudErosion', label: 'Worley Erosion', min: 0, max: 1, step: 0.02, tooltip: 'High-frequency Worley noise carving wispy edges into volumetric clouds. Live update.' },
+      { kind: 'range', key: 'cloudBase', label: 'Cloud Base (m)', min: 400, max: 6000, step: 50, tooltip: 'Altitude (m) of the bottom of the volumetric cloud layer. Live update.' },
+      { kind: 'range', key: 'cloudThickness', label: 'Cloud Thickness (m)', min: 400, max: 4500, step: 50, tooltip: 'Vertical depth (m) of the volumetric cloud deck. Higher values increase raymarch step spacing or contrast.' },
+      { kind: 'range', key: 'windSpeed', label: 'Wind (m/s)', min: 0, max: 70, step: 1, tooltip: 'Horizontal advection speed (m/s) of volumetric clouds and city cloud shadows. Live update.' },
+      { kind: 'range', key: 'stormAbsorption', label: 'Storm Absorption', min: 0.5, max: 4, step: 0.05, tooltip: 'Light extinction factor inside dense cloud cores for dramatic overcast/storm darkening. Live update.' },
+      { kind: 'bool', key: 'sheetLightning', label: 'Sheet Lightning', tooltip: 'Enables periodic subtle internal lightning flashes inside dark storm clouds. Live update.' },
+      { kind: 'range', key: 'lightningFrequency', label: 'Lightning Flashes / Min', min: 0, max: 14, step: 0.5, tooltip: 'Average number of sheet lightning flashes per minute when storm lightning is enabled.' },
+      { kind: 'bool', key: 'sunOverride', label: 'Override Solar Direction', tooltip: 'Decouples sky/cloud sun direction from lighting.sunElevation/sunAzimuth for dramatic artistic backlighting. Live toggle.' },
+      { kind: 'range', key: 'sunElevation', label: 'Solar Override Elevation (°)', min: 1, max: 89, step: 1, tooltip: 'Manual sky-dome sun elevation (°) used only when Override Solar Direction is active.' },
+      { kind: 'range', key: 'sunAzimuth', label: 'Solar Override Azimuth (°)', min: 0, max: 360, step: 1, tooltip: 'Manual sky-dome sun azimuth (°) used only when Override Solar Direction is active.' },
+      { kind: 'range', key: 'turbidity', label: 'Turbidity', min: 1, max: 10, step: 0.1, tooltip: 'Atmospheric haze/aerosol turbidity affecting warm horizon glow and sky desaturation. Triggers Sky-View LUT update.' },
+      { kind: 'range', key: 'mieScale', label: 'Mie Scale', min: 0, max: 3, step: 0.05, tooltip: 'Strength of forward Mie scattering halo around the sun disk and directional horizon fog.' },
+      { kind: 'range', key: 'moonPhase', label: 'Moon Phase', min: 0, max: 1, step: 0.01, tooltip: 'Illuminated lunar disk phase (0 = new moon, 1 = full moon) in the night sky dome. Live update.' },
+      { kind: 'range', key: 'starIntensity', label: 'Stars', min: 0, max: 2, step: 0.02, tooltip: 'Brightness of procedural night sky starfield. Fades out automatically during twilight and daylight.' },
+      { kind: 'range', key: 'cityGlowIntensity', label: 'Metropolitan Night Glow', min: 0, max: 2, step: 0.02, tooltip: 'Warm orange urban light-pollution dome rising from the city horizon at night. Live update.' },
+      { kind: 'bool', key: 'lensFlareEnabled', label: 'Lens Flare', tooltip: 'Renders additive screen-space sun lens flare overlay (renderOrder 1001) when looking toward the sun.' },
+      { kind: 'range', key: 'lensFlareIntensity', label: 'Lens Flare Intensity', min: 0, max: 1, step: 0.02, tooltip: 'Brightness multiplier for sun lens flare ghosts and halo.' },
+      { kind: 'bool', key: 'directionalFog', label: 'Directional Horizon Fog', tooltip: 'Couples distant city fog color to the atmospheric Sky-View LUT at zero elevation so haze matches sunward vs. anti-sunward sky.' },
+      { kind: 'range', key: 'cloudShadowStrength', label: 'City Cloud Shadows', min: 0, max: 1, step: 0.02, tooltip: 'Darkening strength of drifting cloud shadows projected onto buildings and roads via the shared weather map.' },
+      { kind: 'select', tooltip: 'Amortizes volumetric cloud texture updates across N frames (more slices = lower per-frame GPU cost, slower cloud motion updates).', key: 'cloudSliceDivisor', label: 'Cloud Slice Divisor', options: [
         { value: '8', label: '8 slices' },
         { value: '16', label: '16 slices' },
         { value: '32', label: '32 slices' },
@@ -438,10 +446,10 @@ const SECTIONS: SectionDef[] = [
     title: 'Selective Bloom',
     toggleKey: 'enabled',
     controls: [
-      { kind: 'range', key: 'strength', label: 'Bloom Strength', min: 0, max: 1.2, step: 0.02 },
-      { kind: 'range', key: 'threshold', label: 'Luminance Threshold', min: 0.5, max: 1.5, step: 0.02 },
-      { kind: 'range', key: 'radius', label: 'Bloom Radius', min: 0, max: 1.0, step: 0.02 },
-      { kind: 'bool', key: 'halfResolution', label: 'Half-Res Selective Bloom' },
+      { kind: 'range', key: 'strength', label: 'Bloom Strength', min: 0, max: 1.2, step: 0.02, tooltip: 'Intensity of selective HDR bloom glow around emissive lights, windows, and headlights. Zero extra pass cost while bloom is enabled.' },
+      { kind: 'range', key: 'threshold', label: 'Luminance Threshold', min: 0.5, max: 1.5, step: 0.02, tooltip: 'Luminance cutoff for bloom extraction (keep >= 0.85 so sunlit masonry stays crisp while HDR lights glow). Live update.' },
+      { kind: 'range', key: 'radius', label: 'Bloom Radius', min: 0, max: 1.0, step: 0.02, tooltip: 'Spatial spread radius of the separable Gaussian bloom blur kernel. Live update.' },
+      { kind: 'bool', key: 'halfResolution', label: 'Half-Res Selective Bloom', tooltip: 'Runs UnrealBloomPass at half resolution (4× fewer pixels) for much faster post-processing with nearly identical soft glow.' },
     ],
   },
   {
@@ -449,22 +457,22 @@ const SECTIONS: SectionDef[] = [
     title: 'Ultra-Realism Rendering',
     toggleKey: 'normalMaps',
     controls: [
-      { kind: 'range', key: 'asphaltWetness', label: 'Asphalt Wetness', min: 0, max: 1, step: 0.05 },
-      { kind: 'range', key: 'glassWarping', label: 'Glass Warping', min: 0, max: 0.08, step: 0.002 },
-      { kind: 'bool', key: 'carContactShadows', label: 'Car Contact Shadows' },
-      { kind: 'range', key: 'carContactShadowOpacity', label: 'Car Shadow Opacity', min: 0, max: 1, step: 0.02 },
-      { kind: 'range', key: 'carContactShadowScale', label: 'Car Shadow Scale', min: 0.7, max: 1.4, step: 0.02 },
+      { kind: 'range', key: 'asphaltWetness', label: 'Asphalt Wetness', min: 0, max: 1, step: 0.05, tooltip: 'Adds glossy specular puddle/wetness sheen to roadbed asphalt reflecting night lights and sky PMREM. Live uniform update.' },
+      { kind: 'range', key: 'glassWarping', label: 'Glass Warping', min: 0, max: 0.08, step: 0.002, tooltip: 'Global optical refraction/distortion factor for window pane reflections. Live uniform update.' },
+      { kind: 'bool', key: 'carContactShadows', label: 'Car Contact Shadows', tooltip: 'Renders analytic soft contact shadow quads directly beneath parked and player cars for grounded placement without dynamic shadow casters.' },
+      { kind: 'range', key: 'carContactShadowOpacity', label: 'Car Shadow Opacity', min: 0, max: 1, step: 0.02, tooltip: 'Darkness of analytic car contact shadows on the roadbed.' },
+      { kind: 'range', key: 'carContactShadowScale', label: 'Car Shadow Scale', min: 0.7, max: 1.4, step: 0.02, tooltip: 'Footprint scale multiplier for analytic car contact shadows.' },
     ],
   },
   {
     id: 'rails',
     title: 'On-Rails Cruise',
     controls: [
-      { kind: 'bool', key: 'vehicleEnabled', label: 'Vehicle On-Rails' },
-      { kind: 'range', key: 'vehicleSpeedKmh', label: 'Vehicle Speed (km/h)', min: 20, max: 500, step: 5 },
-      { kind: 'bool', key: 'noclipEnabled', label: 'No-Clip On-Rails' },
-      { kind: 'range', key: 'noclipSpeedKmh', label: 'No-Clip Speed (km/h)', min: 20, max: 800, step: 5 },
-      { kind: 'range', key: 'noclipAltitudeM', label: 'No-Clip Altitude (m)', min: 2, max: 280, step: 1 },
+      { kind: 'bool', key: 'vehicleEnabled', label: 'Vehicle On-Rails', tooltip: 'Drives the player vehicle autonomously straight down the avenue at constant speed for repeatable streaming/shadow profiling.' },
+      { kind: 'range', key: 'vehicleSpeedKmh', label: 'Vehicle Speed (km/h)', min: 20, max: 500, step: 5, tooltip: 'Target cruise speed (km/h) for Vehicle On-Rails mode. Higher speeds stress chunk streaming and Jolt collider prefetch.' },
+      { kind: 'bool', key: 'noclipEnabled', label: 'No-Clip On-Rails', tooltip: 'Flies the no-clip camera straight down the avenue at constant speed and altitude for unobstructed visual streaming audits.' },
+      { kind: 'range', key: 'noclipSpeedKmh', label: 'No-Clip Speed (km/h)', min: 20, max: 800, step: 5, tooltip: 'Target horizontal speed (km/h) for No-Clip On-Rails mode.' },
+      { kind: 'range', key: 'noclipAltitudeM', label: 'No-Clip Altitude (m)', min: 2, max: 280, step: 1, tooltip: 'Fixed altitude (m) maintained during No-Clip On-Rails flight.' },
     ],
   },
   {
@@ -474,27 +482,28 @@ const SECTIONS: SectionDef[] = [
       {
         kind: 'select',
         key: 'aspectPreset',
+        tooltip: 'Switches between vertical 9:16 Reels (1080×1920) and Landscape 16:9 framing for cinematic flyby playback and recording.',
         label: 'Format',
         options: [
           { value: 'reels-9-16', label: 'Instagram Reels (9:16 1080×1920)' },
           { value: 'landscape-16-9', label: 'Landscape (16:9)' },
         ],
       },
-      { kind: 'range', key: 'durationSeconds', label: 'Duration (s)', min: 18, max: 60, step: 1 },
-      { kind: 'range', key: 'skylineHeightAboveRoofs', label: 'Skyline Height Above Roofs (m)', min: 40, max: 180, step: 5 },
-      { kind: 'range', key: 'streetAltitude', label: 'Street Altitude (m)', min: 1.8, max: 3.0, step: 0.1 },
-      { kind: 'range', key: 'storefrontStandoff', label: 'Storefront Standoff (m)', min: 3.0, max: 6.5, step: 0.25 },
-      { kind: 'range', key: 'windowClimbStandoff', label: 'Window Climb Standoff (m)', min: 6.0, max: 15.0, step: 0.5 },
-      { kind: 'bool', key: 'fovBreathing', label: 'FOV Breathing' },
-      { kind: 'range', key: 'fovBreathAmount', label: 'FOV Breath Amount', min: 0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'maxBankDeg', label: 'Max Bank Angle (°)', min: 0, max: 4, step: 0.1 },
-      { kind: 'range', key: 'cameraDamping', label: 'Camera Damping', min: 2, max: 14, step: 0.5 },
-      { kind: 'range', key: 'gimbalDrift', label: 'Gimbal Drift (m)', min: 0, max: 0.05, step: 0.005 },
-      { kind: 'bool', key: 'loop', label: 'Loop Playback' },
-      { kind: 'range', key: 'heroSeedOffset', label: 'Hero Tower Pick', min: 0, max: 5, step: 1, repack: true },
-      { kind: 'range', key: 'reelsFov', label: 'Reels FOV (°)', min: 45, max: 95, step: 1 },
-      { kind: 'range', key: 'recordFps', label: 'Record FPS', min: 30, max: 60, step: 15 },
-      { kind: 'range', key: 'videoBitrateMbps', label: 'Bitrate (Mbps)', min: 6, max: 30, step: 1 },
+      { kind: 'range', key: 'durationSeconds', label: 'Duration (s)', min: 18, max: 60, step: 1, tooltip: 'Total runtime (s) of the 4-act cinematic camera spline flyby.' },
+      { kind: 'range', key: 'skylineHeightAboveRoofs', label: 'Skyline Height Above Roofs (m)', min: 40, max: 180, step: 5, tooltip: 'Clearance altitude (m) above nearby skyscraper roofs during Act III/IV aerial sweep.' },
+      { kind: 'range', key: 'streetAltitude', label: 'Street Altitude (m)', min: 1.8, max: 3.0, step: 0.1, tooltip: 'Eye-level camera height (m) during Act I street/storefront tracking shot.' },
+      { kind: 'range', key: 'storefrontStandoff', label: 'Storefront Standoff (m)', min: 3.0, max: 6.5, step: 0.25, tooltip: 'Lateral distance (m) from ground-floor retail facades during Act I.' },
+      { kind: 'range', key: 'windowClimbStandoff', label: 'Window Climb Standoff (m)', min: 6.0, max: 15.0, step: 0.5, tooltip: 'Distance (m) from the hero tower facade during Act II vertical climb.' },
+      { kind: 'bool', key: 'fovBreathing', label: 'FOV Breathing', tooltip: 'Enables subtle organic FOV breathing across cinematic transitions.' },
+      { kind: 'range', key: 'fovBreathAmount', label: 'FOV Breath Amount', min: 0, max: 1.5, step: 0.05, tooltip: 'Amplitude (°) of subtle FOV oscillation when FOV Breathing is enabled.' },
+      { kind: 'range', key: 'maxBankDeg', label: 'Max Bank Angle (°)', min: 0, max: 4, step: 0.1, tooltip: 'Maximum camera roll banking angle (°) during sweeping turns.' },
+      { kind: 'range', key: 'cameraDamping', label: 'Camera Damping', min: 2, max: 14, step: 0.5, tooltip: 'Exponential smoothing rate for cinematic camera position and orientation.' },
+      { kind: 'range', key: 'gimbalDrift', label: 'Gimbal Drift (m)', min: 0, max: 0.05, step: 0.005, tooltip: 'Tiny handheld gimbal drift amplitude (m) for realistic drone feel.' },
+      { kind: 'bool', key: 'loop', label: 'Loop Playback', tooltip: 'Automatically restarts the flyby from Act I when it finishes.' },
+      { kind: 'range', key: 'heroSeedOffset', label: 'Hero Tower Pick', min: 0, max: 5, step: 1, repack: true, tooltip: 'Offsets deterministic hero tower selection (0–5) to showcase different Art Deco landmarks. Repacks flyby route.' },
+      { kind: 'range', key: 'reelsFov', label: 'Reels FOV (°)', min: 45, max: 95, step: 1, tooltip: 'Base vertical field of view (°) used during 9:16 Reels framing.' },
+      { kind: 'range', key: 'recordFps', label: 'Record FPS', min: 30, max: 60, step: 15, tooltip: 'Capture frame rate (30 or 60 FPS) when recording flyby video.' },
+      { kind: 'range', key: 'videoBitrateMbps', label: 'Bitrate (Mbps)', min: 6, max: 30, step: 1, tooltip: 'Target MediaRecorder video bitrate (Mbps). Higher bitrate preserves fine masonry detail at larger file sizes.' },
     ],
   },
   {
@@ -502,27 +511,27 @@ const SECTIONS: SectionDef[] = [
     title: 'Streaming & Pop-In Protection',
     toggleKey: 'ditherFadeEnabled',
     controls: [
-      { kind: 'range', key: 'chunkLoadRadius', label: 'LOD0 Hero Radius (m)', min: 100, max: 900, step: 10 },
-      { kind: 'range', key: 'streetDetailRadius', label: 'Street Detail Radius (m)', min: 80, max: 350, step: 10, requiresRebuild: true },
-      { kind: 'range', key: 'outerDetailRadius', label: 'Outer Relief Radius (m)', min: 60, max: 300, step: 10, requiresRebuild: true },
-      { kind: 'range', key: 'outerDetailPadding', label: 'Outer Detail Padding (m)', min: 0, max: 100, step: 5, requiresRebuild: true },
-      { kind: 'range', key: 'parkedCarRenderRadius', label: 'Parked Car Radius (m)', min: 60, max: 350, step: 10, requiresRebuild: true },
-      { kind: 'bool', key: 'frustumCullChunks', label: 'Frustum Cull Chunks' },
-      { kind: 'bool', key: 'quadrantCullingEnabled', label: '4-Quadrant Pool Culling', requiresRebuild: true },
-      { kind: 'bool', key: 'chunkShellDitherEnabled', label: 'Chunk Shell Dither (+15 programs)' },
-      { kind: 'range', key: 'chunkFadeDuration', label: 'Chunk Fade Duration (s)', min: 0.1, max: 4.0, step: 0.05 },
-      { kind: 'bool', key: 'shaderWindowTrim', label: 'Shader Window Trim' },
-      { kind: 'bool', key: 'analyticalMasonryRelief', label: 'Analytical Masonry Relief' },
-      { kind: 'bool', key: 'vertexGeoMorphEnabled', label: 'Vertex Geo-Morph LOD' },
-      { kind: 'select', key: 'lodFadeMode', label: 'LOD Fade Mode (L)', options: [
+      { kind: 'range', key: 'chunkLoadRadius', label: 'LOD0 Hero Radius (m)', min: 100, max: 900, step: 10, tooltip: 'Radius (m) around the gameplay camera where full-detail LOD0 city chunks stream in. Larger radii increase triangle/draw-call load.' },
+      { kind: 'range', key: 'streetDetailRadius', label: 'Street Detail Radius (m)', min: 80, max: 350, step: 10, requiresRebuild: true, tooltip: 'Radius (m) where fine streetscape furniture and curbs are generated inside loaded chunks. Requires rebuild.' },
+      { kind: 'range', key: 'outerDetailRadius', label: 'Outer Relief Radius (m)', min: 60, max: 300, step: 10, requiresRebuild: true, tooltip: 'Radius (m) for outer facade trim/relief detail tiers. Requires rebuild.' },
+      { kind: 'range', key: 'outerDetailPadding', label: 'Outer Detail Padding (m)', min: 0, max: 100, step: 5, requiresRebuild: true, tooltip: 'Extra hysteresis padding (m) preventing outer relief meshes from popping on small camera movements. Requires rebuild.' },
+      { kind: 'range', key: 'parkedCarRenderRadius', label: 'Parked Car Radius (m)', min: 60, max: 350, step: 10, requiresRebuild: true, tooltip: 'Maximum distance (m) from camera where parked sport coupes are included in streamed chunks. Requires rebuild.' },
+      { kind: 'bool', key: 'frustumCullChunks', label: 'Frustum Cull Chunks', tooltip: 'Enables per-chunk frustum culling via uChunkSlotFrustumVisible so off-screen chunks exit early in the vertex shader (shadow pass ignores this).' },
+      { kind: 'bool', key: 'quadrantCullingEnabled', label: '4-Quadrant Pool Culling', requiresRebuild: true, tooltip: 'Splits pooled city geometry into 4 spatial quadrants for tighter CPU/GPU frustum culling. Requires city rebuild.' },
+      { kind: 'bool', key: 'chunkShellDitherEnabled', label: 'Chunk Shell Dither (+15 programs)', tooltip: 'Enables Bayer screen-door dither fade on primary building shells during commit (adds ~15 shader programs and breaks pure Early-Z; keep OFF for strict budgets).' },
+      { kind: 'range', key: 'chunkFadeDuration', label: 'Chunk Fade Duration (s)', min: 0.1, max: 4.0, step: 0.05, tooltip: 'Duration (s) of post-commit chunk detail fade-in. Faster snaps in sooner; slower hides arrival transitions better.' },
+      { kind: 'bool', key: 'shaderWindowTrim', label: 'Shader Window Trim', tooltip: 'Enables analytical 3-layer recessed window jamb/sill shading inside interiorWindows.ts with zero extra geometry.' },
+      { kind: 'bool', key: 'analyticalMasonryRelief', label: 'Analytical Masonry Relief', tooltip: 'Enables world-space horizontal mortar grooves, sill bands, and lintel AO in building shaders at near/mid distance.' },
+      { kind: 'bool', key: 'vertexGeoMorphEnabled', label: 'Vertex Geo-Morph LOD', tooltip: 'In legacy-warp LOD mode, smoothly flattens projecting facade trim depth across the detail fade range to reduce popping.' },
+      { kind: 'select', tooltip: 'Switches prop/trim LOD transitions between Legacy Warp (vertex scale shrink) and AAA Rigid (interleaved gradient noise screen-door dissolve + specular AA, zero geometry warp).', key: 'lodFadeMode', label: 'LOD Fade Mode (L)', options: [
         { value: 'legacy-warp', label: 'LEGACY WARP' },
         { value: 'aaa-rigid', label: 'AAA RIGID' },
       ] },
-      { kind: 'bool', key: 'smoothDetailDither', label: 'Smooth Detail Dither' },
-      { kind: 'range', key: 'detailFadeNear', label: 'Detail Fade Near (m)', min: 60, max: 220, step: 5 },
-      { kind: 'range', key: 'detailFadeFar', label: 'Detail Fade Far (m)', min: 100, max: 300, step: 5 },
-      { kind: 'range', key: 'detailFadeBrightnessFloor', label: 'Detail Fade Brightness Floor', min: 0.4, max: 1.0, step: 0.02 },
-      { kind: 'bool', key: 'deterministicWindowHash', label: 'Deterministic Window Hash', requiresRebuild: true },
+      { kind: 'bool', key: 'smoothDetailDither', label: 'Smooth Detail Dither', tooltip: 'Applies smooth IGN/screen-door distance fading on architectural trim and detail batches across Detail Fade Near–Far.' },
+      { kind: 'range', key: 'detailFadeNear', label: 'Detail Fade Near (m)', min: 60, max: 220, step: 5, tooltip: 'Distance (m) from the gameplay camera where facade trim/detail LOD fade begins.' },
+      { kind: 'range', key: 'detailFadeFar', label: 'Detail Fade Far (m)', min: 100, max: 300, step: 5, tooltip: 'Distance (m) from the gameplay camera where facade trim/detail finishes fading out.' },
+      { kind: 'range', key: 'detailFadeBrightnessFloor', label: 'Detail Fade Brightness Floor', min: 0.4, max: 1.0, step: 0.02, tooltip: 'Minimum brightness anchor used by legacy-warp detail fade so distant trim does not flash dark.' },
+      { kind: 'bool', key: 'deterministicWindowHash', label: 'Deterministic Window Hash', requiresRebuild: true, tooltip: 'Uses fixed world-coordinate hashes for window lit states and blinds so panes never flicker when chunks reload. Requires rebuild.' },
     ],
   },
   {
@@ -530,42 +539,42 @@ const SECTIONS: SectionDef[] = [
     title: 'Far-Horizon Skyline & Haze',
     toggleKey: 'horizonImpostorsEnabled',
     controls: [
-      { kind: 'bool', key: 'infiniteGroundEnabled', label: 'Infinite Avenue Ground' },
-      { kind: 'bool', key: 'impostorShaderDetail', label: 'Impostor Style Shaders' },
-      { kind: 'bool', key: 'impostorEarlyZOrder', label: 'Impostor Early-Z Order' },
-      { kind: 'bool', key: 'impostorFogEnabled', label: 'Impostor Shared Height Fog' },
-      { kind: 'range', key: 'lod1ProxyRadiusM', label: 'LOD1 Proxy Radius (m)', min: 200, max: 800, step: 10, repack: true },
-      { kind: 'range', key: 'horizonRadius', label: 'LOD2 Horizon Radius (m)', min: 1000, max: 2500, step: 50, repack: true },
-      { kind: 'range', key: 'impostorInwardEpsilon', label: 'Impostor Inward Epsilon (m)', min: 0, max: 0.3, step: 0.01, repack: true },
-      { kind: 'range', key: 'impostorLightScale', label: 'Impostor Light Scale', min: 0.4, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'impostorBevelStrength', label: 'Impostor Bevel Relief', min: 0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'impostorVertexAoIntensity', label: 'Impostor Vertex AO', min: 0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'impostorGlassFresnel', label: 'Impostor Glass Fresnel', min: 0, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'impostorGlassSpecular', label: 'Impostor Glass Specular', min: 0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'openGlassArea', label: 'Impostor Open-Glass Area', min: 0.2, max: 1, step: 0.01 },
-      { kind: 'color', key: 'envAmbientLiftColor', label: 'Ambient Lift Color' },
-      { kind: 'range', key: 'envAmbientLiftIntensity', label: 'Ambient Lift Intensity', min: 0, max: 0.5, step: 0.01 },
-      { kind: 'bool', key: 'shadowHeightMapEnabled', label: 'Horizon Shadow Height Map' },
-      { kind: 'select', key: 'shadowHeightResolution', label: 'Shadow Map Resolution', options: [{ value: '256', label: '256 × 256' }, { value: '512', label: '512 × 512' }], repack: true },
-      { kind: 'range', key: 'shadowHeightSoftness', label: 'Macro Shadow Softness (m)', min: 0.5, max: 20, step: 0.5 },
-      { kind: 'range', key: 'shadowHeightStrength', label: 'Macro Shadow Strength', min: 0, max: 1, step: 0.02 },
-      { kind: 'bool', key: 'shadowHeightHandoff', label: 'Real to Horizon Shadow Handoff' },
-      { kind: 'bool', key: 'shaderRooftopsEnabled', label: 'Procedural Rooftops' },
-      { kind: 'range', key: 'parapetShadowStrength', label: 'Rooftop Shadow Strength', min: 0, max: 1, step: 0.05 },
-      { kind: 'range', key: 'rooftopWeathering', label: 'Rooftop Weathering / Grime', min: 0, max: 1.5, step: 0.05 },
-      { kind: 'range', key: 'rooftopClutterDensity', label: 'Rooftop Clutter Density', min: 0, max: 1.5, step: 0.05, requiresRebuild: true },
-      { kind: 'bool', key: 'roofEquipmentEnabled', label: 'Roof HVAC and Bulkheads' },
-      { kind: 'range', key: 'crownUplightIntensity', label: 'Shared Crown Uplight Multiplier', min: 0, max: 2, step: 0.05 },
-      { kind: 'range', key: 'floorBandWeight', label: 'Office Floor Band Weight', min: 0, max: 1, step: 0.05 },
-      { kind: 'range', key: 'nightPodiumBounce', label: 'Shared Night Podium Bounce', min: 0, max: 1, step: 0.02 },
-      { kind: 'range', key: 'farBloomAttenuation', label: 'Far Bloom Retained', min: 0, max: 1, step: 0.05 },
-      { kind: 'range', key: 'shaderLodDistance', label: 'Shader LOD Distance (m)', min: 400, max: 1600, step: 25 },
-      { kind: 'range', key: 'fogStart', label: 'Fog Start (m)', min: 0, max: 500, step: 10 },
-      { kind: 'range', key: 'fogDensity', label: 'Fog Density', min: 0.0002, max: 0.005, step: 0.0001 },
-      { kind: 'range', key: 'heightFogFalloff', label: 'Height Fog Falloff', min: 0, max: 1, step: 0.02 },
-      { kind: 'range', key: 'maxMidFogOpacity', label: 'Max Mid-Fog Opacity', min: 0.2, max: 1.0, step: 0.02 },
-      { kind: 'range', key: 'outerHorizonFadeStart', label: 'Horizon Fade Start (m)', min: 800, max: 2000, step: 25 },
-      { kind: 'range', key: 'outerHorizonFadeEnd', label: 'Horizon Fade End (m)', min: 1000, max: 2500, step: 25 },
+      { kind: 'bool', key: 'infiniteGroundEnabled', label: 'Infinite Avenue Ground', tooltip: 'Renders the infinite avenue ground plane (renderOrder 20, after impostors for Early-Z skipping) seamlessly beyond loaded chunks.' },
+      { kind: 'bool', key: 'impostorShaderDetail', label: 'Impostor Style Shaders', tooltip: 'Enables style-matched Art Deco / Beaux-Arts / International procedural glass, blinds, and night windows on horizon impostors.' },
+      { kind: 'bool', key: 'impostorEarlyZOrder', label: 'Impostor Early-Z Order', tooltip: 'Draws opaque horizon impostors (renderOrder 10) before infinite ground (20) so Early-Z rejects occluded ground pixels.' },
+      { kind: 'bool', key: 'impostorFogEnabled', label: 'Impostor Shared Height Fog', tooltip: 'Applies the exact shared elevation-attenuated height fog formula to horizon impostors so silhouettes blend seamlessly into the skyline.' },
+      { kind: 'range', key: 'lod1ProxyRadiusM', label: 'LOD1 Proxy Radius (m)', min: 200, max: 800, step: 10, repack: true, tooltip: 'Outer radius (m) of the mid-distance LOD1 horizon proxy ring. Repacks impostor buffers.' },
+      { kind: 'range', key: 'horizonRadius', label: 'LOD2 Horizon Radius (m)', min: 1000, max: 2500, step: 50, repack: true, tooltip: 'Outer radius (m) of the far LOD2 horizon skyline ring (up to 2.5km). Larger radii increase distant coverage and ring vertex count.' },
+      { kind: 'range', key: 'impostorInwardEpsilon', label: 'Impostor Inward Epsilon (m)', min: 0, max: 0.3, step: 0.01, repack: true, tooltip: 'Tiny inward inset (m) on impostor walls to eliminate Z-fighting where real LOD0 chunks temporarily overlap impostors during handoff.' },
+      { kind: 'range', key: 'impostorLightScale', label: 'Impostor Light Scale', min: 0.4, max: 2.0, step: 0.05, tooltip: 'Overall brightness calibration multiplier on horizon impostor shading to match real building luminance across the seam.' },
+      { kind: 'range', key: 'impostorBevelStrength', label: 'Impostor Bevel Relief', min: 0, max: 1.5, step: 0.05, tooltip: 'Strength of baked/procedural bevel relief contrast on distant impostor facades.' },
+      { kind: 'range', key: 'impostorVertexAoIntensity', label: 'Impostor Vertex AO', min: 0, max: 1.5, step: 0.05, tooltip: 'Intensity of macro crevice and street-level ambient occlusion baked onto horizon impostor boxes.' },
+      { kind: 'range', key: 'impostorGlassFresnel', label: 'Impostor Glass Fresnel', min: 0, max: 2.0, step: 0.05, tooltip: 'Fresnel sky-reflection gain on International/glass impostor panes to match real parallax window shaders.' },
+      { kind: 'range', key: 'impostorGlassSpecular', label: 'Impostor Glass Specular', min: 0, max: 1.5, step: 0.05, tooltip: 'Specular sun glint multiplier on distant impostor window panes.' },
+      { kind: 'range', key: 'openGlassArea', label: 'Impostor Open-Glass Area', min: 0.2, max: 1, step: 0.01, tooltip: 'Effective unoccluded glass area scaling emissive room brightness on distant impostors to match real window mullion coverage.' },
+      { kind: 'color', key: 'envAmbientLiftColor', label: 'Ambient Lift Color', tooltip: 'Subtle ambient tint lifted into distant horizon impostors to emulate atmospheric airlight bounce.' },
+      { kind: 'range', key: 'envAmbientLiftIntensity', label: 'Ambient Lift Intensity', min: 0, max: 0.5, step: 0.01, tooltip: 'Strength of distant ambient airlight lift on horizon impostors.' },
+      { kind: 'bool', key: 'shadowHeightMapEnabled', label: 'Horizon Shadow Height Map', tooltip: 'Enables the worker-rasterized R16F macro height-map shadow (2km×2km, 8-step sun raymarch) shared across real buildings and horizon impostors.' },
+      { kind: 'select', key: 'shadowHeightResolution', label: 'Shadow Map Resolution', options: [{ value: '256', label: '256 × 256' }, { value: '512', label: '512 × 512' }], repack: true, tooltip: 'Resolution of the centered macro skyline height map (256² = 8m/texel, 512² = 4m/texel default). Repacks worker buffers.' },
+      { kind: 'range', key: 'shadowHeightSoftness', label: 'Macro Shadow Softness (m)', min: 0.5, max: 20, step: 0.5, tooltip: 'Penumbra softness (m) applied to the 8-step horizon shadow raymarch.' },
+      { kind: 'range', key: 'shadowHeightStrength', label: 'Macro Shadow Strength', min: 0, max: 1, step: 0.02, tooltip: 'Maximum occlusion darkening from macro skyline shadows (0 = off, 1 = full darkening).' },
+      { kind: 'bool', key: 'shadowHeightHandoff', label: 'Real to Horizon Shadow Handoff', tooltip: 'Blends real building PCF shadows smoothly into macro height-map shadows across the frustum edge so distant occlusion has no seam.' },
+      { kind: 'bool', key: 'shaderRooftopsEnabled', label: 'Procedural Rooftops', tooltip: 'Renders procedural gravel seams, tar patches, and parapet shadow rings on building rooftops and impostors with zero extra geometry.' },
+      { kind: 'range', key: 'parapetShadowStrength', label: 'Rooftop Shadow Strength', min: 0, max: 1, step: 0.05, tooltip: 'Darkness of rooftop parapet perimeter AO bands.' },
+      { kind: 'range', key: 'rooftopWeathering', label: 'Rooftop Weathering / Grime', min: 0, max: 1.5, step: 0.05, tooltip: 'Intensity of procedural rooftop tar seams, mottling, and drainage grime.' },
+      { kind: 'range', key: 'rooftopClutterDensity', label: 'Rooftop Clutter Density', min: 0, max: 1.5, step: 0.05, requiresRebuild: true, tooltip: 'Spawn density of physical rooftop HVAC boxes, water towers, and bulkheads. Requires city rebuild.' },
+      { kind: 'bool', key: 'roofEquipmentEnabled', label: 'Roof HVAC and Bulkheads', tooltip: 'Toggles rooftop mechanical bulkheads and HVAC units inside generated chunks.' },
+      { kind: 'range', key: 'crownUplightIntensity', label: 'Shared Crown Uplight Multiplier', min: 0, max: 2, step: 0.05, tooltip: 'Shared multiplier for illuminated skyscraper crowns across both real buildings and horizon impostors.' },
+      { kind: 'range', key: 'floorBandWeight', label: 'Office Floor Band Weight', min: 0, max: 1, step: 0.05, tooltip: 'Controls strength of horizontal office floor occupancy banding shared across real buildings and impostors.' },
+      { kind: 'range', key: 'nightPodiumBounce', label: 'Shared Night Podium Bounce', min: 0, max: 1, step: 0.02, tooltip: 'Warm street-level podium bounce rising onto lower impostor walls at night to match real storefront illumination.' },
+      { kind: 'range', key: 'farBloomAttenuation', label: 'Far Bloom Retained', min: 0, max: 1, step: 0.05, tooltip: 'Fraction of emissive window HDR bloom retained at maximum horizon distance so far towers do not over-bloom.' },
+      { kind: 'range', key: 'shaderLodDistance', label: 'Shader LOD Distance (m)', min: 400, max: 1600, step: 25, tooltip: 'Distance threshold (m) where distant impostor shaders simplify fine facade detail.' },
+      { kind: 'range', key: 'fogStart', label: 'Fog Start (m)', min: 0, max: 500, step: 10, tooltip: 'Distance (m) where shared elevation-attenuated height fog begins blending city geometry toward atmospheric haze.' },
+      { kind: 'range', key: 'fogDensity', label: 'Fog Density', min: 0.0002, max: 0.005, step: 0.0001, tooltip: 'Exponential density coefficient of shared height fog.' },
+      { kind: 'range', key: 'heightFogFalloff', label: 'Height Fog Falloff', min: 0, max: 1, step: 0.02, tooltip: 'Controls how quickly fog thins with altitude y so tall tower crowns pierce cleanly above low street haze.' },
+      { kind: 'range', key: 'maxMidFogOpacity', label: 'Max Mid-Fog Opacity', min: 0.2, max: 1.0, step: 0.02, tooltip: 'Upper clamp on mid-distance height fog opacity before the outer horizon sky fade takes over.' },
+      { kind: 'range', key: 'outerHorizonFadeStart', label: 'Horizon Fade Start (m)', min: 800, max: 2000, step: 25, tooltip: 'Distance (m) where horizon impostors start fading cleanly into the sky dome.' },
+      { kind: 'range', key: 'outerHorizonFadeEnd', label: 'Horizon Fade End (m)', min: 1000, max: 2500, step: 25, tooltip: 'Distance (m) where horizon impostors vanish completely into the sky color.' },
     ],
   },
   {
@@ -577,20 +586,22 @@ const SECTIONS: SectionDef[] = [
       {
         kind: 'select',
         key: 'handlingPreset',
+        tooltip: 'Selects a curated BMW chassis/tire/steering preset (switching manual sliders automatically sets Custom).',
         label: 'Handling Preset',
         options: [
           ...HANDLING_PRESETS.map((p) => ({ value: p.id, label: p.label })),
           { value: 'custom', label: 'Custom' },
         ],
       },
-      { kind: 'range', key: 'steerGamma', label: 'Steering Gamma', min: 1.0, max: 2.8, step: 0.05 },
-      { kind: 'range', key: 'speedSensitivity', label: 'Speed Sensitivity', min: 0, max: 1, step: 0.05 },
-      { kind: 'range', key: 'turnInSpeed', label: 'Turn-In Speed', min: 1.5, max: 6.5, step: 0.1 },
-      { kind: 'range', key: 'returnMultiplier', label: 'Return / Counter-Steer Mult', min: 1, max: 4, step: 0.1 },
-      { kind: 'range', key: 'casterAssist', label: 'Caster Self-Steer Assist', min: 0, max: 1, step: 0.05 },
+      { kind: 'range', key: 'steerGamma', label: 'Steering Gamma', min: 1.0, max: 2.8, step: 0.05, tooltip: 'Input curve exponent for steering linearity (higher softens small center movements for high-speed stability).' },
+      { kind: 'range', key: 'speedSensitivity', label: 'Speed Sensitivity', min: 0, max: 1, step: 0.05, tooltip: 'Reduces maximum steering lock smoothly as vehicle speed rises to prevent twitchiness.' },
+      { kind: 'range', key: 'turnInSpeed', label: 'Turn-In Speed', min: 1.5, max: 6.5, step: 0.1, tooltip: 'Rate at which front wheels track toward steering input (higher feels sharper/more darty).' },
+      { kind: 'range', key: 'returnMultiplier', label: 'Return / Counter-Steer Mult', min: 1, max: 4, step: 0.1, tooltip: 'Multiplier speeding up rack return-to-center and counter-steer transitions.' },
+      { kind: 'range', key: 'casterAssist', label: 'Caster Self-Steer Assist', min: 0, max: 1, step: 0.05, tooltip: 'Self-aligning pneumatic caster assist pulling the wheel gently into a slide during oversteer.' },
       {
         kind: 'select',
         key: 'stabilityMode',
+        tooltip: 'Dynamic Stability Control level: DSC ON (strict traction/yaw save), MDM (playful slip), or DSC OFF (full manual control).',
         label: 'Stability Mode',
         options: [
           { value: 'dsc-on', label: 'DSC ON' },
@@ -601,6 +612,7 @@ const SECTIONS: SectionDef[] = [
       {
         kind: 'select',
         key: 'cameraView',
+        tooltip: 'Selects active driving camera rig (Close Chase, Far Chase, Driver Cockpit, or Hood).',
         label: 'Camera Mode (C Driver · B / - Cycle)',
         options: [
           { value: 'close-chase', label: 'Close Chase' },
@@ -609,50 +621,50 @@ const SECTIONS: SectionDef[] = [
           { value: 'hood', label: 'Hood' },
         ],
       },
-      { kind: 'range', key: 'tireGripScale', label: 'Tire Grip Scale', min: 0.5, max: 1.8, step: 0.05 },
-      { kind: 'range', key: 'rearGripScale', label: 'Rear Grip Scale', min: 0.5, max: 1.5, step: 0.02 },
-      { kind: 'range', key: 'handbrakeRearGripMult', label: 'Handbrake Rear Grip', min: 0.15, max: 0.60, step: 0.02 },
-      { kind: 'range', key: 'combinedSlipCoupling', label: 'Combined Slip (k)', min: 0.0, max: 1.2, step: 0.05 },
-      { kind: 'bool', key: 'skidmarksEnabled', label: 'Skidmarks On/Off' },
-      { kind: 'range', key: 'skidmarksOpacity', label: 'Skidmarks Opacity', min: 0.1, max: 1.0, step: 0.05 },
-      { kind: 'bool', key: 'breakablePropsEnabled', label: 'Breakable Street Props' },
-      { kind: 'range', key: 'breakSpeedThresholdKmh', label: 'Break Threshold (km/h)', min: 8, max: 60, step: 1 },
-      { kind: 'range', key: 'impactBleedScale', label: 'Impact Speed Bleed', min: 0.2, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'parkedCarDrag', label: 'Parked Car Drag', min: 0.3, max: 2.0, step: 0.05 },
-      { kind: 'range', key: 'suspensionFrequency', label: 'Suspension Stiffness (Hz)', min: 1.2, max: 3.8, step: 0.1 },
-      { kind: 'range', key: 'suspensionDamping', label: 'Suspension Damping', min: 0.3, max: 1.2, step: 0.05 },
-      { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1 },
-      { kind: 'range', key: 'engineTorqueScale', label: 'Engine Torque Scale', min: 0.5, max: 1.8, step: 0.05 },
-      { kind: 'range', key: 'brakeBiasFront', label: 'Brake Bias Front', min: 0.45, max: 0.85, step: 0.01 },
-      { kind: 'range', key: 'lateralPeakSlipDeg', label: 'Lateral Peak Slip (°)', min: 5, max: 16, step: 0.5 },
-      { kind: 'range', key: 'lateralHighSlipGrip', label: 'High-Slip Grip Retention', min: 0.55, max: 0.98, step: 0.02 },
-      { kind: 'range', key: 'downforceScale', label: 'Aero Downforce Scale', min: 0, max: 1.2, step: 0.02 },
-      { kind: 'range', key: 'digitalTriggerRampMs', label: 'Digital Trigger Ramp (ms)', min: 60, max: 450, step: 10 },
-      { kind: 'range', key: 'stickDeadzone', label: 'Camera Stick Deadzone', min: 0.02, max: 0.25, step: 0.01 },
-      { kind: 'range', key: 'cameraAutoCenterDelay', label: 'Cam Auto-Center (s)', min: 0.4, max: 4.0, step: 0.1 },
-      { kind: 'range', key: 'cameraSpringSpeed', label: 'Cam Spring Speed', min: 2.0, max: 12.0, step: 0.25 },
-      { kind: 'range', key: 'cameraMaxTurnDegPerSec', label: 'Cam Max Turn (°/s)', min: 45, max: 260, step: 5 },
-      { kind: 'range', key: 'cameraSpinDecouple', label: 'Spin-Out Decoupling', min: 0.0, max: 1.0, step: 0.05 },
-      { kind: 'bool', key: 'cameraReverseAutoFlip', label: 'Reverse Auto-Flip' },
-      { kind: 'range', key: 'cameraOrbitSensitivity', label: 'Cam Orbit / Driver Look Sensitivity', min: 0.8, max: 5.0, step: 0.1 },
-      { kind: 'range', key: 'cameraDriftAlign', label: 'Velocity Drift Align', min: 0.0, max: 1.0, step: 0.05 },
-      { kind: 'range', key: 'cameraDynamicFovMax', label: 'Dynamic FOV Max (°)', min: 50, max: 72, step: 1 },
-      { kind: 'range', key: 'driverFov', label: 'Driver FOV (°)', min: 45, max: 85, step: 1 },
-      { kind: 'range', key: 'driverNear', label: 'Driver Near Plane (m)', min: 0.03, max: 0.2, step: 0.005 },
-      { kind: 'range', key: 'driverLookYawLimitDeg', label: 'Driver Yaw Limit (°)', min: 70, max: 140, step: 5 },
-      { kind: 'range', key: 'driverLookPitchMinDeg', label: 'Driver Pitch Min (°)', min: -45, max: 0, step: 1 },
-      { kind: 'range', key: 'driverLookPitchMaxDeg', label: 'Driver Pitch Max (°)', min: 10, max: 55, step: 1 },
-      { kind: 'range', key: 'steeringWheelRatio', label: 'Steering Wheel Ratio', min: 4, max: 16, step: 0.5 },
-      { kind: 'bool', key: 'invertCameraY', label: 'Invert Camera Y' },
-      { kind: 'bool', key: 'headlightsOn', label: 'Headlights (D-Right)' },
-      { kind: 'bool', key: 'showColliders', label: 'Show Live Jolt Colliders' },
-      { kind: 'bool', key: 'colliderShowPlayer', label: '  Show Player Hull & Wheels' },
-      { kind: 'bool', key: 'colliderShowCurbs', label: '  Show Curbs & Sidewalks' },
-      { kind: 'bool', key: 'colliderShowPoles', label: '  Show Poles & Props' },
-      { kind: 'bool', key: 'colliderShowBuildings', label: '  Show Buildings' },
-      { kind: 'bool', key: 'colliderShowParkedCars', label: '  Show Parked Cars' },
-      { kind: 'bool', key: 'colliderShowContacts', label: '  Show CoM & Contacts' },
-      { kind: 'bool', key: 'showHud', label: 'Show Driving HUD' },
+      { kind: 'range', key: 'tireGripScale', label: 'Tire Grip Scale', min: 0.5, max: 1.8, step: 0.05, tooltip: 'Global multiplier on longitudinal and lateral tire friction.' },
+      { kind: 'range', key: 'rearGripScale', label: 'Rear Grip Scale', min: 0.5, max: 1.5, step: 0.02, tooltip: 'Independent rear axle grip multiplier (lower induces easier power oversteer/drifting).' },
+      { kind: 'range', key: 'handbrakeRearGripMult', label: 'Handbrake Rear Grip', min: 0.15, max: 0.60, step: 0.02, tooltip: 'Rear grip fraction retained while holding the handbrake.' },
+      { kind: 'range', key: 'combinedSlipCoupling', label: 'Combined Slip (k)', min: 0.0, max: 1.2, step: 0.05, tooltip: 'Couples braking/throttle slip with cornering grip (friction circle falloff; 0 disables coupling).' },
+      { kind: 'bool', key: 'skidmarksEnabled', label: 'Skidmarks On/Off', tooltip: 'Renders persistent tire skidmark ribbons on asphalt when wheels lock or slip.' },
+      { kind: 'range', key: 'skidmarksOpacity', label: 'Skidmarks Opacity', min: 0.1, max: 1.0, step: 0.05, tooltip: 'Maximum alpha darkness of rendered tire skidmarks.' },
+      { kind: 'bool', key: 'breakablePropsEnabled', label: 'Breakable Street Props', tooltip: 'Allows dynamic street props (lamps, hydrants, bins, signs) to break loose on high-speed impact.' },
+      { kind: 'range', key: 'breakSpeedThresholdKmh', label: 'Break Threshold (km/h)', min: 8, max: 60, step: 1, tooltip: 'Minimum vehicle speed (km/h) required to shear breakable street props off their mounts.' },
+      { kind: 'range', key: 'impactBleedScale', label: 'Impact Speed Bleed', min: 0.2, max: 2.0, step: 0.05, tooltip: 'Scales how much momentum is scrubbed from the player car when smashing breakable props.' },
+      { kind: 'range', key: 'parkedCarDrag', label: 'Parked Car Drag', min: 0.3, max: 2.0, step: 0.05, tooltip: 'Linear/angular damping on knocked parked cars so they settle naturally instead of sliding forever.' },
+      { kind: 'range', key: 'suspensionFrequency', label: 'Suspension Stiffness (Hz)', min: 1.2, max: 3.8, step: 0.1, tooltip: 'Natural spring stiffness (Hz) of the four-corner Jolt vehicle suspension.' },
+      { kind: 'range', key: 'suspensionDamping', label: 'Suspension Damping', min: 0.3, max: 1.2, step: 0.05, tooltip: 'Critical damping ratio controlling rebound oscillation after curbs and bumps.' },
+      { kind: 'range', key: 'antiRollStiffness', label: 'Anti-Roll Bar Scale', min: 0.2, max: 2.0, step: 0.1, tooltip: 'Anti-roll bar stiffness resisting body roll during hard cornering.' },
+      { kind: 'range', key: 'engineTorqueScale', label: 'Engine Torque Scale', min: 0.5, max: 1.8, step: 0.05, tooltip: 'Multiplier on engine torque curve output across all gears.' },
+      { kind: 'range', key: 'brakeBiasFront', label: 'Brake Bias Front', min: 0.45, max: 0.85, step: 0.01, tooltip: 'Fraction of total braking force directed to the front axle (higher adds stability; lower aids turn-in rotation).' },
+      { kind: 'range', key: 'lateralPeakSlipDeg', label: 'Lateral Peak Slip (°)', min: 5, max: 16, step: 0.5, tooltip: 'Tire slip angle (°) where peak cornering force is generated.' },
+      { kind: 'range', key: 'lateralHighSlipGrip', label: 'High-Slip Grip Retention', min: 0.55, max: 0.98, step: 0.02, tooltip: 'Fraction of peak grip preserved past the peak slip angle during deep slides.' },
+      { kind: 'range', key: 'downforceScale', label: 'Aero Downforce Scale', min: 0, max: 1.2, step: 0.02, tooltip: 'Speed-squared aerodynamic downforce pressing tires harder into asphalt at high speed.' },
+      { kind: 'range', key: 'digitalTriggerRampMs', label: 'Digital Trigger Ramp (ms)', min: 60, max: 450, step: 10, tooltip: 'Ramp time (ms) for keyboard/digital throttle and brake inputs to reach full lock.' },
+      { kind: 'range', key: 'stickDeadzone', label: 'Camera Stick Deadzone', min: 0.02, max: 0.25, step: 0.01, tooltip: 'Radial deadzone ignoring minor analog stick drift on camera orbit input.' },
+      { kind: 'range', key: 'cameraAutoCenterDelay', label: 'Cam Auto-Center (s)', min: 0.4, max: 4.0, step: 0.1, tooltip: 'Seconds after manual camera orbit input before chase camera swings back behind the car.' },
+      { kind: 'range', key: 'cameraSpringSpeed', label: 'Cam Spring Speed', min: 2.0, max: 12.0, step: 0.25, tooltip: 'Spring responsiveness keeping the chase camera aligned with the car trajectory.' },
+      { kind: 'range', key: 'cameraMaxTurnDegPerSec', label: 'Cam Max Turn (°/s)', min: 45, max: 260, step: 5, tooltip: 'Maximum angular speed (°/s) allowed for automatic chase camera swing.' },
+      { kind: 'range', key: 'cameraSpinDecouple', label: 'Spin-Out Decoupling', min: 0.0, max: 1.0, step: 0.05, tooltip: 'Damps camera rotation during rapid spin-outs so the horizon stays readable.' },
+      { kind: 'bool', key: 'cameraReverseAutoFlip', label: 'Reverse Auto-Flip', tooltip: 'Automatically swings chase camera around to face backward when reversing.' },
+      { kind: 'range', key: 'cameraOrbitSensitivity', label: 'Cam Orbit / Driver Look Sensitivity', min: 0.8, max: 5.0, step: 0.1, tooltip: 'Mouse/right-stick orbit and cockpit look sensitivity.' },
+      { kind: 'range', key: 'cameraDriftAlign', label: 'Velocity Drift Align', min: 0.0, max: 1.0, step: 0.05, tooltip: 'Blends chase camera target between car heading (0) and velocity vector (1) during drifts.' },
+      { kind: 'range', key: 'cameraDynamicFovMax', label: 'Dynamic FOV Max (°)', min: 50, max: 72, step: 1, tooltip: 'Maximum FOV (°) reached at top speed for enhanced sense of speed.' },
+      { kind: 'range', key: 'driverFov', label: 'Driver FOV (°)', min: 45, max: 85, step: 1, tooltip: 'Fixed vertical field of view (°) used inside Driver Cockpit camera mode.' },
+      { kind: 'range', key: 'driverNear', label: 'Driver Near Plane (m)', min: 0.03, max: 0.2, step: 0.005, tooltip: 'Near clip plane (m) inside Driver Cockpit view so dashboard/steering wheel never clip.' },
+      { kind: 'range', key: 'driverLookYawLimitDeg', label: 'Driver Yaw Limit (°)', min: 70, max: 140, step: 5, tooltip: 'Maximum left/right head turn angle (°) in Driver Cockpit view.' },
+      { kind: 'range', key: 'driverLookPitchMinDeg', label: 'Driver Pitch Min (°)', min: -45, max: 0, step: 1, tooltip: 'Lowest downward head look angle (°) in Driver Cockpit view.' },
+      { kind: 'range', key: 'driverLookPitchMaxDeg', label: 'Driver Pitch Max (°)', min: 10, max: 55, step: 1, tooltip: 'Highest upward head look angle (°) in Driver Cockpit view.' },
+      { kind: 'range', key: 'steeringWheelRatio', label: 'Steering Wheel Ratio', min: 4, max: 16, step: 0.5, tooltip: 'Visual cockpit wheel rotation ratio relative to front road wheel angle.' },
+      { kind: 'bool', key: 'invertCameraY', label: 'Invert Camera Y', tooltip: 'Inverts vertical mouse/stick look axis in driving cameras.' },
+      { kind: 'bool', key: 'headlightsOn', label: 'Headlights (D-Right)', tooltip: 'Toggles player vehicle HDR headlights and beams (D-Right shortcut).' },
+      { kind: 'bool', key: 'showColliders', label: 'Show Live Jolt Colliders', tooltip: 'Renders live JoltPhysics wireframe colliders synced directly from bodyInterface poses (debug draw cost when ON).' },
+      { kind: 'bool', key: 'colliderShowPlayer', label: '  Show Player Hull & Wheels', tooltip: 'Includes the player tapered 16-vertex ConvexHullShape and wheel raycasts in collider wireframe debug view.' },
+      { kind: 'bool', key: 'colliderShowCurbs', label: '  Show Curbs & Sidewalks', tooltip: 'Includes inward 45° beveled curb ramps and raised sidewalk boxes in collider wireframe view.' },
+      { kind: 'bool', key: 'colliderShowPoles', label: '  Show Poles & Props', tooltip: 'Includes streetlamp, traffic signal, hydrant, bin, and tree trunk cylinders in collider wireframe view.' },
+      { kind: 'bool', key: 'colliderShowBuildings', label: '  Show Buildings', tooltip: 'Includes static building massing box colliders in collider wireframe view.' },
+      { kind: 'bool', key: 'colliderShowParkedCars', label: '  Show Parked Cars', tooltip: 'Includes parked sport coupe dynamic/sleeping rigid bodies in collider wireframe view.' },
+      { kind: 'bool', key: 'colliderShowContacts', label: '  Show CoM & Contacts', tooltip: 'Displays center-of-mass marker and recent collision contact impulse points.' },
+      { kind: 'bool', key: 'showHud', label: 'Show Driving HUD', tooltip: 'Shows or hides the driving speedometer, gear, RPM, and tachometer overlay.' },
     ],
   },
   {
@@ -664,39 +676,40 @@ const SECTIONS: SectionDef[] = [
       {
         kind: 'select',
         key: 'softnessPreset',
+        tooltip: 'Selects a curated chassis deformation stiffness preset (manual edits switch to Custom).',
         label: 'Softness Preset',
         options: [
           ...SOFTNESS_PRESETS.map((p) => ({ value: p.id, label: p.label })),
           { value: 'custom', label: 'Custom' },
         ],
       },
-      { kind: 'bool', key: 'repairOnReset', label: 'Repair on Reset [R]' },
-      { kind: 'bool', key: 'showCageDebug', label: 'Show Cage Nodes (Click Node · WASD / D-pad · Shift+W/S Z)' },
-      { kind: 'range', key: 'partDetachSpeedKmh', label: '2nd-Hit Detach Speed (km/h)', min: 20, max: 140, step: 1 },
-      { kind: 'range', key: 'partBendMinSpeedKmh', label: 'Part Bend Min Speed (km/h)', min: 5, max: 60, step: 1 },
-      { kind: 'range', key: 'partHitMargin', label: 'Part Hit Margin (m)', min: 0, max: 0.6, step: 0.02 },
-      { kind: 'range', key: 'manualNodeMoveSpeed', label: 'Manual Node Move Speed (m/s)', min: 0.1, max: 3.0, step: 0.05 },
-      { kind: 'bool', key: 'parkedCarDamageEnabled', label: 'Parked Car Damage & Parts' },
-      { kind: 'bool', key: 'glassSmashEnabled', label: 'Glass Smashing (Pillars / Supports)' },
-      { kind: 'range', key: 'glassSmashMinSpeedKmh', label: 'Glass Smash Min Speed (km/h)', min: 5, max: 80, step: 1 },
-      { kind: 'range', key: 'glassBreakDeformation', label: 'Glass Break Deformation (m)', min: 0.01, max: 0.2, step: 0.005 },
-      { kind: 'range', key: 'glassShardCount', label: 'Glass Shards per Pane', min: 2, max: 24, step: 1 },
+      { kind: 'bool', key: 'repairOnReset', label: 'Repair on Reset [R]', tooltip: 'Automatically restores bent/detached body panels and smashed glass when pressing [R] to reset the car.' },
+      { kind: 'bool', key: 'showCageDebug', label: 'Show Cage Nodes (Click Node · WASD / D-pad · Shift+W/S Z)', tooltip: 'Visualizes deformable soft-body cage nodes; click any node to manually pull/push dents (debug overlay cost).' },
+      { kind: 'range', key: 'partDetachSpeedKmh', label: '2nd-Hit Detach Speed (km/h)', min: 20, max: 140, step: 1, tooltip: 'Minimum impact speed (km/h) required to detach an already-bent body panel on a second hit.' },
+      { kind: 'range', key: 'partBendMinSpeedKmh', label: 'Part Bend Min Speed (km/h)', min: 5, max: 60, step: 1, tooltip: 'Minimum impact speed (km/h) required to initially bend/dent a vehicle body panel.' },
+      { kind: 'range', key: 'partHitMargin', label: 'Part Hit Margin (m)', min: 0, max: 0.6, step: 0.02, tooltip: 'Bounding margin (m) around each panel when routing impact impulses to detachable parts.' },
+      { kind: 'range', key: 'manualNodeMoveSpeed', label: 'Manual Node Move Speed (m/s)', min: 0.1, max: 3.0, step: 0.05, tooltip: 'Translation speed (m/s) when dragging/nudging selected cage nodes with WASD / D-pad.' },
+      { kind: 'bool', key: 'parkedCarDamageEnabled', label: 'Parked Car Damage & Parts', tooltip: 'Enables soft-body denting and detachable panels on collided parked sport coupes.' },
+      { kind: 'bool', key: 'glassSmashEnabled', label: 'Glass Smashing (Pillars / Supports)', tooltip: 'Allows windshield and side windows to shatter when supporting pillars deform past threshold.' },
+      { kind: 'range', key: 'glassSmashMinSpeedKmh', label: 'Glass Smash Min Speed (km/h)', min: 5, max: 80, step: 1, tooltip: 'Minimum collision speed (km/h) that can trigger glass shattering.' },
+      { kind: 'range', key: 'glassBreakDeformation', label: 'Glass Break Deformation (m)', min: 0.01, max: 0.2, step: 0.005, tooltip: 'Supporting-node deformation threshold (m) required to crack and smash a glass pane.' },
+      { kind: 'range', key: 'glassShardCount', label: 'Glass Shards per Pane', min: 2, max: 24, step: 1, tooltip: 'Number of physical/visual glass shards spawned per shattered window pane.' },
     ],
   },
   {
     id: 'audio',
     title: 'Vehicle Audio (BMW I6 Worklet)',
     controls: [
-      { kind: 'bool', key: 'muted', label: 'Mute Audio (M)' },
-      { kind: 'range', key: 'masterVolume', label: 'Master Volume', min: 0, max: 1.2, step: 0.02 },
-      { kind: 'range', key: 'engineMix', label: 'Engine / Intake Mix', min: 0, max: 1.4, step: 0.02 },
-      { kind: 'range', key: 'exhaustMix', label: 'Exhaust / Burble Mix', min: 0, max: 1.4, step: 0.02 },
-      { kind: 'range', key: 'turboMix', label: 'Turbo / BOV Mix', min: 0, max: 1.4, step: 0.02 },
-      { kind: 'range', key: 'tyreMix', label: 'Tyres / Road Mix', min: 0, max: 1.4, step: 0.02 },
-      { kind: 'range', key: 'brakeMix', label: 'Brakes / ABS Mix', min: 0, max: 1.4, step: 0.02 },
-      { kind: 'range', key: 'canyonMix', label: 'Canyon Reverb Mix', min: 0, max: 1.4, step: 0.02 },
-      { kind: 'range', key: 'impactMix', label: 'Crash / Metal Impact Mix', min: 0, max: 1.5, step: 0.02 },
-      { kind: 'range', key: 'glassMix', label: 'Glass Smash Mix', min: 0, max: 1.5, step: 0.02 },
+      { kind: 'bool', key: 'muted', label: 'Mute Audio (M)', tooltip: 'Mutes all procedural BMW I6 AudioWorklet synthesis and impact SFX (hotkey M).' },
+      { kind: 'range', key: 'masterVolume', label: 'Master Volume', min: 0, max: 1.2, step: 0.02, tooltip: 'Master gain level applied to all procedural vehicle audio buses.' },
+      { kind: 'range', key: 'engineMix', label: 'Engine / Intake Mix', min: 0, max: 1.4, step: 0.02, tooltip: 'Relative volume of inline-6 engine harmonics and intake induction growl.' },
+      { kind: 'range', key: 'exhaustMix', label: 'Exhaust / Burble Mix', min: 0, max: 1.4, step: 0.02, tooltip: 'Relative volume of exhaust note, overrun crackles, and throttle-lift burbles.' },
+      { kind: 'range', key: 'turboMix', label: 'Turbo / BOV Mix', min: 0, max: 1.4, step: 0.02, tooltip: 'Relative volume of turbocharger spool whistle and blow-off valve flutter.' },
+      { kind: 'range', key: 'tyreMix', label: 'Tyres / Road Mix', min: 0, max: 1.4, step: 0.02, tooltip: 'Relative volume of tire scrubbing, slip squeal, and rolling road noise.' },
+      { kind: 'range', key: 'brakeMix', label: 'Brakes / ABS Mix', min: 0, max: 1.4, step: 0.02, tooltip: 'Relative volume of brake pad bite and ABS pulsing chatter.' },
+      { kind: 'range', key: 'canyonMix', label: 'Canyon Reverb Mix', min: 0, max: 1.4, step: 0.02, tooltip: 'Wet mix of procedural skyscraper street-canyon reflection reverb.' },
+      { kind: 'range', key: 'impactMix', label: 'Crash / Metal Impact Mix', min: 0, max: 1.5, step: 0.02, tooltip: 'Relative volume of metallic crunch and curb/pole collision thuds.' },
+      { kind: 'range', key: 'glassMix', label: 'Glass Smash Mix', min: 0, max: 1.5, step: 0.02, tooltip: 'Relative volume of window shatter and cascading shard SFX.' },
     ],
   },
   {
@@ -706,8 +719,8 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'unifiedCorners',
     toggleRequiresRebuild: true,
     controls: [
-      { kind: 'bool', key: 'seamCalibrationMode', label: 'Seam Calibration Mode' },
-      { kind: 'bool', key: 'wireframeMode', label: 'Wireframe Visualizer' },
+      { kind: 'bool', key: 'seamCalibrationMode', label: 'Seam Calibration Mode', tooltip: 'Freezes streaming/fog/bloom/ACES for repeatable pixel-exact LOD0-vs-LOD1 seam calibration captures.' },
+      { kind: 'bool', key: 'wireframeMode', label: 'Wireframe Visualizer', tooltip: 'Renders city geometry in wireframe overlay to inspect triangle density, hidden-face stripping, and corner joinery.' },
     ],
     hasOverlapButton: true,
   },
@@ -719,6 +732,7 @@ const SECTIONS: SectionDef[] = [
       {
         kind: 'select',
         key: 'debugFpsCap',
+        tooltip: 'Throttles the animation loop to a fixed FPS cap (60/30/20) for low-power testing or frame-pacing stress tests.',
         label: 'Debug FPS Cap',
         options: [
           { value: 'uncapped', label: 'Uncapped' },
@@ -1099,11 +1113,41 @@ const STYLES = /* css */ `
     padding: 4px 6px;
     font-size: 10px;
   }
+  #debug-tooltip-popover {
+    position: fixed;
+    z-index: 10050;
+    box-sizing: border-box;
+    max-width: 280px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.97);
+    color: #e2e8f0;
+    border: 1px solid rgba(96, 165, 250, 0.38);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 11px;
+    line-height: 1.42;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(0, 2px, 0);
+    transition: opacity 0.06s ease-out;
+  }
+  #debug-tooltip-popover.visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  .dd-has-tooltip {
+    cursor: help;
+  }
 `;
+
+export const DEBUG_MENU_SECTIONS: ReadonlyArray<SectionDef> = SECTIONS;
 
 export class DebugMenu {
   private readonly root: HTMLDivElement;
   private readonly styleEl: HTMLStyleElement;
+  private readonly tooltipEl: HTMLDivElement;
+  private activeTooltipTarget: HTMLElement | null = null;
   private readonly callbacks: DebugMenuCallbacks;
   private isOpen = false;
   private autoRebuild = true;
@@ -1136,6 +1180,12 @@ export class DebugMenu {
     this.styleEl.textContent = STYLES;
     document.head.appendChild(this.styleEl);
 
+    this.tooltipEl = document.createElement('div');
+    this.tooltipEl.id = 'debug-tooltip-popover';
+    this.tooltipEl.setAttribute('role', 'tooltip');
+    this.tooltipEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(this.tooltipEl);
+
     this.root = document.createElement('div');
     this.root.id = 'debug-drawer';
     this.buildDOM();
@@ -1143,6 +1193,52 @@ export class DebugMenu {
     document.body.appendChild(this.root);
 
     window.addEventListener('keydown', this.onGlobalKeyDown);
+  }
+
+  private showTooltip(target: HTMLElement, text: string): void {
+    if (!this.isOpen || !text) return;
+    this.activeTooltipTarget = target;
+    this.tooltipEl.textContent = text;
+    this.tooltipEl.setAttribute('aria-hidden', 'false');
+    target.setAttribute('aria-describedby', this.tooltipEl.id);
+    this.tooltipEl.classList.add('visible');
+
+    const rect = target.getBoundingClientRect();
+    const tipRect = this.tooltipEl.getBoundingClientRect();
+    const tipW = tipRect.width || 280;
+    const tipH = tipRect.height || 60;
+    const gap = 10;
+    // Prefer placing cleanly to the left of the RHS debug drawer so it never overlaps controls.
+    const drawerLeft = this.root.getBoundingClientRect().left;
+    let left = Math.min(rect.left, drawerLeft) - tipW - gap;
+    if (left < 8) {
+      left = Math.min(window.innerWidth - tipW - 8, Math.max(8, rect.left));
+    }
+    let top = rect.top + (rect.height - tipH) * 0.5;
+    top = Math.max(8, Math.min(window.innerHeight - tipH - 8, top));
+    this.tooltipEl.style.left = `${Math.round(left)}px`;
+    this.tooltipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  private hideTooltip(target?: HTMLElement): void {
+    if (target && this.activeTooltipTarget && target !== this.activeTooltipTarget) return;
+    if (this.activeTooltipTarget) {
+      this.activeTooltipTarget.removeAttribute('aria-describedby');
+      this.activeTooltipTarget = null;
+    }
+    this.tooltipEl.classList.remove('visible');
+    this.tooltipEl.setAttribute('aria-hidden', 'true');
+  }
+
+  private bindTooltip(el: HTMLElement, text: string): void {
+    if (!text) return;
+    el.setAttribute('title', text);
+    el.classList.add('dd-has-tooltip');
+    el.addEventListener('pointerenter', () => this.showTooltip(el, text));
+    el.addEventListener('pointerleave', () => this.hideTooltip(el));
+    el.addEventListener('focusin', () => this.showTooltip(el, text));
+    el.addEventListener('focusout', () => this.hideTooltip(el));
+    el.addEventListener('pointerdown', () => this.hideTooltip(el));
   }
 
   toggle(force?: boolean): void {
@@ -1158,6 +1254,9 @@ export class DebugMenu {
     } else if (this.telemetryTimer !== null) {
       window.clearInterval(this.telemetryTimer);
       this.telemetryTimer = null;
+    }
+    if (!this.isOpen) {
+      this.hideTooltip();
     }
   }
 
@@ -1183,6 +1282,8 @@ export class DebugMenu {
       this.telemetryTimer = null;
     }
     window.removeEventListener('keydown', this.onGlobalKeyDown);
+    this.hideTooltip();
+    this.tooltipEl.remove();
     this.root.remove();
     this.styleEl.remove();
   }
@@ -1441,6 +1542,7 @@ export class DebugMenu {
     tab.id = 'debug-drawer-tab';
     tab.type = 'button';
     tab.textContent = '⚙ Debug [H]';
+    tab.setAttribute('title', 'Toggle City Debug Menu (Hotkey: H)');
     tab.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggle();
@@ -1469,6 +1571,7 @@ export class DebugMenu {
       this.autoRebuild = autoCheck.checked;
     });
     autoWrap.append(autoCheck, document.createTextNode('Auto-rebuild'));
+    this.bindTooltip(autoWrap, 'Automatically rebuilds affected city geometry after changing a REBUILD control (debounced). Disable to batch multiple edits before rebuilding.');
     headerTop.append(title, autoWrap);
 
     const toolbar = document.createElement('div');
@@ -1478,6 +1581,7 @@ export class DebugMenu {
     searchInput.type = 'search';
     searchInput.className = 'dd-search';
     searchInput.placeholder = 'Filter settings...';
+    this.bindTooltip(searchInput, 'Filters sections and controls by label or section title. Matching sections auto-expand.');
     searchInput.addEventListener('input', () => {
       const q = searchInput.value.trim().toLowerCase();
       for (const sec of this.sectionCards) {
@@ -1501,6 +1605,7 @@ export class DebugMenu {
     toggleAllBtn.type = 'button';
     toggleAllBtn.className = 'dd-btn';
     toggleAllBtn.textContent = 'All';
+    this.bindTooltip(toggleAllBtn, 'Expands or collapses all Debug Menu sections at once and saves state to localStorage.');
     toggleAllBtn.addEventListener('click', () => {
       const next = !this.sectionCards.every((s) => s.card.classList.contains('expanded'));
       for (const sec of this.sectionCards) {
@@ -1526,6 +1631,7 @@ export class DebugMenu {
       btn.type = 'button';
       btn.className = 'dd-btn dd-preset-btn';
       btn.textContent = preset.label;
+      this.bindTooltip(btn, `Applies the "${preset.label}" lighting, sky, fog, window, and bloom preset in real time.`);
       btn.addEventListener('click', () => {
         applyMoodPreset(preset.id);
         for (const refresh of this.refreshers) refresh();
@@ -1549,6 +1655,7 @@ export class DebugMenu {
     // Scrollable section list
     const body = document.createElement('div');
     body.className = 'dd-body';
+    body.addEventListener('scroll', () => this.hideTooltip(), { passive: true });
 
     for (const section of SECTIONS) {
       const persistKey = section.persistId ?? section.id;
@@ -1586,6 +1693,7 @@ export class DebugMenu {
           }
         });
         sHeader.append(chevron, toggleInput, sTitle, this.makeBadge(section.toggleRequiresRebuild));
+        this.bindTooltip(toggleInput, `Master enable toggle for ${section.title}.${section.toggleRequiresRebuild ? ' Triggers a city rebuild.' : ' Updates live.'}`);
       } else {
         sHeader.append(chevron, sTitle);
       }
@@ -1699,6 +1807,7 @@ export class DebugMenu {
           labelLine.append(left, num);
           wrap.append(slider);
           row.append(labelLine, wrap);
+          this.bindTooltip(row, ctrl.tooltip);
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
         } else if (ctrl.kind === 'bool') {
@@ -1729,6 +1838,7 @@ export class DebugMenu {
           this.refreshers.push(syncState);
 
           row.append(left, chk);
+          this.bindTooltip(row, ctrl.tooltip);
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
         } else if (ctrl.kind === 'color') {
@@ -1755,6 +1865,7 @@ export class DebugMenu {
           this.refreshers.push(syncState);
 
           row.appendChild(picker);
+          this.bindTooltip(row, ctrl.tooltip);
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
         } else if (ctrl.kind === 'select') {
@@ -1810,6 +1921,7 @@ export class DebugMenu {
           this.refreshers.push(syncState);
 
           row.append(lbl, select);
+          this.bindTooltip(row, ctrl.tooltip);
           controls.appendChild(row);
           trackedRows.push({ el: row, label: ctrl.label });
         }
@@ -1821,6 +1933,7 @@ export class DebugMenu {
         balanceBtn.className = 'dd-btn dd-btn-primary';
         balanceBtn.style.width = '100%';
         balanceBtn.textContent = 'Auto-Balance Lighting';
+        this.bindTooltip(balanceBtn, 'Samples the live scene luminance histogram and tunes exposure/ambient fill for balanced daylight or night contrast.');
         balanceBtn.addEventListener('click', async () => {
           balanceBtn.disabled = true;
           balanceBtn.textContent = 'Balancing...';
@@ -1833,6 +1946,7 @@ export class DebugMenu {
           } finally {
             balanceBtn.disabled = false;
             balanceBtn.textContent = 'Auto-Balance Lighting';
+        this.bindTooltip(balanceBtn, 'Samples the live scene luminance histogram and tunes exposure/ambient fill for balanced daylight or night contrast.');
           }
         });
         controls.prepend(balanceBtn);
@@ -2823,7 +2937,35 @@ export class DebugMenu {
         });
 
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
-        controls.append(meshAuditBtn, resultEl, auditOutput, renderInventoryBtn, renderInventoryStatus, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, propAuditBtn, propAuditOut, impDownloads);
+        const inspectorBtn = document.createElement('button');
+        inspectorBtn.type = 'button';
+        inspectorBtn.className = 'dd-btn';
+        inspectorBtn.style.width = '100%';
+        inspectorBtn.style.marginBottom = '6px';
+        const syncInspectorBtn = () => {
+          const active = this.callbacks.getInspectorMode?.() ?? false;
+          inspectorBtn.textContent = active ? 'Exit Inspector / Frustum View [O]' : 'Inspector / Frustum View [O]';
+          inspectorBtn.className = active ? 'dd-btn dd-btn-success' : 'dd-btn dd-btn-primary';
+        };
+        inspectorBtn.addEventListener('click', () => {
+          this.callbacks.onToggleInspectorMode?.();
+          syncInspectorBtn();
+        });
+        this.bindTooltip(inspectorBtn, 'Detaches a no-clip observer camera while keeping ALL culling, LOD fades, streaming, shadows, and shader distances locked to the gameplay camera. Renders the game camera marker and visibility cone.');
+        syncInspectorBtn();
+        this.refreshers.push(syncInspectorBtn);
+
+        this.bindTooltip(meshAuditBtn, 'Counts active meshes, geometries, textures, shadow casters, and draw-call budget breakdown.');
+        this.bindTooltip(renderInventoryBtn, 'Captures a detailed JSON breakdown of normal-frame vs. shadow-rebake draw calls and subsystems.');
+        this.bindTooltip(fpsAuditBtn, 'Temporarily toggles individual rendering features to measure each feature’s Δms, ΔFPS, and ΔCalls cost.');
+        this.bindTooltip(flybyAuditBtn, 'Runs the 4-act cinematic flyby and records per-act average, p99, max frame times, and shader program deltas.');
+        this.bindTooltip(benchBtn, 'Runs the deterministic 24-crossing 400 km/h on-rails benchmark across Jolt, streaming, shadows, and rendering.');
+        this.bindTooltip(benchLegacyBtn, 'Runs a shorter 12-crossing 200 km/h on-rails streaming and frame-pacing benchmark.');
+        this.bindTooltip(benchCopyBtn, 'Copies the most recent intersection benchmark JSON report to the clipboard.');
+        this.bindTooltip(impAuditBtn, 'Captures isolated telephoto archetype comparisons, ToD montages, and handoff filmstrips against NVIDIA FLIP gates.');
+        this.bindTooltip(propAuditBtn, 'Inspects every street-prop InstancedMesh pool for visibility and distance-fade shader configuration.');
+
+        controls.append(inspectorBtn, meshAuditBtn, resultEl, auditOutput, renderInventoryBtn, renderInventoryStatus, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, propAuditBtn, propAuditOut, impDownloads);
         trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 400 kmh impostor pop' });
       }
 
@@ -2850,6 +2992,7 @@ export class DebugMenu {
     dumpBtn.className = 'dd-btn dd-btn-primary';
     dumpBtn.style.flex = '1';
     dumpBtn.textContent = 'Dump JSON';
+    this.bindTooltip(dumpBtn, 'Serializes the complete CITY_CONFIG JSON to the clipboard and console for sharing or saving presets.');
     dumpBtn.addEventListener('click', async () => {
       const json = serializeCityConfig();
       console.log('[CITY_CONFIG DUMP]', json);
@@ -2864,6 +3007,7 @@ export class DebugMenu {
       window.setTimeout(() => {
         dumpBtn.classList.remove('dd-btn-success');
         dumpBtn.textContent = 'Dump JSON';
+    this.bindTooltip(dumpBtn, 'Serializes the complete CITY_CONFIG JSON to the clipboard and console for sharing or saving presets.');
       }, 1800);
     });
 
@@ -2871,6 +3015,7 @@ export class DebugMenu {
     loadBtn.type = 'button';
     loadBtn.className = 'dd-btn';
     loadBtn.textContent = 'Load JSON';
+    this.bindTooltip(loadBtn, 'Imports a saved CITY_CONFIG JSON file (Shift+click to paste JSON text) and syncs all controls.');
 
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -2908,6 +3053,7 @@ export class DebugMenu {
     downloadBtn.type = 'button';
     downloadBtn.className = 'dd-btn';
     downloadBtn.textContent = 'Download';
+    this.bindTooltip(downloadBtn, 'Downloads the current CITY_CONFIG as city-config.json.');
     downloadBtn.addEventListener('click', () => {
       const blob = new Blob([serializeCityConfig()], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -2928,12 +3074,14 @@ export class DebugMenu {
     rebuildBtn.className = 'dd-btn';
     rebuildBtn.style.flex = '1';
     rebuildBtn.textContent = 'Rebuild City';
+    this.bindTooltip(rebuildBtn, 'Forces a full regeneration of all streamed city chunks around the gameplay camera.');
     rebuildBtn.addEventListener('click', () => this.runTimedRebuild());
 
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
     resetBtn.className = 'dd-btn';
     resetBtn.textContent = 'Reset';
+    this.bindTooltip(resetBtn, 'Resets CITY_CONFIG to factory defaults, clears persisted localStorage overrides, and rebuilds the city.');
     resetBtn.addEventListener('click', () => {
       resetCityConfig();
       clearPersistedConfig();
