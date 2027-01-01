@@ -61,11 +61,18 @@ const fpsElement = document.getElementById('fps');
 const config = DEFAULT_CITY_CONFIG;
 restoreCityConfig();
 if (typeof window !== 'undefined') {
-  const lodFadeParam = new URLSearchParams(window.location.search).get('lodFade');
+  const sp = new URLSearchParams(window.location.search);
+  const lodFadeParam = sp.get('lodFade');
   if (lodFadeParam === 'aaa' || lodFadeParam === 'aaa-rigid') {
     CITY_CONFIG.streaming.lodFadeMode = 'aaa-rigid';
   } else if (lodFadeParam === 'legacy' || lodFadeParam === 'legacy-warp') {
     CITY_CONFIG.streaming.lodFadeMode = 'legacy-warp';
+  }
+  const shadowModeParam = sp.get('shadowMode');
+  if (shadowModeParam === 'legacy') {
+    CITY_CONFIG.lighting.shadowMode = 'legacy';
+  } else if (shadowModeParam === 'aaa' || shadowModeParam === 'aaa-extended') {
+    CITY_CONFIG.lighting.shadowMode = 'aaa-extended';
   }
 }
 const streamForwardScratch = new THREE.Vector3(0, 0, 1);
@@ -329,13 +336,21 @@ const drivingHud = new DrivingHud();
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
 const hudLodFadeElement = document.getElementById('hud-lod-fade');
+const hudShadowModeElement = document.getElementById('hud-shadow-mode');
 const syncLodFadeHud = (): void => {
   if (!hudLodFadeElement) return;
   const isRigid = CITY_CONFIG.streaming.lodFadeMode === 'aaa-rigid';
   hudLodFadeElement.textContent = isRigid ? 'LOD Fade: AAA RIGID' : 'LOD Fade: LEGACY WARP';
   hudLodFadeElement.style.color = isRigid ? '#86efac' : '#fcd34d';
 };
+const syncShadowModeHud = (): void => {
+  if (!hudShadowModeElement) return;
+  const isAaa = CITY_CONFIG.lighting.shadowMode === 'aaa-extended';
+  hudShadowModeElement.textContent = isAaa ? 'Shadow: AAA EXT' : 'Shadow: LEGACY';
+  hudShadowModeElement.style.color = isAaa ? '#86efac' : '#fcd34d';
+};
 syncLodFadeHud();
+syncShadowModeHud();
 const sessionSaver = createSessionSaver(camera, () => !driveController.isActive() && !flyby.isActive());
 const hudHintsElement = document.getElementById('hud-hints');
 let lastHudDriveActive: boolean | null = null;
@@ -344,10 +359,10 @@ const updateHudHints = (driving: boolean): void => {
   lastHudDriveActive = driving;
   hudHintsElement.innerHTML = driving
     ? '<div>Drive Mode: WASD / Arrows or ZR/ZL + L-Stick &nbsp;•&nbsp; Space / R / B: Handbrake &nbsp;•&nbsp; F / L3: Horn &nbsp;•&nbsp; R / +: Reset</div>' +
-      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
+      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; K: Shadows &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
       '<div>Cage Debug: Click Node Select &nbsp;•&nbsp; WASD / D-pad: Move X/Y &nbsp;•&nbsp; Shift+W/S or Q/E: Z &nbsp;•&nbsp; Esc: Exit Node Edit &nbsp;•&nbsp; 2nd Hit &gt;50 km/h: Detach Panel</div>'
     : '<div>No-Clip: WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; Q: Down &nbsp;•&nbsp; Shift: Fast</div>' +
-      '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
+      '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; K: Shadows &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
 };
 
 let debugMenuRef: DebugMenu | null = null;
@@ -462,6 +477,15 @@ const onFlybyKey = (event: KeyboardEvent) => {
     updateAnalyticNightUniforms();
     syncLodFadeHud();
     debugMenuRef?.refreshControls();
+    sessionSaver.markConfigDirty();
+  } else if (event.code === 'KeyK') {
+    event.preventDefault();
+    CITY_CONFIG.lighting.shadowMode =
+      CITY_CONFIG.lighting.shadowMode === 'aaa-extended' ? 'legacy' : 'aaa-extended';
+    environment.applyLiveConfig(renderer);
+    syncShadowModeHud();
+    debugMenuRef?.refreshControls();
+    renderer.shadowMap.needsUpdate = true;
     sessionSaver.markConfigDirty();
   } else if (event.code === 'Escape' && flyby.isActive()) {
     flyby.stop();
@@ -739,6 +763,9 @@ const debugMenu = new DebugMenu({
     }
     if (section === 'streaming' && (key === 'lodFadeMode' || key === 'load-json' || key === '*')) {
       syncLodFadeHud();
+    }
+    if (section === 'lighting' && (key === 'shadowMode' || key === 'load-json' || key === '*')) {
+      syncShadowModeHud();
     }
     infiniteGround.applyLiveConfig();
     horizonImpostors.applyLiveConfig();
@@ -1076,6 +1103,14 @@ if (import.meta.env.DEV) {
     debugMenuRef?.refreshControls();
   };
   devWin.__getLodFadeMode = () => CITY_CONFIG.streaming.lodFadeMode;
+  devWin.__setShadowMode = (mode: 'legacy' | 'aaa-extended') => {
+    CITY_CONFIG.lighting.shadowMode = mode;
+    environment.applyLiveConfig(renderer);
+    syncShadowModeHud();
+    debugMenuRef?.refreshControls();
+    renderer.shadowMap.needsUpdate = true;
+  };
+  devWin.__getShadowMode = () => CITY_CONFIG.lighting.shadowMode;
   devWin.__calibration = {
     lodSilhouetteAudit: runLodSilhouetteAudit,
     lodRuntimeSnapshot: () => ({
@@ -2262,12 +2297,14 @@ function animate(now: number): void {
   horizonImpostors.updateTransitionState(now * 0.001, focusPos.x, focusPos.z);
   lastPassTimings.impostorUpdateMs = performance.now() - tImpostorStart;
   FAA_BEACON_UNIFORMS.uTime.value = now * 0.001;
-  const shadowForwardOffsetM = drivingActive ? Math.min(65, streamSpeedMps * (65 / (200 / 3.6))) : 0;
+  const shadowForwardOffsetM = CITY_CONFIG.lighting.shadowMode === 'aaa-extended'
+    ? (drivingActive ? Math.max(85, Math.min(110, streamSpeedMps * 1.4)) : 85)
+    : (drivingActive ? Math.min(65, streamSpeedMps * (65 / (200 / 3.6))) : 0);
   const sunMoved = !seamFrozen && environment.updateShadowTarget(
     focusPos.x,
     focusPos.z,
-    streamForwardScratch.x,
-    streamForwardScratch.z,
+    streamViewForwardScratch.x,
+    streamViewForwardScratch.z,
     shadowForwardOffsetM,
   );
   // Re-bake on the same frame as each texel-snapped target move. The forward-shifted

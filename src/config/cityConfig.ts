@@ -6,6 +6,9 @@ import {
 
 export const SHADOW_HALF_EXTENT = 110;
 export const MAX_SHADOW_FADE_END = SHADOW_HALF_EXTENT - 5;
+export const SHADOW_HALF_EXTENT_AAA = 165;
+export const MAX_SHADOW_FADE_END_AAA = 230;
+export type ShadowMode = 'legacy' | 'aaa-extended';
 export const HLOD_LOD0_HERO_RADIUS_M = 200;
 export const HLOD_LOD1_LOD0_FADE_BAND_M = 35;
 export const HLOD_LOD1_PROXY_RADIUS_M = 420;
@@ -73,6 +76,7 @@ export interface CityRuntimeConfig {
     exposure: number;
     lutEnabled: boolean;
     lutIntensity: number;
+    shadowMode: ShadowMode;
     shadowsEnabled: boolean;
     shadowDarkness: number;
     shadowAutoUpdate: boolean;
@@ -453,6 +457,7 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       exposure: 1.02,
       lutEnabled: true,
       lutIntensity: 1.0,
+      shadowMode: 'aaa-extended',
       shadowsEnabled: true,
       shadowDarkness: 1.0,
       shadowAutoUpdate: false,

@@ -1,6 +1,15 @@
 import * as THREE from 'three';
-import { CITY_CONFIG, getSunAngles, MAX_SHADOW_FADE_END, SHADOW_HALF_EXTENT } from '../config/cityConfig';
+import {
+  CITY_CONFIG,
+  getSunAngles,
+  MAX_SHADOW_FADE_END,
+  MAX_SHADOW_FADE_END_AAA,
+  SHADOW_HALF_EXTENT,
+  SHADOW_HALF_EXTENT_AAA,
+  type ShadowMode,
+} from '../config/cityConfig';
 import { SHADOW_FADE_UNIFORMS } from '../lighting/analyticNightLighting';
+import { HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { type CityConfig, getCellSize } from '../world/config';
 import { AtmosphericSky } from './atmosphericSky';
 import type { FarSunOcclusion } from './skyFlare';
@@ -13,7 +22,8 @@ export interface EnvironmentController {
   updateSky: (camera: THREE.PerspectiveCamera, dt: number, time: number, quietFrame: boolean,
     farOccluded?: FarSunOcclusion) => void;
   /**
-   * Keeps the tight shadow frustum centered on the player, snapped to prevent shimmering.
+   * Keeps the tight shadow frustum centered on the player, snapped to exact texel multiples
+   * with spatial hysteresis so stationary hovering & small mouse turns trigger 0 rebakes.
    * Returns true if the light target actually moved (so the caller can trigger shadowMap.needsUpdate).
    */
   updateShadowTarget: (worldX: number, worldZ: number, forwardX?: number, forwardZ?: number,
@@ -23,17 +33,62 @@ export interface EnvironmentController {
   dispose: () => void;
 }
 
+export interface ShadowModeMetrics {
+  mode: ShadowMode;
+  mapSize: number;
+  halfExtent: number;
+  spanMeters: number;
+  texelSizeMeters: number;
+  snapMeters: number;
+  fadeStart: number;
+  fadeEnd: number;
+  freeFlyLeadMeters: number;
+  bias: number;
+  normalBias: number;
+}
+
+export function getShadowModeMetrics(mode: ShadowMode, maxTextureSize = 4096): ShadowModeMetrics {
+  if (mode === 'legacy') {
+    const mapSize = 2048;
+    const halfExtent = SHADOW_HALF_EXTENT;
+    const texelSizeMeters = (halfExtent * 2) / mapSize;
+    return {
+      mode,
+      mapSize,
+      halfExtent,
+      spanMeters: halfExtent * 2,
+      texelSizeMeters,
+      snapMeters: 223 * texelSizeMeters, // ~23.97 m
+      fadeStart: 60,
+      fadeEnd: 90,
+      freeFlyLeadMeters: 0,
+      bias: -0.0005,
+      normalBias: 0.02,
+    };
+  }
+  const mapSize = Math.min(4096, Math.max(2048, maxTextureSize));
+  const halfExtent = SHADOW_HALF_EXTENT_AAA;
+  const texelSizeMeters = (halfExtent * 2) / mapSize;
+  return {
+    mode,
+    mapSize,
+    halfExtent,
+    spanMeters: halfExtent * 2,
+    texelSizeMeters,
+    snapMeters: Math.max(1, Math.round(28 / texelSizeMeters)) * texelSizeMeters, // ~28 m texel-exact
+    fadeStart: 155,
+    fadeEnd: 215,
+    freeFlyLeadMeters: 85,
+    bias: -0.0004,
+    normalBias: 0.025,
+  };
+}
+
 const horizonColScratch = new THREE.Color();
 
 const SUN_AZIMUTH_RAD = THREE.MathUtils.degToRad(35);
 const SUN_ELEVATION_RAD = THREE.MathUtils.degToRad(32);
 const SUN_DISTANCE = 220;
-const SHADOW_MAP_SIZE = 2048;
-const SHADOW_TEXEL_SIZE = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
-// Snap to exact integer multiples of shadow-map texels so moving across chunks never shimmers shadows.
-// 223 shadow texels = ~23.97m at the 2048² / 220m shadow map. This halves
-// cached-map rebakes while keeping each snap exactly aligned to shadow texels.
-const SHADOW_SNAP_METERS = 223 * SHADOW_TEXEL_SIZE;
 
 export function setupEnvironment(
   scene: THREE.Scene,
@@ -67,18 +122,22 @@ export function setupEnvironment(
     Math.cos(SUN_ELEVATION_RAD) * Math.cos(SUN_AZIMUTH_RAD) * SUN_DISTANCE,
   );
 
+  const maxTexSize = renderer?.capabilities.maxTextureSize ?? 4096;
+  let activeShadowMode: ShadowMode = CITY_CONFIG.lighting.shadowMode;
+  let activeMetrics = getShadowModeMetrics(activeShadowMode, maxTexSize);
+
   const sunLight = new THREE.DirectionalLight(0xfff2dc, 2.5);
   sunLight.position.copy(sunOffset);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(activeMetrics.mapSize, activeMetrics.mapSize);
   sunLight.shadow.camera.near = 25;
-  sunLight.shadow.camera.far = 480;
-  sunLight.shadow.camera.left = -SHADOW_HALF_EXTENT;
-  sunLight.shadow.camera.right = SHADOW_HALF_EXTENT;
-  sunLight.shadow.camera.top = SHADOW_HALF_EXTENT;
-  sunLight.shadow.camera.bottom = -SHADOW_HALF_EXTENT;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.02;
+  sunLight.shadow.camera.far = 560;
+  sunLight.shadow.camera.left = -activeMetrics.halfExtent;
+  sunLight.shadow.camera.right = activeMetrics.halfExtent;
+  sunLight.shadow.camera.top = activeMetrics.halfExtent;
+  sunLight.shadow.camera.bottom = -activeMetrics.halfExtent;
+  sunLight.shadow.bias = activeMetrics.bias;
+  sunLight.shadow.normalBias = activeMetrics.normalBias;
 
   scene.add(sunLight);
   scene.add(sunLight.target);
@@ -88,6 +147,31 @@ export function setupEnvironment(
   let lastSnapX = 0;
   let lastSnapZ = 0;
   SHADOW_FADE_UNIFORMS.uShadowCenter.value.set(0, 0, 0);
+
+  const applyShadowModeGeometry = (mode: ShadowMode, targetRenderer?: THREE.WebGLRenderer): boolean => {
+    const rendererMaxTex = targetRenderer?.capabilities.maxTextureSize ?? maxTexSize;
+    const next = getShadowModeMetrics(mode, rendererMaxTex);
+    const changed = mode !== activeShadowMode || sunLight.shadow.mapSize.x !== next.mapSize;
+    activeShadowMode = mode;
+    activeMetrics = next;
+    HORIZON_SHADOW_UNIFORMS.uShadowMode.value = mode === 'aaa-extended' ? 1.0 : 0.0;
+    if (!changed) return false;
+
+    if (sunLight.shadow.map) {
+      sunLight.shadow.map.dispose();
+      sunLight.shadow.map = null;
+    }
+    sunLight.shadow.mapSize.set(next.mapSize, next.mapSize);
+    sunLight.shadow.camera.left = -next.halfExtent;
+    sunLight.shadow.camera.right = next.halfExtent;
+    sunLight.shadow.camera.top = next.halfExtent;
+    sunLight.shadow.camera.bottom = -next.halfExtent;
+    sunLight.shadow.camera.far = mode === 'aaa-extended' ? 560 : 480;
+    sunLight.shadow.camera.updateProjectionMatrix();
+    sunLight.shadow.bias = next.bias;
+    sunLight.shadow.normalBias = next.normalBias;
+    return true;
+  };
 
   const updateSunVector = () => {
     const angles = getSunAngles();
@@ -132,6 +216,7 @@ export function setupEnvironment(
 
     // Lighting, Hemisphere sky/ground bounce, & PMREM environment parity
     const l = CITY_CONFIG.lighting;
+    const shadowModeChanged = applyShadowModeGeometry(l.shadowMode, targetRenderer);
     sunLight.visible = l.enabled;
     hemiLight.visible = l.enabled;
     ambientLight.visible = l.enabled;
@@ -145,17 +230,34 @@ export function setupEnvironment(
     const shadowToggleChanged = sunLight.castShadow !== l.shadowsEnabled;
     sunLight.castShadow = l.shadowsEnabled;
     sunLight.shadow.intensity = THREE.MathUtils.clamp(l.shadowDarkness, 0, 1);
-    const fadeEnd = THREE.MathUtils.clamp(
-      Number.isFinite(l.shadowFadeEnd) ? l.shadowFadeEnd : MAX_SHADOW_FADE_END,
-      1,
-      MAX_SHADOW_FADE_END,
-    );
-    SHADOW_FADE_UNIFORMS.uShadowFadeEnd.value = fadeEnd;
-    SHADOW_FADE_UNIFORMS.uShadowFadeStart.value = THREE.MathUtils.clamp(
-      Number.isFinite(l.shadowFadeStart) ? l.shadowFadeStart : fadeEnd * (2 / 3),
-      0,
-      fadeEnd - 1,
-    );
+    const maxFade = l.shadowMode === 'aaa-extended' ? MAX_SHADOW_FADE_END_AAA : MAX_SHADOW_FADE_END;
+    const defaultStart = activeMetrics.fadeStart;
+    const defaultEnd = activeMetrics.fadeEnd;
+    if (l.shadowMode === 'aaa-extended') {
+      const fadeEnd = THREE.MathUtils.clamp(
+        Number.isFinite(l.shadowFadeEnd) && l.shadowFadeEnd > 105 ? l.shadowFadeEnd : defaultEnd,
+        1,
+        maxFade,
+      );
+      SHADOW_FADE_UNIFORMS.uShadowFadeEnd.value = fadeEnd;
+      SHADOW_FADE_UNIFORMS.uShadowFadeStart.value = THREE.MathUtils.clamp(
+        Number.isFinite(l.shadowFadeStart) && l.shadowFadeStart > 65 ? l.shadowFadeStart : defaultStart,
+        0,
+        fadeEnd - 1,
+      );
+    } else {
+      const fadeEnd = THREE.MathUtils.clamp(
+        Number.isFinite(l.shadowFadeEnd) ? l.shadowFadeEnd : MAX_SHADOW_FADE_END,
+        1,
+        MAX_SHADOW_FADE_END,
+      );
+      SHADOW_FADE_UNIFORMS.uShadowFadeEnd.value = fadeEnd;
+      SHADOW_FADE_UNIFORMS.uShadowFadeStart.value = THREE.MathUtils.clamp(
+        Number.isFinite(l.shadowFadeStart) ? l.shadowFadeStart : fadeEnd * (2 / 3),
+        0,
+        fadeEnd - 1,
+      );
+    }
     scene.environmentIntensity = l.envMapIntensity * l.ambientFillScale;
 
     updateSunVector();
@@ -170,7 +272,9 @@ export function setupEnvironment(
       targetRenderer.toneMappingExposure = l.exposure;
       targetRenderer.shadowMap.enabled = l.shadowsEnabled;
       targetRenderer.shadowMap.autoUpdate = l.shadowAutoUpdate;
-      if (shadowToggleChanged || sunDirectionChanged) targetRenderer.shadowMap.needsUpdate = true;
+      if (shadowToggleChanged || sunDirectionChanged || shadowModeChanged) {
+        targetRenderer.shadowMap.needsUpdate = true;
+      }
     }
   };
 
@@ -184,13 +288,19 @@ export function setupEnvironment(
     const forwardLength = Math.hypot(forwardX, forwardZ);
     const dirX = forwardLength > 1e-4 ? forwardX / forwardLength : 0;
     const dirZ = forwardLength > 1e-4 ? forwardZ / forwardLength : 1;
-    const anchorX = worldX + dirX * Math.max(0, forwardOffsetM);
-    const anchorZ = worldZ + dirZ * Math.max(0, forwardOffsetM);
-    // The feather must follow the player continuously; only the shadow camera
-    // target is quantized to texels to keep the cached map stable.
+    const effectiveOffset = Math.max(0, forwardOffsetM);
+    const anchorX = worldX + dirX * effectiveOffset;
+    const anchorZ = worldZ + dirZ * effectiveOffset;
+    // The feather follows the snapped/biased anchor continuously so edges stay smooth.
     SHADOW_FADE_UNIFORMS.uShadowCenter.value.set(anchorX, 0, anchorZ);
-    const snapX = Math.round(anchorX / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
-    const snapZ = Math.round(anchorZ / SHADOW_SNAP_METERS) * SHADOW_SNAP_METERS;
+    const snapMeters = activeMetrics.snapMeters;
+    // Spatial hysteresis: only re-snap when moving past 0.85 * snapMeters (~24m at 28m stride)
+    // so stationary hovering and small camera turns (<15°) trigger 0 shadow rebakes.
+    if (Math.hypot(anchorX - lastSnapX, anchorZ - lastSnapZ) < snapMeters * 0.85) {
+      return false;
+    }
+    const snapX = Math.round(anchorX / snapMeters) * snapMeters;
+    const snapZ = Math.round(anchorZ / snapMeters) * snapMeters;
     if (snapX === lastSnapX && snapZ === lastSnapZ) {
       return false;
     }
