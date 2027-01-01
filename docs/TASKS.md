@@ -2,6 +2,10 @@
 
 > **Authoritative metrics:** See the **Current Snapshot** at the top of [STATUS.md](STATUS.md) and active runtime specs in [ARCHITECTURE.md](ARCHITECTURE.md). Completed task notes below retain the measurements recorded when each task landed.
 
+## Recent Completed Work (2027-01-02)
+
+- [x] **Blender GTA IV-style pedestrian character asset:** Added deterministic `scripts/generate_pedestrian.py` (headless Blender 5.3.1) producing `public/assets/characters/pedestrian_hero.glb` (`5,252` tris, `4,432` Blender / `4,532` glTF verts, `9` materials, `23` bones, `6` skinned mesh regions), editable `output/pedestrian_hero.blend`, `output/pedestrian_spec.json`, and JPEG previews `output/previews/pedestrian/01..09`. Five removable regions (`ped_head`, `ped_arm_L/R`, `ped_leg_L/R`) carry `detachable`/`detach_joint` extras with body-side sealed stumps and chain-isolated skin weights. Exported actions: `Walk` (`1.0 s` loop), `Run` (`0.7 s` loop), `EnterCar` (`2.0 s`), `SitCar` (`2.0 s` loop), `ExitCar` (`2.0 s`), `SteerCar` (`2.4 s` loop, hands tracking the coupe rim across `±28°`), `Ragdoll` (`1.5 s` fallback) + `11`-capsule/`66.8 kg` physics proxy metadata and hidden `.blend` `RAGDOLL_PROXIES` constraints. Seated fit against `sports_coupe_hero.glb`: hips `0.05 m` above cushion, boots on `0.28 m` floor, `0.0208 m` roof headroom, `0.0000 m` palm-to-rim error, exact `EnterCar→SitCar→ExitCar` hand-off pose; `0` clamped IK frames. Added `src/characters/pedestrianSpec.ts` and `tests/pedestrianCharacter.test.ts` (independent GLB parser/skinning/animation sampler + hero steering-pivot cross-check). Full suite `52` files / `273` tests, `npm run typecheck`, and `npm run build` pass; no runtime rendering path changed (programs/calls unchanged). See `docs/ARCHITECTURE.md` and `docs/EXPERIMENTS.md`.
+
 ## Recent Completed Work (2027-01-01)
 
 - [x] **Park Collision Visual Parity Fix:** Extracted `computeParkLayout(buildingSize, seed)` in `src/world/streetscape.ts` so `CityCellBuilder` and `JoltPhysicsWorld` share exact park bounds. Replaced the old N/S-only wall boxes (which blocked N/S walkway entrances and left E/W walls uncollided) with 8 perimeter seat-walls (open axial walkways), 8 entrance piers, the stepped central circular fountain basin, and 4 unbreakable park tree trunk cylinders matching visual placement 1:1. Added parity test coverage in `tests/breakableProps.test.ts`.
@@ -64,6 +68,8 @@ Track planned, active, and completed work here. Keep items short, specific, and 
 
 ## Backlog
 
+
+- [ ] Wire `public/assets/characters/pedestrian_hero.glb` and `src/characters/pedestrianSpec.ts` into runtime gameplay: `AnimationMixer` action graph (`Walk`/`Run`/`EnterCar`/`SitCar`/`ExitCar`/`SteerCar`/`Ragdoll`), detached-limb hiding/debris, Jolt ragdoll activation from the capsule contract, and LOD/batch budgets (keep `Programs <= 50`/draw-call caps when instancing pedestrians).
 
 - [ ] Bring the measured sky and cloud GPU cost below 0.45ms and verify 120 FPS during movement.
 

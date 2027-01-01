@@ -1,5 +1,13 @@
 # Conventions
 
+## Pedestrian Character Asset Contract
+
+- **Single Generator:** `scripts/generate_pedestrian.py` is the source of truth for the Blender-authored pedestrian; run it headless with `/Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/generate_pedestrian.py` (`-- --skip-previews` for validation only). Keep generation deterministic (no `Math.random`) and commit the resulting `public/assets/characters/pedestrian_hero.glb`, `output/pedestrian_spec.json`, `output/pedestrian_hero.blend`, and `output/previews/pedestrian/*.jpg` together with source changes.
+- **Reconcile With `src/characters/pedestrianSpec.ts`:** Action names/durations, part/bone lists, budgets, driver/seat/steering anchors, and `computePedestrianSteeringGrip()` must stay synchronized with the generator and `output/pedestrian_spec.json`. If the hero coupe's `steering_wheel_pivot`, seat, floor, or door geometry changes, update the shared spec + generator + `tests/pedestrianCharacter.test.ts` in the same change; do not warp the coupe for the character.
+- **Removal & Skinning Invariants:** `ped_head`, `ped_arm_L/R`, and `ped_leg_L/R` remain separate skinned nodes with `detachable`/`detach_joint` extras and chain-isolated, normalized ≤4-influence weights. `ped_body` stays free of head/limb bone weights and keeps dark sealed neck/shoulder/hip stump sockets. Do not merge all parts into one mesh.
+- **Animation Hand-Off Invariants:** `Walk`/`Run` are in-place loops; `EnterCar` ends and `ExitCar` starts exactly at `SitCar` frame 1; `SteerCar` tracks the coupe rim across `±28°`; `Ragdoll` keeps authored collapse + capsule/limit metadata (`output/pedestrian_spec.json`, hidden `.blend` `RAGDOLL_PROXIES`). Any adjustment must keep `ik_clamped_frames === 0`, the seated bounds inside the cabin envelope, and all tests green.
+- **Runtime Boundary:** Until a dedicated integration task wires the GLB into gameplay, do not import it into the live scene from tests or unrelated changes; keep `Programs <= 50` and draw-call budgets in mind when instancing pedestrians later. Preview captures may hide car glass trim/open `door_L` for inspection only.
+
 ## Lossless Occluded-Face Removal
 
 - Remove a face only when its coverage by adjacent opaque geometry is guaranteed by generator dimensions for every supported tier. Keep any exposed terrace, roof, or setback surface. Add a geometry-level regression test that checks both omitted and retained face directions plus the overlap margin.
