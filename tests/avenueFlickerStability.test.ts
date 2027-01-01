@@ -54,7 +54,7 @@ describe('Avenue Temporal Flicker & Analytical AA Stability', () => {
   it('UnrealBloomPass high-pass applies 4-tap Karis weighting and soft-knee luminance clamp', () => {
     expect(mainSrc).toContain('bloomPass.materialHighPassFilter.fragmentShader');
     expect(mainSrc).toContain('float w0 = 1.0 / ( 1.0 + max( luminance( c0 ), 0.0 ) );');
-    expect(mainSrc).toContain('float softPeak = min( v, 4.5 );');
+    expect(mainSrc).toContain('float softPeak = min( v, 3.6 );');
   });
 
   it('procedural and impostor textures configure trilinear mipmaps and hero anisotropy >= 4', () => {

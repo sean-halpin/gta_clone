@@ -121,6 +121,8 @@ export interface CityRuntimeConfig {
     carsPerBlock: number;
     carSpawnChance: number;
     carMetallic: number;
+    carPaintGloss: number;
+    carGlassOpacity: number;
     carFadeDistance: number;
     taxiRatio: number;
     headlightIntensity: number;
@@ -497,6 +499,8 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       carsPerBlock: 1,
       carSpawnChance: 0.72,
       carMetallic: 0.82,
+      carPaintGloss: 0.84,
+      carGlassOpacity: 0.34,
       carFadeDistance: 160,
       taxiRatio: 0.35,
       headlightIntensity: 1.15,
@@ -554,9 +558,9 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
     },
     bloom: {
       enabled: true,
-      strength: 0.35,
-      threshold: 0.88,
-      radius: 0.55,
+      strength: 0.24,
+      threshold: 0.96,
+      radius: 0.45,
       halfResolution: true,
     },
     ultraRealism: {
@@ -832,9 +836,9 @@ export const NIGHT_PRESET = {
   },
   bloom: {
     enabled: true,
-    strength: 0.48,
-    threshold: 0.88,
-    radius: 0.62,
+    strength: 0.34,
+    threshold: 0.94,
+    radius: 0.50,
   },
   ultraRealism: {
     normalMaps: true,
@@ -904,9 +908,9 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.streetscape.storefrontSidewalkSpill = 0.12;
       c.ultraRealism.asphaltWetness = 0.45;
       c.ultraRealism.glassWarping = 0.025;
-      c.bloom.strength = 0.35;
-      c.bloom.threshold = 0.88;
-      c.bloom.radius = 0.55;
+      c.bloom.strength = 0.24;
+      c.bloom.threshold = 0.96;
+      c.bloom.radius = 0.45;
     },
   },
   {
@@ -949,9 +953,9 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.streetscape.storefrontSidewalkSpill = 0.58;
       c.ultraRealism.asphaltWetness = 0.52;
       c.ultraRealism.glassWarping = 0.025;
-      c.bloom.strength = 0.48;
-      c.bloom.threshold = 0.88;
-      c.bloom.radius = 0.55;
+      c.bloom.strength = 0.30;
+      c.bloom.threshold = 0.94;
+      c.bloom.radius = 0.48;
     },
   },
   {
@@ -1022,9 +1026,9 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
       c.streetscape.storefrontSidewalkSpill = 0.25;
       c.ultraRealism.asphaltWetness = 0.85;
       c.ultraRealism.glassWarping = 0.025;
-      c.bloom.strength = 0.38;
-      c.bloom.threshold = 0.88;
-      c.bloom.radius = 0.55;
+      c.bloom.strength = 0.26;
+      c.bloom.threshold = 0.95;
+      c.bloom.radius = 0.45;
     },
   },
 ];

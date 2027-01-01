@@ -108,9 +108,9 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.streetscape.storefrontSpillIntensity).toBe(1.35);
     expect(CITY_CONFIG.streetscape.carsPerBlock).toBe(6);
     expect(CITY_CONFIG.streetscape.headlightIntensity).toBe(1.15);
-    expect(CITY_CONFIG.bloom.strength).toBe(0.48);
-    expect(CITY_CONFIG.bloom.threshold).toBe(0.88);
-    expect(CITY_CONFIG.bloom.radius).toBe(0.62);
+    expect(CITY_CONFIG.bloom.strength).toBe(0.34);
+    expect(CITY_CONFIG.bloom.threshold).toBe(0.94);
+    expect(CITY_CONFIG.bloom.radius).toBe(0.50);
     expect(CITY_CONFIG.ultraRealism.glassWarping).toBe(0.012);
     expect(CITY_CONFIG.ultraRealism.carContactShadowOpacity).toBe(0.62);
     expect(CITY_CONFIG.ultraRealism.carContactShadowScale).toBe(1.0);
@@ -135,7 +135,7 @@ describe('CITY_CONFIG', () => {
     expect(CITY_CONFIG.lighting.exposure).toBe(1.02);
     expect(CITY_CONFIG.horizon.fogStart).toBe(240);
     expect(CITY_CONFIG.horizon.fogDensity).toBe(0.00065);
-    expect(CITY_CONFIG.bloom.strength).toBe(0.35);
+    expect(CITY_CONFIG.bloom.strength).toBe(0.24);
     expect(CITY_CONFIG.diagnostics.seamCalibrationMode).toBe(false);
 
     applyMoodPreset('golden-hour');

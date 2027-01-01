@@ -296,7 +296,7 @@ bloomPass.materialHighPassFilter.fragmentShader = /* glsl */ `
     vec3 avg = ( c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 ) / max( w0 + w1 + w2 + w3, 1e-4 );
     float v = luminance( avg );
     // Soft-knee clamp caps extreme single-pixel HDR spikes before the separable blur spreads them.
-    float softPeak = min( v, 4.5 );
+    float softPeak = min( v, 3.6 );
     vec3 clamped = avg * ( v > 1e-4 ? softPeak / v : 1.0 );
     float alpha = smoothstep( luminosityThreshold, luminosityThreshold + smoothWidth, v );
     gl_FragColor = mix( vec4( defaultColor.rgb, defaultOpacity ), vec4( clamped, 1.0 ), alpha );

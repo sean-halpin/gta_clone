@@ -56,12 +56,16 @@ export interface HeroCarGlassMaterial extends THREE.MeshStandardMaterial {
 
 export const SPORT_COUPE_UNIFORMS = {
   uCarMetallic: { value: CITY_CONFIG.streetscape.carMetallic },
+  uCarPaintGloss: { value: CITY_CONFIG.streetscape.carPaintGloss },
+  uCarGlassOpacity: { value: CITY_CONFIG.streetscape.carGlassOpacity },
   uCarNightLights: { value: CITY_CONFIG.streetscape.headlightIntensity },
   uCarFadeDistance: { value: CITY_CONFIG.streetscape.carFadeDistance },
 };
 
 export function updateSportCoupeUniforms(): void {
   SPORT_COUPE_UNIFORMS.uCarMetallic.value = CITY_CONFIG.streetscape.carMetallic;
+  SPORT_COUPE_UNIFORMS.uCarPaintGloss.value = CITY_CONFIG.streetscape.carPaintGloss;
+  SPORT_COUPE_UNIFORMS.uCarGlassOpacity.value = CITY_CONFIG.streetscape.carGlassOpacity;
   SPORT_COUPE_UNIFORMS.uCarNightLights.value = CITY_CONFIG.streetscape.headlightIntensity;
   SPORT_COUPE_UNIFORMS.uCarFadeDistance.value = CITY_CONFIG.streetscape.carFadeDistance;
 }
@@ -873,6 +877,7 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
   mat.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer);
     shader.uniforms.uCarMetallic = SPORT_COUPE_UNIFORMS.uCarMetallic;
+    shader.uniforms.uCarPaintGloss = SPORT_COUPE_UNIFORMS.uCarPaintGloss;
     shader.uniforms.uCarNightLights = SPORT_COUPE_UNIFORMS.uCarNightLights;
     shader.uniforms.uCarFadeDistance = SPORT_COUPE_UNIFORMS.uCarFadeDistance;
     shader.uniforms.uRigidLodFade = ANALYTIC_NIGHT_UNIFORMS.uRigidLodFade;
@@ -917,6 +922,7 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         '#include <common>',
         `#include <common>
         uniform float uCarMetallic;
+        uniform float uCarPaintGloss;
         uniform float uCarNightLights;
         uniform float uCarFadeDistance;
         uniform vec4 uCarLightIntact;
@@ -972,18 +978,29 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           if ( carAlpha <= carIgn ) discard;
         }
         if ( vCarPart < 0.5 ) {
-          // Rich metallic basecoat with subtle lower-rocker & panel-seam crevice darkening.
+          // Rich metallic basecoat with subtle lower-rocker, wheel-arch & panel-seam crevice darkening.
           float rockerAo = mix( 0.72, 1.0, smoothstep( 0.20, 0.58, vCarLocalPos.y ) );
           float archDx = min( abs( vCarLocalPos.z - 1.38 ), abs( vCarLocalPos.z + 1.38 ) );
           float archCrease = 1.0 - 0.16 * ( 1.0 - smoothstep( 0.34, 0.52, length( vec2( archDx, vCarLocalPos.y - 0.34 ) ) ) );
-          float panelGap = 1.0 - 0.18 * ( 1.0 - smoothstep( 0.0, 0.012, min( abs( vCarLocalPos.z - 0.62 ), abs( vCarLocalPos.z + 0.62 ) ) ) ) * step( 0.34, vCarLocalPos.y ) * step( vCarLocalPos.y, 0.90 );
-          diffuseColor.rgb *= ( 0.66 * rockerAo * archCrease * panelGap );
+          float doorGap = 1.0 - 0.18 * ( 1.0 - smoothstep( 0.0, 0.012, min( abs( vCarLocalPos.z - 0.62 ), abs( vCarLocalPos.z + 0.62 ) ) ) ) * step( 0.34, vCarLocalPos.y ) * step( vCarLocalPos.y, 0.90 );
+          float hoodTrunkGap = 1.0 - 0.14 * ( 1.0 - smoothstep( 0.0, 0.016, min( abs( vCarLocalPos.z - 1.92 ), abs( vCarLocalPos.z + 1.88 ) ) ) ) * step( 0.62, vCarLocalPos.y ) * step( abs( vCarLocalPos.x ), 0.80 );
+          float panelGap = doorGap * hoodTrunkGap;
+          // Lift basecoat readability slightly (0.66 -> 0.76) so Portimao Blue / Melbourne Red pop in canyons.
+          diffuseColor.rgb *= ( 0.76 * rockerAo * archCrease * panelGap );
         } else if ( vCarPart > 0.5 && vCarPart < 1.5 ) {
           // Smoked reflective glazing for parked cars (hero GLB uses hero_car_glass).
           diffuseColor.rgb = vec3( 0.04, 0.06, 0.09 );
         } else if ( vCarPart > 1.5 && vCarPart < 2.5 ) {
-          // Tire rubber & matte dark trim (darkened inner barrels & recesses).
-          diffuseColor.rgb = vec3( 0.019, 0.021, 0.024 ) * vColor.rgb;
+          // Tire rubber & matte dark trim with subtle sidewall band and tread-shoulder detail.
+          float nearAxleZ = min( abs( vCarLocalPos.z - 1.38 ), abs( vCarLocalPos.z + 1.38 ) );
+          float isWheelZone = step( nearAxleZ, 0.42 ) * step( vCarLocalPos.y, 0.72 ) * step( 0.62, abs( vCarLocalPos.x ) );
+          float radialDist = length( vec2( nearAxleZ, vCarLocalPos.y - 0.34 ) );
+          // Sidewall curvature ring & faint tread grooves on the outer circumference (0 extra textures).
+          float isTread = isWheelZone * step( 0.55, abs( vCarLocalNormal.y ) + abs( vCarLocalNormal.z ) );
+          float treadGroove = 1.0 - 0.22 * isTread * step( 0.72, fract( ( atan( vCarLocalPos.y - 0.34, nearAxleZ ) ) * 14.0 ) );
+          float sidewallRing = 1.0 + 0.28 * isWheelZone * smoothstep( 0.22, 0.29, radialDist ) * ( 1.0 - smoothstep( 0.29, 0.335, radialDist ) );
+          vec3 rubberBase = vec3( 0.019, 0.021, 0.024 ) * vColor.rgb;
+          diffuseColor.rgb = rubberBase * sidewallRing * treadGroove;
           if ( vCarLocalPos.z < -2.18 && vCarLocalNormal.z < -0.55 && abs( vCarLocalPos.x ) < 0.175 && vCarLocalPos.y > 0.555 && vCarLocalPos.y < 0.665 ) {
             vec2 plateUv = vec2( ( -vCarLocalPos.x + 0.175 ) / 0.35, ( vCarLocalPos.y - 0.555 ) / 0.11 );
             diffuseColor.rgb = evalNycLicensePlate( plateUv );
@@ -1007,8 +1024,11 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
           // Metallic chrome trim & quad exhaust tips (no bloom blowout).
           diffuseColor.rgb = vec3( 0.56, 0.59, 0.64 ) * vColor.rgb;
         } else if ( vCarPart > 9.5 && vCarPart < 10.5 ) {
-          // Brushed steel brake rotor (darkened recess).
-          diffuseColor.rgb = vec3( 0.26, 0.27, 0.29 ) * vColor.rgb;
+          // Brushed steel brake rotor with subtle concentric wear bands.
+          float rotorAxleZ = min( abs( vCarLocalPos.z - 1.38 ), abs( vCarLocalPos.z + 1.38 ) );
+          float rotorR = length( vec2( rotorAxleZ, vCarLocalPos.y - 0.34 ) );
+          float brushBand = 0.88 + 0.24 * sin( rotorR * 180.0 );
+          diffuseColor.rgb = vec3( 0.28, 0.29, 0.31 ) * vColor.rgb * brushBand;
         } else if ( vCarPart > 10.5 && vCarPart < 11.5 ) {
           diffuseColor.rgb = vec3( 0.016, 0.018, 0.020 ) * vColor.rgb;
         } else if ( vCarPart > 11.5 && vCarPart < 13.5 ) {
@@ -1026,7 +1046,10 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         } else if ( vCarPart < 1.5 ) {
           roughnessFactor = 0.04;
         } else if ( vCarPart < 2.5 ) {
-          roughnessFactor = 0.88;
+          // Slight satin tire-rubber sheen on wheel sidewalls vs matte black plastic trim.
+          float rAxle = min( abs( vCarLocalPos.z - 1.38 ), abs( vCarLocalPos.z + 1.38 ) );
+          float isTyre = step( rAxle, 0.42 ) * step( vCarLocalPos.y, 0.72 ) * step( 0.62, abs( vCarLocalPos.x ) );
+          roughnessFactor = mix( 0.88, 0.70, isTyre );
         } else if ( vCarPart < 3.5 ) {
           // Brushed alloy satin roughness (~0.22-0.32) eliminates specular bloom fireflies.
           roughnessFactor = 0.28;
@@ -1141,12 +1164,13 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
             vec3 skyHigh = mix( vec3( 0.42, 0.56, 0.78 ), vec3( 0.12, 0.20, 0.38 ), uNightFactor );
             vec3 envBand = mix( cityMid, skyHigh * 0.85, horizonBand );
             // Sharp crisp horizon ribbon + subtle skyscraper-canyon modulation across curved panels.
-            float ribbon = exp( -pow( ( ccR.y - 0.10 ) / 0.11, 2.0 ) );
+            float ribbon = exp( -pow( ( ccR.y - 0.10 ) / 0.10, 2.0 ) );
             float canyonMod = 0.78 + 0.22 * sin( ccR.x * 5.0 + ccR.z * 4.0 );
-            vec3 coatCol = ( envBand * canyonMod + mix( uAnFogColor, vec3( 0.72, 0.82, 0.98 ), 0.5 ) * ribbon * 0.42 );
-            float coatStrength = ccFresnel * mix( 0.52, 0.38, uNightFactor ) * ( 0.75 + 0.25 * upperSky );
-            // Compress diffuse base slightly at grazing angles (energy-conserving clearcoat) & add sharp lobe.
-            outgoingLight = outgoingLight * ( 1.0 - coatStrength * 0.42 ) + coatCol * coatStrength;
+            vec3 coatCol = ( envBand * canyonMod + mix( uAnFogColor, vec3( 0.76, 0.86, 1.0 ), 0.5 ) * ribbon * 0.48 );
+            float glossScale = mix( 0.35, 1.15, clamp( uCarPaintGloss, 0.0, 1.0 ) );
+            float coatStrength = ccFresnel * mix( 0.52, 0.38, uNightFactor ) * ( 0.75 + 0.25 * upperSky ) * glossScale;
+            // Energy-conserving clearcoat blend preserving rich basecoat saturation at mid angles.
+            outgoingLight = outgoingLight * ( 1.0 - coatStrength * 0.30 ) + coatCol * coatStrength;
           }
           // Non-lamp bloom-firefly shoulder: keeps rims, chrome, and clearcoat strictly below bloom threshold (0.94)
           // while letting headlights/taillights/brake lamps retain full HDR selective bloom.
@@ -1208,6 +1232,7 @@ export function createHeroCarGlassMaterial(): HeroCarGlassMaterial {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
     shader.uniforms.uAnFogColor = ANALYTIC_NIGHT_UNIFORMS.uFogColor;
+    shader.uniforms.uCarGlassOpacity = SPORT_COUPE_UNIFORMS.uCarGlassOpacity;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -1227,6 +1252,7 @@ export function createHeroCarGlassMaterial(): HeroCarGlassMaterial {
         `#include <common>
         uniform float uNightFactor;
         uniform vec3 uAnFogColor;
+        uniform float uCarGlassOpacity;
         varying vec3 vGlassWorldPos;
         varying vec3 vGlassWorldNormal;`,
       )
@@ -1244,12 +1270,13 @@ export function createHeroCarGlassMaterial(): HeroCarGlassMaterial {
           vec3 gSkyCol = mix( uAnFogColor * 0.65, mix( vec3( 0.45, 0.60, 0.84 ), vec3( 0.14, 0.24, 0.44 ), uNightFactor ), gSky );
           float gBand = exp( -pow( ( gR.y - 0.12 ) / 0.14, 2.0 ) );
           vec3 gReflect = gSkyCol * ( 0.35 + gFresnel * 0.65 ) + mix( uAnFogColor, vec3( 0.78, 0.86, 1.0 ), 0.5 ) * gBand * 0.28;
-          vec3 smokedTint = vec3( 0.028, 0.038, 0.052 );
-          float paneAlpha = mix( 0.42, 0.90, gFresnel );
+          vec3 smokedTint = vec3( 0.022, 0.030, 0.044 );
+          float basePaneAlpha = clamp( uCarGlassOpacity, 0.15, 0.75 );
+          float paneAlpha = mix( basePaneAlpha, 0.88, gFresnel );
           float lensAlpha = mix( 0.16, 0.38, gFresnel );
           diffuseColor.a = mix( paneAlpha, lensAlpha, isClearLens );
-          // Blend reflection smoothly over dark smoked tint; keep peak under bloom threshold.
-          vec3 glassCol = mix( smokedTint + outgoingLight * 0.45, gReflect, mix( 0.28 + gFresnel * 0.58, 0.35, isClearLens ) );
+          // Keep cabin silhouette legible head-on while preserving crisp sky reflection at grazing angles.
+          vec3 glassCol = mix( smokedTint + outgoingLight * 0.48, gReflect, mix( 0.22 + gFresnel * 0.62, 0.35, isClearLens ) );
           float gPeak = max( glassCol.r, max( glassCol.g, glassCol.b ) );
           float gTarget = min( gPeak, 0.78 );
           outgoingLight = glassCol * ( gPeak > 1e-4 ? gTarget / gPeak : 1.0 );

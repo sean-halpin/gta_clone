@@ -4,6 +4,7 @@
 
 ## Recent Completed Work (2027-01-01)
 
+- [x] **Hero Car & Street-Level Visual Quality Pass:** Enhanced metallic basecoat readability (`0.76` lift + hood/trunk/door seams + live `carPaintGloss`), cabin-readable Fresnel glass (live `carGlassOpacity`), procedural tire sidewall/tread-groove and concentric brake-rotor shading inside `sport-coupe-v3` (0 extra draw calls/programs/textures), rounded-box + tight 4-tire contact shadows on player & parked cars, restrained preset bloom (`0.94–0.96` threshold / `0.24–0.34` strength + `3.6` Karis clamp), fixed `markingWear` lower clamp, lowered road paint albedo (`<= #b8bec4`), softened curb-gutter soot, and balanced iron/hydrant roughness.
 - [x] **On-Rails Cruise controls (`2e15fdd`):** Constant-speed vehicle and no-clip cruise modes wired through `CITY_CONFIG.rails` (`Esc` abort).
 - [x] **Infinite ground park layout sync & extended tree impostors (`ca96aac`):** Synced `infiniteGround.ts` park layouts with `skylineZoning.ts`, matched road asphalt parity, and extended tree impostors.
 - [x] **`aaa-extended` shadow mode (`1365afa`):** Added `4096²` PCF shadow map (`±165 m` frustum, forward lead) and 9-step exponential `R16F` heightmap raymarch; toggleable via `K` or `?shadowMode=`.

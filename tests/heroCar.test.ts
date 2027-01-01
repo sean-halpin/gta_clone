@@ -384,7 +384,7 @@ describe('Hero sport coupe GLB player vehicle', () => {
     expect(sportCoupeSrc).toContain('panelGap');
 
     // Curved Fresnel tinted glass
-    expect(sportCoupeSrc).toContain('mix( 0.42, 0.90, gFresnel )');
+    expect(sportCoupeSrc).toContain('mix( basePaneAlpha, 0.88, gFresnel )');
     expect(sportCoupeSrc).toContain("mat.customProgramCacheKey = () => 'hero-car-glass-v1'");
 
     // Taillight ground bounce & discard-free ground

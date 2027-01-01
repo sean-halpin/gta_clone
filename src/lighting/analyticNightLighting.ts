@@ -825,11 +825,13 @@ const FRAGMENT_BODY_CORE = /* glsl */ `
     if ( uAmbientShadowFloor > 0.001 ) {
       outgoingLight = max( outgoingLight, diffuseColor.rgb * ( uAmbientShadowFloor * anCanyonMask ) );
     }
+    #ifdef USE_SHADOWMAP
     // Distance-clamped warm-red hero taillight bounce across nearby road/curb meshes (zero extra draw calls).
     if ( uAnalyticIsBuilding < 0.5 && vAnalyticWorldPos.y < 0.55 ) {
       vec3 anTailBounce = sampleHeroTaillightBounce( vAnalyticWorldPos, normalize( vAnalyticWorldNormal ) );
       outgoingLight += anTailBounce * ( diffuseColor.rgb * 1.45 + vec3( 0.08, 0.01, 0.005 ) );
     }
+    #endif
     // Lift crushed-black ground-floor cast-iron/metal piers (>= 0.05 linear floor) with subtle edge rim.
     if ( uAnalyticIsBuilding > 0.5 && vAnalyticWorldPos.y < 6.0 ) {
       float anBaseMask = 1.0 - smoothstep( 4.0, 6.0, vAnalyticWorldPos.y );

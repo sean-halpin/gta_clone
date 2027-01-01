@@ -211,7 +211,7 @@ function createAsphaltMaps(): {
   return { map, normalMap, roughnessMap };
 }
 
-/** Soft-edged dark radial contact shadow texture for grounded vehicles (y = 0.008m). */
+/** Soft-edged rounded-box + 4-tire contact shadow texture for grounded parked vehicles (y = 0.008m). */
 function createContactShadowTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
     return makeFallbackTexture(32, [0, 0, 0, 150], true, 'minor');
@@ -222,12 +222,35 @@ function createContactShadowTexture(): THREE.Texture {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.14, size / 2, size / 2, size * 0.49);
-    grad.addColorStop(0.0, 'rgba(8, 10, 14, 0.72)');
-    grad.addColorStop(0.55, 'rgba(8, 10, 14, 0.36)');
-    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const smoothstep = (e0: number, e1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+    for (let y = 0; y < size; y++) {
+      const py = (y / (size - 1) - 0.5) * 2;
+      const my = Math.abs(py) * 2.625;
+      for (let x = 0; x < size; x++) {
+        const px = (x / (size - 1) - 0.5) * 2;
+        const mx = Math.abs(px) * 1.275;
+        const qx = mx - 0.84 + 0.28;
+        const qy = my - 1.98 + 0.28;
+        const boxSdf = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 0.28;
+        const core = 1 - smoothstep(-0.08, 0.28, boxSdf);
+        const soft = 1 - smoothstep(-0.18, 0.52, boxSdf);
+        const td = Math.hypot((mx - 0.905) / 0.22, (my - 1.38) / 0.42);
+        const tireCore = 1 - smoothstep(0.08, 0.62, td);
+        const tireSkirt = 1 - smoothstep(0.22, 1.0, td);
+        const a = Math.max(0, Math.min(1, Math.max(core * 0.72 + soft * 0.28, tireCore * 1.1 + tireSkirt * 0.3)));
+        const idx = (y * size + x) * 4;
+        data[idx] = 6;
+        data[idx + 1] = 8;
+        data[idx + 2] = 12;
+        data[idx + 3] = Math.round(a * 212);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   }
   return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
@@ -429,8 +452,8 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
   const roadHalf = (cellSize - sidewalkExtent) / 2;
   const halfCell = cellSize / 2;
 
-  const yellow = '#c99f2e';
-  const white = '#c4c0b6'; // warmer off-white weathered NYC thermoplastic paint
+  const yellow = '#b5902b';
+  const white = '#b0ada5'; // weathered off-white NYC thermoplastic paint (<= #b8bec4)
 
   const crossBandLen = 3.0;
   const stripeW = 0.5;
@@ -509,21 +532,24 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
   // Curb-gutter soot & AO strip (~0.45m wide) around the sidewalk perimeter to ground raised curbs.
   const swHalf = px(sidewalkExtent / 2);
   ctx.save();
-  ctx.strokeStyle = 'rgba(18, 19, 22, 0.42)';
-  ctx.lineWidth = px(0.85);
-  ctx.strokeRect(px(halfCell) - swHalf - px(0.18), px(halfCell) - swHalf - px(0.18), swHalf * 2 + px(0.36), swHalf * 2 + px(0.36));
+  ctx.strokeStyle = 'rgba(18, 19, 22, 0.28)';
+  ctx.lineWidth = px(0.95);
+  ctx.strokeRect(px(halfCell) - swHalf - px(0.22), px(halfCell) - swHalf - px(0.22), swHalf * 2 + px(0.44), swHalf * 2 + px(0.44));
+  ctx.strokeStyle = 'rgba(14, 15, 18, 0.24)';
+  ctx.lineWidth = px(0.32);
+  ctx.strokeRect(px(halfCell) - swHalf - px(0.08), px(halfCell) - swHalf - px(0.08), swHalf * 2 + px(0.16), swHalf * 2 + px(0.16));
   ctx.restore();
 
   // Tire-track erosion & asphalt grain speckles punched through painted markings for worn NYC realism.
-  const wear = Math.max(0.38, Math.min(1, CITY_CONFIG.streetscape.markingWear));
+  const wear = Math.max(0, Math.min(1, CITY_CONFIG.streetscape.markingWear));
   if (wear > 0.01) {
     const wearRand = createSeededRandom(799);
-    const speckleCount = Math.round(wear * 2400);
+    const speckleCount = Math.round(wear * 2800);
     ctx.save();
     ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = `rgba(0, 0, 0, ${0.42 + wear * 0.32})`;
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.28 + wear * 0.36})`;
     for (let i = 0; i < speckleCount; i++) {
-      ctx.fillRect(wearRand() * size, wearRand() * size, 1.5 + wearRand() * 3.0, 1.5 + wearRand() * 3.0);
+      ctx.fillRect(wearRand() * size, wearRand() * size, 1.0 + wearRand() * 2.5, 1.0 + wearRand() * 2.5);
     }
     ctx.restore();
   }
@@ -1079,7 +1105,7 @@ export class StreetscapeLibrary {
 
     // Shared prop materials use smooth alpha fades across detailFadeNear -> detailFadeFar.
     this.ironMaterial = injectAnalyticNightLighting(
-      new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 }),
+      new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.58, metalness: 0.58 }),
       { distanceFade: true },
     );
     // Vertex-colored pole material reuses the existing distanceFade+vertexColors shader variant (0 extra programs).
@@ -1101,8 +1127,8 @@ export class StreetscapeLibrary {
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         vertexColors: true,
-        roughness: 0.42,
-        metalness: 0.45,
+        roughness: 0.56,
+        metalness: 0.25,
       }),
       { distanceShrink: true },
     );
