@@ -68,7 +68,6 @@ export interface DebugMenuCallbacks {
   onResetStreetProps?: () => void;
   onRepairCar?: () => void;
   onFireDirectionalImpact?: () => void;
-  onRebakeSoftBody?: () => void;
   getDriveTelemetry?: () => {
     active: boolean;
     loading: boolean;
@@ -259,7 +258,7 @@ const SECTIONS: SectionDef[] = [
         { value: 'aaa-extended', label: 'AAA EXTENDED (4K / ±165m)' },
       ] },
       { kind: 'bool', key: 'shadowsEnabled', label: 'Shadows Enabled', tooltip: 'Enables or disables directional PCF shadow casting across the city. Disabling eliminates shadow-pass rasterization for quick FPS comparison.' },
-      { kind: 'range', key: 'shadowDarkness', label: 'Shadow Darkness', min: 0.2, max: 1.5, step: 0.05, tooltip: 'Controls effective shadow contrast/darkening factor in the lit shaders. Live update with no shadow rebake.' },
+      { kind: 'range', key: 'shadowDarkness', label: 'Shadow Darkness', min: 0.2, max: 1.0, step: 0.05, tooltip: 'Controls effective shadow contrast/darkening factor in the lit shaders (0.2–1.0). Live update with no shadow rebake.' },
       { kind: 'range', key: 'shadowFadeStart', label: 'Shadow Fade Start (m)', min: 0, max: 229, step: 1, tooltip: 'Distance (m) from the snapped shadow frustum center where PCF shadows begin fading out into macro horizon shadows. Live update.' },
       { kind: 'range', key: 'shadowFadeEnd', label: 'Shadow Fade End (m)', min: 1, max: 230, step: 1, tooltip: 'Distance (m) from the snapped shadow frustum center where PCF shadows fully hand off to the macro height-map shadow. Must exceed Fade Start.' },
       { kind: 'bool', key: 'shadowAutoUpdate', label: 'Shadow Auto-Update', tooltip: 'Re-renders the shadow map every frame (expensive debug toggle). Keep OFF in production so shadows only rebake on chunk stream or target snap.' },
@@ -514,11 +513,9 @@ const SECTIONS: SectionDef[] = [
       { kind: 'range', key: 'chunkLoadRadius', label: 'LOD0 Hero Radius (m)', min: 100, max: 900, step: 10, tooltip: 'Radius (m) around the gameplay camera where full-detail LOD0 city chunks stream in. Larger radii increase triangle/draw-call load.' },
       { kind: 'range', key: 'streetDetailRadius', label: 'Street Detail Radius (m)', min: 80, max: 350, step: 10, requiresRebuild: true, tooltip: 'Radius (m) where fine streetscape furniture and curbs are generated inside loaded chunks. Requires rebuild.' },
       { kind: 'range', key: 'outerDetailRadius', label: 'Outer Relief Radius (m)', min: 60, max: 300, step: 10, requiresRebuild: true, tooltip: 'Radius (m) for outer facade trim/relief detail tiers. Requires rebuild.' },
-      { kind: 'range', key: 'outerDetailPadding', label: 'Outer Detail Padding (m)', min: 0, max: 100, step: 5, requiresRebuild: true, tooltip: 'Extra hysteresis padding (m) preventing outer relief meshes from popping on small camera movements. Requires rebuild.' },
       { kind: 'range', key: 'parkedCarRenderRadius', label: 'Parked Car Radius (m)', min: 60, max: 350, step: 10, requiresRebuild: true, tooltip: 'Maximum distance (m) from camera where parked sport coupes are included in streamed chunks. Requires rebuild.' },
       { kind: 'bool', key: 'frustumCullChunks', label: 'Frustum Cull Chunks', tooltip: 'Enables per-chunk frustum culling via uChunkSlotFrustumVisible so off-screen chunks exit early in the vertex shader (shadow pass ignores this).' },
       { kind: 'bool', key: 'quadrantCullingEnabled', label: '4-Quadrant Pool Culling', requiresRebuild: true, tooltip: 'Splits pooled city geometry into 4 spatial quadrants for tighter CPU/GPU frustum culling. Requires city rebuild.' },
-      { kind: 'bool', key: 'chunkShellDitherEnabled', label: 'Chunk Shell Dither (+15 programs)', tooltip: 'Enables Bayer screen-door dither fade on primary building shells during commit (adds ~15 shader programs and breaks pure Early-Z; keep OFF for strict budgets).' },
       { kind: 'range', key: 'chunkFadeDuration', label: 'Chunk Fade Duration (s)', min: 0.1, max: 4.0, step: 0.05, tooltip: 'Duration (s) of post-commit chunk detail fade-in. Faster snaps in sooner; slower hides arrival transitions better.' },
       { kind: 'bool', key: 'shaderWindowTrim', label: 'Shader Window Trim', tooltip: 'Enables analytical 3-layer recessed window jamb/sill shading inside interiorWindows.ts with zero extra geometry.' },
       { kind: 'bool', key: 'analyticalMasonryRelief', label: 'Analytical Masonry Relief', tooltip: 'Enables world-space horizontal mortar grooves, sill bands, and lintel AO in building shaders at near/mid distance.' },
@@ -540,30 +537,20 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'horizonImpostorsEnabled',
     controls: [
       { kind: 'bool', key: 'infiniteGroundEnabled', label: 'Infinite Avenue Ground', tooltip: 'Renders the infinite avenue ground plane (renderOrder 20, after impostors for Early-Z skipping) seamlessly beyond loaded chunks.' },
-      { kind: 'bool', key: 'impostorShaderDetail', label: 'Impostor Style Shaders', tooltip: 'Enables style-matched Art Deco / Beaux-Arts / International procedural glass, blinds, and night windows on horizon impostors.' },
       { kind: 'bool', key: 'impostorEarlyZOrder', label: 'Impostor Early-Z Order', tooltip: 'Draws opaque horizon impostors (renderOrder 10) before infinite ground (20) so Early-Z rejects occluded ground pixels.' },
       { kind: 'bool', key: 'impostorFogEnabled', label: 'Impostor Shared Height Fog', tooltip: 'Applies the exact shared elevation-attenuated height fog formula to horizon impostors so silhouettes blend seamlessly into the skyline.' },
       { kind: 'range', key: 'lod1ProxyRadiusM', label: 'LOD1 Proxy Radius (m)', min: 200, max: 800, step: 10, repack: true, tooltip: 'Outer radius (m) of the mid-distance LOD1 horizon proxy ring. Repacks impostor buffers.' },
       { kind: 'range', key: 'horizonRadius', label: 'LOD2 Horizon Radius (m)', min: 1000, max: 2500, step: 50, repack: true, tooltip: 'Outer radius (m) of the far LOD2 horizon skyline ring (up to 2.5km). Larger radii increase distant coverage and ring vertex count.' },
       { kind: 'range', key: 'impostorInwardEpsilon', label: 'Impostor Inward Epsilon (m)', min: 0, max: 0.3, step: 0.01, repack: true, tooltip: 'Tiny inward inset (m) on impostor walls to eliminate Z-fighting where real LOD0 chunks temporarily overlap impostors during handoff.' },
-      { kind: 'range', key: 'impostorLightScale', label: 'Impostor Light Scale', min: 0.4, max: 2.0, step: 0.05, tooltip: 'Overall brightness calibration multiplier on horizon impostor shading to match real building luminance across the seam.' },
-      { kind: 'range', key: 'impostorBevelStrength', label: 'Impostor Bevel Relief', min: 0, max: 1.5, step: 0.05, tooltip: 'Strength of baked/procedural bevel relief contrast on distant impostor facades.' },
       { kind: 'range', key: 'impostorVertexAoIntensity', label: 'Impostor Vertex AO', min: 0, max: 1.5, step: 0.05, tooltip: 'Intensity of macro crevice and street-level ambient occlusion baked onto horizon impostor boxes.' },
-      { kind: 'range', key: 'impostorGlassFresnel', label: 'Impostor Glass Fresnel', min: 0, max: 2.0, step: 0.05, tooltip: 'Fresnel sky-reflection gain on International/glass impostor panes to match real parallax window shaders.' },
-      { kind: 'range', key: 'impostorGlassSpecular', label: 'Impostor Glass Specular', min: 0, max: 1.5, step: 0.05, tooltip: 'Specular sun glint multiplier on distant impostor window panes.' },
       { kind: 'range', key: 'openGlassArea', label: 'Impostor Open-Glass Area', min: 0.2, max: 1, step: 0.01, tooltip: 'Effective unoccluded glass area scaling emissive room brightness on distant impostors to match real window mullion coverage.' },
-      { kind: 'color', key: 'envAmbientLiftColor', label: 'Ambient Lift Color', tooltip: 'Subtle ambient tint lifted into distant horizon impostors to emulate atmospheric airlight bounce.' },
-      { kind: 'range', key: 'envAmbientLiftIntensity', label: 'Ambient Lift Intensity', min: 0, max: 0.5, step: 0.01, tooltip: 'Strength of distant ambient airlight lift on horizon impostors.' },
       { kind: 'bool', key: 'shadowHeightMapEnabled', label: 'Horizon Shadow Height Map', tooltip: 'Enables the worker-rasterized R16F macro height-map shadow (2km×2km, 8-step sun raymarch) shared across real buildings and horizon impostors.' },
       { kind: 'select', key: 'shadowHeightResolution', label: 'Shadow Map Resolution', options: [{ value: '256', label: '256 × 256' }, { value: '512', label: '512 × 512' }], repack: true, tooltip: 'Resolution of the centered macro skyline height map (256² = 8m/texel, 512² = 4m/texel default). Repacks worker buffers.' },
       { kind: 'range', key: 'shadowHeightSoftness', label: 'Macro Shadow Softness (m)', min: 0.5, max: 20, step: 0.5, tooltip: 'Penumbra softness (m) applied to the 8-step horizon shadow raymarch.' },
       { kind: 'range', key: 'shadowHeightStrength', label: 'Macro Shadow Strength', min: 0, max: 1, step: 0.02, tooltip: 'Maximum occlusion darkening from macro skyline shadows (0 = off, 1 = full darkening).' },
       { kind: 'bool', key: 'shadowHeightHandoff', label: 'Real to Horizon Shadow Handoff', tooltip: 'Blends real building PCF shadows smoothly into macro height-map shadows across the frustum edge so distant occlusion has no seam.' },
-      { kind: 'bool', key: 'shaderRooftopsEnabled', label: 'Procedural Rooftops', tooltip: 'Renders procedural gravel seams, tar patches, and parapet shadow rings on building rooftops and impostors with zero extra geometry.' },
-      { kind: 'range', key: 'parapetShadowStrength', label: 'Rooftop Shadow Strength', min: 0, max: 1, step: 0.05, tooltip: 'Darkness of rooftop parapet perimeter AO bands.' },
       { kind: 'range', key: 'rooftopWeathering', label: 'Rooftop Weathering / Grime', min: 0, max: 1.5, step: 0.05, tooltip: 'Intensity of procedural rooftop tar seams, mottling, and drainage grime.' },
       { kind: 'range', key: 'rooftopClutterDensity', label: 'Rooftop Clutter Density', min: 0, max: 1.5, step: 0.05, requiresRebuild: true, tooltip: 'Spawn density of physical rooftop HVAC boxes, water towers, and bulkheads. Requires city rebuild.' },
-      { kind: 'bool', key: 'roofEquipmentEnabled', label: 'Roof HVAC and Bulkheads', tooltip: 'Toggles rooftop mechanical bulkheads and HVAC units inside generated chunks.' },
       { kind: 'range', key: 'crownUplightIntensity', label: 'Shared Crown Uplight Multiplier', min: 0, max: 2, step: 0.05, tooltip: 'Shared multiplier for illuminated skyscraper crowns across both real buildings and horizon impostors.' },
       { kind: 'range', key: 'floorBandWeight', label: 'Office Floor Band Weight', min: 0, max: 1, step: 0.05, tooltip: 'Controls strength of horizontal office floor occupancy banding shared across real buildings and impostors.' },
       { kind: 'range', key: 'nightPodiumBounce', label: 'Shared Night Podium Bounce', min: 0, max: 1, step: 0.02, tooltip: 'Warm street-level podium bounce rising onto lower impostor walls at night to match real storefront illumination.' },
@@ -719,7 +706,7 @@ const SECTIONS: SectionDef[] = [
     toggleKey: 'unifiedCorners',
     toggleRequiresRebuild: true,
     controls: [
-      { kind: 'bool', key: 'seamCalibrationMode', label: 'Seam Calibration Mode', tooltip: 'Freezes streaming/fog/bloom/ACES for repeatable pixel-exact LOD0-vs-LOD1 seam calibration captures.' },
+      { kind: 'bool', key: 'seamCalibrationMode', label: 'Seam Calibration Mode [DEV +30 prog]', tooltip: 'Freezes streaming/fog/bloom/ACES for repeatable pixel-exact LOD0-vs-LOD1 seam calibration captures. WARNING: intentionally switches tone mapping and composer state, compiling ~30 extra shader programs for measurement.' },
       { kind: 'bool', key: 'wireframeMode', label: 'Wireframe Visualizer', tooltip: 'Renders city geometry in wireframe overlay to inspect triangle density, hidden-face stripping, and corner joinery.' },
     ],
     hasOverlapButton: true,
@@ -1265,6 +1252,11 @@ export class DebugMenu {
     for (const refresh of this.refreshers) refresh();
   }
 
+  /** Updates the footer status line message (e.g., warmup warnings). */
+  setStatus(message: string): void {
+    if (this.statusEl) this.statusEl.textContent = message;
+  }
+
   /** Hides the drawer & pull-tab completely during clean-frame video capture. */
   setHiddenForRecording(hidden: boolean): void {
     this.root.style.display = hidden ? 'none' : 'flex';
@@ -1475,8 +1467,8 @@ export class DebugMenu {
     if (
       key === 'enabled' ||
       key === 'cloudMode' ||
-      key === 'shaderRooftopsEnabled' ||
       key === 'seamCalibrationMode' ||
+      key === 'shadowMode' ||
       key === 'treesEnabled' ||
       key === 'impostorEnabled' ||
       key === 'adaptiveDpr'
@@ -1486,8 +1478,6 @@ export class DebugMenu {
     }
     if (requiresRebuild) {
       this.scheduleRebuild();
-    } else if (section === 'softBody' && key === 'wheelWellGuard') {
-      this.callbacks.onRebakeSoftBody?.();
     } else {
       this.callbacks.onLiveUpdate(section, key);
     }
@@ -1713,9 +1703,6 @@ export class DebugMenu {
         if (section.id === 'skyDome' && ['cloudCoverage', 'cloudDensity', 'cloudErosion', 'cloudBase', 'cloudThickness', 'windSpeed', 'stormAbsorption'].includes(ctrlKey)) {
           return CITY_CONFIG.skyDome.cloudMode === 'none' || !CITY_CONFIG.skyDome.enabled;
         }
-        if (section.id === 'horizon' && ['parapetShadowStrength', 'rooftopWeathering', 'rooftopClutterDensity', 'roofEquipmentEnabled'].includes(ctrlKey)) {
-          return !CITY_CONFIG.horizon.shaderRooftopsEnabled;
-        }
         if ((section.id === 'fogSync' || section.id === 'bloom') && CITY_CONFIG.diagnostics.seamCalibrationMode) {
           return true;
         }
@@ -1792,6 +1779,13 @@ export class DebugMenu {
           slider.addEventListener('input', () => sync(slider.value));
           num.addEventListener('change', () => sync(num.value));
           const syncState = () => {
+            if (section.id === 'lighting' && (ctrl.key === 'shadowFadeStart' || ctrl.key === 'shadowFadeEnd')) {
+              const isAaa = CITY_CONFIG.lighting.shadowMode === 'aaa-extended';
+              const maxEnd = isAaa ? 230 : 105;
+              const ctrlMax = ctrl.key === 'shadowFadeStart' ? maxEnd - 1 : maxEnd;
+              slider.max = String(ctrlMax);
+              num.max = String(ctrlMax);
+            }
             if (document.activeElement !== slider && document.activeElement !== num) {
               slider.value = String(sectionObj[ctrl.key]);
               num.value = String(sectionObj[ctrl.key]);
@@ -2334,6 +2328,7 @@ export class DebugMenu {
               CITY_CONFIG.softBody.softnessPreset = 'custom';
               for (const refresh of this.refreshers) refresh();
             }
+            this.applyChange('softBody', label, false);
           };
           slider.addEventListener('input', () => sync(slider.value));
           num.addEventListener('change', () => sync(num.value));
@@ -2486,6 +2481,7 @@ export class DebugMenu {
             t.azimuthDeg = az;
             t.elevationDeg = el;
             t.longOffsetM = offZ;
+            this.applyChange('softBody', 'tester', false);
             for (const refresh of this.refreshers) refresh();
           });
           snapRow.appendChild(b);
@@ -2512,7 +2508,10 @@ export class DebugMenu {
           profSel.appendChild(opt);
         }
         profSel.value = t.strikeProfile;
-        profSel.addEventListener('change', () => { t.strikeProfile = profSel.value as StrikeProfileId; });
+        profSel.addEventListener('change', () => {
+          t.strikeProfile = profSel.value as StrikeProfileId;
+          this.applyChange('softBody', 'strikeProfile', false);
+        });
         this.refreshers.push(() => { if (document.activeElement !== profSel) profSel.value = t.strikeProfile; });
         profRow.append(profLbl, profSel);
         testerSub.body.appendChild(profRow);
@@ -2523,7 +2522,10 @@ export class DebugMenu {
           const chk = document.createElement('input');
           chk.type = 'checkbox';
           chk.checked = getV();
-          chk.addEventListener('change', () => setV(chk.checked));
+          chk.addEventListener('change', () => {
+            setV(chk.checked);
+            this.applyChange('softBody', label, false);
+          });
           this.refreshers.push(() => { if (document.activeElement !== chk) chk.checked = getV(); });
           row.append(document.createTextNode(label), chk);
           parent.appendChild(row);
@@ -2937,11 +2939,13 @@ export class DebugMenu {
         });
 
         fpsAuditWrap.append(fpsAuditBtn, auditOutput);
+        const inspectorRow = document.createElement('div');
+        inspectorRow.className = 'dd-footer-row';
+        inspectorRow.style.marginBottom = '6px';
         const inspectorBtn = document.createElement('button');
         inspectorBtn.type = 'button';
         inspectorBtn.className = 'dd-btn';
-        inspectorBtn.style.width = '100%';
-        inspectorBtn.style.marginBottom = '6px';
+        inspectorBtn.style.flex = '1';
         const syncInspectorBtn = () => {
           const active = this.callbacks.getInspectorMode?.() ?? false;
           inspectorBtn.textContent = active ? 'Exit Inspector / Frustum View [O]' : 'Inspector / Frustum View [O]';
@@ -2952,6 +2956,15 @@ export class DebugMenu {
           syncInspectorBtn();
         });
         this.bindTooltip(inspectorBtn, 'Detaches a no-clip observer camera while keeping ALL culling, LOD fades, streaming, shadows, and shader distances locked to the gameplay camera. Renders the game camera marker and visibility cone.');
+        const resetInspectorBtn = document.createElement('button');
+        resetInspectorBtn.type = 'button';
+        resetInspectorBtn.className = 'dd-btn';
+        resetInspectorBtn.textContent = 'Reset Inspector Pose';
+        resetInspectorBtn.addEventListener('click', () => {
+          this.callbacks.onResetInspectorPose?.();
+        });
+        this.bindTooltip(resetInspectorBtn, 'Repositions the detached Inspector observer camera cleanly behind the active gameplay camera.');
+        inspectorRow.append(inspectorBtn, resetInspectorBtn);
         syncInspectorBtn();
         this.refreshers.push(syncInspectorBtn);
 
@@ -2965,7 +2978,7 @@ export class DebugMenu {
         this.bindTooltip(impAuditBtn, 'Captures isolated telephoto archetype comparisons, ToD montages, and handoff filmstrips against NVIDIA FLIP gates.');
         this.bindTooltip(propAuditBtn, 'Inspects every street-prop InstancedMesh pool for visibility and distance-fade shader configuration.');
 
-        controls.append(inspectorBtn, meshAuditBtn, resultEl, auditOutput, renderInventoryBtn, renderInventoryStatus, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, propAuditBtn, propAuditOut, impDownloads);
+        controls.append(inspectorRow, meshAuditBtn, resultEl, auditOutput, renderInventoryBtn, renderInventoryStatus, fpsAuditWrap, flybyAuditBtn, flybyAuditOutput, benchBtn, benchLegacyBtn, benchCopyBtn, benchOut, benchTableOut, impAuditBtn, impAuditOut, propAuditBtn, propAuditOut, impDownloads);
         trackedRows.push({ el: meshAuditBtn, label: 'audit scene meshes fps benchmark profiling flyby spike 400 kmh impostor pop' });
       }
 
