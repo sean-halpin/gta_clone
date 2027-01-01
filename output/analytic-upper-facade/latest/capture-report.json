@@ -16,37 +16,37 @@
   ],
   "renderMetrics": {
     "before_upward25m": {
-      "renderSubmitMs": 38,
+      "renderSubmitMs": 38.59999990463257,
       "programs": 48,
       "drawCalls": 34,
       "triangles": 6765
     },
     "before_grazingAvenue": {
-      "renderSubmitMs": 29.799999952316284,
+      "renderSubmitMs": 28.699999809265137,
       "programs": 50,
       "drawCalls": 48,
       "triangles": 9027
     },
     "before_mid150m": {
-      "renderSubmitMs": 1.0999999046325684,
+      "renderSubmitMs": 0.8999998569488525,
       "programs": 50,
       "drawCalls": 48,
       "triangles": 9027
     },
     "after_upward25m": {
-      "renderSubmitMs": 24.5,
+      "renderSubmitMs": 24.700000047683716,
       "programs": 51,
       "drawCalls": 35,
       "triangles": 3117
     },
     "after_grazingAvenue": {
-      "renderSubmitMs": 1,
+      "renderSubmitMs": 0.8000001907348633,
       "programs": 51,
       "drawCalls": 49,
       "triangles": 5379
     },
     "after_mid150m": {
-      "renderSubmitMs": 1,
+      "renderSubmitMs": 0.8000001907348633,
       "programs": 51,
       "drawCalls": 49,
       "triangles": 5379

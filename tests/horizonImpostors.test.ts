@@ -129,6 +129,8 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(shader.vertexShader).toContain('uHlodNowSeconds');
     expect(shader.vertexShader).not.toContain('applyHlodMorph');
     expect(shader.vertexShader).not.toContain('length(impWorldPosition.xz - cameraPosition.xz)');
+    expect(shader.vertexShader).toContain('impHalfDiagonal');
+    expect(shader.vertexShader).toContain('abs(impCenterNdc)');
 
     const key = '0,0';
     const active = new Set([key]);
@@ -202,6 +204,9 @@ describe('HorizonImpostorManager & InfiniteGroundPlane', () => {
     expect(stats.totalTriangles).toBeGreaterThan(100_000);
     expect(stats.culledTriangles / stats.totalTriangles).toBeGreaterThanOrEqual(0.5);
     expect(stats.visibleSectors).toBeLessThanOrEqual(4);
+    expect(stats.visibleTriangles).toBeLessThanOrEqual(stats.sectorCandidateTriangles);
+    expect(stats.visibleTriangles).toBeLessThan(stats.sectorCandidateTriangles);
+    expect(stats.visibleTriangles).toBeGreaterThan(0);
     manager.update(4038, -4000, new Set(), false);
     const afterRecentering = captureAndCheckSectorBounds();
     expect(afterRecentering.some((center, index) => center.distanceTo(beforeRecentering[index]) > 1)).toBe(true);

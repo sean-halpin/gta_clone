@@ -558,6 +558,32 @@ export class HorizonImpostorManager {
               return;
             }
           }
+          // Sector bounds are deliberately conservative AABBs. Reject individual
+          // building instances that fall outside the camera frustum while keeping
+          // the box's complete macro silhouette intact whenever any part can enter
+          // view. This is a vertex-only early-out: opaque depth and fragment shading
+          // remain unchanged, with no CPU-side per-frame instance walk or upload.
+          vec3 impCenterView = (viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          float impHalfDiagonal = 0.5 * length(vec3(
+            length(instanceMatrix[0].xyz),
+            length(instanceMatrix[1].xyz),
+            length(instanceMatrix[2].xyz)
+          ));
+          float impDepth = -impCenterView.z;
+          if (impDepth > impHalfDiagonal) {
+            vec4 impCenterClip = projectionMatrix * vec4(impCenterView, 1.0);
+            vec2 impCenterNdc = impCenterClip.xy / max(impCenterClip.w, 0.0001);
+            float impNearestDepth = max(impDepth - impHalfDiagonal, 0.001);
+            vec2 impProjectionScale = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+            // Include the off-axis perspective term: the sphere can grow in NDC
+            // as its near side moves closer, so radius*P/depth alone is too small
+            // near the left/right/top/bottom frustum edges.
+            vec2 impRadiusNdc = impHalfDiagonal * (impProjectionScale + abs(impCenterNdc)) / impNearestDepth;
+            if (any(greaterThan(abs(impCenterNdc), vec2(1.0) + impRadiusNdc))) {
+              gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+              return;
+            }
+          }
           vMasonryColor = aMasonryColor.rgb;
           vSpandrelColor = aSpandrelColor;
           vTrimColor = aTrimColor;
@@ -1510,11 +1536,39 @@ export class HorizonImpostorManager {
     return visible;
   }
 
-  getSectorCullStatsForAudit(camera: THREE.Camera): { totalTriangles: number; visibleTriangles: number; culledTriangles: number; visibleSectors: number; sectorTriangles: number[]; visibleSectorIndices: number[] } {
+  private instanceIntersectsFrustumForAudit(slot: number, sector: number, frustum: THREE.Frustum): boolean {
+    const offset = slot * 16;
+    const center = this.sectorBoundsMin.set(
+      this.instanceMatrices[offset + 12],
+      this.instanceMatrices[offset + 13],
+      this.instanceMatrices[offset + 14],
+    ).applyMatrix4(this.sectorMeshes[sector].matrixWorld);
+    const halfX = Math.hypot(this.instanceMatrices[offset], this.instanceMatrices[offset + 1], this.instanceMatrices[offset + 2]) * 0.5;
+    const halfY = Math.hypot(this.instanceMatrices[offset + 4], this.instanceMatrices[offset + 5], this.instanceMatrices[offset + 6]) * 0.5;
+    const halfZ = Math.hypot(this.instanceMatrices[offset + 8], this.instanceMatrices[offset + 9], this.instanceMatrices[offset + 10]) * 0.5;
+    const objectScale = this.sectorMeshes[sector].getWorldScale(this.sectorBoundsMax);
+    const radius = Math.hypot(halfX, halfY, halfZ) * Math.max(objectScale.x, objectScale.y, objectScale.z);
+    for (let planeIndex = 0; planeIndex < 4; planeIndex++) {
+      if (frustum.planes[planeIndex].distanceToPoint(center) < -radius) return false;
+    }
+    return true;
+  }
+
+  getSectorCullStatsForAudit(camera: THREE.Camera): {
+    totalTriangles: number;
+    sectorCandidateTriangles: number;
+    visibleTriangles: number;
+    culledTriangles: number;
+    visibleSectors: number;
+    sectorTriangles: number[];
+    visibleSectorIndices: number[];
+  } {
     camera.updateMatrixWorld(true);
+    this.mesh.updateMatrixWorld(true);
     const frustum = new THREE.Frustum();
     frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     let totalTriangles = 0;
+    let sectorCandidateTriangles = 0;
     let visibleTriangles = 0;
     let visibleSectors = 0;
     const sectorTriangles = new Array<number>(HORIZON_SECTOR_COUNT).fill(0);
@@ -1530,11 +1584,24 @@ export class HorizonImpostorManager {
       totalTriangles += tris;
       if (activeInstances > 0 && this.sectorIntersectsFrustum(sector, frustum)) {
         visibleSectors++;
-        visibleTriangles += tris;
         visibleSectorIndices.push(sector);
+        sectorCandidateTriangles += tris;
+        for (let local = 0; local < this.sectorHighWater[sector]; local++) {
+          const slot = base + local;
+          if (this.visibilityFlags[slot] < 64 || !this.instanceIntersectsFrustumForAudit(slot, sector, frustum)) continue;
+          visibleTriangles += 10;
+        }
       }
     }
-    return { totalTriangles, visibleTriangles, culledTriangles: totalTriangles - visibleTriangles, visibleSectors, sectorTriangles, visibleSectorIndices };
+    return {
+      totalTriangles,
+      sectorCandidateTriangles,
+      visibleTriangles,
+      culledTriangles: totalTriangles - visibleTriangles,
+      visibleSectors,
+      sectorTriangles,
+      visibleSectorIndices,
+    };
   }
 
   /** Audit-time geometry comparison against the former flat LOD2 box representation. */

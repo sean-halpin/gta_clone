@@ -98,11 +98,31 @@ try {
       return { montagePng: canvas.toDataURL('image/png'), luminance, luminanceDeltas: deltas, medianLuminanceDelta: median, spikeThreshold, spikeFrames };
     }, { urls: result.frameDataUrls, modeName: mode });
     const { frameDataUrls, ...summary } = result;
-    const report = { ...summary, ...visual, frameCount: frameDataUrls.length, consoleErrors: errors, consoleWarnings };
+    const horizonInstanceSamples = summary.frameMetrics.map((frame) => Number(frame.horizonInstances));
+    const minHorizonInstances = Math.min(...horizonInstanceSamples);
+    const maxHorizonInstances = Math.max(...horizonInstanceSamples);
+    const horizonInstanceRetentionPct = maxHorizonInstances > 0
+      ? (minHorizonInstances / maxHorizonInstances) * 100
+      : 0;
+    const horizonCullPctSamples = summary.horizonCullSamples.map((sample) => Number(sample.culledPct));
+    const minHorizonCullPct = horizonCullPctSamples.length ? Math.min(...horizonCullPctSamples) : 0;
+    const maxHorizonCullPct = horizonCullPctSamples.length ? Math.max(...horizonCullPctSamples) : 0;
+    const report = {
+      ...summary,
+      ...visual,
+      frameCount: frameDataUrls.length,
+      minHorizonInstances,
+      maxHorizonInstances,
+      horizonInstanceRetentionPct,
+      minHorizonCullPct,
+      maxHorizonCullPct,
+      consoleErrors: errors,
+      consoleWarnings,
+    };
     delete report.montagePng;
     reports.push(report);
     fs.writeFileSync(path.join(outDir, `${mode}.png`), Buffer.from(visual.montagePng.split(',')[1], 'base64'));
-    console.log(`${mode}: ${frameDataUrls.length} frames; shell/detail peaks ${summary.maxCommittedShellCells}/${Math.max(...summary.frameMetrics.map((frame) => Number(frame.committedDetailCells)))}; missing near props ${Math.max(...summary.frameMetrics.map((frame) => Number(frame.missingNearPropCells)))}; oscillations ${summary.oscillations}; floating-window frames ${summary.floatingWindowFrames}; max programs ${summary.maxPrograms}; max calls ${summary.maxDrawCalls}; luma spikes ${visual.spikeFrames.length}`);
+    console.log(`${mode}: ${frameDataUrls.length} frames; shell/detail peaks ${summary.maxCommittedShellCells}/${Math.max(...summary.frameMetrics.map((frame) => Number(frame.committedDetailCells)))}; horizon instances ${minHorizonInstances}/${maxHorizonInstances} (${horizonInstanceRetentionPct.toFixed(1)}% retained); horizon cull ${minHorizonCullPct.toFixed(1)}–${maxHorizonCullPct.toFixed(1)}% sampled; missing near props ${Math.max(...summary.frameMetrics.map((frame) => Number(frame.missingNearPropCells)))}; oscillations ${summary.oscillations}; floating-window frames ${summary.floatingWindowFrames}; max programs ${summary.maxPrograms}; max calls ${summary.maxDrawCalls}; luma spikes ${visual.spikeFrames.length}`);
   }
   const reportPath = path.join(outDir, 'report.json');
   fs.writeFileSync(reportPath, JSON.stringify({ viewport: '1280x720', dpr: 1, reports }, null, 2));
@@ -111,6 +131,8 @@ try {
     r.frameMetrics.some((frame) => Number(frame.representationHoles) > 0) ||
     r.maxPrograms > 50 ||
     r.maxDrawCalls > 110 ||
+    r.horizonInstanceRetentionPct < 90 ||
+    r.minHorizonCullPct < 65 ||
     (r.mode === 'street-drive' && (
       r.maxCommittedShellCells < 25 ||
       r.oscillations !== 0 ||

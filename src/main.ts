@@ -1391,6 +1391,7 @@ if (import.meta.env.DEV) {
     const previousPriorityZ = smoothedPriorityZ;
     const frameDataUrls: string[] = [];
     const frameMetrics: Array<Record<string, number | boolean | string>> = [];
+    const horizonCullSamples: Array<Record<string, number | number[]>> = [];
     const tierHistory = new Map<string, { beforeLast: string; last: string; changedAt: number }>();
     let oscillations = 0;
     const auditFrameCanvas = document.createElement('canvas');
@@ -1563,6 +1564,20 @@ if (import.meta.env.DEV) {
         }
         const representedCells = hlodCounts.lod0HeroCells + hlodCounts.lod1ProxyCells + hlodCounts.lod2HorizonCells;
         const missingNearPropCellKeys = cityStreamer.getMissingNearDetailCellKeys(pathX, pathZ, forwardX, forwardZ, 95);
+        // Audit a rotating sample of frames so the culling gate covers the live
+        // camera's full motion instead of only the final screenshot orientation.
+        if (frameIndex % 6 === 0 || frameIndex === frameCount - 1) {
+          const cull = horizonImpostors.getSectorCullStatsForAudit(camera);
+          horizonCullSamples.push({
+            frameIndex,
+            totalTriangles: cull.totalTriangles,
+            sectorCandidateTriangles: cull.sectorCandidateTriangles,
+            visibleTriangles: cull.visibleTriangles,
+            culledTriangles: cull.culledTriangles,
+            culledPct: cull.totalTriangles > 0 ? (cull.culledTriangles / cull.totalTriangles) * 100 : 0,
+            visibleSectors: cull.visibleSectors,
+          });
+        }
         frameMetrics.push({ frameIndex, speedKmh, renderSubmitMs, committedShellCells, committedDetailCells: cityStreamer.getCommittedDetailCellCount(), missingNearPropCells: missingNearPropCellKeys.length, missingNearPropCellKeys: missingNearPropCellKeys.join('|'), urgentUploadChunkKey: cityStreamer.getUrgentUploadChunkKey() ?? '', uploadedBytes, cityUploadedBytes, horizonUploadedBytes, maxSubframeUploadedBytes, cityBytesAtUploadPeak, horizonBytesAtUploadPeak, maxSubframeCityUploadedBytes, maxSubframeHorizonUploadedBytes, maxIdleCityUploadedBytes, idleCitySubframes, pendingVisualChunks: cityStreamer.getPendingVisualCount(), oscillations, floatingWindowCells, activeCells: activeKeys.size, lod0HeroCells: hlodCounts.lod0HeroCells, lod1ProxyCells: hlodCounts.lod1ProxyCells, lod2HorizonCells: hlodCounts.lod2HorizonCells, trackedCells: hlodCounts.trackedCells, representationHoles: Math.max(0, hlodCounts.trackedCells - representedCells), horizonInstances: horizonImpostors.getVisibleInstanceCount(), programs: renderer.info.programs?.length ?? 0, drawCalls: sceneRenderStats.calls });
       }
       const horizonSectorCull = horizonImpostors.getSectorCullStatsForAudit(camera);
@@ -1572,6 +1587,7 @@ if (import.meta.env.DEV) {
         warmupFrames,
         frameDataUrls,
         frameMetrics,
+        horizonCullSamples,
         livePoolAudit: cityStreamer.getLivePoolAuditSummary(),
         horizonSectorCull,
         meanRenderSubmitMs: renderSubmitSamples.reduce((sum, value) => sum + value, 0) / renderSubmitSamples.length,

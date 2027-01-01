@@ -14,6 +14,7 @@
 - Use actual camera position for shell retention and distance hysteresis. Smooth velocity-shifted points over roughly 0.5 seconds for enqueue priority only; keep the derived stream speed estimate consistent with the smoothed lead length.
 - Before hiding an opaque LOD1 proxy, require the LOD0 shell to be fully uploaded, committed, and active. Uncommit/removal must restore the opaque proxy in the same visibility sync.
 - Run `npm run audit:motion` after streaming/tier changes. It exports street-drive and rooftop-flyover PNG contact sheets plus JSON tier/hole/window and frame-luminance metrics under `output/motion-audit/`; review red-marked temporal outliers in context because camera motion itself changes frame-wide luminance.
+- Keep forward-ring regeneration and horizon culling invariants in deterministic tests and motion audits: walk through multiple recenter boundaries, require newly entering forward cells to retain a visible representation, fail below 90% visible-instance retention, and sample the conservative frustum cull percentage at multiple points along each route (target >=65%).
 
 ## Live Render Inventory Audits
 
