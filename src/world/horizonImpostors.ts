@@ -434,13 +434,15 @@ export class HorizonImpostorManager {
       let firstSlot = -1;
       let maxHalfDiagonal = 0;
       const bounds = this.sectorBounds[sector].makeEmpty();
+      const sectorCenterAngle = sector * ((Math.PI * 2) / HORIZON_SECTOR_COUNT);
+      const sectorWidth = (Math.PI * 2) / HORIZON_SECTOR_COUNT;
       for (let local = 0; local < count; local++) {
         const slot = base + local;
         if (!this.instanceCellKeys[slot]) continue;
         const o = slot * 16;
-        const hx = Math.abs(this.instanceMatrices[o]) * 0.5;
-        const hy = Math.abs(this.instanceMatrices[o + 5]) * 0.5;
-        const hz = Math.abs(this.instanceMatrices[o + 10]) * 0.5;
+        const hx = Math.abs(this.instanceMatrices[o]) * 0.5 + 0.5;
+        const hy = Math.abs(this.instanceMatrices[o + 5]) * 0.5 + 0.5;
+        const hz = Math.abs(this.instanceMatrices[o + 10]) * 0.5 + 0.5;
         if (firstSlot < 0) firstSlot = slot;
         maxHalfDiagonal = Math.max(maxHalfDiagonal, Math.hypot(hx, hy, hz));
         this.sectorBoundsMin.set(
@@ -456,15 +458,27 @@ export class HorizonImpostorManager {
         bounds.expandByPoint(this.sectorBoundsMin).expandByPoint(this.sectorBoundsMax);
         const dx = this.instanceMatrices[o + 12] - this.ringX;
         const dz = this.instanceMatrices[o + 14] - this.ringZ;
-        const angle = (Math.atan2(dz, dx) + Math.PI * 2 + HORIZON_SECTOR_ANGLE_OFFSET) % (Math.PI * 2);
-        const fineIndex = Math.min(
-          HORIZON_SECTOR_COUNT * HORIZON_SECTOR_FINE_DIVISIONS - 1,
-          Math.floor((angle / (Math.PI * 2)) * HORIZON_SECTOR_COUNT * HORIZON_SECTOR_FINE_DIVISIONS + 1e-9),
+        // Bucket strictly within the owning `sector` slice. After a ring recenter,
+        // previously allocated instances stay in their original sector mesh even if
+        // their angle relative to the new (ringX, ringZ) crosses a wedge boundary;
+        // re-bucketing by raw angle put their AABB into a sibling sector and caused
+        // false-positive frustum culls of the owning sector.
+        let relAngle = Math.atan2(dz, dx) - sectorCenterAngle;
+        while (relAngle > Math.PI) relAngle -= Math.PI * 2;
+        while (relAngle < -Math.PI) relAngle += Math.PI * 2;
+        const localNorm = (relAngle + HORIZON_SECTOR_ANGLE_OFFSET) / sectorWidth;
+        const localFine = Math.max(
+          0,
+          Math.min(HORIZON_SECTOR_FINE_DIVISIONS - 1, Math.floor(localNorm * HORIZON_SECTOR_FINE_DIVISIONS)),
         );
+        const fineIndex = sector * HORIZON_SECTOR_FINE_DIVISIONS + localFine;
         const radialDistance = Math.hypot(dx, dz);
-        const radialIndex = Math.min(
-          HORIZON_SECTOR_RADIAL_DIVISIONS - 1,
-          Math.floor((radialDistance / Math.max(CITY_CONFIG.horizon.horizonRadius, 1)) * HORIZON_SECTOR_RADIAL_DIVISIONS),
+        const radialIndex = Math.max(
+          0,
+          Math.min(
+            HORIZON_SECTOR_RADIAL_DIVISIONS - 1,
+            Math.floor((radialDistance / Math.max(CITY_CONFIG.horizon.horizonRadius, 1)) * HORIZON_SECTOR_RADIAL_DIVISIONS),
+          ),
         );
         const boundsIndex = fineIndex * HORIZON_SECTOR_RADIAL_DIVISIONS + radialIndex;
         this.sectorFineBounds[boundsIndex].expandByPoint(this.sectorBoundsMin).expandByPoint(this.sectorBoundsMax);
@@ -472,8 +486,7 @@ export class HorizonImpostorManager {
       if (firstSlot < 0) {
         sphere.center.set(0, 0, 0);
         sphere.radius = 0;
-        bounds.min.set(0, 0, 0);
-        bounds.max.set(0, 0, 0);
+        bounds.makeEmpty();
       } else {
         const getPoint = (slot: number, target: THREE.Vector3) => {
           const o = slot * 16;
@@ -544,6 +557,55 @@ export class HorizonImpostorManager {
       }
     }
     return false;
+  }
+
+  /** Audit-only read of a sector's conservative world-space AABB. */
+  getSectorBoundsForAudit(sector: number): THREE.Box3 {
+    return this.sectorBounds[sector].clone();
+  }
+
+  /** Audit-only check for false-positive sector frustum culls across all active instances. */
+  countFalseCulledInstancesForAudit(camera: THREE.Camera): {
+    falseCullCount: number;
+    activeInstanceCount: number;
+    visibleSectorCount: number;
+  } {
+    this.updateFrustumVisibility(camera);
+    const frustum = this.sectorFrustum;
+    let falseCullCount = 0;
+    let activeInstanceCount = 0;
+    let visibleSectorCount = 0;
+    const min = new THREE.Vector3();
+    const max = new THREE.Vector3();
+    const box = new THREE.Box3();
+    for (let sector = 0; sector < HORIZON_SECTOR_COUNT; sector++) {
+      const sectorVisible = this.sectorMeshes[sector].visible;
+      if (sectorVisible) visibleSectorCount += 1;
+      const base = sector * HORIZON_SECTOR_CAPACITY;
+      for (let local = 0; local < this.sectorHighWater[sector]; local++) {
+        const slot = base + local;
+        if (!this.instanceCellKeys[slot] || this.visibilityFlags[slot] < 64) continue;
+        activeInstanceCount += 1;
+        if (sectorVisible) continue;
+        const o = slot * 16;
+        const hx = Math.abs(this.instanceMatrices[o]) * 0.5;
+        const hy = Math.abs(this.instanceMatrices[o + 5]) * 0.5;
+        const hz = Math.abs(this.instanceMatrices[o + 10]) * 0.5;
+        min.set(
+          this.instanceMatrices[o + 12] - hx,
+          this.instanceMatrices[o + 13] - hy,
+          this.instanceMatrices[o + 14] - hz,
+        );
+        max.set(
+          this.instanceMatrices[o + 12] + hx,
+          this.instanceMatrices[o + 13] + hy,
+          this.instanceMatrices[o + 14] + hz,
+        );
+        box.set(min, max);
+        if (frustum.intersectsBox(box)) falseCullCount += 1;
+      }
+    }
+    return { falseCullCount, activeInstanceCount, visibleSectorCount };
   }
 
   constructor(config: CityConfig) {

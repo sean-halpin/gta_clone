@@ -19,6 +19,7 @@ import { setChunkSlotFrustumVisible, setChunkSlotVisible } from '../lighting/ana
 import { hasReadyParkedCarVisualSlot } from './parkedCarVisualContract';
 import { markDirtyUpdateRange } from './chunkSlotPool';
 import { CityCellBuilder } from './cityBuilder';
+import { computeTierLayout } from './manhattan/ManhattanBuildingGenerator';
 import { type CityConfig, getCellSize } from './config';
 import { cellKey, diffCells, generateCell, parseCellKey, worldToCell } from './cityLayout';
 
@@ -498,11 +499,16 @@ export class CityStreamer {
       this.activeCells.set(cellData.key, cellGroup);
       this.enqueueFrameByKey.set(cellData.key, this.updateFrameSerial);
       if (!this.queuedFrameByKey.has(cellData.key)) this.queuedFrameByKey.set(cellData.key, this.updateFrameSerial);
+      const sidewalkY = CITY_CONFIG.streetscape.sidewalkHeight;
+      const cellMarginXZ = 1.5;
+      const maxBuildingY = cellData.isPark
+        ? sidewalkY + 22
+        : sidewalkY + computeTierLayout(cellData.building).totalHeight + 32;
       this.cellBounds.set(
         cellData.key,
         new THREE.Box3(
-          new THREE.Vector3(cellData.centerX - halfCell, 0, cellData.centerZ - halfCell),
-          new THREE.Vector3(cellData.centerX + halfCell, 150, cellData.centerZ + halfCell),
+          new THREE.Vector3(cellData.centerX - halfCell - cellMarginXZ, -0.5, cellData.centerZ - halfCell - cellMarginXZ),
+          new THREE.Vector3(cellData.centerX + halfCell + cellMarginXZ, maxBuildingY, cellData.centerZ + halfCell + cellMarginXZ),
         ),
       );
       const startFade = !isInitialLoad && CITY_CONFIG.streaming.ditherFadeEnabled ? 0.0 : 1.0;
@@ -1380,6 +1386,17 @@ export class CityStreamer {
       this.frustumVisibleCellScratch = previous;
     }
     this.frustumVisibleCellScratch.clear();
+  }
+
+  /** Returns the active chunk keys currently inside the camera frustum. */
+  getFrustumVisibleCellKeysForAudit(): ReadonlySet<string> {
+    return this.lastFrustumVisibleCellKeys;
+  }
+
+  /** Returns a copy of a chunk's conservative world-space AABB for culling tests. */
+  getCellBoundsForAudit(key: string): THREE.Box3 | undefined {
+    const bounds = this.cellBounds.get(key);
+    return bounds ? bounds.clone() : undefined;
   }
 
   /**
