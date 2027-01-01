@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2027-01-01T18:33:30.389155+00:00",
-  "method": "Before is the matched historical full-ring rooftop capture; after is the latest full rooftop motion-audit capture. Stream composition differs between captures, so the aggregate delta is a workload comparison, not a controlled causal attribution. The same-frame counterfactual identifies 777,640 horizon triangles from redundant swap-depth and swap-blend passes.",
+  "generatedAt": "2027-01-01T18:46:31.941Z",
+  "method": "Before is the matched historical full-ring rooftop capture; after is the latest motion-audit rooftop capture. Stream composition differs between captures, so aggregate delta is diagnostic rather than a controlled causal comparison. Current captures remove the redundant horizon depth/blend submissions; current route counters are reported separately.",
   "before": {
     "totalTriangles": 2303329,
     "cityTriangles": 1087819,
@@ -166,138 +166,169 @@
     ]
   },
   "after": {
-    "totalTriangles": 1060737,
-    "cityVisibleTriangles": 227996,
-    "horizonSectorCandidateTriangles": 288848,
-    "mainCalls": 107,
+    "totalTriangles": 896377,
+    "cityPoolTriangles": 728700,
+    "cityFrustumCandidateTriangles": 208992,
+    "horizonSectorCandidateTriangles": 172504,
+    "mainCalls": 105,
     "shadowCalls": 3,
-    "shadowTriangles": 8670,
+    "shadowTriangles": 9112,
     "programs": 45,
-    "maxDrawCalls": 112,
+    "maxDrawCalls": 110,
     "maxUploadedBufferBytes": 276156,
     "idleCityUploadBytes": 0,
-    "meanRenderSubmitMs": 1.0493333371480307,
-    "p95RenderSubmitMs": 1.2,
+    "meanRenderSubmitMs": 0.9143333252271021,
+    "p95RenderSubmitMs": 1.0600000381469727,
     "top15": [
       {
         "name": "prop-parked-car-coupe",
         "tier": "PROP",
         "materialType": "MeshStandardMaterial",
-        "triangles": 99648,
-        "calls": 1,
-        "instances": 48
+        "materialName": "",
+        "triangles": 93420,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 45
       },
       {
         "name": "horizon-impostor-sector-2",
         "tier": "HORIZON",
         "materialType": "MeshStandardMaterial",
+        "materialName": "",
         "triangles": 70672,
-        "calls": 1,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
         "instances": 8834
       },
       {
-        "name": "horizon-impostor-sector-4",
-        "tier": "HORIZON",
-        "materialType": "MeshStandardMaterial",
-        "triangles": 59176,
-        "calls": 1,
-        "instances": 7397
+        "name": "interior-windows-beaux-arts",
+        "tier": "CORE_SHELL",
+        "materialType": "ShaderMaterial",
+        "materialName": "",
+        "triangles": 55088,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 27544
       },
       {
-        "name": "horizon-impostor-sector-0",
-        "tier": "HORIZON",
-        "materialType": "MeshStandardMaterial",
-        "triangles": 58512,
-        "calls": 1,
-        "instances": 7314
+        "name": "interior-windows-international",
+        "tier": "CORE_SHELL",
+        "materialType": "ShaderMaterial",
+        "materialName": "",
+        "triangles": 52800,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 26400
       },
       {
         "name": "horizon-impostor-sector-3",
         "tier": "HORIZON",
         "materialType": "MeshStandardMaterial",
+        "materialName": "",
         "triangles": 51510,
-        "calls": 1,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
         "instances": 8585
       },
       {
         "name": "horizon-impostor-sector-1",
         "tier": "HORIZON",
         "materialType": "MeshStandardMaterial",
+        "materialName": "",
         "triangles": 50322,
-        "calls": 1,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
         "instances": 8387
-      },
-      {
-        "name": "interior-windows-international",
-        "tier": "CORE_SHELL",
-        "materialType": "ShaderMaterial",
-        "triangles": 50000,
-        "calls": 1,
-        "instances": 25000
       },
       {
         "name": "building-base-core",
         "tier": "CORE_SHELL",
         "materialType": "MeshStandardMaterial",
-        "triangles": 48960,
-        "calls": 6,
-        "instances": 6
-      },
-      {
-        "name": "interior-windows-beaux-arts",
-        "tier": "CORE_SHELL",
-        "materialType": "ShaderMaterial",
-        "triangles": 42992,
-        "calls": 1,
-        "instances": 21496
+        "materialName": "",
+        "triangles": 50048,
+        "mainCalls": 7,
+        "shadowCallsPerRebake": 0,
+        "instances": 7
       },
       {
         "name": "pier-wall",
         "tier": "CORE_SHELL",
         "materialType": "MeshStandardMaterial",
-        "triangles": 39678,
-        "calls": 4,
+        "materialName": "",
+        "triangles": 38940,
+        "mainCalls": 4,
+        "shadowCallsPerRebake": 0,
+        "instances": 4
+      },
+      {
+        "name": "interior-windows-art-deco",
+        "tier": "CORE_SHELL",
+        "materialType": "ShaderMaterial",
+        "materialName": "",
+        "triangles": 34848,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 17424
+      },
+      {
+        "name": "entrance-mullion",
+        "tier": "DETAIL",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 25152,
+        "mainCalls": 3,
+        "shadowCallsPerRebake": 0,
+        "instances": 3
+      },
+      {
+        "name": "entrance-metal",
+        "tier": "DETAIL",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 23702,
+        "mainCalls": 4,
+        "shadowCallsPerRebake": 0,
         "instances": 4
       },
       {
         "name": "spandrel-column-spandrel",
         "tier": "CORE_SHELL",
         "materialType": "MeshStandardMaterial",
-        "triangles": 34560,
-        "calls": 3,
-        "instances": 3
-      },
-      {
-        "name": "interior-windows-art-deco",
-        "tier": "CORE_SHELL",
-        "materialType": "ShaderMaterial",
-        "triangles": 34352,
-        "calls": 1,
-        "instances": 17176
-      },
-      {
-        "name": "entrance-metal",
-        "tier": "DETAIL",
-        "materialType": "MeshStandardMaterial",
-        "triangles": 32024,
-        "calls": 4,
+        "materialName": "",
+        "triangles": 23232,
+        "mainCalls": 4,
+        "shadowCallsPerRebake": 0,
         "instances": 4
       },
       {
-        "name": "entrance-mullion",
-        "tier": "DETAIL",
+        "name": "prop-lamp-post",
+        "tier": "PROP",
         "materialType": "MeshStandardMaterial",
-        "triangles": 29376,
-        "calls": 3,
-        "instances": 3
+        "materialName": "",
+        "triangles": 22176,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 252
       },
       {
-        "name": "setback-cap-accent",
-        "tier": "CORE_SHELL",
+        "name": "prop-signal-pole",
+        "tier": "PROP",
         "materialType": "MeshStandardMaterial",
-        "triangles": 24240,
-        "calls": 3,
-        "instances": 3
+        "materialName": "",
+        "triangles": 18736,
+        "mainCalls": 1,
+        "shadowCallsPerRebake": 0,
+        "instances": 1
+      },
+      {
+        "name": "rusticated-trim",
+        "tier": "DETAIL",
+        "materialType": "MeshStandardMaterial",
+        "materialName": "",
+        "triangles": 18532,
+        "mainCalls": 2,
+        "shadowCallsPerRebake": 0,
+        "instances": 2
       }
     ]
   },
@@ -472,44 +503,54 @@
       "name": "prop-parked-car-coupe",
       "tier": "PROP",
       "materialType": "MeshStandardMaterial",
-      "triangles": 99648,
-      "calls": 1,
-      "instances": 48
+      "materialName": "",
+      "triangles": 93420,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
+      "instances": 45
     },
     {
       "capture": "after",
       "name": "horizon-impostor-sector-2",
       "tier": "HORIZON",
       "materialType": "MeshStandardMaterial",
+      "materialName": "",
       "triangles": 70672,
-      "calls": 1,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
       "instances": 8834
     },
     {
       "capture": "after",
-      "name": "horizon-impostor-sector-4",
-      "tier": "HORIZON",
-      "materialType": "MeshStandardMaterial",
-      "triangles": 59176,
-      "calls": 1,
-      "instances": 7397
+      "name": "interior-windows-beaux-arts",
+      "tier": "CORE_SHELL",
+      "materialType": "ShaderMaterial",
+      "materialName": "",
+      "triangles": 55088,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
+      "instances": 27544
     },
     {
       "capture": "after",
-      "name": "horizon-impostor-sector-0",
-      "tier": "HORIZON",
-      "materialType": "MeshStandardMaterial",
-      "triangles": 58512,
-      "calls": 1,
-      "instances": 7314
+      "name": "interior-windows-international",
+      "tier": "CORE_SHELL",
+      "materialType": "ShaderMaterial",
+      "materialName": "",
+      "triangles": 52800,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
+      "instances": 26400
     },
     {
       "capture": "after",
       "name": "horizon-impostor-sector-3",
       "tier": "HORIZON",
       "materialType": "MeshStandardMaterial",
+      "materialName": "",
       "triangles": 51510,
-      "calls": 1,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
       "instances": 8585
     },
     {
@@ -517,44 +558,65 @@
       "name": "horizon-impostor-sector-1",
       "tier": "HORIZON",
       "materialType": "MeshStandardMaterial",
+      "materialName": "",
       "triangles": 50322,
-      "calls": 1,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
       "instances": 8387
-    },
-    {
-      "capture": "after",
-      "name": "interior-windows-international",
-      "tier": "CORE_SHELL",
-      "materialType": "ShaderMaterial",
-      "triangles": 50000,
-      "calls": 1,
-      "instances": 25000
     },
     {
       "capture": "after",
       "name": "building-base-core",
       "tier": "CORE_SHELL",
       "materialType": "MeshStandardMaterial",
-      "triangles": 48960,
-      "calls": 6,
-      "instances": 6
-    },
-    {
-      "capture": "after",
-      "name": "interior-windows-beaux-arts",
-      "tier": "CORE_SHELL",
-      "materialType": "ShaderMaterial",
-      "triangles": 42992,
-      "calls": 1,
-      "instances": 21496
+      "materialName": "",
+      "triangles": 50048,
+      "mainCalls": 7,
+      "shadowCallsPerRebake": 0,
+      "instances": 7
     },
     {
       "capture": "after",
       "name": "pier-wall",
       "tier": "CORE_SHELL",
       "materialType": "MeshStandardMaterial",
-      "triangles": 39678,
-      "calls": 4,
+      "materialName": "",
+      "triangles": 38940,
+      "mainCalls": 4,
+      "shadowCallsPerRebake": 0,
+      "instances": 4
+    },
+    {
+      "capture": "after",
+      "name": "interior-windows-art-deco",
+      "tier": "CORE_SHELL",
+      "materialType": "ShaderMaterial",
+      "materialName": "",
+      "triangles": 34848,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
+      "instances": 17424
+    },
+    {
+      "capture": "after",
+      "name": "entrance-mullion",
+      "tier": "DETAIL",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "triangles": 25152,
+      "mainCalls": 3,
+      "shadowCallsPerRebake": 0,
+      "instances": 3
+    },
+    {
+      "capture": "after",
+      "name": "entrance-metal",
+      "tier": "DETAIL",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "triangles": 23702,
+      "mainCalls": 4,
+      "shadowCallsPerRebake": 0,
       "instances": 4
     },
     {
@@ -562,50 +624,49 @@
       "name": "spandrel-column-spandrel",
       "tier": "CORE_SHELL",
       "materialType": "MeshStandardMaterial",
-      "triangles": 34560,
-      "calls": 3,
-      "instances": 3
-    },
-    {
-      "capture": "after",
-      "name": "interior-windows-art-deco",
-      "tier": "CORE_SHELL",
-      "materialType": "ShaderMaterial",
-      "triangles": 34352,
-      "calls": 1,
-      "instances": 17176
-    },
-    {
-      "capture": "after",
-      "name": "entrance-metal",
-      "tier": "DETAIL",
-      "materialType": "MeshStandardMaterial",
-      "triangles": 32024,
-      "calls": 4,
+      "materialName": "",
+      "triangles": 23232,
+      "mainCalls": 4,
+      "shadowCallsPerRebake": 0,
       "instances": 4
     },
     {
       "capture": "after",
-      "name": "entrance-mullion",
-      "tier": "DETAIL",
+      "name": "prop-lamp-post",
+      "tier": "PROP",
       "materialType": "MeshStandardMaterial",
-      "triangles": 29376,
-      "calls": 3,
-      "instances": 3
+      "materialName": "",
+      "triangles": 22176,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
+      "instances": 252
     },
     {
       "capture": "after",
-      "name": "setback-cap-accent",
-      "tier": "CORE_SHELL",
+      "name": "prop-signal-pole",
+      "tier": "PROP",
       "materialType": "MeshStandardMaterial",
-      "triangles": 24240,
-      "calls": 3,
-      "instances": 3
+      "materialName": "",
+      "triangles": 18736,
+      "mainCalls": 1,
+      "shadowCallsPerRebake": 0,
+      "instances": 1
+    },
+    {
+      "capture": "after",
+      "name": "rusticated-trim",
+      "tier": "DETAIL",
+      "materialType": "MeshStandardMaterial",
+      "materialName": "",
+      "triangles": 18532,
+      "mainCalls": 2,
+      "shadowCallsPerRebake": 0,
+      "instances": 2
     }
   ],
   "results": {
-    "triangleDelta": -1242592,
-    "triangleReductionPct": 53.947655762594046,
-    "note": "This comparison crosses different streamed populations; use the per-capture totals and the same-frame counterfactual for causal attribution."
+    "triangleDelta": -1406952,
+    "triangleReductionPct": 61.08341448399251,
+    "note": "Cross-capture triangle delta is not causal because streamed populations differ; compare same-frame counterfactual and current route counters for attribution."
   }
 }
