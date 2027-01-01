@@ -1322,6 +1322,7 @@ if (import.meta.env.DEV) {
       stagePlayerRam: (propUid: string, speedKmh: number, distanceM?: number) =>
         driveController.debugStagePlayerRam(propUid, speedKmh, distanceM),
       shadowDebug: () => driveController.getShadowDebugInfo(),
+      heroShadowDebug: () => driveController.getHeroShadowDebugInfo(),
       audio: () => driveController.getAudioStatus(),
       pose: () => ({
         position: driveController.getCarPosition().toArray(),
@@ -2587,6 +2588,7 @@ function animate(now: number): void {
   horizonImpostors.updateFrustumVisibility(camera);
   renderer.info.reset();
   const tRenderStart = performance.now();
+  driveController.renderHeroShadow(renderer);
   if (useComposer()) {
     composer.render();
   } else {

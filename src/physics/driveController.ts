@@ -11,6 +11,7 @@ import {
 } from '../world/sportCoupe';
 import { VehicleAudioEngine } from '../audio/vehicleAudio';
 import { VehicleContactShadowSystem } from '../effects/contactShadows';
+import { HeroVehicleShadowSystem } from '../lighting/heroVehicleShadow';
 import { GlassShardSystem } from '../effects/glassShards';
 import { SkidmarkSystem } from '../effects/skidmarks';
 import { CarSoftBody, type WheelPoseSample } from '../vehicle/carSoftBody';
@@ -134,6 +135,7 @@ export class DriveModeController {
   private readonly steeringAxis = new THREE.Vector3(0, 1, 0);
   private readonly heroPaintColor = createSportCoupePaintColor(SPORT_COUPE_PALETTE[1]);
   private readonly contactShadows: VehicleContactShadowSystem;
+  private readonly heroShadow: HeroVehicleShadowSystem;
   private readonly cameraRig = new VehicleCameraRig();
   private readonly carVel = new THREE.Vector3();
   private readonly propSink?: PropTransformSink;
@@ -248,6 +250,8 @@ export class DriveModeController {
 
     // Decoupled ground-projected, yaw-only feathered contact shadows (never pitch/roll/flip with chassis).
     this.contactShadows = new VehicleContactShadowSystem(this.scene);
+    this.heroShadow = new HeroVehicleShadowSystem();
+    this.heroShadow.syncModel(this.heroModel, this.partRuntimes);
     this.glassShards = new GlassShardSystem(this.scene);
     this.carGroup.visible = false;
     this.debugCollidersGroup.name = 'jolt-debug-colliders';
@@ -379,7 +383,8 @@ export class DriveModeController {
     this.driverEyeLocal.fromArray(model.metrics.driverEyeLocal);
 
     this.carMesh = this.makeHeroOpaqueMesh(model.chassis, model.source === 'glb' ? 'player-hero-coupe' : 'player-bmw-coupe');
-    this.carMesh.castShadow = true;
+    // Excluded from cached static city shadow map; rendered per-frame into the dedicated 1024² hero shadow pass.
+    this.carMesh.castShadow = false;
     this.carMesh.receiveShadow = true;
     this.carMesh.position.y = meshOffsetY;
     this.carGroup.add(this.carMesh);
@@ -525,11 +530,18 @@ export class DriveModeController {
     this.softBody = new CarSoftBody(skinGeoms, meshOffsetY);
     if (this.partRuntimes.length > 0) {
       this.damageSystem = new VehicleDamageSystem(this.softBody, this.partRuntimes, {
-        onDetach: (part, ev) => this.handlePartDetach('player', 'player', this.carGroup, part, ev, this.heroPaintColor),
-        onReattach: (part) => this.handlePartReattach('player', 'player', part, this.carGroup),
+        onDetach: (part, ev) => {
+          this.heroShadow?.markBodyDirty();
+          this.handlePartDetach('player', 'player', this.carGroup, part, ev, this.heroPaintColor);
+        },
+        onReattach: (part) => {
+          this.heroShadow?.markBodyDirty();
+          this.handlePartReattach('player', 'player', part, this.carGroup);
+        },
       });
     }
     this.glassSystem = paneTemplates.length > 0 ? new VehicleGlassSystem(paneTemplates, this.softBody) : null;
+    this.heroShadow?.syncModel(model, this.partRuntimes);
   }
 
   private spawnGlassSmash(
@@ -1083,6 +1095,31 @@ export class DriveModeController {
     return this.contactShadows.getDebugInfo();
   }
 
+  getHeroShadowDebugInfo() {
+    return {
+      mapSize: this.heroShadow.mapSize,
+      halfExtent: this.heroShadow.halfExtent,
+      cmPerTexel: Number(((2 * this.heroShadow.halfExtent * 100) / this.heroShadow.mapSize).toFixed(3)),
+      drawCalls: this.heroShadow.drawCalls,
+      passMs: Number(this.heroShadow.passMs.toFixed(4)),
+      skipped: this.heroShadow.skipped,
+      carMeshCastShadow: this.carMesh?.castShadow ?? false,
+      carMeshReceiveShadow: this.carMesh?.receiveShadow ?? false,
+    };
+  }
+
+  /** Renders the dedicated 1024² per-frame hero vehicle shadow map before the main scene pass. */
+  renderHeroShadow(renderer: THREE.WebGLRenderer): void {
+    this.heroShadow.render(
+      renderer,
+      this.carGroup,
+      this.wheelHubs,
+      this.wheelSpins,
+      this.active,
+      this.softBody.telemetry.active,
+    );
+  }
+
   private updateHeroLightUniforms(brakeInput: number): void {
     const uniforms = getSportCoupeLightUniforms(this.carMat);
     if (!uniforms) return;
@@ -1293,10 +1330,12 @@ export class DriveModeController {
     if (this.damageSystem) this.damageSystem.repairAll();
     else this.softBody.repair();
     this.glassSystem?.reset();
+    this.heroShadow.markBodyDirty();
   }
 
   fireDirectionalImpact(): void {
     const ray = this.softBody.injectDirectionalTesterImpact();
+    this.heroShadow.markBodyDirty();
     const t = CITY_CONFIG.softBody.tester;
     // Route the tester through the exact same part-damage + glass-smash pipeline as live impacts.
     if (this.damageSystem) {
@@ -1687,6 +1726,7 @@ export class DriveModeController {
     this.parkedPartTemplates = null;
     this.softBody?.dispose();
     this.contactShadows.dispose();
+    this.heroShadow.dispose();
     this.glassShards.dispose();
     this.jolt?.dispose();
     this.jolt = null;

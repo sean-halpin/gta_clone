@@ -5,6 +5,7 @@ import { type CityConfig, getCellSize } from './config';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
 import { GAMEPLAY_CAMERA_UNIFORMS } from '../camera/gameplayCameraUniforms';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
+import { HERO_SHADOW_GLSL, HERO_SHADOW_UNIFORMS } from '../lighting/heroVehicleShadow';
 import { RENDER_ORDER } from '../rendering/renderOrder';
 
 const GROUND_SIZE = 5000;
@@ -56,6 +57,7 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
   varying float vFogDepth;
 
   ${HORIZON_SHADOW_GLSL}
+  ${HERO_SHADOW_GLSL}
   ${ATMOSPHERE_FOG_GLSL}
   ${CITY_CLOUD_SHADOW_GLSL}
   ${SHARED_HEIGHT_FOG_GLSL}
@@ -249,10 +251,12 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float distantRoughness = mix(0.95, 0.72, grazeDistFade);
     float grazingSuppress = mix(0.22, 1.0, grazeDistFade) * smoothstep(0.02, 0.28, ndv);
 
-    // Day/twilight lighting + deterministic R16F heightmap shadow + cool PMREM sky sheen.
+    // Day/twilight lighting + deterministic R16F heightmap shadow + per-frame hero vehicle shadow + cool PMREM sky sheen.
     float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
+    float heroCarShadow = sampleHeroVehicleShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
+    float combinedGroundShadow = min(macroShadow, heroCarShadow);
     float distantSunGuard = mix(0.86, 1.0, grazeDistFade);
-    vec3 dayLight = uDayHemiLight + uDaySunLight * (macroShadow * cityCloudLight(vWorldPos) * distantSunGuard);
+    vec3 dayLight = uDayHemiLight + uDaySunLight * (combinedGroundShadow * cityCloudLight(vWorldPos) * distantSunGuard);
     vec3 lit = albedo * mix(dayLight, uNightBaseLight, uNightFactor);
     if (isSidewalk < 0.5) {
       // Cool blue-slate sky Fresnel sheen matching LOD0 roadMaterial, clamped at grazing angles.
@@ -328,6 +332,7 @@ export class InfiniteGroundPlane {
       polygonOffsetUnits: 2,
       uniforms: {
         ...HORIZON_SHADOW_UNIFORMS,
+        ...HERO_SHADOW_UNIFORMS,
         ...ATMOSPHERE_UNIFORMS,
         ...GAMEPLAY_CAMERA_UNIFORMS,
         uBlockPitch: { value: this.cellSize },

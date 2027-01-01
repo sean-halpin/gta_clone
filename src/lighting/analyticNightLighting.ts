@@ -4,6 +4,7 @@ import { GAMEPLAY_CAMERA_UNIFORMS } from '../camera/gameplayCameraUniforms';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from './atmosphere';
 import { CROWN_UPLIGHT_GLSL, FACADE_LIGHT_UNIFORMS, updateFacadeLightUniforms } from './facadeLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
+import { HERO_SHADOW_GLSL, HERO_SHADOW_UNIFORMS } from './heroVehicleShadow';
 import { BAYER_4X4_GLSL, CHUNK_FADE_GLSL } from '../utils/spatialHash';
 import { CHUNK_SLOT_VEC4_COUNT, MAX_CHUNK_SLOTS } from '../world/chunkLifecycle';
 import {
@@ -494,6 +495,7 @@ const FRAGMENT_PARS = /* glsl */ `
     uniform float uShadowFadeEnd;
     uniform float uMacroShadowHandoff;
     ${HORIZON_SHADOW_GLSL}
+    ${HERO_SHADOW_GLSL}
   #endif
 
   varying vec3 vAnalyticWorldPos;
@@ -869,7 +871,11 @@ const DIR_SHADOW_FEATHERED = /* glsl */ `
     if ( anShFeather < 1.0 && uMacroShadowHandoff > 0.5 ) {
       macroShadow = sampleMacroShadow( vAnalyticWorldPos, normalize( vAnalyticWorldNormal ) );
     }
-    directLight.color *= mix( macroShadow, shadow, anShFeather );
+    float cityShadow = mix( macroShadow, shadow, anShFeather );
+    float heroCarShadow = ( uAnalyticIsBuilding < 0.5 )
+      ? sampleHeroVehicleShadow( vAnalyticWorldPos, normalize( vAnalyticWorldNormal ) )
+      : 1.0;
+    directLight.color *= min( cityShadow, heroCarShadow );
   }
 `;
 
@@ -960,7 +966,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
 
 
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS, CHUNK_VISIBILITY_UNIFORMS, GAMEPLAY_CAMERA_UNIFORMS);
+    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, HERO_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS, CHUNK_VISIBILITY_UNIFORMS, GAMEPLAY_CAMERA_UNIFORMS);
     shader.uniforms.uSharedPodiumBounce = FACADE_LIGHT_UNIFORMS.uSharedPodiumBounce;
     if (crownLit) shader.uniforms.uSharedCrown = FACADE_LIGHT_UNIFORMS.uSharedCrown;
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;
