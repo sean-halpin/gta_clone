@@ -216,6 +216,34 @@ export const TREE_FOLIAGE_UNIFORMS = {
 };
 
 /**
+ * Shared live uniforms driving zero-cost GPU tree canopy sway and subtle
+ * streetlamp ballast flicker inside existing city materials (0 extra draw calls / programs).
+ */
+export const ENV_MOTION_UNIFORMS = {
+  uEnvTime: { value: 0 },
+  uEnvWindStrength: { value: CITY_CONFIG.environmentMotion.windStrength },
+  uEnvWindDir: { value: new THREE.Vector2(Math.cos((CITY_CONFIG.environmentMotion.windDirectionDeg * Math.PI) / 180), Math.sin((CITY_CONFIG.environmentMotion.windDirectionDeg * Math.PI) / 180)) },
+  uEnvTreeSwayEnabled: { value: CITY_CONFIG.environmentMotion.enabled && CITY_CONFIG.environmentMotion.treeSwayEnabled ? 1.0 : 0.0 },
+  uEnvFlickerEnabled: { value: CITY_CONFIG.environmentMotion.enabled && CITY_CONFIG.environmentMotion.lightFlickerEnabled ? 1.0 : 0.0 },
+  uEnvFlickerStrength: { value: CITY_CONFIG.environmentMotion.flickerStrength },
+  uEnvSimMidRadius: { value: CITY_CONFIG.environmentMotion.bubble.midRadiusM },
+  uEnvSimFarRadius: { value: CITY_CONFIG.environmentMotion.bubble.farRadiusM },
+};
+
+export function updateEnvMotionUniforms(elapsedSec: number): void {
+  const cfg = CITY_CONFIG.environmentMotion;
+  const rad = (cfg.windDirectionDeg * Math.PI) / 180;
+  ENV_MOTION_UNIFORMS.uEnvTime.value = elapsedSec;
+  ENV_MOTION_UNIFORMS.uEnvWindStrength.value = cfg.enabled ? cfg.windStrength : 0.0;
+  ENV_MOTION_UNIFORMS.uEnvWindDir.value.set(Math.cos(rad), Math.sin(rad));
+  ENV_MOTION_UNIFORMS.uEnvTreeSwayEnabled.value = cfg.enabled && cfg.treeSwayEnabled ? 1.0 : 0.0;
+  ENV_MOTION_UNIFORMS.uEnvFlickerEnabled.value = cfg.enabled && cfg.lightFlickerEnabled ? 1.0 : 0.0;
+  ENV_MOTION_UNIFORMS.uEnvFlickerStrength.value = cfg.flickerStrength;
+  ENV_MOTION_UNIFORMS.uEnvSimMidRadius.value = cfg.bubble.midRadiusM;
+  ENV_MOTION_UNIFORMS.uEnvSimFarRadius.value = cfg.bubble.farRadiusM;
+}
+
+/**
  * Shared nightFactor curve (`1.0` at Dusk/Night sunIntensity <= 0.67, `0.0` in daytime >= 1.05).
  */
 export function computeNightFactor(): number {
@@ -571,11 +599,28 @@ const DETAIL_SPECULAR_AA_FRAGMENT = /* glsl */ `
   }
 `;
 
+const LAMP_FLICKER_FRAGMENT_PARS = /* glsl */ `
+  uniform float uEnvTime;
+  uniform float uEnvFlickerEnabled;
+  uniform float uEnvFlickerStrength;
+`;
+
 const LAMP_LENS_TAPER_FRAGMENT = /* glsl */ `
   {
     float anLampDist = length( vAnalyticWorldPos - uGameplayCameraPos );
     float anLampTaper = 1.0 - smoothstep( 70.0, 130.0, anLampDist );
+    float anFlickerDistFade = 1.0 - smoothstep( 45.0, 95.0, anLampDist );
+    vec2 anLampCell = floor( vAnalyticWorldPos.xz * 0.25 + 0.5 );
+    float anLampHash = fract( sin( dot( anLampCell, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+    float anBallastFlicker = 1.0;
+    if ( uEnvFlickerEnabled > 0.5 && anLampHash > 0.89 && anFlickerDistFade > 0.01 ) {
+      float anT = uEnvTime * ( 1.8 + anLampHash * 2.4 ) + anLampHash * 41.0;
+      float anBurst = smoothstep( 0.84, 0.99, sin( anT * 0.43 ) * sin( anT * 0.19 + 1.3 ) );
+      float anBuzz = 0.5 + 0.5 * sin( anT * 23.0 + sin( anT * 7.1 ) * 2.0 );
+      anBallastFlicker = 1.0 - anBurst * anBuzz * 0.55 * uEnvFlickerStrength * anFlickerDistFade;
+    }
     totalEmissiveRadiance *= anLampTaper;
+    totalEmissiveRadiance *= anBallastFlicker;
   }
 `;
 
@@ -619,6 +664,12 @@ const TREE_VERTEX_PARS = /* glsl */ `
   uniform float uTreeImpostorDistance;
   uniform float uTreeImpostorTransition;
   uniform float uTreeImpostorEnabled;
+  uniform float uEnvTime;
+  uniform float uEnvWindStrength;
+  uniform vec2 uEnvWindDir;
+  uniform float uEnvTreeSwayEnabled;
+  uniform float uEnvSimMidRadius;
+  uniform float uEnvSimFarRadius;
   varying float vTreeDist;
   varying float vTreeImpostor;
   varying float vTreeFoliage;
@@ -635,6 +686,18 @@ const TREE_VERTEX_BODY = /* glsl */ `
   vTreeImpostor = aTreeImpostor;
   vTreeFoliage = aTreeFoliage;
   vTreeBlend = 0.0;
+  if ( uEnvTreeSwayEnabled > 0.5 && uEnvWindStrength > 0.001 ) {
+    float treeSwayMask = 1.0 - smoothstep( uEnvSimMidRadius, uEnvSimFarRadius, vTreeDist );
+    float treeHeightW = clamp( ( transformed.y - 1.5 ) / 3.8, 0.0, 1.0 );
+    float treeFlex = treeHeightW * treeHeightW * ( aTreeFoliage > 0.5 ? 1.0 : 0.45 );
+    if ( treeSwayMask > 0.001 && treeFlex > 0.001 ) {
+      float treePhase = dot( treeInstOrigin.xz, vec2( 0.13, 0.19 ) );
+      float treeMainSway = sin( uEnvTime * 1.15 + treePhase ) * 0.65 + sin( uEnvTime * 2.35 + treePhase * 1.7 + transformed.x * 0.9 ) * 0.35;
+      float treeAmp = ( 0.05 + 0.09 * uEnvWindStrength ) * treeFlex * treeSwayMask;
+      transformed.xz += uEnvWindDir * treeMainSway * treeAmp;
+      transformed.y += cos( uEnvTime * 1.9 + treePhase + transformed.z ) * treeAmp * 0.12 * aTreeFoliage;
+    }
+  }
   if ( uTreeImpostorEnabled > 0.5 ) {
     float treeHalf = max( uTreeImpostorTransition, 24.0 ) * 0.5;
     float treeBlend = smoothstep( uTreeImpostorDistance - treeHalf, uTreeImpostorDistance + treeHalf, vTreeDist );
@@ -970,7 +1033,8 @@ ${crownVertex}`;
 ${crownVarying}
 ${crownLit ? CROWN_UPLIGHT_GLSL : ''}
 ${hasChunkFade ? CHUNK_FADE_FRAGMENT_PARS : ''}
-${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
+${treeFoliage ? TREE_FRAGMENT_PARS : ''}
+${lampLensTaper ? LAMP_FLICKER_FRAGMENT_PARS : ''}`;
   const detailFade = hasDistanceFade
     ? (treeFoliage ? TREE_EXTENDED_FADE_FRAGMENT : OPAQUE_DETAIL_FADE_FRAGMENT)
     : '';
@@ -1036,6 +1100,17 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
       shader.uniforms.uTreeImpostorEnabled = TREE_FOLIAGE_UNIFORMS.uTreeImpostorEnabled;
       shader.uniforms.uTreeLeafTint = TREE_FOLIAGE_UNIFORMS.uTreeLeafTint;
       shader.uniforms.uTreeLeafBrightness = TREE_FOLIAGE_UNIFORMS.uTreeLeafBrightness;
+      shader.uniforms.uEnvTime = ENV_MOTION_UNIFORMS.uEnvTime;
+      shader.uniforms.uEnvWindStrength = ENV_MOTION_UNIFORMS.uEnvWindStrength;
+      shader.uniforms.uEnvWindDir = ENV_MOTION_UNIFORMS.uEnvWindDir;
+      shader.uniforms.uEnvTreeSwayEnabled = ENV_MOTION_UNIFORMS.uEnvTreeSwayEnabled;
+      shader.uniforms.uEnvSimMidRadius = ENV_MOTION_UNIFORMS.uEnvSimMidRadius;
+      shader.uniforms.uEnvSimFarRadius = ENV_MOTION_UNIFORMS.uEnvSimFarRadius;
+    }
+    if (lampLensTaper) {
+      shader.uniforms.uEnvTime = ENV_MOTION_UNIFORMS.uEnvTime;
+      shader.uniforms.uEnvFlickerEnabled = ENV_MOTION_UNIFORMS.uEnvFlickerEnabled;
+      shader.uniforms.uEnvFlickerStrength = ENV_MOTION_UNIFORMS.uEnvFlickerStrength;
     }
 
     shader.vertexShader = shader.vertexShader
