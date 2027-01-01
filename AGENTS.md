@@ -1,5 +1,15 @@
 # AGENTS.md
 
+## Cross-Tier Visual, LOD & Lighting Parity Contract
+
+Every future visual, geometry, shader, or lighting change **MUST** enforce strict parity across `LOD0`, `LOD1`, `LOD2`, `infiniteGround.ts`, and macro shadows:
+
+- **Silhouette & Massing Parity:** Any change to building footprints, setbacks, heights, crowns, or roof terminations in `src/world/manhattan/ManhattanBuildingGenerator.ts` **MUST** be mirrored in `src/world/hlodTiers.ts` (`buildHlodMacroMassingBoxes`) and `src/world/horizonShadowMap.ts` (`R16F` skyline heightmap) so `LOD0`, `LOD1`, `LOD2`, and macro shadows never pop or mismatch.
+- **Material, Lighting & Shadow Parity:** Any change to shadow tint, `ambientShadowFloor`, canyon bounce, sky/fog color, exposure, or masonry/asphalt albedo **MUST** be applied uniformly across **`LOD0` (`src/lighting/analyticNightLighting.ts`)**, **`src/world/infiniteGround.ts`**, and **`HorizonImpostorManager` (`src/world/horizonImpostors.ts`)** so the `165–200 m` handoff stays invisible in all time-of-day presets.
+- **Ground & Park Layout Parity:** Road/sidewalk widths, crosswalk positions, and park vs. building cell classification **MUST** come from one shared deterministic source of truth across `CityCellBuilder`, `HorizonImpostorManager`, and `infiniteGround.ts`.
+- **Impostor Atlas Sync Rule:** Whenever building facade palettes, window ratios, or architectural archetypes change materially, verify `LOD0 ↔ LOD1` seam calibration (and re-bake `public/assets/impostors/*` + `atlas_manifest.json` if needed) before committing.
+- **Mandatory Seam Check:** Any PR/commit touching lighting, shaders, or building/ground appearance **MUST** verify the `165–220 m` `LOD0 ↔ LOD1/infiniteGround` transition in both Day and Dusk/Night presets alongside `npm run typecheck`, `npm test`, `npm run build`, and `npm run audit:motion`.
+
 ## Pass 2 Skyline Lighting Contract
 
 - The centered skyline shadow texture stores raw normalized deterministic building heights in `R16F`; default `512×512` spans `2km × 2km` (4m/texel). Rasterize on the worker and publish only completed reusable buffers. The exact same 8-step sun-direction raymarch in `src/lighting/horizonShadow.ts` must serve real building receivers and `HorizonImpostorManager` so distant occlusion crosses the LOD seam without a second draw call.
