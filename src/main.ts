@@ -740,12 +740,85 @@ if (typeof window !== 'undefined') {
 }
 
 const onBenchAbortKey = (e: KeyboardEvent): void => {
+  if (e.code === 'Escape' && (vehicleRailActive || noclipRailActive)) {
+    stopAllRails();
+    debugMenuRef?.refreshControls();
+    return;
+  }
   if (!benchProfiler.active) return;
   if (e.code === 'Escape' || e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'KeyS') {
     finishBench(true);
   }
 };
 window.addEventListener('keydown', onBenchAbortKey);
+
+let vehicleRailActive = false;
+let vehicleRailCenterX = 0;
+let noclipRailActive = false;
+let noclipRailCenterX = 0;
+
+const stopVehicleRail = (): void => {
+  if (vehicleRailActive) {
+    driveController.setRailMode(null);
+    vehicleRailActive = false;
+  }
+  CITY_CONFIG.rails.vehicleEnabled = false;
+};
+
+const stopNoclipRail = (): void => {
+  if (noclipRailActive) {
+    noclipRailActive = false;
+    flyCamera.syncFromCamera();
+    flyCamera.setInputEnabled(!driveController.isActive());
+  }
+  CITY_CONFIG.rails.noclipEnabled = false;
+};
+
+const stopAllRails = (): void => {
+  stopVehicleRail();
+  stopNoclipRail();
+};
+
+const syncRailsFromConfig = async (changedKey?: string): Promise<void> => {
+  const r = CITY_CONFIG.rails;
+  if (changedKey === 'vehicleEnabled' && r.vehicleEnabled) {
+    stopNoclipRail();
+    if (flyby.isActive()) flyby.stop();
+    if (!driveController.isActive()) {
+      const ready = await prewarmSpawnHeroCorridor();
+      if (!ready || !CITY_CONFIG.rails.vehicleEnabled) {
+        CITY_CONFIG.rails.vehicleEnabled = false;
+        debugMenuRef?.refreshControls();
+        return;
+      }
+      await driveController.enter();
+    }
+    vehicleRailCenterX = driveController.snapToAvenueCenterline(0);
+    driveController.setRailMode(vehicleRailCenterX, r.vehicleSpeedKmh);
+    vehicleRailActive = true;
+    debugMenuRef?.refreshControls();
+    return;
+  }
+  if (changedKey === 'noclipEnabled' && r.noclipEnabled) {
+    stopVehicleRail();
+    if (flyby.isActive()) flyby.stop();
+    if (driveController.isActive()) driveController.exit();
+    const cellSize = getCellSize(config);
+    noclipRailCenterX = (Math.floor(camera.position.x / cellSize) + 0.5) * cellSize;
+    camera.position.x = noclipRailCenterX;
+    camera.position.y = r.noclipAltitudeM;
+    camera.lookAt(noclipRailCenterX, Math.max(4, r.noclipAltitudeM * 0.55), camera.position.z + 120);
+    flyCamera.setInputEnabled(false);
+    noclipRailActive = true;
+    debugMenuRef?.refreshControls();
+    return;
+  }
+  if (!r.vehicleEnabled && vehicleRailActive) stopVehicleRail();
+  if (!r.noclipEnabled && noclipRailActive) stopNoclipRail();
+  if (vehicleRailActive) {
+    driveController.setRailMode(vehicleRailCenterX, r.vehicleSpeedKmh);
+  }
+};
 
 const debugMenu = new DebugMenu({
   onLiveUpdate: (section, key) => {
@@ -785,6 +858,9 @@ const debugMenu = new DebugMenu({
       driveController.rebakeSoftBodyWeights();
     }
     sessionSaver.markConfigDirty();
+    if (section === 'rails') {
+      void syncRailsFromConfig(key);
+    }
     if (section === 'driving' || section === 'audio') {
       driveController.syncLiveTuning();
       if (key === 'enabled') {
@@ -2163,9 +2239,9 @@ function animate(now: number): void {
   const tDriveUpdateStart = performance.now();
   const drivingActive = driveController.update(dt);
   const driveUpdateMs = performance.now() - tDriveUpdateStart;
-  if (lastFlyInputSuspended !== drivingActive) {
-    lastFlyInputSuspended = drivingActive;
-    flyCamera.setInputEnabled(!drivingActive);
+  if (lastFlyInputSuspended !== (drivingActive || noclipRailActive)) {
+    lastFlyInputSuspended = drivingActive || noclipRailActive;
+    flyCamera.setInputEnabled(!lastFlyInputSuspended);
   }
   if (lastHudDriveActive === true && !drivingActive) {
     flyCamera.syncFromCamera();
@@ -2177,8 +2253,15 @@ function animate(now: number): void {
     !flyby.isRecording() &&
     hudElement?.style.display !== 'none';
   drivingHud.update(showDrivingHud, driveController.getTelemetry(), CITY_CONFIG.driving.stabilityMode);
-  const flybyActive = !drivingActive && flyby.update(dt);
-  if (!drivingActive && !flybyActive) {
+  const flybyActive = !drivingActive && !noclipRailActive && flyby.update(dt);
+  if (noclipRailActive && !drivingActive) {
+    const alt = CITY_CONFIG.rails.noclipAltitudeM;
+    const speedMps = Math.max(0, CITY_CONFIG.rails.noclipSpeedKmh) / 3.6;
+    camera.position.x = noclipRailCenterX;
+    camera.position.y = alt;
+    camera.position.z += speedMps * dt;
+    camera.lookAt(noclipRailCenterX, Math.max(4, alt * 0.55), camera.position.z + 120);
+  } else if (!drivingActive && !flybyActive) {
     flyCamera.update(dt);
   }
   applyCameraNear();
@@ -2197,7 +2280,7 @@ function animate(now: number): void {
   const tFadeStart = performance.now();
   const fadeFinished = !seamFrozen && cityStreamer.updateFade(dt);
   lastPassTimings.fadeUpdateMs = performance.now() - tFadeStart;
-  const noclipActive = !drivingActive && !flybyActive;
+  const noclipActive = !drivingActive && !flybyActive && !noclipRailActive;
   const prestageSpeedKmh = benchProfiler.active ? benchProfiler.speedTargetKmh : benchPrestageSpeedKmh;
   const driveTelemetryForStream = drivingActive ? driveController.getTelemetry() : null;
   camera.getWorldDirection(cameraForwardScratch);
@@ -2214,12 +2297,17 @@ function animate(now: number): void {
     );
   }
   const planarFlySpeedMps = noclipActive ? noclipStreamVectors.speedMps : 0;
-  const streamSpeedMps = noclipActive
-    ? planarFlySpeedMps
-    : prestageSpeedKmh > 0
-      ? prestageSpeedKmh / 3.6
-      : Math.max(0, (driveTelemetryForStream?.speedKmh ?? 0) / 3.6);
-  if (drivingActive) {
+  const streamSpeedMps = noclipRailActive
+    ? Math.max(0, CITY_CONFIG.rails.noclipSpeedKmh) / 3.6
+    : noclipActive
+      ? planarFlySpeedMps
+      : prestageSpeedKmh > 0
+        ? prestageSpeedKmh / 3.6
+        : Math.max(0, (driveTelemetryForStream?.speedKmh ?? 0) / 3.6);
+  if (noclipRailActive) {
+    streamForwardScratch.set(0, 0, 1);
+    streamViewForwardScratch.set(0, 0, 1);
+  } else if (drivingActive) {
     const velocity = driveController.getCarVelocity();
     const planarSpeed = Math.hypot(velocity.x, velocity.z);
     if (planarSpeed > 2.0) {

@@ -357,6 +357,13 @@ export interface CityRuntimeConfig {
     detailFadeBrightnessFloor: number;
     smoothDetailDither: boolean;
   };
+  rails: {
+    vehicleEnabled: boolean;
+    vehicleSpeedKmh: number;
+    noclipEnabled: boolean;
+    noclipSpeedKmh: number;
+    noclipAltitudeM: number;
+  };
   horizon: {
     horizonImpostorsEnabled: boolean;
     infiniteGroundEnabled: boolean;
@@ -738,6 +745,13 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
       detailFadeFar: 165,
       detailFadeBrightnessFloor: 0.62,
       smoothDetailDither: true,
+    },
+    rails: {
+      vehicleEnabled: false,
+      vehicleSpeedKmh: 160,
+      noclipEnabled: false,
+      noclipSpeedKmh: 200,
+      noclipAltitudeM: 35,
     },
     horizon: {
       horizonImpostorsEnabled: true,

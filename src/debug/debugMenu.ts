@@ -457,6 +457,17 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'rails',
+    title: 'On-Rails Cruise',
+    controls: [
+      { kind: 'bool', key: 'vehicleEnabled', label: 'Vehicle On-Rails' },
+      { kind: 'range', key: 'vehicleSpeedKmh', label: 'Vehicle Speed (km/h)', min: 20, max: 500, step: 5 },
+      { kind: 'bool', key: 'noclipEnabled', label: 'No-Clip On-Rails' },
+      { kind: 'range', key: 'noclipSpeedKmh', label: 'No-Clip Speed (km/h)', min: 20, max: 800, step: 5 },
+      { kind: 'range', key: 'noclipAltitudeM', label: 'No-Clip Altitude (m)', min: 2, max: 280, step: 1 },
+    ],
+  },
+  {
     id: 'flyby',
     title: 'Cinematic Flyby & Recording',
     controls: [
