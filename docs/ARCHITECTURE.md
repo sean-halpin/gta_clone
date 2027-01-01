@@ -1,0 +1,144 @@
+# Architecture
+
+Canonical technical overview of **active runtime code** in `gta_clone`. Every value, flag, and path below is verified directly against `src/`. Opt-in or disabled-by-default features are explicitly labeled **(disabled by default)**.
+
+For current metrics and historical notes see [STATUS.md](STATUS.md). For workflow rules and contracts see [AGENTS.md](../AGENTS.md).
+
+---
+
+## 1. Runtime Baseline & Active Guardrails
+
+| Setting / Budget | Active Value | Source |
+| --- | --- | --- |
+| Renderer | WebGL2 `THREE.WebGLRenderer({ antialias: true, stencil: false, preserveDrawingBuffer: false })` | `src/main.ts` |
+| Color Space / Tone Mapping | Linear HDR scene targets (`HalfFloatType`) → `ACESFilmicToneMapping` + sRGB OETF + `32³` 3D LUT in single final pass | `src/main.ts`, `src/rendering/colorGrading.ts` |
+| DPR & Pixel Budget | `MAX_PIXEL_RATIO = 1.5`, `MAX_RENDER_PIXEL_BUDGET = 2,500,000` physical px; `adaptiveDpr: true` (`1.0–1.5`, smoothed hysteresis, suspended during flyby/recording) | `src/rendering/pixelBudget.ts`, `src/config/cityConfig.ts` |
+| Scene-Only MSAA | Dedicated `SceneMsaaTarget` (`HalfFloatType`, `depthBuffer: true`, `stencilBuffer: false`, up to `4×` MSAA on WebGL2) blitted into `samples: 0` composer buffer before bloom | `src/main.ts` |
+| Adaptive Camera `near` | Base `0.5 m` (clamped `0.1–1.0 m`, Driver View `0.065 m`); smoothly lifts to `3.0 m` between `40–280 m` altitude for 24-bit depth precision | `src/camera/cameraNear.ts` |
+| Shader Program Budget | `PROGRAM_COUNT_BUDGET = 50` (recent verified runs: `45–47`) | `src/debug/perfProfiler.ts` |
+| Draw Call Cap | Target `<= 150` total scene calls (recent verified runs: `82–110` peak) | `AGENTS.md`, `src/debug/perfProfiler.ts` |
+| Triangle Budget | Target `<= 1.0M` active tris (`renderer.info.render.triangles` snapshotted immediately after `SceneMsaaRenderPass`; see [STATUS.md](STATUS.md) for current route status) | `AGENTS.md`, `src/main.ts` |
+| Streaming Upload Cap | `315 KiB/frame` combined (`MAX_COMBINED_STREAM_UPLOAD_BYTES`), `300 KiB/frame` urgent city slice budget, `0 B` idle uploads | `src/main.ts`, `src/world/cityStreamer.ts` |
+| Vertex Attribute Limit | `<= 16` WebGL2 attributes; packed `MergedPool` uses 5 attributes (`28 B/v`) | `src/world/cityBatchPool.ts` |
+| Opaque Render Order | `CITY_OPAQUE = 0` → `HORIZON_IMPOSTORS = 10` → `INFINITE_GROUND = 20` → `SKY_DOME = 1000` → `TRANSPARENT_OVERLAY = 1001` | `src/rendering/renderOrder.ts` |
+| Texture Anisotropy | Hero `4×` / minor `2×` capped via `CITY_CONFIG.materials.anisotropyCap: '4'` | `src/world/textureQuality.ts` |
+
+---
+
+## 2. Look & Feel (Visual Pipeline)
+
+### Lighting & Time-of-Day
+- **3-Light Rig + Dynamic PMREM (`src/scene/environment.ts`):** Shadow-casting `DirectionalLight`, cool/warm `HemisphereLight`, restrained `AmbientLight` floor, and `PMREMGenerator`-baked `scene.environment` updated with sky/preset changes.
+- **Shared Analytic Night & Street-Canyon GLSL (`src/lighting/analyticNightLighting.ts`):** World-space C1-continuous Manhattan street-grid lighting (zero dynamic `PointLight`/`SpotLight` loops), street-canyon bounce fill (`y < 26 m`), ambient shadow floor, Golden Hour/Dusk storefront sidewalk spill, and shared height-stratified aerial perspective.
+- **24-Hour Keyframe Rig (`src/lighting/timeOfDayRig.ts`):** Continuous time-of-day interpolation plus canonical presets (`Crisp Morning`, `Golden Hour`, `Dusk / Night`, `Overcast Rainy`) and live slider reactivity.
+
+### Shadows
+- **Snapped On-Demand PCF Shadow Map (`renderer.shadowMap.autoUpdate = false`):** Re-baked only on initial load, chunk changes, preset/sun edits, or texel-snapped target movement.
+  | Mode (`lighting.shadowMode`) | Map Size | Half-Extent / Span | Snap Step | Fade Band | Forward Lead |
+  | --- | --- | --- | --- | --- | --- |
+  | `aaa-extended` *(default)* | `4096×4096` (capped by hardware) | `±165 m` (`330 m` span) | `~28 m` texel-exact | `155–215 m` | `85 m` free-fly (`85–110 m` driving) |
+  | `legacy` *(URL `?shadowMode=legacy` / `K`)* | `2048×2048` | `±110 m` (`220 m` span) | `223` texels (`~23.97 m`) | `60–90 m` | `0 m` free-fly (`0–65 m` driving) |
+- **Skyline Heightmap Raymarch (`src/lighting/horizonShadow.ts`, `src/world/horizonShadow.worker.ts`):** Centered `2 km × 2 km` `R16F` heightmap (`512×512` default = `4 m/texel`, optional `256×256` = `8 m/texel`) rasterized off-thread and shared across real building receivers, horizon impostors, and `infiniteGround.ts`.
+  - `aaa-extended` uses **9 exponential steps** (`[10, 20, 34, 54, 86, 134, 208, 324, 512] m`).
+  - `legacy` uses **8 uniform steps** (`64 m` spacing to `512 m`).
+- **Caster / Receiver Split:** Only primary massing shells cast shadows (`castShadow = true`); trim, piers, mullions, windows, water-tower legs, props, and thin slabs stay `castShadow = false, receiveShadow = true`.
+
+### Materials, Textures & Shaders
+- **Procedural Style Surface Maps (`src/world/manhattan/surfaceMaps.ts`):** Globally cached once-per-style tileable albedo, tangent-space normal, and roughness maps with metric UVs (`1 repeat = 2.0 m`).
+- **Baked Vertex AO (`src/world/manhattan/geometryUtils.ts`):** Ground grime (`0–3.5 m`), overhang contact shadows, and window recess shading baked into vertex colors at build time.
+- **3-Layer Interior Parallax Windows (`src/world/manhattan/interiorWindows.ts`):** Raycast exterior jamb reveal → beveled mullions & glass (`fwidth()`-antialiased under `shaderWindowTrim: true`) → parallax-offset slatted blinds → fog-synced interior room box with deterministic world-space room keys and floor-correlated office bands.
+- **Baked Orthographic Impostor Atlases (`public/assets/impostors/`, `src/debug/impostorAtlasBaker.ts`):** `2048×1024` unlit G-buffer atlases (albedo/AO, normal/ORM, window mask) baked from `ManhattanBuildingGenerator` for distant building parity.
+- **Alpha-Card Street & Park Trees (`src/world/trees.ts`):** Single shared `1024²` RGBA atlas (two `512²` leaf cards, bark, and full-tree impostor silhouette) in one instanced geometry/material batch with `alphaTest: 0.42`, `alphaToCoverage: true`, `DoubleSide`, and per-instance distance blend between cards and 3 crossed impostor planes (`impostorDistance: 82 m ± 14 m`).
+- **Infinite Ground (`src/world/infiniteGround.ts`):** `2`-triangle world-aligned procedural avenue/park ground plane (`y = -0.04 m`, `renderOrder = 20`) synced to `skylineZoning.ts` park layouts, weathered charcoal-slate asphalt, tire wear, and night street glow.
+
+### Atmosphere & Post-Processing
+Exact `EffectComposer` pass order (`src/main.ts`):
+1. **`SceneMsaaRenderPass`** — renders full 3D scene into `SceneMsaaTarget` (up to `4×` MSAA, `HalfFloatType`) and blits color directly to `samples: 0` `readBuffer` while recording `sceneRenderStats`.
+2. **`UnrealBloomPass`** — half-resolution (`bloom.halfResolution: true`, `threshold: 0.88`), with all 5 separable blur passes collapsed into a single `KERNEL_RADIUS = 11` shader program (zero-padded weights) to save 4 programs.
+3. **`ColorGradingPass`** — merged final fullscreen pass executing `ACESFilmicToneMapping` + exposure, sRGB OETF transfer, and display-domain `32³` `Data3DTexture` LUT grading (parametric Lift/Gamma/Gain/OKLab fallback or `.cube` override).
+- **Atmospheric Sky & Clouds (`src/scene/atmosphericSky.ts`):** Reusable `192×108` half-float Sky-View LUT (zero-elevation row drives directional city fog) + double-buffered `512×512` volumetric cloud layer rendered across `cloudSliceDivisor: '16'` slices per snapshot. Sky dome draws last among opaque geometry (`renderOrder = 1000`, `depthWrite: false`, `LessEqualDepth`) with additive instanced lens flare at `1001`.
+
+### Procedural World & Assets
+- **Modular Manhattan Grid (`src/world/config.ts`, `src/world/cityLayout.ts`):** `38 m` cell size (`24 m` building footprint + `14 m` street corridor). Deterministic layout shared across real buildings, impostors, heightmap, and streetscape.
+- **3 Architectural Archetypes & Roof Terminations:** `art-deco`, `beaux-arts`, and `international` facades with tripartite Base → Shaft → Setbacks → Crown, height/probability-gated Art Deco spires (`floorCount >= 28`, `<= 15%`), ziggurat caps, and flat stepped parapets with bulkheads.
+- **Streetscape & Parks (`src/world/streetscape.ts`, `src/world/skylineZoning.ts`):** Shared `computeCellStreetProps()` layout feeds both visuals and Jolt colliders; parks/plazas are cut out identically across `cityLayout.ts`, `cityBuilder.ts`, `horizonImpostors.ts`, `horizonShadowSweep.ts`, and `infiniteGround.ts`.
+- **Vehicles:** Parked cars use the single indexed procedural `src/world/sportCoupe.ts` (`1,592` tris, `aCarPart` shader, max `1` per street at `carSpawnChance: 0.72`). Drive Mode loads the hero GLB `public/assets/cars/sports_coupe_hero.glb` (16 PBR slots, 10 detachable panels, turnable steering wheel, smashable glass panes, soft-body crash cage).
+
+---
+
+## 3. Performance & Optimization Techniques
+
+### Batching & Vertex Packing
+- **Persistent `CityBatchPool` (`src/world/cityBatchPool.ts`):** `MergedPool` (static same-material buckets merged into 1-instance `InstancedMesh` wrappers sharing `USE_INSTANCING` variants) + `InstancedPool` (dynamic props, parked cars, trees, street furniture).
+- **28 B/v Packed Vertex Layout (`MergedPool`):**
+  - `position`: `Float32 × 3` (`12 B`)
+  - `normal`: normalized `Int8 × 4` interleaved (`4 B`)
+  - `uv`: `Float16 × 2` (`4 B`)
+  - `color`: normalized `Uint8 × 4` interleaved (`4 B`)
+  - `aChunkSlot`: `Float32 × 1` (`4 B`)
+- **Hidden-Face Stripping & Early-Z:** `-Y` faces stripped from building cores, rooftop bulkheads/HVAC boxes, and horizon impostor boxes; hidden shaft/base-core top caps covered by wider roof slabs removed; opaque `CORE_SHELL` stays `discard`-free and `transparent: false` for hardware Early-Z.
+- **Horizon Impostor Packing (`src/world/horizonImpostors.ts`):** Compact instanced attributes (`aMasonryColor`, `aSpandrelColor`, `aTrimColor` as normalized `Uint8Array`, `aLayoutMetrics` as `vec4`) with vertex-stage `aVisibility` hiding (zero fragment `discard`).
+
+### LOD Hierarchy & Transitions
+| Tier | Active Radius | Representation & Notes |
+| --- | --- | --- |
+| `LOD0` (`CORE_SHELL`) | `0–200 m` (`+50 m` shell hysteresis) | Full 3D buildings, windows, and corners; retained radially from actual camera position |
+| `LOD0` (`DETAIL` / `PROPS`) | `<= 165 m` (`+20 m` padding; fade `115–165 m`) | Secondary facade trim, rooftop props, street furniture, parked cars (`parkedCarRenderRadius: 165 m`) |
+| `LOD1` | `200–420 m` (`165–200 m` swap band) | Detailed stepped 3D proxy boxes sharing `HorizonImpostorManager` geometry; compact per-sector seam buffer |
+| `LOD2` | `420–2500 m` | Simplified horizon skyline silhouette ring (binary ownership switch at `420 m`; `shaderLodDistance: 800 m` skips blinds/bevels/roof clutter) |
+
+- **`lodFadeMode` (`src/world/lodTransitions.ts`):**
+  - `aaa-rigid` *(default)*: locks prop scale and facade trim extrusion at `1.0` (zero vertex warp/shrinking), pairs world/IGN screen-door dissolves with `0.30 s` arrival time ramps (`LOD1_SWAP_TIME_SECONDS`).
+  - `legacy-warp` *(URL `?lodFade=legacy` / `L`)*: shrinks small clutter (`125–165 m`) and morphs 3D trim (`115–165 m`).
+- **Opt-in / Disabled-by-Default Flags:**
+  - `streaming.chunkShellDitherEnabled: false` **(disabled by default)** — avoids ~15 lazily compiled dither shader programs mid-drive.
+  - `crowns.faaBeaconsEnabled: false` **(disabled by default)**.
+  - `streetscape.lightPoolsEnabled: false` **(disabled by default)** — analytic street-grid lighting replaces ground light-pool decals.
+
+### Spatial & Frustum Culling
+- **8-Sector Horizon Ring (`src/world/horizonImpostors.ts`):** `HORIZON_SECTOR_COUNT = 8`, subdivided into `4` angular × `8` radial divisions (`256` sub-AABBs per ring) with vertex-shader early-out and inward-facing wall face selection (`6` or `8` tris per box by sector).
+- **`MergedPool` Index Draw Groups & `aChunkSlot` Mask:** `MAX_CHUNK_SLOTS = 256` packed into `uniform vec4 uChunkSlotVisible[64]` and `uChunkSlotFrustumVisible[64]` for atomic lifecycle visibility and chunk frustum culling without rebuilding vertex buffers; merged pool draw groups omit off-frustum spans and allocator holes.
+
+### Streaming, Workers & Upload Hygiene
+- **Velocity / Look-Lead Priority Streaming (`src/world/cityStreamer.ts`):** Two-phase `EMPTY → STAGING → READY → COMMITTED` lifecycle (`CORE_SHELL` commits independently of `DETAIL` upload tails), speed-scaled look-ahead lead (`38–60 m`), forward-cone priority, and `18 m` hysteresis.
+- **FIFO `DirtyUploadQueue` (`src/world/cityBatchPool.ts`):** Disjoint aligned ranges, **vertex-before-index** upload ordering, retired-slice quarantine until clear writes upload and render, `315 KiB/frame` combined cap, and `0 B` idle uploads.
+- **Web Worker Usage:** `src/world/horizonShadow.worker.ts` rasterizes the `512×512 R16F` skyline heightmap off-thread using transferable `Uint16Array` buffers. City mesh generation, Jolt physics stepping, and batch packing run on the main thread.
+
+### Physics & Frame-Loop Hygiene
+- **JoltPhysics WASM (`src/physics/joltWorld.ts`):** Fixed `1/120 s` accumulator (`dt <= 0.05 s`, max 3 substeps) with interpolated chassis pose, sliding `3×3` chunk collider window synced 1:1 with `computeCellStreetProps()`, reusable scratch math, and strict `Jolt.destroy(...)` cleanup.
+- **Wake-on-Impact Parked Cars (`src/world/parkedCarVisualContract.ts`):** Sleeping parked-car colliders exist only while their static pooled coupe slot is ready and uploaded; awake/moved cars hand off cleanly to dynamic damage visuals.
+- **Zero-Allocation Hot Loops:** Module-scoped `Vector3`/`Matrix4`/`Color`/quaternion scratches across streaming, camera, flyby, and rendering; static matrices frozen (`matrixAutoUpdate = false`).
+
+---
+
+## 4. Live Debug Controls, URL Params & Verification Commands
+
+### Active Hotkeys (`src/main.ts`)
+| Key | Action |
+| --- | --- |
+| `V` | Toggle Drive Mode (`WASD`/Arrows, `Space` handbrake, `R` reset, `B`/`-` cycle camera, `F`/`L3` horn, `M` mute) |
+| `C` | Toggle Cinematic Flyby (or Driver/Chase camera while driving) |
+| `L` | Toggle `lodFadeMode` (`aaa-rigid` ↔ `legacy-warp`) |
+| `K` | Toggle `shadowMode` (`aaa-extended` ↔ `legacy`) |
+| `H` | Toggle Debug Drawer |
+| `Shift+H` | Toggle on-screen HUD |
+| `Esc` | Release pointer lock / abort Flyby / abort On-Rails Cruise |
+
+### URL Query Parameters (`src/main.ts`)
+- `?lodFade=aaa` / `?lodFade=aaa-rigid` | `?lodFade=legacy` / `?lodFade=legacy-warp`
+- `?shadowMode=aaa` / `?shadowMode=aaa-extended` | `?shadowMode=legacy`
+- `?visualConfig=<json>` — override live `CITY_CONFIG` values for automated audits
+- `?audit=lookdev` — launch Look-Dev calibration triad
+- `?bench=400kmh` — run deterministic 24-cell (`912 m`) intersection stress benchmark
+
+### `npm` Scripts (`package.json`)
+| Script | Purpose |
+| --- | --- |
+| `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
+| `npm test` | Full Vitest unit/regression suite (`vitest run`) |
+| `npm run build` | Typecheck + production Vite bundle (`tsc --noEmit && vite build`) |
+| `npm run audit:motion` | Playwright street-drive & rooftop-flyover motion/streaming audit |
+| `npm run audit:visual` | Real-GPU visual capture + NVIDIA FLIP scorecard (`--gate`) |
+| `npm run audit:lod-silhouette` | Archetype/crown silhouette parity check across HLOD tiers |
+| `npm run audit:impostor` | Impostor-vs-real approach filmstrip & seam audit |
+| `npm run bake:impostors` | Regenerate `public/assets/impostors/` G-buffer atlases |

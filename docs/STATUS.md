@@ -1,5 +1,30 @@
 # Status
 
+## Current Snapshot (Authoritative)
+
+- **Last updated:** 2027-01-01 (`HEAD` at `2e15fdd` plus this documentation pass)
+- **Active Architecture:** See [ARCHITECTURE.md](ARCHITECTURE.md) for the verified live pipeline (`38 m` grid, `LOD0` `0–200 m` / `LOD1` `200–420 m` / `LOD2` `420–2500 m`, default `shadowMode: 'aaa-extended'` `4096² PCF` + `512² R16F` worker heightmap raymarch, default `lodFadeMode: 'aaa-rigid'`, `28 B/v` packed `MergedPool`, `8`-sector horizon ring with `256` sub-AABBs, `SceneMsaaRenderPass` 4× MSAA → collapsed `UnrealBloomPass` → merged ACES/sRGB/`32³` LUT `ColorGradingPass`, `2.5M px` cap).
+- **Most Recent Verified Motion & Visual Captures** (`1280×720`, `npm run audit:motion` & `npm run audit:visual`, logged 2027-01-01):
+  | Metric | Value | Budget / Gate | Status |
+  | --- | --- | --- | --- |
+  | Main submitted triangles (street / rooftop) | `1,130,855` / `1,241,045` | `<= 1.0M` | Open (offscreen vertex masking does not lower `renderer.info.triangles`; merged-pool groups omit `125,500` / `162,802` tris) |
+  | Active horizon ring triangles | `413,516` (`6` or `8` tris/box by sector) | — | Active |
+  | Peak draw calls (street / rooftop / visual) | `105` / `110` / `106` | `<= 150` | Pass |
+  | Compiled shader programs | `45` | `<= 50` | Pass |
+  | Peak single-frame upload | `276,152 B` | `<= 315 KiB` (`322,560 B`) | Pass |
+  | Idle city upload | `0 B` | `0 B` | Pass |
+  | Visual audit (`nvidia-flip`) | `0` Grade F, `1.58%` silhouette mismatch, `98.5%` min handoff coverage | `0` F, `<= 2%` | Pass |
+- **Verification Gate:** `npm run typecheck`, `npm test`, and `npm run build` are re-run before every push (see [AGENTS.md](../AGENTS.md)).
+- **Known Open Items:**
+  - Full motion-route submitted triangles (`1.13M` street / `1.24M` rooftop) remain above the `1.0M` target.
+  - Opt-in / disabled-by-default flags: `streaming.chunkShellDitherEnabled: false`, `crowns.faaBeaconsEnabled: false`, `streetscape.lightPoolsEnabled: false`.
+
+---
+
+## Historical
+
+Earlier snapshots and milestone measurements are archived below for traceability. Values here may reflect superseded radii, prototypes, or capture conditions; treat the **Current Snapshot** above and [ARCHITECTURE.md](ARCHITECTURE.md) as authoritative.
+
 - **Base-shell, merged-pool and horizon face reductions (2027-01-01):** Removed upward-facing base-core triangles hidden by the first shaft tier while retaining visible terrace/roof tops. Merged pool groups omit off-frustum spans and allocator holes under a 23-extra-call cap; only non-casting city pools are frustum-filtered. Horizon sectors keep the roof plus inward-facing wall sides (axis sectors retain both adjacent side orientations), lowering the box from 10 triangles to 6 or 8 by sector without changing its projected silhouette from inside the ring. Geometry and draw-range tests cover both reductions. Latest 1280×720 motion capture reports 1,130,855 street / 1,241,045 rooftop main triangles; groups omit 125,500 / 162,802 city triangles and the full active horizon ring is 413,516 triangles. Peak calls are 105 / 110, programs 45, peak single-frame upload 276,152B, and idle city upload 0B. Visual audit passes with 0 Grade F, 1.58% impostor silhouette mismatch, 98.5% minimum handoff coverage, 45 programs, and 106 calls. The 1.0M motion-route target remains open.
 
 - **Lossless shaft-core cap removal (2027-01-01):** Shaft cores now omit the two top-facing cap triangles because each is vertically covered by a roof slab whose footprint is wider by 0.04m per side. Visible base terrace and roof-slab top faces remain. Geometry regression tests assert those face-presence rules and the cap-overlap dimensions. The fresh motion capture remains at 1,342,483 street / 1,493,267 rooftop submitted triangles, with 321k / 231k conservative city-frustum candidate triangles plus 167k / 168k horizon fine-bound estimates; 45 programs, 82/87 peak calls, 0 idle upload, and no JS/WebGL console errors. The project-wide 1.0M submitted-triangle target is still open because offscreen vertex masking does not reduce `renderer.info.triangles`.

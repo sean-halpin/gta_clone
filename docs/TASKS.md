@@ -1,5 +1,14 @@
 # Tasks
 
+> **Authoritative metrics:** See the **Current Snapshot** at the top of [STATUS.md](STATUS.md) and active runtime specs in [ARCHITECTURE.md](ARCHITECTURE.md). Completed task notes below retain the measurements recorded when each task landed.
+
+## Recent Completed Work (2027-01-01)
+
+- [x] **On-Rails Cruise controls (`2e15fdd`):** Constant-speed vehicle and no-clip cruise modes wired through `CITY_CONFIG.rails` (`Esc` abort).
+- [x] **Infinite ground park layout sync & extended tree impostors (`ca96aac`):** Synced `infiniteGround.ts` park layouts with `skylineZoning.ts`, matched road asphalt parity, and extended tree impostors.
+- [x] **`aaa-extended` shadow mode (`1365afa`):** Added `4096²` PCF shadow map (`±165 m` frustum, forward lead) and 9-step exponential `R16F` heightmap raymarch; toggleable via `K` or `?shadowMode=`.
+- [x] **LOD fade modes (`72e3287`):** Added `aaa-rigid` (default, IGN dissolve + arrival time ramp, locked scale/extrusion) vs `legacy-warp`; toggleable via `L` or `?lodFade=`.
+- [x] **Top-down rooftop Z-fighting & adaptive aerial `camera.near` (`f513615`):** Altitude-scaled `near` (`0.5 m` ground → `3.0 m` aerial at `40–280 m`).
 - [x] Remove provably internal base/shaft and setback-parapet backing faces while retaining visible terrace, roof, and coping undersides. Keep 3D Art Deco LOD0, eight-sector horizon culling, and tests for full 3D facade geometry and hidden-face counts.
 - [x] Restore true 3D `art-deco-parapet` LOD0 upper facades, retain eight-sector horizon culling, and reduce active triangles losslessly. Latest motion capture is 914,295 street / 896,377 rooftop main triangles; peak calls 107 / 110, programs 45, max subframe upload 276,156B, idle upload 0B. The 360° test records zero false culls across origin/recenter/far-world sweeps; per-pool top-15 data is in `output/triangle-profile/current-top15-comparison.json`. No commit/push per the task request.
 
