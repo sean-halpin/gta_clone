@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../../config/cityConfig';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS } from '../../lighting/atmosphere';
+import { GAMEPLAY_CAMERA_UNIFORMS } from '../../camera/gameplayCameraUniforms';
 import { ANALYTIC_NIGHT_UNIFORMS, CHUNK_VISIBILITY_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../../lighting/analyticNightLighting';
 import { FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL, ROOM_OCCUPANCY_GLSL, WINDOW_BLUEPRINT } from '../../lighting/facadeLighting';
 import { WINDOW_PANE_LIGHTING_GLSL } from '../../lighting/windowPaneLighting';
@@ -526,6 +527,7 @@ export function createInteriorWindowMaterial(
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
   uniforms.uSkySunDirection = ATMOSPHERE_UNIFORMS.uSkySunDirection;
   uniforms.uMieFogStrength = ATMOSPHERE_UNIFORMS.uMieFogStrength;
+  uniforms.uGameplayCameraPos = GAMEPLAY_CAMERA_UNIFORMS.uGameplayCameraPos;
   Object.assign(uniforms, HORIZON_SHADOW_UNIFORMS);
   uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;
@@ -913,6 +915,7 @@ export function createStorefrontWindowMaterial(atlasTexture: THREE.Texture): THR
   uniforms.uDirectionalFog = ATMOSPHERE_UNIFORMS.uDirectionalFog;
   uniforms.uSkySunDirection = ATMOSPHERE_UNIFORMS.uSkySunDirection;
   uniforms.uMieFogStrength = ATMOSPHERE_UNIFORMS.uMieFogStrength;
+  uniforms.uGameplayCameraPos = GAMEPLAY_CAMERA_UNIFORMS.uGameplayCameraPos;
   Object.assign(uniforms, HORIZON_SHADOW_UNIFORMS);
   uniforms.uAnFogStart = ANALYTIC_NIGHT_UNIFORMS.uFogStart;
   uniforms.uAnFogDensity = ANALYTIC_NIGHT_UNIFORMS.uFogDensity;

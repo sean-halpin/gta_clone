@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
+import { GAMEPLAY_CAMERA_UNIFORMS } from '../camera/gameplayCameraUniforms';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from './atmosphere';
 import { CROWN_UPLIGHT_GLSL, FACADE_LIGHT_UNIFORMS, updateFacadeLightUniforms } from './facadeLighting';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from './horizonShadow';
@@ -336,6 +337,7 @@ const VERTEX_PARS = /* glsl */ `
   uniform float uVertexGeoMorphEnabled;
   uniform float uRigidLodFade;
   uniform float uAnalyticVertexMorph;
+  uniform vec3 uGameplayCameraPos;
   varying vec3 vAnalyticWorldPos;
   varying vec3 vAnalyticWorldNormal;
   varying float vAnalyticFogDepth;
@@ -351,7 +353,7 @@ const DISTANCE_SHRINK_VERTEX = /* glsl */ `
       #else
         anShrinkOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
       #endif
-      float anShrinkDist = length( anShrinkOrigin - cameraPosition );
+      float anShrinkDist = length( anShrinkOrigin - uGameplayCameraPos );
       float anShrink = 1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anShrinkDist );
       float anPropPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, anShrinkDist );
       transformed *= anShrink;
@@ -390,7 +392,7 @@ const VERTEX_BODY = /* glsl */ `
     #endif
     anPrePos = modelMatrix * anPrePos;
     if ( uRigidLodFade < 0.5 && uAnalyticVertexMorph > 0.5 && uVertexGeoMorphEnabled > 0.5 && transformed.z > 0.02 ) {
-      float anVDist = length( anPrePos.xyz - cameraPosition );
+      float anVDist = length( anPrePos.xyz - uGameplayCameraPos );
       float anMorph = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anVDist );
       transformed.z *= mix( 0.12, 1.0, anMorph );
     }
@@ -538,7 +540,7 @@ const CHUNK_FADE_FRAGMENT_DISCARD = /* glsl */ `
 
 const RIGID_PROP_SHRINK_DISCARD_FRAGMENT = /* glsl */ `
   if ( uRigidLodFade > 0.5 ) {
-    float anPropFadeDist = length( vAnalyticWorldPos - cameraPosition );
+    float anPropFadeDist = length( vAnalyticWorldPos - uGameplayCameraPos );
     float anPropAlpha = min(
       1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anPropFadeDist ),
       vDetailArrival
@@ -562,7 +564,7 @@ const DETAIL_SPECULAR_AA_FRAGMENT = /* glsl */ `
 
 const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
   if ( uAnalyticDistanceFade > 0.5 ) {
-    float anCamDist = length( vAnalyticWorldPos - cameraPosition );
+    float anCamDist = length( vAnalyticWorldPos - uGameplayCameraPos );
     float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
     if ( uRigidLodFade > 0.5 ) {
       float anCombinedAlpha = min( anLodAlpha, vDetailArrival );
@@ -581,7 +583,7 @@ const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
 // Tree impostors persist out into LOD1 range (340–420m) so mid-distance parks stay lush.
 const TREE_EXTENDED_FADE_FRAGMENT = /* glsl */ `
   if ( uAnalyticDistanceFade > 0.5 ) {
-    float anCamDist = length( vAnalyticWorldPos - cameraPosition );
+    float anCamDist = length( vAnalyticWorldPos - uGameplayCameraPos );
     float anLodAlpha = 1.0 - smoothstep( ${TREE_OUTER_FADE_INNER_M.toFixed(1)}, ${TREE_OUTER_FADE_OUTER_M.toFixed(1)}, anCamDist );
     if ( uRigidLodFade > 0.5 ) {
       float anDetailIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
@@ -612,7 +614,7 @@ const TREE_VERTEX_BODY = /* glsl */ `
   #else
     vec3 treeInstOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
   #endif
-  vTreeDist = length( treeInstOrigin - cameraPosition );
+  vTreeDist = length( treeInstOrigin - uGameplayCameraPos );
   vTreeImpostor = aTreeImpostor;
   vTreeFoliage = aTreeFoliage;
   vTreeBlend = 0.0;
@@ -659,7 +661,7 @@ const TREE_TINT_FRAGMENT = /* glsl */ `
 const FRAGMENT_BODY_CORE = /* glsl */ `
   // Analytical world-space masonry bay relief & close-up weathering (zero extra texture lookups).
   if ( uAnalyticIsBuilding > 0.5 ) {
-    float anCamWDist = length( vAnalyticWorldPos - cameraPosition );
+    float anCamWDist = length( vAnalyticWorldPos - uGameplayCameraPos );
     // Opaque, Early-Z-safe post-swap micro-detail distance ramp (0 at swapDist -> 1 at swapDist - 25m).
     float anDetailRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, anCamWDist );
     float anMicroContrast = mix( 0.35, 1.0, anDetailRamp );
@@ -842,7 +844,7 @@ const DIR_SHADOW_FEATHERED = /* glsl */ `
       float anShEdge = max( anShOffset.x, anShOffset.y );
       // High facades and oblique sunlight can reach the projected edge inside the radial fade;
       // also ramp cast shadow smoothly across 45m post-swap so rooftops never snap dark on commit.
-      float anShadowPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, length( vAnalyticWorldPos - cameraPosition ) );
+      float anShadowPostRamp = 1.0 - smoothstep( max( 0.0, uPostSwapRampStart - uPostSwapRampWidth ), uPostSwapRampStart, length( vAnalyticWorldPos - uGameplayCameraPos ) );
       anShFeather = ( 1.0 - smoothstep( 0.78, 1.0, anShEdge ) ) * ( 1.0 - shadowFade ) * anShadowPostRamp;
       if ( anShFeather > 0.0 ) {
         shadow = getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] );
@@ -942,7 +944,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
 
 
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS, CHUNK_VISIBILITY_UNIFORMS);
+    Object.assign(shader.uniforms, SHADOW_FADE_UNIFORMS, HORIZON_SHADOW_UNIFORMS, ATMOSPHERE_UNIFORMS, CHUNK_VISIBILITY_UNIFORMS, GAMEPLAY_CAMERA_UNIFORMS);
     shader.uniforms.uSharedPodiumBounce = FACADE_LIGHT_UNIFORMS.uSharedPodiumBounce;
     if (crownLit) shader.uniforms.uSharedCrown = FACADE_LIGHT_UNIFORMS.uSharedCrown;
     shader.uniforms.uNightFactor = ANALYTIC_NIGHT_UNIFORMS.uNightFactor;

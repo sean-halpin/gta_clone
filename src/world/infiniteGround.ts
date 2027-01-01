@@ -3,6 +3,7 @@ import { CITY_CONFIG } from '../config/cityConfig';
 import { ANALYTIC_NIGHT_UNIFORMS, SHARED_HEIGHT_FOG_GLSL } from '../lighting/analyticNightLighting';
 import { type CityConfig, getCellSize } from './config';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
+import { GAMEPLAY_CAMERA_UNIFORMS } from '../camera/gameplayCameraUniforms';
 import { HORIZON_SHADOW_GLSL, HORIZON_SHADOW_UNIFORMS } from '../lighting/horizonShadow';
 import { RENDER_ORDER } from '../rendering/renderOrder';
 
@@ -264,6 +265,7 @@ export class InfiniteGroundPlane {
       uniforms: {
         ...HORIZON_SHADOW_UNIFORMS,
         ...ATMOSPHERE_UNIFORMS,
+        ...GAMEPLAY_CAMERA_UNIFORMS,
         uBlockPitch: { value: this.cellSize },
         uSidewalkHalf: { value: sidewalkHalf },
         uNightFactor: ANALYTIC_NIGHT_UNIFORMS.uNightFactor,

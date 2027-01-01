@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from '../config/cityConfig';
+import { GAMEPLAY_CAMERA_UNIFORMS } from '../camera/gameplayCameraUniforms';
 import {
   computeNightFactor,
   injectAnalyticNightLighting,
@@ -785,6 +786,7 @@ export class StreetscapeLibrary {
       },
     ]);
     poolUniforms.uMap.value = lightPoolTex;
+    poolUniforms.uGameplayCameraPos = GAMEPLAY_CAMERA_UNIFORMS.uGameplayCameraPos;
     this.lightPoolMaterial = new THREE.ShaderMaterial({
       fog: true,
       transparent: true,
@@ -795,13 +797,14 @@ export class StreetscapeLibrary {
       polygonOffsetUnits: -2,
       uniforms: poolUniforms,
       vertexShader: /* glsl */ `
+        uniform vec3 uGameplayCameraPos;
         varying vec2 vUv;
         varying float vCamDist;
         varying float vFogDepth;
         void main() {
           vUv = uv;
           vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vCamDist = length(worldPos.xyz - cameraPosition);
+          vCamDist = length(worldPos.xyz - uGameplayCameraPos);
           vec4 mvPosition = viewMatrix * worldPos;
           vFogDepth = -mvPosition.z;
           gl_Position = projectionMatrix * mvPosition;

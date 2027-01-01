@@ -7,6 +7,7 @@ import {
 import { generateCell } from './cityLayout';
 import { type CityConfig, getCellSize } from './config';
 import { ATMOSPHERE_FOG_GLSL, ATMOSPHERE_UNIFORMS, CITY_CLOUD_SHADOW_GLSL } from '../lighting/atmosphere';
+import { GAMEPLAY_CAMERA_UNIFORMS } from '../camera/gameplayCameraUniforms';
 import {
   CROWN_UPLIGHT_GLSL, FACADE_BAY_STRIDE, FACADE_LIGHT_UNIFORMS, ROOM_EMISSION_GLSL,
   ROOM_OCCUPANCY_GLSL,
@@ -680,6 +681,7 @@ export class HorizonImpostorManager {
       ...HORIZON_SHADOW_UNIFORMS,
       ...FACADE_LIGHT_UNIFORMS,
       ...ATMOSPHERE_UNIFORMS,
+      ...GAMEPLAY_CAMERA_UNIFORMS,
       uOpenGlassArea: { value: CITY_CONFIG.horizon.openGlassArea },
       uSidewalkY: { value: CITY_CONFIG.streetscape.sidewalkHeight },
       uUpperFacadeBrightness: ANALYTIC_NIGHT_UNIFORMS.uUpperFacadeBrightness,
@@ -743,6 +745,9 @@ export class HorizonImpostorManager {
           uniform float uHlodNowSeconds;
           uniform float uLod0HeroRadiusM;
           uniform float uVertexAoIntensity;
+          uniform vec3 uGameplayCameraPos;
+          uniform mat4 uGameplayView;
+          uniform mat4 uGameplayProj;
 
           varying vec3 vImpWorldPos;
           varying vec3 vImpWorldNormal;
@@ -772,7 +777,7 @@ export class HorizonImpostorManager {
           vImpSwapOpacity = 1.0;
           if (isCommittedLod1) {
             vec3 committedOrigin = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
-            float swapDistance = length(committedOrigin.xz - cameraPosition.xz);
+            float swapDistance = length(committedOrigin.xz - uGameplayCameraPos.xz);
             float distanceOpacity = smoothstep(${LOD1_SWAP_INNER_M.toFixed(1)}, ${LOD1_SWAP_OUTER_M.toFixed(1)}, swapDistance);
             float elapsed = aMasonryColor.a > 0.999 ? 1.0 : fract(uHlodNowSeconds - aMasonryColor.a);
             float timeOpacity = aMasonryColor.a > 0.999
@@ -789,7 +794,7 @@ export class HorizonImpostorManager {
           // the box's complete macro silhouette intact whenever any part can enter
           // view. This is a vertex-only early-out: opaque depth and fragment shading
           // remain unchanged, with no CPU-side per-frame instance walk or upload.
-          vec3 impCenterView = (viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          vec3 impCenterView = (uGameplayView * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
           float impHalfDiagonal = 0.5 * length(vec3(
             length(instanceMatrix[0].xyz),
             length(instanceMatrix[1].xyz),
@@ -797,10 +802,10 @@ export class HorizonImpostorManager {
           ));
           float impDepth = -impCenterView.z;
           if (impDepth > impHalfDiagonal) {
-            vec4 impCenterClip = projectionMatrix * vec4(impCenterView, 1.0);
+            vec4 impCenterClip = uGameplayProj * vec4(impCenterView, 1.0);
             vec2 impCenterNdc = impCenterClip.xy / max(impCenterClip.w, 0.0001);
             float impNearestDepth = max(impDepth - impHalfDiagonal, 0.001);
-            vec2 impProjectionScale = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+            vec2 impProjectionScale = vec2(uGameplayProj[0][0], uGameplayProj[1][1]);
             // Include the off-axis perspective term: the sphere can grow in NDC
             // as its near side moves closer, so radius*P/depth alone is too small
             // near the left/right/top/bottom frustum edges.
@@ -966,7 +971,7 @@ export class HorizonImpostorManager {
             if (!impIsRoof && impIsGlass < 0.35 && impBaseStyle > 0.5 && impBaseStyle < 1.5) {
               // The atlas is a broad limestone slice; restore the real Beaux-Arts wall fill
               // at distance where the impostor's shared fog attenuates contrast the most.
-              float beauxDistance = length(vImpWorldPos - cameraPosition);
+              float beauxDistance = length(vImpWorldPos - uGameplayCameraPos);
               float beauxDistanceFill = mix(1.0, 1.30, smoothstep(300.0, 560.0, beauxDistance));
               // The Beaux-Arts limestone atlas loses real PBR hemisphere/environment
               // fill at night. Keep its style-specific indirect compensation active;
@@ -1001,7 +1006,7 @@ export class HorizonImpostorManager {
                 // procedural panes lose some of the real shader's room/sky fill.
                 // Restore that daylight fill only at the LOD0 seam; the 280m+
                 // Time-of-Day tiles and night glass remain unchanged.
-                float seamCamDist = length(vImpWorldPos - cameraPosition);
+                float seamCamDist = length(vImpWorldPos - uGameplayCameraPos);
                 float seamEnd = uLod0HeroRadiusM + 60.0;
                 float seamT = smoothstep(uLod0HeroRadiusM, seamEnd, seamCamDist);
                 float impTierHeight = max(0.0, vTierBounds.y - vTierBounds.x);
@@ -1093,7 +1098,7 @@ export class HorizonImpostorManager {
           /* glsl */ `
           #include <emissivemap_fragment>
           vec3 impWindowEmissive = vec3(0.0);
-          float impCamDist = length(vImpWorldPos - cameraPosition);
+          float impCamDist = length(vImpWorldPos - uGameplayCameraPos);
           float impHdrDist = mix(1.0, uFarBloomAttenuation, smoothstep(320.0, uHorizonRadius, impCamDist));
           if (!impIsRoof && !impIsCrown && impIsGlass > 0.35) {
             bool isPodium = impFacadeY < impPodiumH;
@@ -1208,7 +1213,7 @@ export class HorizonImpostorManager {
             }
             float outerFade = 1.0 - smoothstep(uOuterHorizonFadeStart, max(uOuterHorizonFadeStart + 1.0, uOuterHorizonFadeEnd), vImpFogDepth);
             if (outerFade < 0.999) {
-              vec3 rayDir = normalize(vImpWorldPos - cameraPosition);
+              vec3 rayDir = normalize(vImpWorldPos - uGameplayCameraPos);
               float skyH = clamp(rayDir.y, 0.0, 1.0);
               vec3 skyAtRay = uDirectionalFog > 0.5
                 ? texture2D(uSkyView, skyUv(rayDir, 108.0)).rgb

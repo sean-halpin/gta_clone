@@ -121,6 +121,7 @@ Exact `EffectComposer` pass order (`src/main.ts`):
 | --- | --- |
 | `V` | Toggle Drive Mode (`WASD`/Arrows, `Space` handbrake, `R` reset, `B`/`-` cycle camera, `F`/`L3` horn, `M` mute) |
 | `C` | Toggle Cinematic Flyby (or Driver/Chase camera while driving) |
+| `O` | Toggle Detached No-Clip Inspector / Frustum View (`WASD`/Arrows, `E`/`Space` up, `Q`/`Ctrl` down, `Shift` fast, mouse drag look, scroll speed) |
 | `L` | Toggle `lodFadeMode` (`aaa-rigid` ↔ `legacy-warp`) |
 | `K` | Toggle `shadowMode` (`aaa-extended` ↔ `legacy`) |
 | `H` | Toggle Debug Drawer |
@@ -128,11 +129,16 @@ Exact `EffectComposer` pass order (`src/main.ts`):
 | `Esc` | Release pointer lock / abort Flyby / abort On-Rails Cruise |
 
 ### URL Query Parameters (`src/main.ts`)
+- `?inspector=1` — start in Detached No-Clip Inspector / Frustum View (all culling, LOD, streaming, shadows, and shader distances remain locked to `gameplayCamera` via `GAMEPLAY_CAMERA_UNIFORMS`)
 - `?lodFade=aaa` / `?lodFade=aaa-rigid` | `?lodFade=legacy` / `?lodFade=legacy-warp`
 - `?shadowMode=aaa` / `?shadowMode=aaa-extended` | `?shadowMode=legacy`
 - `?visualConfig=<json>` — override live `CITY_CONFIG` values for automated audits
 - `?audit=lookdev` — launch Look-Dev calibration triad
 - `?bench=400kmh` — run deterministic 24-cell (`912 m`) intersection stress benchmark
+
+### Debug Menu Tooltips & Detached Inspector Camera
+- **Debug Menu Tooltips (`src/debug/debugMenu.ts`, `tests/debugTooltips.test.ts`):** Every registered `ControlDef` in `DEBUG_MENU_SECTIONS` (287 controls across 20 sections) requires a plain-English `tooltip` field enforced by TypeScript and Vitest (`length >= 15`). Hovering or focusing any control renders an instant viewport-clamped popover (`#debug-tooltip-popover` on `document.body`, `aria-describedby` + `title` fallback). Section toggles, mood presets, toolbar controls, audit buttons, and footer actions also carry tooltips.
+- **Detached No-Clip Inspector Camera (`src/camera/inspectorCamera.ts`, `src/camera/gameplayCameraUniforms.ts`):** Separates `gameplayCamera` from `renderCamera`. All CPU systems (`CityStreamer`, `CityBatchPool.updateFrustum`, `HorizonImpostorManager`, `environment.updateShadowTarget`, `shadowHeights`, `infiniteGround`, `cameraNear`) and GPU LOD/dither/fog/tree-swap/frustum-early-out shaders (`uGameplayCameraPos`, `uGameplayView`, `uGameplayProj`, `uGameplayViewProj`) stay locked to `gameplayCamera`. `GameplayFrustumGizmo` adds `0` draw calls when OFF and `2` draw calls (`LineBasicMaterial` + translucent `MeshBasicMaterial` cone with `depthWrite: false`, `frustumCulled: false`) when ON. Dev hooks: `window.__setInspectorMode(bool)`, `window.__getInspectorMode()`, `window.__getInspectorState()`, `window.__setInspectorPose(x, y, z, tx, ty, tz)`.
 
 ### `npm` Scripts (`package.json`)
 | Script | Purpose |

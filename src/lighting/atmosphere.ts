@@ -36,11 +36,12 @@ uniform sampler2D uSkyView;
 uniform float uDirectionalFog;
 uniform vec3 uSkySunDirection;
 uniform float uMieFogStrength;
+uniform vec3 uGameplayCameraPos;
 ${SKY_MAPPING_GLSL}
 
 vec3 atmosphericFogColor(vec3 worldPos, vec3 fallback) {
   if (uDirectionalFog < 0.5) return fallback;
-  vec3 ray = worldPos - cameraPosition;
+  vec3 ray = worldPos - uGameplayCameraPos;
   vec3 lutColor = texture2D(uSkyView, skyUv(vec3(ray.x, 0.0, ray.z), ${SKY_VIEW_HEIGHT}.0)).rgb;
   float miePhase = pow(max(dot(normalize(ray), normalize(uSkySunDirection)), 0.0), 8.0);
   float mieScatter = miePhase * clamp(length(ray) * 0.00012, 0.0, 0.12) * uMieFogStrength;

@@ -9,6 +9,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CinematicFlybyController } from './camera/cinematicFlyby';
+import { updateGameplayCameraUniforms } from './camera/gameplayCameraUniforms';
+import { GameplayFrustumGizmo, InspectorCameraController } from './camera/inspectorCamera';
 import { CITY_CONFIG, type MoodPresetId, applyMoodPreset, serializeCityConfig } from './config/cityConfig';
 import { createSessionSaver, restoreCameraPose, restoreCityConfig } from './config/persistence';
 import { FlyCameraController } from './controls/flyCamera';
@@ -103,6 +105,17 @@ const camera = new THREE.PerspectiveCamera(
 // Start floating down an avenue looking straight at the Art Deco, Beaux-Arts & International hero blocks.
 camera.position.set(19, 26, 48);
 restoreCameraPose(camera);
+updateGameplayCameraUniforms(camera);
+
+const inspectorController = new InspectorCameraController(
+  window.innerWidth / window.innerHeight,
+  document.body,
+);
+const frustumGizmo = new GameplayFrustumGizmo();
+scene.add(frustumGizmo.group);
+let inspectorMode = false;
+const getRenderCamera = (): THREE.PerspectiveCamera =>
+  inspectorMode ? inspectorController.camera : camera;
 
 const MAX_PIXEL_RATIO = 1.5;
 
@@ -157,7 +170,7 @@ class SceneMsaaRenderPass extends Pass {
   private readonly invalidationRead: number[] = [];
   constructor(
     private readonly targetScene: THREE.Scene,
-    private readonly targetCamera: THREE.Camera,
+    private readonly getCamera: () => THREE.Camera,
     private readonly msaaTarget: THREE.WebGLRenderTarget,
   ) {
     super();
@@ -189,7 +202,7 @@ class SceneMsaaRenderPass extends Pass {
     }
     r.getClearColor(this.colorScratch);
     r.clear(r.autoClearColor, r.autoClearDepth, r.autoClearStencil);
-    r.render(this.targetScene, this.targetCamera);
+    r.render(this.targetScene, this.getCamera());
 
     // Capture exact 3D scene telemetry before any resolve/post-processing quads run.
     sceneRenderStats.calls = r.info.render.calls;
@@ -235,7 +248,7 @@ for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
   rt.stencilBuffer = false;
   rt.samples = 0;
 }
-composer.addPass(new SceneMsaaRenderPass(scene, camera, sceneMsaaTarget));
+composer.addPass(new SceneMsaaRenderPass(scene, getRenderCamera, sceneMsaaTarget));
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
   CITY_CONFIG.bloom.strength,
@@ -353,16 +366,39 @@ syncLodFadeHud();
 syncShadowModeHud();
 const sessionSaver = createSessionSaver(camera, () => !driveController.isActive() && !flyby.isActive());
 const hudHintsElement = document.getElementById('hud-hints');
+const hudInspectorBadgeElement = document.getElementById('hud-inspector-badge');
+const syncInspectorBadge = (): void => {
+  if (hudInspectorBadgeElement) {
+    hudInspectorBadgeElement.style.display = inspectorMode ? '' : 'none';
+  }
+};
 let lastHudDriveActive: boolean | null = null;
 const updateHudHints = (driving: boolean): void => {
   if (!hudHintsElement || lastHudDriveActive === driving) return;
   lastHudDriveActive = driving;
   hudHintsElement.innerHTML = driving
     ? '<div>Drive Mode: WASD / Arrows or ZR/ZL + L-Stick &nbsp;•&nbsp; Space / R / B: Handbrake &nbsp;•&nbsp; F / L3: Horn &nbsp;•&nbsp; R / +: Reset</div>' +
-      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; R3: Look Back &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; K: Shadows &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
+      '<div>C: Driver / Chase &nbsp;•&nbsp; B / -: Cam &nbsp;•&nbsp; O: Inspector &nbsp;•&nbsp; Mouse Drag / Right Stick: Look &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; K: Shadows &nbsp;•&nbsp; M: Mute &nbsp;•&nbsp; V: Exit &nbsp;•&nbsp; H: Debug</div>' +
       '<div>Cage Debug: Click Node Select &nbsp;•&nbsp; WASD / D-pad: Move X/Y &nbsp;•&nbsp; Shift+W/S or Q/E: Z &nbsp;•&nbsp; Esc: Exit Node Edit &nbsp;•&nbsp; 2nd Hit &gt;50 km/h: Detach Panel</div>'
     : '<div>No-Clip: WASD / Arrows: Move &nbsp;•&nbsp; Space / E: Up &nbsp;•&nbsp; Q: Down &nbsp;•&nbsp; Shift: Fast</div>' +
-      '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; K: Shadows &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
+      '<div>Mouse: Look &nbsp;•&nbsp; Click: Focus &nbsp;•&nbsp; Esc: Release &nbsp;•&nbsp; V: Drive &nbsp;•&nbsp; C: Flyby &nbsp;•&nbsp; O: Inspector &nbsp;•&nbsp; L: LOD Fade &nbsp;•&nbsp; K: Shadows &nbsp;•&nbsp; H: Debug &nbsp;•&nbsp; Shift+H: HUD</div>';
+};
+
+const setInspectorMode = (force?: boolean): boolean => {
+  const next = force ?? !inspectorMode;
+  if (next === inspectorMode) return inspectorMode;
+  inspectorMode = next;
+  inspectorController.setActive(inspectorMode, camera);
+  frustumGizmo.setVisible(inspectorMode);
+  if (inspectorMode) {
+    frustumGizmo.update(camera, CITY_CONFIG.streaming.chunkLoadRadius, CITY_CONFIG.streaming.detailFadeFar);
+    flyCamera.setInputEnabled(false);
+  } else {
+    flyCamera.setInputEnabled(!driveController.isActive() && !noclipRailActive);
+  }
+  syncInspectorBadge();
+  debugMenuRef?.refreshControls();
+  return inspectorMode;
 };
 
 let debugMenuRef: DebugMenu | null = null;
@@ -487,6 +523,9 @@ const onFlybyKey = (event: KeyboardEvent) => {
     debugMenuRef?.refreshControls();
     renderer.shadowMap.needsUpdate = true;
     sessionSaver.markConfigDirty();
+  } else if (event.code === 'KeyO') {
+    event.preventDefault();
+    setInspectorMode();
   } else if (event.code === 'Escape' && flyby.isActive()) {
     flyby.stop();
   }
@@ -821,6 +860,9 @@ const syncRailsFromConfig = async (changedKey?: string): Promise<void> => {
 };
 
 const debugMenu = new DebugMenu({
+  onToggleInspectorMode: (force) => setInspectorMode(force),
+  getInspectorMode: () => inspectorMode,
+  onResetInspectorPose: () => inspectorController.positionBehind(camera),
   onLiveUpdate: (section, key) => {
     if (key === 'timeOfDay') {
       applyTimeOfDay(CITY_CONFIG.lighting.timeOfDay);
@@ -1191,6 +1233,28 @@ if (import.meta.env.DEV) {
     renderer.shadowMap.needsUpdate = true;
   };
   devWin.__getShadowMode = () => CITY_CONFIG.lighting.shadowMode;
+  devWin.__setInspectorMode = (enabled: boolean) => setInspectorMode(Boolean(enabled));
+  devWin.__getInspectorMode = () => inspectorMode;
+  devWin.__getInspectorState = () => ({
+    active: inspectorMode,
+    gameplayCameraPos: camera.position.toArray(),
+    inspectorCameraPos: inspectorController.camera.position.toArray(),
+    inspectorCameraQuat: inspectorController.camera.quaternion.toArray(),
+    uGameplayCameraPos: [
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+    ],
+    gizmoVisible: frustumGizmo.isVisible(),
+  });
+  devWin.__setInspectorPose = (x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
+    inspectorController.camera.position.set(x, y, z);
+    inspectorController.camera.lookAt(tx, ty, tz);
+    inspectorController.camera.updateMatrixWorld();
+  };
+  if (new URLSearchParams(window.location.search).get('inspector') === '1') {
+    setInspectorMode(true);
+  }
   devWin.__calibration = {
     lodSilhouetteAudit: runLodSilhouetteAudit,
     lodRuntimeSnapshot: () => ({
@@ -2197,6 +2261,7 @@ function handleResize(force = false): void {
   lastCanvasDpr = dpr;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  inspectorController.setAspect(w / h);
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h);
   composer.setPixelRatio(dpr);
@@ -2243,9 +2308,10 @@ function animate(now: number): void {
   const tDriveUpdateStart = performance.now();
   const drivingActive = driveController.update(dt);
   const driveUpdateMs = performance.now() - tDriveUpdateStart;
-  if (lastFlyInputSuspended !== (drivingActive || noclipRailActive)) {
-    lastFlyInputSuspended = drivingActive || noclipRailActive;
-    flyCamera.setInputEnabled(!lastFlyInputSuspended);
+  const shouldSuspendFly = drivingActive || noclipRailActive || inspectorMode;
+  if (lastFlyInputSuspended !== shouldSuspendFly) {
+    lastFlyInputSuspended = shouldSuspendFly;
+    flyCamera.setInputEnabled(!shouldSuspendFly);
   }
   if (lastHudDriveActive === true && !drivingActive) {
     flyCamera.syncFromCamera();
@@ -2265,10 +2331,15 @@ function animate(now: number): void {
     camera.position.y = alt;
     camera.position.z += speedMps * dt;
     camera.lookAt(noclipRailCenterX, Math.max(4, alt * 0.55), camera.position.z + 120);
-  } else if (!drivingActive && !flybyActive) {
+  } else if (!drivingActive && !flybyActive && !inspectorMode) {
     flyCamera.update(dt);
   }
+  if (inspectorMode) {
+    inspectorController.update(dt);
+    frustumGizmo.update(camera, CITY_CONFIG.streaming.chunkLoadRadius, CITY_CONFIG.streaming.detailFadeFar);
+  }
   applyCameraNear();
+  updateGameplayCameraUniforms(camera);
   const focusPos = drivingActive ? driveController.getCarPosition() : camera.position;
   const tod = timeOfDayController.update(dt);
   if (tod.updated) {
@@ -2411,7 +2482,7 @@ function animate(now: number): void {
   shadowHeights.update(seamFrozen ? seamAnchor.x : camera.position.x,
     seamFrozen ? seamAnchor.y : camera.position.z, quietFrame);
   lastPassTimings.shadowSweepMs = performance.now() - tSweepStart;
-  environment.updateSky(camera, dt, now * 0.001,
+  environment.updateSky(getRenderCamera(), dt, now * 0.001,
     quietFrame && !shadowWasUpdating && !shadowHeights.updating &&
       (!renderer.shadowMap.enabled || !CITY_CONFIG.lighting.enabled || !renderer.shadowMap.needsUpdate),
     shadowHeights.blocksFarSun);
@@ -2484,7 +2555,7 @@ function animate(now: number): void {
   if (useBloom()) {
     composer.render();
   } else {
-    renderer.render(scene, camera);
+    renderer.render(scene, getRenderCamera());
     sceneRenderStats.calls = renderer.info.render.calls;
     sceneRenderStats.triangles = renderer.info.render.triangles;
   }
@@ -2640,6 +2711,8 @@ window.addEventListener('beforeunload', () => {
   drivingHud.dispose();
   sessionSaver.dispose();
   flyCamera.dispose();
+  inspectorController.dispose();
+  frustumGizmo.dispose();
   infiniteGround.dispose();
   horizonImpostors.dispose();
   cityStreamer.dispose();
