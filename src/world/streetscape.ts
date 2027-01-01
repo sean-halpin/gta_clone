@@ -194,7 +194,7 @@ function createContactShadowTexture(): THREE.Texture {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
 /** Shared quadratic radial-gradient soft warm light pool texture (fades smoothly before curb edges). */
@@ -230,7 +230,7 @@ function createLightPoolTexture(): THREE.Texture {
     ctx.putImageData(img, 0, 0);
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
 /** Procedural weathered urban grey concrete sidewalk texture (#7d8187) with 2.0m x 2.0m expansion joints. */
@@ -296,7 +296,7 @@ function createStreetSignTexture(label: string): THREE.Texture {
     ctx.fillText(label, w / 2, h / 2 + 2);
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
 /** Procedural cast-iron tree-pit grate with dark soil and concentric radial rings/spokes. */
@@ -341,7 +341,7 @@ function createTreeGrateTexture(): THREE.Texture {
     }
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
 /**
@@ -460,7 +460,7 @@ function createRoadMarkingsTexture(cellSize: number, sidewalkExtent: number): TH
     ctx.restore();
   }
 
-  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'minor');
+  return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
 /** Creates a chamfered square sidewalk slab centered at (0,0,0), extruded from y=0 to y=0.15m. */
@@ -657,7 +657,6 @@ export class StreetscapeLibrary {
   private readonly carCoupeGeometry: THREE.BufferGeometry;
   private readonly carShadowGeometry: THREE.PlaneGeometry;
   private readonly carShadowMaterial: THREE.MeshStandardMaterial;
-  private readonly asphaltNormalMap: THREE.Texture;
 
   // Shared prop materials
   private readonly ironMaterial: THREE.MeshStandardMaterial;
@@ -682,7 +681,6 @@ export class StreetscapeLibrary {
     this.sidewalkExtent = config.buildingSize + STREET_ELEVATION.sidewalkWidth * 2;
 
     const asphalt = createAsphaltMaps();
-    this.asphaltNormalMap = asphalt.normalMap;
     const sidewalkTex = createSidewalkTexture();
     const markingsTex = createRoadMarkingsTexture(cellSize, this.sidewalkExtent);
     const lightPoolTex = createLightPoolTexture();
@@ -957,13 +955,16 @@ export class StreetscapeLibrary {
       new THREE.MeshStandardMaterial({ color: 0x22272c, roughness: 0.45, metalness: 0.72 }),
       { distanceFade: true },
     );
-    this.lampLensMaterial = new THREE.MeshStandardMaterial({
-      color: 0xfff1d6,
-      emissive: 0xffe4bd,
-      emissiveIntensity: 3.5,
-      roughness: 0.2,
-      metalness: 0.0,
-    });
+    this.lampLensMaterial = injectAnalyticNightLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xfff1d6,
+        emissive: 0xffe4bd,
+        emissiveIntensity: 3.5,
+        roughness: 0.2,
+        metalness: 0.0,
+      }),
+      { distanceFade: true, lampLensTaper: true, streetScale: 0.0, storefrontScale: 0.0 },
+    );
     this.hydrantRedMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -1238,10 +1239,12 @@ export class StreetscapeLibrary {
       CITY_CONFIG.streetscape.enabled && CITY_CONFIG.streetscape.volumetricCones;
 
     const useNormals = CITY_CONFIG.ultraRealism.normalMaps;
-    if (this.roadMaterial.normalMap !== (useNormals ? this.asphaltNormalMap : null)) {
-      this.roadMaterial.normalMap = useNormals ? this.asphaltNormalMap : null;
-      this.roadMaterial.needsUpdate = true;
+    if (!this.roadMaterial.userData.baseNormalScale) {
+      this.roadMaterial.userData.baseNormalScale = this.roadMaterial.normalScale.clone();
     }
+    const baseRoadNormalScale = this.roadMaterial.userData.baseNormalScale as THREE.Vector2;
+    if (useNormals) this.roadMaterial.normalScale.copy(baseRoadNormalScale);
+    else this.roadMaterial.normalScale.set(0, 0);
     // Live street-tree controls (alpha test, alpha-to-coverage, leaf tint/brightness, impostor LOD).
     const nextAlphaTest = Math.max(0, Math.min(1, CITY_CONFIG.trees.alphaTest));
     const nextAlphaToCoverage = Boolean(CITY_CONFIG.trees.alphaToCoverage);

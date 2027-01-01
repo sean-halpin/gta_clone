@@ -122,9 +122,8 @@ float sampleMacroShadow(vec3 worldPos, vec3 worldNormal) {
   }
 
   // AAA Extended: 9 exponential/quadratic steps starting at 10m to catch opposing buildings
-  // across a 14m street with zero self-shadowing, world-space hash jitter (no screen shimmer), and soft penumbra ramp.
-  float worldJitterHash = fract(sin(dot(floor(worldPos.xz * 2.0), vec2(12.9898, 78.233))) * 43758.5453);
-  float jitter = mix(0.94, 1.06, worldJitterHash);
+  // across a 14m street with zero self-shadowing, deterministic bilinear heightmap sampling
+  // (zero screen/sub-pixel jitter shimmer), and soft penumbra ramp.
   float maxHit = 0.0;
   float sumHit = 0.0;
   float stepDists[9];
@@ -138,7 +137,7 @@ float sampleMacroShadow(vec3 worldPos, vec3 worldNormal) {
   stepDists[7] = 324.0;
   stepDists[8] = 512.0;
   for (int i = 0; i < 9; i++) {
-    float traceDistance = stepDists[i] * jitter;
+    float traceDistance = stepDists[i];
     vec2 sampleUv = (worldPos.xz + biasXZ + sunXZ * traceDistance - uShadowHeightDomain.xy) * uShadowHeightDomain.z;
     if (sampleUv.x >= 0.0 && sampleUv.x <= 1.0 && sampleUv.y >= 0.0 && sampleUv.y <= 1.0) {
       float roofHeight = texture2D(uShadowHeightMap, sampleUv).r * uMaxHeight;

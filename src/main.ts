@@ -272,6 +272,37 @@ for (const blur of bloomPass.separableBlurMaterials) {
   blur.defines.KERNEL_RADIUS = 11;
   blur.needsUpdate = true;
 }
+// Firefly suppression inside the existing high-pass filter (zero extra passes / zero extra programs):
+// 4-tap Karis-weighted average + soft-knee luminance clamp prevents isolated sub-pixel spikes
+// from flashing across the separable bloom pyramid.
+bloomPass.materialHighPassFilter.fragmentShader = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec3 defaultColor;
+  uniform float defaultOpacity;
+  uniform float luminosityThreshold;
+  uniform float smoothWidth;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 texel = 1.0 / max( vec2( textureSize( tDiffuse, 0 ) ), vec2( 1.0 ) );
+    vec3 c0 = texture2D( tDiffuse, vUv + texel * vec2( -0.5, -0.5 ) ).rgb;
+    vec3 c1 = texture2D( tDiffuse, vUv + texel * vec2(  0.5, -0.5 ) ).rgb;
+    vec3 c2 = texture2D( tDiffuse, vUv + texel * vec2( -0.5,  0.5 ) ).rgb;
+    vec3 c3 = texture2D( tDiffuse, vUv + texel * vec2(  0.5,  0.5 ) ).rgb;
+    float w0 = 1.0 / ( 1.0 + max( luminance( c0 ), 0.0 ) );
+    float w1 = 1.0 / ( 1.0 + max( luminance( c1 ), 0.0 ) );
+    float w2 = 1.0 / ( 1.0 + max( luminance( c2 ), 0.0 ) );
+    float w3 = 1.0 / ( 1.0 + max( luminance( c3 ), 0.0 ) );
+    vec3 avg = ( c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 ) / max( w0 + w1 + w2 + w3, 1e-4 );
+    float v = luminance( avg );
+    // Soft-knee clamp caps extreme single-pixel HDR spikes before the separable blur spreads them.
+    float softPeak = min( v, 4.5 );
+    vec3 clamped = avg * ( v > 1e-4 ? softPeak / v : 1.0 );
+    float alpha = smoothstep( luminosityThreshold, luminosityThreshold + smoothWidth, v );
+    gl_FragColor = mix( vec4( defaultColor.rgb, defaultOpacity ), vec4( clamped, 1.0 ), alpha );
+  }
+`;
+bloomPass.materialHighPassFilter.needsUpdate = true;
 composer.addPass(bloomPass);
 const colorGradingPass = new ColorGradingPass('crisp-morning');
 composer.addPass(colorGradingPass);
@@ -292,6 +323,7 @@ applyBloomSize();
 const seamAnchor = new THREE.Vector2();
 let seamFrozen = false;
 const useBloom = () => CITY_CONFIG.bloom.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode;
+const useComposer = () => !CITY_CONFIG.diagnostics.seamCalibrationMode;
 const syncBloomConfig = () => {
   const freeze = CITY_CONFIG.diagnostics.seamCalibrationMode;
   if (freeze && !seamFrozen) seamAnchor.set(camera.position.x, camera.position.z);
@@ -333,8 +365,8 @@ horizonImpostors.update(
 environment.sky?.bakeInitialEnvironment();
 
 // Pre-warm active scene shaders once at startup into the exact composer target color space
-// (`srgb-linear` when bloom is active, `srgb` otherwise) so lazy compilation never duplicates programs.
-if (useBloom()) {
+// (`srgb-linear`) so lazy compilation never duplicates programs.
+if (useComposer()) {
   const prevTarget = renderer.getRenderTarget();
   renderer.setRenderTarget(composer.renderTarget1);
   renderer.compile(scene, camera);
@@ -869,6 +901,7 @@ const debugMenu = new DebugMenu({
     }
     if (section === 'skyDome') {
       environment.applyLiveConfig();
+      cityStreamer.applyLiveConfig();
       updateAnalyticNightUniforms();
     } else if (section === 'horizon') {
       updateAnalyticNightUniforms();
@@ -896,9 +929,6 @@ const debugMenu = new DebugMenu({
       refreshTextureAnisotropy();
     }
     if (section === 'diagnostics' && key === 'wireframeMode') syncWireframeMode();
-    if (section === 'softBody' && key === 'wheelWellGuard') {
-      driveController.rebakeSoftBodyWeights();
-    }
     sessionSaver.markConfigDirty();
     if (section === 'rails') {
       void syncRailsFromConfig(key);
@@ -911,6 +941,11 @@ const debugMenu = new DebugMenu({
           void prewarmSpawnHeroCorridor().then((ready) => {
             if (ready && CITY_CONFIG.driving.enabled && !driveController.isActive()) {
               return driveController.enter();
+            }
+            if (!ready && CITY_CONFIG.driving.enabled) {
+              CITY_CONFIG.driving.enabled = false;
+              debugMenuRef?.setStatus('Drive Mode unavailable: spawn hero corridor did not finish warming.');
+              debugMenuRef?.refreshControls();
             }
             return undefined;
           });
@@ -925,6 +960,7 @@ const debugMenu = new DebugMenu({
     }
     if (
       key === 'horizonRadius' ||
+      key === 'lod1ProxyRadiusM' ||
       key === 'horizonImpostorsEnabled' ||
       key === 'impostorInwardEpsilon' ||
       key === 'load-json'
@@ -1133,7 +1169,6 @@ const debugMenu = new DebugMenu({
   onResetStreetProps: () => driveController.resetStreetProps(),
   onRepairCar: () => driveController.repairCar(),
   onFireDirectionalImpact: () => driveController.fireDirectionalImpact(),
-  onRebakeSoftBody: () => driveController.rebakeSoftBodyWeights(),
   getDriveTelemetry: () => ({
     active: driveController.isActive(),
     loading: driveController.isLoading(),
@@ -2472,7 +2507,7 @@ function animate(now: number): void {
   );
   // Re-bake on the same frame as each texel-snapped target move. The forward-shifted
   // frustum must not trail the car by a frame at highway speeds.
-  if (sunMoved) {
+  if (sunMoved && CITY_CONFIG.lighting.shadowsEnabled) {
     renderer.shadowMap.needsUpdate = true;
   }
   const shadowHeights = horizonImpostors.shadowHeightMap;
@@ -2552,7 +2587,7 @@ function animate(now: number): void {
   horizonImpostors.updateFrustumVisibility(camera);
   renderer.info.reset();
   const tRenderStart = performance.now();
-  if (useBloom()) {
+  if (useComposer()) {
     composer.render();
   } else {
     renderer.render(scene, getRenderCamera());

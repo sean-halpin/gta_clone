@@ -219,6 +219,7 @@ export class HorizonImpostorManager {
   private pendingUploadBytes = 0;
   lastUpdateSyncedVisibility = false;
   private lastHorizonRadius = -1;
+  private lastLod1ProxyRadiusM = -1;
   private lastInwardEpsilon = -1;
   private atlasTextures: THREE.Texture[] = [];
   private disposed = false;
@@ -1082,8 +1083,10 @@ export class HorizonImpostorManager {
           '#include <roughnessmap_fragment>',
           /* glsl */ `
           #include <roughnessmap_fragment>
-          float impSpecularAa = min(0.16, length(fwidth(impTangentN)) * 1.75);
-          roughnessFactor = clamp(impRoughness + impSpecularAa * impIsGlass, 0.04, 1.0);
+          float impSpecularAa = min(0.24, length(fwidth(impTangentN)) * 1.75);
+          float impNdv = abs(dot(normalize(impN), normalize(cameraPosition - vImpWorldPos)));
+          float impGrazingFloor = (1.0 - smoothstep(0.08, 0.45, impNdv)) * 0.22;
+          roughnessFactor = clamp(impRoughness + impSpecularAa + impGrazingFloor, 0.04, 1.0);
           `,
         )
         .replace(
@@ -1314,12 +1317,14 @@ export class HorizonImpostorManager {
     const ringX = ringCx * cellSize;
     const ringZ = ringCz * cellSize;
     const horizonRadius = Math.max(400, Math.min(2600, CITY_CONFIG.horizon.horizonRadius));
+    const lod1RadiusCurrent = THREE.MathUtils.clamp(CITY_CONFIG.horizon.lod1ProxyRadiusM, 130, horizonRadius);
     const eps = Math.max(0, Math.min(0.4, CITY_CONFIG.horizon.impostorInwardEpsilon));
 
     const needsFullReset =
       force ||
       this.highWaterCount === 0 ||
       horizonRadius !== this.lastHorizonRadius ||
+      lod1RadiusCurrent !== this.lastLod1ProxyRadiusM ||
       Math.abs(eps - this.lastInwardEpsilon) >= 1e-4;
 
     const ringMoved = ringX !== this.ringX || ringZ !== this.ringZ;
@@ -1511,6 +1516,7 @@ export class HorizonImpostorManager {
       this.ringX = ringX;
       this.ringZ = ringZ;
       this.lastHorizonRadius = horizonRadius;
+      this.lastLod1ProxyRadiusM = lod1RadiusCurrent;
       this.lastInwardEpsilon = eps;
       this.cellToSlots.clear();
       this.transitionStates.clear();

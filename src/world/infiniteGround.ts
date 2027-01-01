@@ -119,16 +119,39 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     return parkSample < localThreshold ? 1.0 : 0.0;
   }
 
+  // Exact area-integrated coverage of interval [a, b] over pixel footprint [x - w/2, x + w/2].
+  // Analytical equivalent of hardware anisotropic box-filtering; zero Nyquist strobing.
+  float filteredBox(float x, float w, float a, float b) {
+    float safeW = max(w, 1e-4);
+    float halfW = 0.5 * safeW;
+    float lo = max(x - halfW, a);
+    float hi = min(x + halfW, b);
+    return clamp((hi - lo) / safeW, 0.0, 1.0);
+  }
+
+  // Exact area-integrated periodic box wave covering [pulseStart, pulseEnd) mod 1.0.
+  // Smoothly converges to its exact area-weighted duty cycle when w >= 1.0 (zero moiré).
+  float filteredPulseWave(float x, float w, float pulseStart, float pulseEnd) {
+    float duty = clamp(pulseEnd - pulseStart, 0.0, 1.0);
+    float safeW = max(w, 1e-4);
+    float halfW = 0.5 * safeW;
+    float a = x - halfW - pulseStart;
+    float b = x + halfW - pulseStart;
+    float fa = floor(a) * duty + min(fract(a), duty);
+    float fb = floor(b) * duty + min(fract(b), duty);
+    return clamp((fb - fa) / safeW, 0.0, 1.0);
+  }
+
   void main() {
     float halfPitch = uBlockPitch * 0.5;
     vec2 cell = floor((vWorldPos.xz + halfPitch) / uBlockPitch);
     vec2 local = vWorldPos.xz - cell * uBlockPitch;
     vec2 absL = abs(local);
-    vec2 fw = max(fwidth(vWorldPos.xz), vec2(0.02));
+    vec2 fw = max(fwidth(vWorldPos.xz), vec2(1e-4));
 
-    // Sidewalk block pad (absL.x < 14.5 && absL.y < 14.5) vs. roadbed corridor.
-    float inPadX = 1.0 - smoothstep(uSidewalkHalf - fw.x, uSidewalkHalf + fw.x, absL.x);
-    float inPadZ = 1.0 - smoothstep(uSidewalkHalf - fw.y, uSidewalkHalf + fw.y, absL.y);
+    // Sidewalk block pad (absL.x < uSidewalkHalf && absL.y < uSidewalkHalf) vs. roadbed corridor.
+    float inPadX = filteredBox(absL.x, fw.x, -uSidewalkHalf, uSidewalkHalf);
+    float inPadZ = filteredBox(absL.y, fw.y, -uSidewalkHalf, uSidewalkHalf);
     float isSidewalk = inPadX * inPadZ;
 
     // Linear-space weathered charcoal-slate asphalt (#44484d) matching LOD0 streetscape.ts roadMaterial.
@@ -136,12 +159,12 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     vec3 sidewalkCol = vec3(0.205, 0.218, 0.236) * uSidewalkAlbedoScale;
     float isPark = gIsPark(cell);
     float lawnHalf = uSidewalkHalf - 2.6;
-    float inLawn = (1.0 - smoothstep(lawnHalf - fw.x, lawnHalf + fw.x, absL.x))
-                 * (1.0 - smoothstep(lawnHalf - fw.y, lawnHalf + fw.y, absL.y))
+    float inLawn = filteredBox(absL.x, fw.x, -lawnHalf, lawnHalf)
+                 * filteredBox(absL.y, fw.y, -lawnHalf, lawnHalf)
                  * isPark;
     // Paved cross-paths inside park blocks matching LOD0 park plaza quadrants.
-    float pathX = 1.0 - smoothstep(1.35 - fw.x, 1.35 + fw.x, absL.x);
-    float pathZ = 1.0 - smoothstep(1.35 - fw.y, 1.35 + fw.y, absL.y);
+    float pathX = filteredBox(absL.x, fw.x, -1.35, 1.35);
+    float pathZ = filteredBox(absL.y, fw.y, -1.35, 1.35);
     float isPath = max(pathX, pathZ);
     float lawnQuad = inLawn * (1.0 - isPath);
     // Subtle dappled canopy-shadow AO on park lawns so distant parks read with organic depth.
@@ -160,39 +183,80 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     float grime = 1.0 + clamp((exp(-(t1 * t1)) + exp(-(t2 * t2))) * 0.09 - smoothstep(4.8, 7.0, min(roadAve, roadSt)) * 0.08, -0.14, 0.14);
     albedo = mix(albedo * grime, albedo, isSidewalk);
 
-    // fwidth()-antialiased double-yellow centerlines (stop cleanly before crosswalks/intersections).
+    // Distance fade of high-frequency road markings over 150-320m so distant blocks stay calm.
+    float markingFade = 1.0 - smoothstep(150.0, 320.0, vFogDepth);
+    float dashFade = 1.0 - smoothstep(120.0, 260.0, vFogDepth);
+    float yellowFade = 1.0 - smoothstep(180.0, 360.0, vFogDepth);
+
+    // Analytical box-filtered double-yellow centerlines (stop cleanly before crosswalks/intersections).
     float distCenterX = abs(absL.x - halfPitch);
     float distCenterZ = abs(absL.y - halfPitch);
     float stopLimit = uSidewalkHalf - 4.2;
-    float lineX = (1.0 - smoothstep(0.16 - fw.x, 0.16 + fw.x, distCenterX))
-                * (1.0 - smoothstep(stopLimit - fw.y, stopLimit + fw.y, absL.y));
-    float lineZ = (1.0 - smoothstep(0.16 - fw.y, 0.16 + fw.y, distCenterZ))
-                * (1.0 - smoothstep(stopLimit - fw.x, stopLimit + fw.x, absL.x));
-    float yellowMask = max(lineX, lineZ) * (1.0 - isSidewalk);
+    float doubleYellowX = (filteredBox(distCenterX, fw.x, 0.07, 0.18) + filteredBox(distCenterX, fw.x, -0.18, -0.07))
+                        * filteredBox(absL.y, fw.y, -stopLimit, stopLimit);
+    float doubleYellowZ = (filteredBox(distCenterZ, fw.y, 0.07, 0.18) + filteredBox(distCenterZ, fw.y, -0.18, -0.07))
+                        * filteredBox(absL.x, fw.x, -stopLimit, stopLimit);
+    float yellowMask = clamp(max(doubleYellowX, doubleYellowZ), 0.0, 1.0) * (1.0 - isSidewalk) * yellowFade;
 
-    // fwidth()-antialiased intersection zebra crosswalks.
-    float stripeWaveX = smoothstep(0.35, 0.65, fract(vWorldPos.x));
-    float stripeWaveZ = smoothstep(0.35, 0.65, fract(vWorldPos.z));
-    float crossBandX = smoothstep(uSidewalkHalf - 3.3, uSidewalkHalf - 2.9, absL.y)
-                     * (1.0 - smoothstep(uSidewalkHalf - 0.3, uSidewalkHalf + 0.1, absL.y))
-                     * smoothstep(uSidewalkHalf, uSidewalkHalf + 0.5, absL.x)
+    // Analytical box-filtered white stop bars (0.40m wide, 1.5m before each crosswalk).
+    float stopBarX = filteredBox(absL.y, fw.y, stopLimit - 0.2, stopLimit + 0.2)
+                   * filteredBox(distCenterX, fw.x, 0.25, 6.2);
+    float stopBarZ = filteredBox(absL.x, fw.x, stopLimit - 0.2, stopLimit + 0.2)
+                   * filteredBox(distCenterZ, fw.y, 0.25, 6.2);
+    float stopBarMask = max(stopBarX, stopBarZ) * (1.0 - isSidewalk) * markingFade;
+
+    // Analytical box-filtered white dashed lane lines (4.0m period, 30% duty cycle).
+    float laneDistX = abs(distCenterX - 3.3);
+    float laneDistZ = abs(distCenterZ - 3.3);
+    float dashWaveZ = filteredPulseWave(vWorldPos.z / 4.0, fw.y / 4.0, 0.0, 0.30);
+    float dashWaveX = filteredPulseWave(vWorldPos.x / 4.0, fw.x / 4.0, 0.0, 0.30);
+    float dashedX = filteredBox(laneDistX, fw.x, -0.08, 0.08)
+                  * filteredBox(absL.y, fw.y, -stopLimit, stopLimit)
+                  * dashWaveZ;
+    float dashedZ = filteredBox(laneDistZ, fw.y, -0.08, 0.08)
+                  * filteredBox(absL.x, fw.x, -stopLimit, stopLimit)
+                  * dashWaveX;
+    float dashedMask = max(dashedX, dashedZ) * (1.0 - isSidewalk) * dashFade;
+
+    // Analytical box-filtered intersection zebra crosswalks (1.0m period, 40% bar duty cycle).
+    float stripeWaveX = filteredPulseWave(vWorldPos.x, fw.x, 0.30, 0.70);
+    float stripeWaveZ = filteredPulseWave(vWorldPos.z, fw.y, 0.30, 0.70);
+    float crossBandX = filteredBox(absL.y, fw.y, uSidewalkHalf - 3.1, uSidewalkHalf - 0.1)
+                     * filteredBox(absL.x, fw.x, uSidewalkHalf, halfPitch + 0.5)
                      * stripeWaveX;
-    float crossBandZ = smoothstep(uSidewalkHalf - 3.3, uSidewalkHalf - 2.9, absL.x)
-                     * (1.0 - smoothstep(uSidewalkHalf - 0.3, uSidewalkHalf + 0.1, absL.x))
-                     * smoothstep(uSidewalkHalf, uSidewalkHalf + 0.5, absL.y)
+    float crossBandZ = filteredBox(absL.x, fw.x, uSidewalkHalf - 3.1, uSidewalkHalf - 0.1)
+                     * filteredBox(absL.y, fw.y, uSidewalkHalf, halfPitch + 0.5)
                      * stripeWaveZ;
-    float whiteMask = max(crossBandX, crossBandZ) * (1.0 - isSidewalk);
+    float crosswalkMask = max(crossBandX, crossBandZ) * (1.0 - isSidewalk) * markingFade;
+    float whiteMask = clamp(max(crosswalkMask, max(stopBarMask, dashedMask)), 0.0, 1.0);
+
+    // Subtle sidewalk curb highlight line (area-integrated with fwidth, faded with distance).
+    float curbEdgeX = filteredBox(abs(absL.x - uSidewalkHalf), fw.x, -0.14, 0.14)
+                    * filteredBox(absL.y, fw.y, -uSidewalkHalf, uSidewalkHalf);
+    float curbEdgeZ = filteredBox(abs(absL.y - uSidewalkHalf), fw.y, -0.14, 0.14)
+                    * filteredBox(absL.x, fw.x, -uSidewalkHalf, uSidewalkHalf);
+    float curbMask = max(curbEdgeX, curbEdgeZ) * markingFade;
+    albedo = mix(albedo, asphaltCol * 0.78, curbMask * 0.45);
 
     albedo = mix(albedo, vec3(0.55, 0.36, 0.04), yellowMask * 0.85);
     albedo = mix(albedo, vec3(0.45, 0.48, 0.52), whiteMask * 0.72);
 
-    // Day/twilight lighting + cool PMREM sky sheen parity with LOD0 roadMaterial.
+    // Grazing-angle roughness widening & glare suppression over 100-350m.
+    vec3 toCam = cameraPosition - vWorldPos;
+    float camDist = max(length(toCam), 1e-3);
+    float ndv = clamp(abs(toCam.y) / camDist, 0.0, 1.0);
+    float grazeDistFade = 1.0 - smoothstep(100.0, 350.0, vFogDepth);
+    float distantRoughness = mix(0.95, 0.72, grazeDistFade);
+    float grazingSuppress = mix(0.22, 1.0, grazeDistFade) * smoothstep(0.02, 0.28, ndv);
+
+    // Day/twilight lighting + deterministic R16F heightmap shadow + cool PMREM sky sheen.
     float macroShadow = sampleMacroShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
-    vec3 dayLight = uDayHemiLight + uDaySunLight * (macroShadow * cityCloudLight(vWorldPos));
+    float distantSunGuard = mix(0.86, 1.0, grazeDistFade);
+    vec3 dayLight = uDayHemiLight + uDaySunLight * (macroShadow * cityCloudLight(vWorldPos) * distantSunGuard);
     vec3 lit = albedo * mix(dayLight, uNightBaseLight, uNightFactor);
     if (isSidewalk < 0.5) {
-      // Cool blue-slate sky Fresnel sheen matching LOD0 roadMaterial envMapIntensity = 0.85.
-      float skySheen = mix(0.032, 0.008, uNightFactor);
+      // Cool blue-slate sky Fresnel sheen matching LOD0 roadMaterial, clamped at grazing angles.
+      float skySheen = mix(0.032, 0.008, uNightFactor) * grazingSuppress * (1.0 - distantRoughness * 0.4);
       lit += uSkyTint * skySheen;
     }
     if (uCanyonBounceIntensity > 0.001) {
@@ -209,8 +273,8 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
       float intBoost = exp(-(dAve * dAve + dSt * dSt) * 0.012) * 0.85;
       float glow = (roadRibbon * 0.55 + intBoost) * uStreetLightIntensity * (0.45 + 0.55 * uAvenueGlowIntensity);
       vec3 goldenStreet = vec3(1.0, 0.82, 0.55);
-      // Add subtle warm golden avenue river sheen on roads & crosswalks.
-      lit += goldenStreet * (albedo * 1.4 + vec3(0.045, 0.036, 0.022)) * glow * uNightFactor;
+      // Softly clamp distant avenue river glow so far sunlit/lit slits never spike bloom.
+      lit += goldenStreet * (albedo * 1.4 + vec3(0.045, 0.036, 0.022)) * glow * uNightFactor * mix(0.65, 1.0, grazeDistFade);
     }
 
     // Decoupled aerial perspective haze + dedicated outer horizon ramp.

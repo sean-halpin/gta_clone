@@ -181,6 +181,7 @@ export const ANALYTIC_NIGHT_UNIFORMS = {
   uOuterHorizonFadeStart: { value: CITY_CONFIG.horizon.outerHorizonFadeStart },
   uOuterHorizonFadeEnd: { value: CITY_CONFIG.horizon.outerHorizonFadeEnd },
   uMasonryWeathering: { value: CITY_CONFIG.materials.masonryWeathering },
+  uBakedVertexAoStrength: { value: CITY_CONFIG.materials.bakedVertexAO ? 1.0 : 0.0 },
   uRooftopWeathering: { value: CITY_CONFIG.horizon.rooftopWeathering },
   uHeightFogEnabled: { value: CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0 },
   uSeamCalibration: { value: CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0 },
@@ -241,6 +242,8 @@ export interface AnalyticNightInjectOptions {
   chunkFade?: boolean;
   /** Enables street-tree per-instance distance LOD (detail cards vs crossed-plane impostor) and leaf tint. */
   treeFoliage?: boolean;
+  /** Energy-conserving emissive distance taper (70-130m) for thin streetlamp lenses to prevent sub-pixel blinking. */
+  lampLensTaper?: boolean;
 }
 
 /**
@@ -314,6 +317,7 @@ export function updateAnalyticNightUniforms(): void {
   ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart.value = outerStart;
   ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd.value = outerEnd;
   ANALYTIC_NIGHT_UNIFORMS.uMasonryWeathering.value = CITY_CONFIG.materials.masonryWeathering;
+  ANALYTIC_NIGHT_UNIFORMS.uBakedVertexAoStrength.value = CITY_CONFIG.materials.bakedVertexAO ? 1.0 : 0.0;
   ANALYTIC_NIGHT_UNIFORMS.uRooftopWeathering.value = CITY_CONFIG.horizon.rooftopWeathering;
   ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled.value = CITY_CONFIG.fogSync.enabled && !CITY_CONFIG.diagnostics.seamCalibrationMode ? 1.0 : 0.0;
   ANALYTIC_NIGHT_UNIFORMS.uSeamCalibration.value = CITY_CONFIG.diagnostics.seamCalibrationMode ? 1 : 0;
@@ -551,14 +555,25 @@ const RIGID_PROP_SHRINK_DISCARD_FRAGMENT = /* glsl */ `
 `;
 
 const DETAIL_SPECULAR_AA_FRAGMENT = /* glsl */ `
-  if ( uRigidLodFade > 0.5 ) {
-    // Lightweight Kaplanyan/Toksvig-style screen-space normal-derivative roughness clamp
-    // prevents thin dissolving trims/ledges from sparkling or tripping selective bloom.
+  {
+    // Kaplanyan/Toksvig-style screen-space normal-derivative roughness floor + grazing dot(N,V)
+    // clamp prevents steep receding canyon walls and dissolving trims from sparkling or tripping bloom.
     vec3 anDnx = dFdx( vAnalyticWorldNormal );
     vec3 anDny = dFdy( vAnalyticWorldNormal );
     float anNormVar = dot( anDnx, anDnx ) + dot( anDny, anDny );
-    float anSpecAa = clamp( sqrt( anNormVar ) * 0.55, 0.0, 0.42 );
+    vec3 anGeoV = normalize( cameraPosition - vAnalyticWorldPos );
+    float anNdv = abs( dot( normalize( vAnalyticWorldNormal ), anGeoV ) );
+    float anGrazingFloor = ( 1.0 - smoothstep( 0.08, 0.45, anNdv ) ) * 0.24;
+    float anSpecAa = clamp( sqrt( anNormVar ) * 0.55 + anGrazingFloor, 0.0, 0.48 );
     roughnessFactor = clamp( roughnessFactor + anSpecAa, 0.04, 1.0 );
+  }
+`;
+
+const LAMP_LENS_TAPER_FRAGMENT = /* glsl */ `
+  {
+    float anLampDist = length( vAnalyticWorldPos - uGameplayCameraPos );
+    float anLampTaper = 1.0 - smoothstep( 70.0, 130.0, anLampDist );
+    totalEmissiveRadiance *= anLampTaper;
   }
 `;
 
@@ -892,6 +907,7 @@ export function injectAnalyticNightLighting<T extends THREE.MeshStandardMaterial
   const chunkFade = hasChunkFade ? 1.0 : 0.0;
   const treeFoliage = Boolean(options.treeFoliage);
   const treeFoliageFlag = treeFoliage ? 1 : 0;
+  const lampLensTaper = Boolean(options.lampLensTaper);
   const resolvedOptions = options.distanceFadeColor
     ? { ...options, distanceFadeColor: options.distanceFadeColor.clone() }
     : options;
@@ -972,6 +988,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
     shader.uniforms.uAnOuterHorizonFadeStart = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeStart;
     shader.uniforms.uAnOuterHorizonFadeEnd = ANALYTIC_NIGHT_UNIFORMS.uOuterHorizonFadeEnd;
     shader.uniforms.uMasonryWeathering = ANALYTIC_NIGHT_UNIFORMS.uMasonryWeathering;
+    shader.uniforms.uBakedVertexAoStrength = ANALYTIC_NIGHT_UNIFORMS.uBakedVertexAoStrength;
     shader.uniforms.uRooftopWeathering = ANALYTIC_NIGHT_UNIFORMS.uRooftopWeathering;
     shader.uniforms.uAnHeightFogEnabled = ANALYTIC_NIGHT_UNIFORMS.uHeightFogEnabled;
     shader.uniforms.uBlockPitch = ANALYTIC_NIGHT_UNIFORMS.uBlockPitch;
@@ -1002,13 +1019,31 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
       .replace('#include <project_vertex>', vertexBody);
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${fragmentPars}`)
+      .replace('#include <common>', `#include <common>\nuniform float uBakedVertexAoStrength;\n${fragmentPars}`)
+      .replace(
+        '#include <color_fragment>',
+        isBuildingFacade > 0.5
+          ? /* glsl */ `
+#if defined( USE_COLOR_ALPHA )
+  diffuseColor *= mix( vec4( 1.0 ), vColor, uBakedVertexAoStrength );
+#elif defined( USE_COLOR )
+  diffuseColor.rgb *= mix( vec3( 1.0 ), vColor, uBakedVertexAoStrength );
+#endif
+`
+          : '#include <color_fragment>',
+      )
       .replace('#include <map_fragment>', `#include <map_fragment>\n${treeTintFragment}`)
       .replace(
         '#include <roughnessmap_fragment>',
-        hasDistanceFade
+        hasDistanceFade || isBuildingFacade > 0.5
           ? `#include <roughnessmap_fragment>\n${DETAIL_SPECULAR_AA_FRAGMENT}`
           : '#include <roughnessmap_fragment>',
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        lampLensTaper
+          ? `#include <emissivemap_fragment>\n${LAMP_LENS_TAPER_FRAGMENT}`
+          : '#include <emissivemap_fragment>',
       )
       .replace('#include <lights_fragment_begin>', PATCHED_LIGHTS_FRAGMENT_BEGIN)
       .replace('#include <opaque_fragment>', fragmentBody)
@@ -1017,7 +1052,7 @@ ${treeFoliage ? TREE_FRAGMENT_PARS : ''}`;
   };
 
   material.customProgramCacheKey = () =>
-    `analytic-night-v18-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${chunkFade}-${treeFoliageFlag}`;
+    `analytic-night-v19-${Number(crownLit)}-${distanceFade}-${distanceShrink}-${chunkFade}-${treeFoliageFlag}-${Number(lampLensTaper)}`;
   return material;
 }
 
@@ -1043,7 +1078,6 @@ export function getIlluminatedCrownMaterial(material: THREE.MeshStandardMaterial
 }
 
 const distanceFadeVariantCache = new WeakMap<THREE.Material, Map<number, THREE.Material>>();
-const chunkFadeVariantCache = new WeakMap<THREE.Material, THREE.Material>();
 
 /**
  * Ensures any distance-culled detail material (`window-*`, `facade-*`, `roof-hvac-*`, `prop-*`, `storefront-*`)
@@ -1078,30 +1112,6 @@ export function ensureDistanceFadeMaterial(material: THREE.Material, fadeColor?:
       distanceFadeVariantCache.set(material, variants);
     }
     variants.set(fadeColorKey, clone);
-    return clone;
-  }
-
-  return material;
-}
-
-/**
- * Returns a cached transitioning-chunk material variant with per-instance `aChunkFade` IGN dither-in,
- * keeping settled chunks on their original Early-Z opaque materials.
- */
-export function getChunkFadeMaterial(material: THREE.Material): THREE.Material {
-  const opts = material.userData.analyticNightOptions as AnalyticNightInjectOptions | undefined;
-  if (opts?.chunkFade) return material;
-
-  const cached = chunkFadeVariantCache.get(material);
-  if (cached) return cached;
-
-  if (material instanceof THREE.MeshStandardMaterial) {
-    const clone = material.clone();
-    injectAnalyticNightLighting(clone, {
-      ...(opts ?? { streetScale: 0.85, storefrontScale: 0.9 }),
-      chunkFade: true,
-    });
-    chunkFadeVariantCache.set(material, clone);
     return clone;
   }
 
