@@ -184,14 +184,15 @@ describe('ManhattanBuildingGenerator', () => {
       };
       expect(baseCore?.castShadow).toBe(false);
       expect(baseCore?.receiveShadow).toBe(true);
-      expect(roof?.castShadow).toBe(false);
+      expect(roof?.castShadow).toBe(true);
       expect(roof?.receiveShadow).toBe(true);
       expect(core?.castShadow).toBe(true);
       expect(horizontalFaceCount(baseCore, false)).toBe(0);
       expect(horizontalFaceCount(baseCore, true)).toBe(0);
       expect(horizontalFaceCount(core, false)).toBe(0);
-      // Shaft core keeps its top face intact so shadow-casting tiers are watertight from above.
-      expect(horizontalFaceCount(core, true)).toBeGreaterThan(0);
+      // Shaft core strips its hidden top face (covered by the shadow-casting roof slab)
+      // to eliminate the 0.02m near-coplanar Z-fighting surface from aerial cameras.
+      expect(horizontalFaceCount(core, true)).toBe(0);
       expect(horizontalFaceCount(roof, true)).toBeGreaterThan(0);
       if (core && roof) {
         const coreBottom = core.position.y - core.scale.y * 0.5;

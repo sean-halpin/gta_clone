@@ -1,4 +1,5 @@
 import { computeRenderBreakdown } from './debug/renderBreakdown';
+import { computeAdaptiveCameraNear } from './camera/cameraNear';
 import { type ImpostorAuditResult, runElevatedRooftopAudit, runImpostorPopAudit } from './debug/impostorAudit';
 import { LookDevCalibrationRig, sanitizeVisualConfigOverride } from './debug/lookDevRig';
 import { ColorGradingPass } from './rendering/colorGrading';
@@ -454,8 +455,11 @@ const countShadowCasters = (): number => {
 
 const applyCameraNear = () => {
   if (driveController.isActive() && driveController.isDriverView()) return;
-  const near = getSafeCameraNear();
-  if (Math.abs(camera.near - near) > 1e-5) {
+  const near = computeAdaptiveCameraNear(getSafeCameraNear(), camera.position.y, {
+    minNear: CAMERA_NEAR_MIN,
+    maxGroundNear: CAMERA_NEAR_MAX,
+  });
+  if (Math.abs(camera.near - near) > 1e-3) {
     camera.near = near;
     camera.updateProjectionMatrix();
   }
@@ -1606,6 +1610,141 @@ if (import.meta.env.DEV) {
       structuralMotionAuditActive = false;
     }
   };
+  devWin.__runTopDownAudit = (options?: {
+    x?: number;
+    y?: number;
+    z?: number;
+    pitchDeg?: number;
+    nudgeMeters?: number;
+    nudgeDeg?: number;
+  }) => {
+    structuralMotionAuditActive = true;
+    const previousPosition = camera.position.clone();
+    const previousQuaternion = camera.quaternion.clone();
+    const previousFov = camera.fov;
+    const previousNear = camera.near;
+    const previousPriorityX = smoothedPriorityX;
+    const previousPriorityZ = smoothedPriorityZ;
+    const x = options?.x ?? 19;
+    const y = options?.y ?? 280;
+    const z = options?.z ?? 48;
+    const pitchDeg = options?.pitchDeg ?? -88;
+    const nudgeMeters = options?.nudgeMeters ?? 0.15;
+    const nudgeDeg = options?.nudgeDeg ?? 0.2;
+    const setAerialPose = (px: number, py: number, pz: number, pitch: number) => {
+      const absPitchRad = Math.abs(pitch) * Math.PI / 180;
+      const forwardDist = py / Math.max(Math.tan(absPitchRad), 1e-4);
+      camera.position.set(px, py, pz);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(px, 0, pz - forwardDist);
+      camera.updateMatrixWorld(true);
+      applyCameraNear();
+      camera.updateProjectionMatrix();
+    };
+    try {
+      setAerialPose(x, y, z, pitchDeg);
+      const cellSize = getCellSize(config);
+      for (let frame = 0; frame < 420; frame++) {
+        const fadeFinished = cityStreamer.updateFade(1 / 60);
+        const changed = cityStreamer.update(
+          x, z, x, z, 0.5, MAX_CITY_STREAM_UPLOAD_BYTES,
+          camera.position.x, camera.position.z, 0, -1,
+        );
+        cityStreamer.updateFrustum(camera);
+        if (changed || fadeFinished) {
+          horizonImpostors.syncActiveChunks(
+            cityStreamer.getActiveCellKeys(),
+            (key) => cityStreamer.isChunkCommitted(key),
+            1000,
+          );
+        }
+        if (horizonImpostors.needsRecenter(x, z)) {
+          horizonImpostors.update(
+            x, z, cityStreamer.getActiveCellKeys(), false,
+            (key) => cityStreamer.isChunkCommitted(key),
+            Math.min(
+              MAX_HORIZON_ESTIMATED_UPLOAD_BYTES,
+              Math.max(0, MAX_COMBINED_STREAM_UPLOAD_BYTES - cityStreamer.getFrameUploadedBufferBytes()),
+            ),
+          );
+        }
+        infiniteGround.update(x, z);
+        horizonImpostors.updateTransitionState(1002, x, z);
+        horizonImpostors.updateFrustumVisibility(camera);
+        renderer.info.reset();
+        composer.render();
+        cityStreamer.takeUploadedBufferBytes();
+        horizonImpostors.takeUploadedBufferBytes();
+        if (
+          frame >= 30 &&
+          cityStreamer.getPendingVisualCount() === 0 &&
+          cityStreamer.isCoreShellCorridorReady(x, z, 120)
+        ) {
+          break;
+        }
+      }
+      // Ensure transition clock has expired so committed LOD1 proxies are fully settled.
+      horizonImpostors.syncActiveChunks(
+        cityStreamer.getActiveCellKeys(),
+        (key) => cityStreamer.isChunkCommitted(key),
+        1000,
+      );
+      horizonImpostors.updateTransitionState(1005, x, z);
+      const centerCellX = Math.round(x / cellSize);
+      const centerCellZ = Math.round(z / cellSize);
+      let overlappingLod1Cells = 0;
+      let committedLod0Cells = 0;
+      for (const key of cityStreamer.getActiveCellKeys()) {
+        if (!cityStreamer.isChunkCommitted(key)) continue;
+        committedLod0Cells++;
+        const comma = key.indexOf(',');
+        const cx = Number(key.slice(0, comma));
+        const cz = Number(key.slice(comma + 1));
+        const distXZ = Math.hypot(cx * cellSize - x, cz * cellSize - z);
+        if (distXZ <= 120) {
+          const auditEntry = horizonImpostors.getAuditCellInstanceState(key) as {
+            instances?: Array<{ visible?: number }>;
+          };
+          const hasVisibleProxy = (auditEntry.instances ?? []).some((inst) => (inst.visible ?? 0) > 0.25 && (inst.visible ?? 0) < 0.85);
+          if (hasVisibleProxy) overlappingLod1Cells++;
+        }
+      }
+      setAerialPose(x, y, z, pitchDeg);
+      horizonImpostors.updateFrustumVisibility(camera);
+      renderer.info.reset();
+      composer.render();
+      const frameAUrl = renderer.domElement.toDataURL('image/png');
+      const renderStats = {
+        triangles: sceneRenderStats.triangles,
+        drawCalls: sceneRenderStats.calls,
+        programs: renderer.info.programs?.length ?? 0,
+      };
+      setAerialPose(x + nudgeMeters, y, z, pitchDeg + nudgeDeg);
+      horizonImpostors.updateFrustumVisibility(camera);
+      renderer.info.reset();
+      composer.render();
+      const frameBUrl = renderer.domElement.toDataURL('image/png');
+      return {
+        pose: { x, y, z, pitchDeg, nudgeMeters, nudgeDeg, centerCellX, centerCellZ },
+        cameraNear: camera.near,
+        cameraFar: camera.far,
+        renderStats,
+        committedLod0Cells,
+        overlappingLod1Cells,
+        frameAUrl,
+        frameBUrl,
+      };
+    } finally {
+      camera.position.copy(previousPosition);
+      camera.quaternion.copy(previousQuaternion);
+      camera.fov = previousFov;
+      camera.near = previousNear;
+      camera.updateProjectionMatrix();
+      smoothedPriorityX = previousPriorityX;
+      smoothedPriorityZ = previousPriorityZ;
+      structuralMotionAuditActive = false;
+    }
+  };
   devWin.__runStage2VisualAudit = () => {
     structuralMotionAuditActive = true;
     const previousPosition = camera.position.clone();
@@ -1886,6 +2025,7 @@ function animate(now: number): void {
   if (!drivingActive && !flybyActive) {
     flyCamera.update(dt);
   }
+  applyCameraNear();
   const focusPos = drivingActive ? driveController.getCarPosition() : camera.position;
   const tod = timeOfDayController.update(dt);
   if (tod.updated) {

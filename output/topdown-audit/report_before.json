@@ -1,0 +1,41 @@
+{
+  "tag": "before",
+  "pose": {
+    "x": 19,
+    "y": 280,
+    "z": 48,
+    "pitchDeg": -88,
+    "nudgeMeters": 0.15,
+    "nudgeDeg": 0.2,
+    "centerCellX": null,
+    "centerCellZ": null
+  },
+  "cameraNear": 0.5,
+  "cameraFar": 3000,
+  "renderStats": {
+    "triangles": 852443,
+    "drawCalls": 88,
+    "programs": 44
+  },
+  "committedLod0Cells": 52,
+  "overlappingLod1Cells": 0,
+  "metrics": {
+    "crop": {
+      "x0": 320,
+      "y0": 180,
+      "x1": 960,
+      "y1": 540,
+      "width": 640,
+      "height": 360
+    },
+    "meanAbsLumaDiff": 28.73185863021223,
+    "maxAbsLumaDiff": 206.7572,
+    "rawDiffGt12Pct": 43.482204861111114,
+    "rawDiffGt24Pct": 34.63237847222223,
+    "meanFlickerOutside5x5": 0.5768904539930557,
+    "flickerGt12Pct": 1.5789930555555558,
+    "flickerGt24Pct": 0.7513020833333334
+  },
+  "screenshotPath": "/Users/sean/gta_clone/output/topdown-audit/topdown_before.png",
+  "consoleErrors": []
+}

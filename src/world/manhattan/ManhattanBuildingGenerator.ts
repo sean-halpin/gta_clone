@@ -465,9 +465,11 @@ function createShadedCoreBoxGeometry(): THREE.BufferGeometry {
 }
 
 function createShadedShaftCoreGeometry(): THREE.BufferGeometry {
-  // Keep the top face intact so every shadow-casting tier is watertight from
-  // above (the roof slab sits 0.02m proud of this cap with castShadow = false).
-  return createShadedCoreBoxGeometry();
+  // Strip both hidden horizontal caps: the bottom sits inside the podium/ground
+  // and the top is fully covered by building-roof-slab (which casts shadows and
+  // extends 0.02m wider on each side). Eliminating the 0.02m core/roof separation
+  // prevents high-altitude top-down Z-fighting with zero shadow leaks.
+  return stripHiddenTopFaces(createShadedCoreBoxGeometry());
 }
 
 export class ManhattanBuildingGenerator {
@@ -762,9 +764,9 @@ export class ManhattanBuildingGenerator {
       roof.name = 'building-roof-slab';
       roof.scale.set(tierW - 0.08, 0.32, tierD - 0.08);
       roof.position.set(tier.offsetX, tier.startY + tier.height - 0.14, tier.offsetZ);
-      // The thin roof slab is fully occluded by the shell silhouette in the
-      // directional map; parapets/bulkheads and the main wall still cast.
-      roof.castShadow = false;
+      // Seals the top of each shaft tier in the directional shadow map now that
+      // building-core strips its covered top face to prevent top-down Z-fighting.
+      roof.castShadow = true;
       roof.receiveShadow = true;
       group.add(roof);
 
