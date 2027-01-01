@@ -2585,6 +2585,226 @@ export class DebugMenu {
         trackedRows.push({ el: actionRow, label: 'fire impact repair car directional tester soft body damage lights' });
       }
 
+      if (section.id === 'environmentMotion') {
+        const emCfg = CITY_CONFIG.environmentMotion;
+        const bCfg = emCfg.bubble;
+
+        const presetRow = document.createElement('div');
+        presetRow.className = 'dd-row';
+        presetRow.style.gap = '4px';
+        presetRow.style.flexWrap = 'wrap';
+        const mkPresetBtn = (
+          label: string,
+          tip: string,
+          apply: () => void,
+        ) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'dd-btn';
+          btn.style.flex = '1 1 auto';
+          btn.style.padding = '3px 6px';
+          btn.style.fontSize = '11px';
+          btn.textContent = label;
+          this.bindTooltip(btn, tip);
+          btn.addEventListener('click', () => {
+            apply();
+            this.refreshControls();
+            this.applyChange('environmentMotion', `preset:${label.toLowerCase()}`, false);
+          });
+          return btn;
+        };
+        presetRow.append(
+          mkPresetBtn('Calm', 'Light urban air movement: gentle breeze, sparse litter, soft steam, occasional birds.', () => {
+            emCfg.enabled = true;
+            emCfg.windStrength = 0.25;
+            emCfg.steamIntensity = 0.30;
+            emCfg.litterDensity = 0.30;
+            emCfg.flickerStrength = 0.20;
+            emCfg.birdDensity = 0.35;
+          }),
+          mkPresetBtn('Breezy', 'Balanced default NYC street life: moderate wind, steady steam, subtle flicker.', () => {
+            emCfg.enabled = true;
+            emCfg.windStrength = 0.55;
+            emCfg.steamIntensity = 0.45;
+            emCfg.litterDensity = 0.65;
+            emCfg.flickerStrength = 0.35;
+            emCfg.birdDensity = 0.55;
+          }),
+          mkPresetBtn('Windy', 'Strong canyon gusts: brisk flags, swaying trees, lively litter and drifting steam.', () => {
+            emCfg.enabled = true;
+            emCfg.windStrength = 1.25;
+            emCfg.steamIntensity = 0.70;
+            emCfg.litterDensity = 0.95;
+            emCfg.flickerStrength = 0.45;
+            emCfg.birdDensity = 0.85;
+          }),
+        );
+
+        const bubbleCard = document.createElement('div');
+        bubbleCard.style.marginTop = '6px';
+        bubbleCard.style.padding = '6px 8px';
+        bubbleCard.style.borderRadius = '6px';
+        bubbleCard.style.background = 'rgba(255,255,255,0.035)';
+        bubbleCard.style.border = '1px solid rgba(255,255,255,0.08)';
+        const bubbleTitle = document.createElement('div');
+        bubbleTitle.textContent = 'Simulation Bubble Thresholds';
+        bubbleTitle.style.fontSize = '11px';
+        bubbleTitle.style.fontWeight = '600';
+        bubbleTitle.style.opacity = '0.88';
+        bubbleTitle.style.marginBottom = '4px';
+        bubbleCard.appendChild(bubbleTitle);
+
+        const mkBubbleSlider = (
+          label: string,
+          min: number,
+          max: number,
+          step: number,
+          tip: string,
+          getV: () => number,
+          setV: (v: number) => void,
+          fmt: (v: number) => string,
+        ) => {
+          const row = document.createElement('div');
+          row.className = 'dd-row';
+          row.style.flexDirection = 'column';
+          row.style.alignItems = 'stretch';
+          row.style.gap = '2px';
+          this.bindTooltip(row, tip);
+
+          const top = document.createElement('div');
+          top.style.display = 'flex';
+          top.style.justifyContent = 'space-between';
+          top.style.fontSize = '11px';
+          const lbl = document.createElement('span');
+          lbl.textContent = label;
+          const valEl = document.createElement('span');
+          valEl.style.opacity = '0.78';
+          valEl.textContent = fmt(getV());
+          top.append(lbl, valEl);
+
+          const slider = document.createElement('input');
+          slider.type = 'range';
+          slider.min = String(min);
+          slider.max = String(max);
+          slider.step = String(step);
+          slider.value = String(getV());
+          slider.addEventListener('input', () => {
+            const v = Number(slider.value);
+            setV(v);
+            valEl.textContent = fmt(getV());
+            this.applyChange('environmentMotion', `bubble:${label}`, false);
+          });
+          this.refreshers.push(() => {
+            if (document.activeElement !== slider) {
+              const cur = getV();
+              slider.value = String(cur);
+              valEl.textContent = fmt(cur);
+            }
+          });
+          row.append(top, slider);
+          bubbleCard.appendChild(row);
+        };
+
+        mkBubbleSlider(
+          'Near Radius (m)',
+          10, 80, 1,
+          'Full-detail animation radius around the camera (every frame).',
+          () => bCfg.nearRadiusM,
+          (v) => {
+            bCfg.nearRadiusM = v;
+            if (bCfg.midRadiusM <= v + 1) bCfg.midRadiusM = v + 1;
+            if (bCfg.farRadiusM <= bCfg.midRadiusM + 1) bCfg.farRadiusM = bCfg.midRadiusM + 1;
+          },
+          (v) => `${Math.round(v)} m`,
+        );
+        mkBubbleSlider(
+          'Mid Radius (m)',
+          40, 200, 5,
+          'Simplified animation and reduced update frequency outer radius.',
+          () => bCfg.midRadiusM,
+          (v) => {
+            bCfg.midRadiusM = Math.max(bCfg.nearRadiusM + 1, v);
+            if (bCfg.farRadiusM <= bCfg.midRadiusM + 1) bCfg.farRadiusM = bCfg.midRadiusM + 1;
+          },
+          (v) => `${Math.round(v)} m`,
+        );
+        mkBubbleSlider(
+          'Far Radius (m)',
+          120, 500, 10,
+          'Cheap shader/impostor outer radius. Beyond this, simulation goes dormant.',
+          () => bCfg.farRadiusM,
+          (v) => {
+            bCfg.farRadiusM = Math.max(bCfg.midRadiusM + 1, v);
+          },
+          (v) => `${Math.round(v)} m`,
+        );
+        mkBubbleSlider(
+          'Hysteresis (m)',
+          0, 20, 1,
+          'Symmetric band around each tier boundary to prevent oscillation.',
+          () => bCfg.hysteresisM,
+          (v) => { bCfg.hysteresisM = v; },
+          (v) => `${Math.round(v)} m`,
+        );
+        mkBubbleSlider(
+          'Near Interval (s)',
+          0, 0.1, 0.01,
+          'Seconds between scheduled updates in the Near tier (0 = every frame).',
+          () => bCfg.nearIntervalSec,
+          (v) => { bCfg.nearIntervalSec = v; },
+          (v) => (v <= 0.001 ? '0 ms (60Hz+)' : `${Math.round(v * 1000)} ms`),
+        );
+        mkBubbleSlider(
+          'Mid Interval (s)',
+          0.01, 0.5, 0.01,
+          'Seconds between scheduled updates in the Mid tier (~0.05 s = 20 Hz).',
+          () => bCfg.midIntervalSec,
+          (v) => { bCfg.midIntervalSec = v; },
+          (v) => `${Math.round(v * 1000)} ms`,
+        );
+        mkBubbleSlider(
+          'Far Interval (s)',
+          0.05, 1.0, 0.05,
+          'Seconds between scheduled updates in the Far tier (~0.25 s = 4 Hz).',
+          () => bCfg.farIntervalSec,
+          (v) => { bCfg.farIntervalSec = v; },
+          (v) => `${Math.round(v * 1000)} ms`,
+        );
+
+        const statsEl = document.createElement('div');
+        statsEl.className = 'dd-status';
+        statsEl.style.marginTop = '6px';
+        statsEl.textContent = 'Stats: waiting for active frame…';
+        const refreshStats = () => {
+          const getter = (window as unknown as {
+            __getEnvMotionStats?: () => {
+              activeCells: number;
+              opaqueTriangles: number;
+              steamPuffs: number;
+              bubble: { near: number; mid: number; far: number; dormant: number; dueThisFrame: number };
+            };
+          }).__getEnvMotionStats;
+          if (!getter) return;
+          const s = getter();
+          statsEl.textContent = `Cells: ${s.activeCells} (N:${s.bubble.near} M:${s.bubble.mid} F:${s.bubble.far} D:${s.bubble.dormant}) · Due: ${s.bubble.dueThisFrame} · Tris: ${s.opaqueTriangles} · Steam: ${s.steamPuffs}`;
+        };
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'dd-btn';
+        refreshBtn.style.width = '100%';
+        refreshBtn.style.marginTop = '4px';
+        refreshBtn.textContent = 'Refresh Bubble Stats';
+        this.bindTooltip(refreshBtn, 'Reads current Simulation Bubble tier counts, animated triangles, and steam puffs.');
+        refreshBtn.addEventListener('click', refreshStats);
+        this.refreshers.push(refreshStats);
+
+        controls.prepend(presetRow);
+        controls.append(bubbleCard, statsEl, refreshBtn);
+        trackedRows.push({ el: presetRow, label: 'calm breezy windy environmental wind preset' });
+        trackedRows.push({ el: bubbleCard, label: 'simulation bubble near mid far radius hysteresis interval' });
+        trackedRows.push({ el: refreshBtn, label: 'refresh simulation bubble stats cells triangles steam' });
+      }
+
       if (section.hasOverlapButton) {
         const resultEl = document.createElement('div');
         resultEl.className = 'dd-status';
