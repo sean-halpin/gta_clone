@@ -10,29 +10,37 @@ Instructions and working agreements for AI agents contributing to `gta_clone`, a
 
 ## Core Rules
 
-1. **Commit and push whenever tests pass.**
-   - After making changes and confirming the test suite passes, stage your changes, write a clear commit message, commit, and push to the remote repository.
-   - Do not push broken code or failing tests.
-   - Do not skip tests to get a commit pushed.
-
-2. **Keep project documentation up to date.**
-   - Every meaningful change should update the relevant doc(s) below so future agents have accurate context.
-   - Record:
+1. **Documentation Sync Policy (Mandatory):**
+   - Any change that adds, removes, or alters a rendering technique, optimization, LOD/streaming threshold, debug toggle/hotkey, URL param, or performance budget **MUST** update the corresponding doc(s) (`docs/ARCHITECTURE.md`, `docs/STATUS.md`, `docs/TASKS.md`, `README.md`) in the **same change set**.
+   - Maintain a **single authoritative "Current Snapshot"** at the top of [docs/STATUS.md](docs/STATUS.md) (with date, exact capture command/conditions, and verified metrics). Archive older measurements under a clearly labeled `Historical` section so `STATUS.md` and `TASKS.md` never contradict each other.
+   - Verify all documented numbers against live runtime code before committing—never copy stale claims from old docs or list reverted/dead prototypes as active features. Clearly label opt-in or disabled-by-default flags.
+   - Record supporting context in:
+     - **Architecture** in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
      - **Tasks** in [docs/TASKS.md](docs/TASKS.md)
      - **Status** in [docs/STATUS.md](docs/STATUS.md)
      - **Experiments** in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)
      - **What to avoid** in [docs/AVOID.md](docs/AVOID.md)
      - **Conventions** in [docs/CONVENTIONS.md](docs/CONVENTIONS.md)
 
+2. **Commit Discipline (Commit Often, Accurately):**
+   - Make small, logical, **atomic commits** as each self-contained milestone or fix completes rather than hoarding giant multi-feature diffs.
+   - Write accurate, concrete commit messages describing *what* changed and *why* (including affected subsystems or measurable impact where relevant—never vague messages like `"wip"` or `"updates"`).
+   - Always check `git status` and stage only intentional files. **Never** stage untracked visual-audit dumps, temporary screenshots, scratch files, or unrelated dirty benchmark outputs (e.g., `output/shadow-ab/`, `output/ground-park-audit/`, modified `output/triangle-profile/*.json`).
+
+3. **Push-on-Green Gate:**
+   - Before pushing, run the required verification suite: `npm run typecheck`, `npm test`, and `npm run build` — plus `npm run audit:motion` whenever modifying rendering, streaming, shaders, culling, or physics.
+   - Automatically **push** to the remote branch once the required tests and checks pass cleanly.
+   - Never push broken builds or failing tests, and never skip tests to push a commit.
+
 ## Workflow
 
-1. **Before starting:** Read [docs/STATUS.md](docs/STATUS.md), [docs/TASKS.md](docs/TASKS.md), and [docs/AVOID.md](docs/AVOID.md) to understand current state, priorities, and known pitfalls. Check [docs/CONVENTIONS.md](docs/CONVENTIONS.md) before writing code.
-2. **During work:** Claim or update your task in [docs/TASKS.md](docs/TASKS.md). Log any technical spike or experiment (whether it succeeded or failed) in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+1. **Before starting:** Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/STATUS.md](docs/STATUS.md), [docs/TASKS.md](docs/TASKS.md), and [docs/AVOID.md](docs/AVOID.md) to understand current architecture, priorities, and known pitfalls. Check [docs/CONVENTIONS.md](docs/CONVENTIONS.md) before writing code.
+2. **During work:** Claim or update your task in [docs/TASKS.md](docs/TASKS.md). Log any technical spike or experiment (whether it succeeded or failed) in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md). Commit self-contained milestones as they turn green.
 3. **When something goes wrong or surprises you:** Add a concise entry to [docs/AVOID.md](docs/AVOID.md) so it is not repeated.
 4. **Before finishing:**
-   - Run the full test suite (and build/typecheck once configured).
-   - Update [docs/STATUS.md](docs/STATUS.md) and [docs/TASKS.md](docs/TASKS.md).
-   - Once tests pass, **commit and push**.
+   - Run `npm run typecheck`, `npm test`, and `npm run build` (plus `npm run audit:motion` for rendering/streaming/shader/culling/physics changes).
+   - Update [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/STATUS.md](docs/STATUS.md) (keeping a single authoritative Current Snapshot at the top), and [docs/TASKS.md](docs/TASKS.md) in the same change set.
+   - Verify `git status` is clean of stray artifacts, commit with a concrete message, and **push** to the remote branch once green.
 
 ## Skyline Hierarchy & Art Deco Crown Rules
 
@@ -267,8 +275,9 @@ Real 3D buildings and horizon impostors must stay in sync. Update both render pa
 
 | Document | Purpose |
 | --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Canonical verified overview of active rendering, look-and-feel, LOD, streaming, and optimization techniques |
 | [docs/TASKS.md](docs/TASKS.md) | Backlog, active tasks, and completed tasks |
-| [docs/STATUS.md](docs/STATUS.md) | Current state of the game, what works, and known issues |
+| [docs/STATUS.md](docs/STATUS.md) | Single authoritative Current Snapshot, what works, known issues, and Historical log |
 | [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) | Log of experiments, spikes, hypotheses, and outcomes |
 | [docs/AVOID.md](docs/AVOID.md) | Dead ends, anti-patterns, bugs to watch for, and things to avoid |
 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Code, Three.js, architecture, testing, and git conventions |
