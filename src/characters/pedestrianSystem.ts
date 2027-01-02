@@ -32,12 +32,24 @@ import {
   PEDESTRIAN_RAGDOLL_CONTRACT,
 } from './pedestrianRagdoll';
 import {
+  PEDESTRIAN_WALK_CLIP_DURATION_S,
+  PEDESTRIAN_WALK_CLIP_STRIDE_M,
   PedestrianSimulation,
   type PedestrianEntity,
   type PedestrianImpactData,
   type PedestrianSimStats,
   type PedestrianVehicleBox,
 } from './pedestrianSimulation';
+
+/**
+ * Computes the exact `Walk` AnimationAction timeScale so footfalls match ground
+ * travel speed with zero skating/sliding.
+ */
+export function computeWalkPlaybackRate(groundSpeedMs: number): number {
+  const clipSpeedMs = PEDESTRIAN_WALK_CLIP_STRIDE_M / PEDESTRIAN_WALK_CLIP_DURATION_S;
+  if (!Number.isFinite(groundSpeedMs) || groundSpeedMs <= 0.05) return 0.55;
+  return Math.max(0.55, Math.min(1.85, groundSpeedMs / clipSpeedMs));
+}
 
 const PEDESTRIAN_TINTS = [
   0xffffff, // Original look
@@ -72,6 +84,10 @@ interface PedestrianVisualSlot {
   walkActions: [THREE.AnimationAction | null, THREE.AnimationAction | null, THREE.AnimationAction | null];
   ragdollActions: [THREE.AnimationAction | null, THREE.AnimationAction | null, THREE.AnimationAction | null];
   boneMaps: [Map<string, THREE.Bone>, Map<string, THREE.Bone>, Map<string, THREE.Bone>];
+  /** Precomputed inv(capsuleRestQuat) * boneRestWorldQuat per ragdoll body per LOD. */
+  bodyToBoneQuats: [THREE.Quaternion[], THREE.Quaternion[], THREE.Quaternion[]];
+  /** Monotonic timestamp (s) of the last AnimationMixer step for exact elapsed dt. */
+  lastMixerUpdateSec: number;
   activeLod: PedestrianLodLevel;
   activeClip: 'idle' | 'walk' | 'ragdoll';
   tintIndex: number;
@@ -207,7 +223,9 @@ export class PedestrianSystem {
   private readonly tmpParentWorldQuat = new THREE.Quaternion();
   private readonly tmpInvParentWorldQuat = new THREE.Quaternion();
   private readonly tmpLocalQuat = new THREE.Quaternion();
+  private readonly tmpDesiredBoneWorldQuat = new THREE.Quaternion();
   private readonly tmpBoneOffset = new THREE.Vector3();
+  private clockSec = 0;
   private readonly ragdollBodyPos: THREE.Vector3[] = [];
   private readonly ragdollBodyQuat: THREE.Quaternion[] = [];
   private readonly lodCounts: [number, number, number] = [0, 0, 0];
@@ -316,7 +334,22 @@ export class PedestrianSystem {
 
       cloned.visible = tpl.lod === 0;
       root.add(cloned);
-      return { group: cloned, mesh: mesh!, mixer, idleAction, walkAction, ragdollAction, boneMap };
+
+      // Compute exact rest-pose quaternion offset from Jolt capsule frame -> GLB bone frame.
+      cloned.updateMatrixWorld(true);
+      const armRestQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI * 0.5);
+      const identityQuat = new THREE.Quaternion();
+      const bodyToBoneQuats: THREE.Quaternion[] = [];
+      for (let i = 0; i < PEDESTRIAN_RAGDOLL_CONTRACT.length; i++) {
+        const spec = PEDESTRIAN_RAGDOLL_CONTRACT[i];
+        const bone = boneMap.get(spec.bone);
+        const boneRestWorld = new THREE.Quaternion();
+        if (bone) bone.getWorldQuaternion(boneRestWorld);
+        const bodyRest = spec.axis === 'x' ? armRestQuat : identityQuat;
+        bodyToBoneQuats.push(bodyRest.clone().invert().multiply(boneRestWorld));
+      }
+
+      return { group: cloned, mesh: mesh!, mixer, idleAction, walkAction, ragdollAction, boneMap, bodyToBoneQuats };
     };
 
     const l0 = buildLod(t0);
@@ -334,6 +367,8 @@ export class PedestrianSystem {
       walkActions: [l0.walkAction, l1.walkAction, l2.walkAction],
       ragdollActions: [l0.ragdollAction, l1.ragdollAction, l2.ragdollAction],
       boneMaps: [l0.boneMap, l1.boneMap, l2.boneMap],
+      bodyToBoneQuats: [l0.bodyToBoneQuats, l1.bodyToBoneQuats, l2.bodyToBoneQuats],
+      lastMixerUpdateSec: 0,
       activeLod: 0,
       activeClip: 'idle',
       tintIndex: 0,
@@ -393,6 +428,7 @@ export class PedestrianSystem {
         slot.pedId = ped.id;
         slot.root.visible = true;
         slot.tintIndex = ped.tintIndex % this.tintMaterials.length;
+        slot.lastMixerUpdateSec = this.clockSec;
         const mat = this.tintMaterials[slot.tintIndex];
         for (let l = 0; l < 3; l++) {
           slot.skinnedMeshes[l].material = mat;
@@ -442,27 +478,27 @@ export class PedestrianSystem {
     const pelvisPos = this.ragdollBodyPos[0];
     this.simulation.syncRagdollRoot(ped.id, pelvisPos.x, pelvisPos.y - 0.94, pelvisPos.z);
 
-    // Move visual root directly to pelvis position & orientation; orient child limbs relative to it.
+    // Keep root position at pelvis with identity rotation; every ragdoll bone (including pelvis)
+    // maps 1:1 from its Jolt capsule quaternion using the precomputed rest-pose offset.
     slot.root.position.set(pelvisPos.x, pelvisPos.y, pelvisPos.z);
-    slot.root.quaternion.copy(this.ragdollBodyQuat[0]);
+    slot.root.quaternion.identity();
     slot.root.updateMatrixWorld(true);
 
     const lodIdx = slot.activeLod;
     const boneMap = slot.boneMaps[lodIdx];
-    const pelvisBone = boneMap.get('pelvis');
-    if (pelvisBone) {
-      pelvisBone.position.set(0, 0, 0);
-      pelvisBone.quaternion.identity();
-    }
+    const offsets = slot.bodyToBoneQuats[lodIdx];
 
-    for (let i = 1; i < PEDESTRIAN_RAGDOLL_CONTRACT.length; i++) {
+    for (let i = 0; i < PEDESTRIAN_RAGDOLL_CONTRACT.length; i++) {
       const spec = PEDESTRIAN_RAGDOLL_CONTRACT[i];
       const bone = boneMap.get(spec.bone);
       if (!bone || !bone.parent) continue;
+      if (i === 0) bone.position.set(0, 0, 0);
       bone.parent.getWorldQuaternion(this.tmpParentWorldQuat);
       this.tmpInvParentWorldQuat.copy(this.tmpParentWorldQuat).invert();
-      this.tmpLocalQuat.copy(this.tmpInvParentWorldQuat).multiply(this.ragdollBodyQuat[i]);
+      this.tmpDesiredBoneWorldQuat.copy(this.ragdollBodyQuat[i]).multiply(offsets[i]);
+      this.tmpLocalQuat.copy(this.tmpInvParentWorldQuat).multiply(this.tmpDesiredBoneWorldQuat);
       bone.quaternion.copy(this.tmpLocalQuat);
+      bone.updateMatrixWorld(true);
     }
     void this.tmpBoneOffset;
   }
@@ -514,10 +550,21 @@ export class PedestrianSystem {
       return;
     }
 
-    // Sync simulation bubble for animation throttling.
-    this.bubble.update(camX, camY, camZ, dtSec);
+    this.clockSec += Math.min(0.08, Math.max(0, dtSec));
 
+    // Sync simulation bubble positions BEFORE update() so tiering uses current coords.
     const entities = this.simulation.getEntities();
+    for (let i = 0; i < entities.length; i++) {
+      const ped = entities[i];
+      if (!ped.active) continue;
+      const bEntity = this.bubble.getEntity(`ped-${ped.id}`);
+      if (bEntity) {
+        bEntity.x = ped.x;
+        bEntity.y = ped.y;
+        bEntity.z = ped.z;
+      }
+    }
+    this.bubble.update(camX, camY, camZ, dtSec);
     // Release slots whose entities are no longer active.
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i];
@@ -574,22 +621,17 @@ export class PedestrianSystem {
         if (walkAct) walkAct.weight = desiredClip === 'walk' ? 1 : 0;
       }
       if (walkAct && desiredClip === 'walk') {
-        const speedRatio = Math.hypot(ped.vx, ped.vz) / 1.31;
-        walkAct.setEffectiveTimeScale(Math.max(0.6, Math.min(1.6, speedRatio || 1.0)));
+        const groundSpeedMs = Math.hypot(ped.vx, ped.vz);
+        walkAct.setEffectiveTimeScale(computeWalkPlaybackRate(groundSpeedMs));
       }
 
-      // Throttle mixer updates by simulation bubble tier.
+      // Throttle mixer updates by simulation bubble tier using our monotonic clock
+      // (SimulationBubbleManager resets elapsedSinceUpdate to 0 when `due` flips true).
       const bEntity = this.bubble.getEntity(`ped-${ped.id}`);
-      if (bEntity) {
-        bEntity.x = ped.x;
-        bEntity.y = ped.y;
-        bEntity.z = ped.z;
-        if (bEntity.due) {
-          const stepDt = bEntity.elapsedSinceUpdate > 0 ? bEntity.elapsedSinceUpdate : dtSec;
-          slot.mixers[nextLod].update(Math.min(0.2, stepDt));
-        }
-      } else {
-        slot.mixers[nextLod].update(dtSec);
+      if (!bEntity || bEntity.due) {
+        const stepDt = Math.max(dtSec, this.clockSec - slot.lastMixerUpdateSec);
+        slot.lastMixerUpdateSec = this.clockSec;
+        slot.mixers[nextLod].update(Math.min(0.2, stepDt));
       }
       visible += 1;
     }

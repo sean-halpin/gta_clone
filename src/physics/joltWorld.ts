@@ -2927,7 +2927,8 @@ export class JoltPhysicsWorld {
       const oy = spec.restOffset[1];
       const oz = spec.restOffset[2];
       const wx = rootX + ox * cosY + oz * sinY;
-      const wy = rootY + oy;
+      // Ensure no capsule spawns penetrating below the ground/sidewalk surface.
+      const wy = Math.max(rootY + spec.radiusM, rootY + oy);
       const wz = rootZ - ox * sinY + oz * cosY;
 
       tmpQuat.copy(yawQuat);
@@ -2942,10 +2943,10 @@ export class JoltPhysicsWorld {
       );
       settings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
       settings.mMassPropertiesOverride.mMass = spec.massKg;
-      settings.mFriction = 0.65;
-      settings.mRestitution = 0.12;
-      settings.mLinearDamping = 0.16;
-      settings.mAngularDamping = 0.35;
+      settings.mFriction = 0.52;
+      settings.mRestitution = 0.22;
+      settings.mLinearDamping = 0.06;
+      settings.mAngularDamping = 0.11;
       settings.mAllowSleeping = true;
       settings.mCollisionGroup = new Jolt.CollisionGroup(groupFilter, groupId, i);
 
@@ -2954,16 +2955,25 @@ export class JoltPhysicsWorld {
       this.bodyInterface.AddBody(id, Jolt.EActivation_Activate);
       Jolt.destroy(settings);
 
-      // Bias velocity slightly stronger near the impact height for whip/tumble realism.
+      // Differential impulse distribution: struck core/pelvis takes full hit velocity while
+      // distal limbs lag slightly so SwingTwist constraints produce realistic whip & follow-through.
+      const isExtremity = spec.bone === 'hand_l' || spec.bone === 'hand_r' || spec.bone === 'foot_l' || spec.bone === 'foot_r';
+      const isMidLimb = spec.bone === 'lowerarm_l' || spec.bone === 'lowerarm_r' || spec.bone === 'calf_l' || spec.bone === 'calf_r' || spec.bone === 'head';
       const heightDiff = Math.abs(wy - impact.impactPointY);
-      const proximityBoost = 1.0 + Math.max(0, 0.45 - heightDiff * 0.45);
+      const proximityScale = isExtremity
+        ? 0.64
+        : isMidLimb
+          ? 0.78
+          : 1.0 + Math.max(0, 0.35 - heightDiff * 0.4);
+      const angScale = spec.bone === 'head' ? 1.35 : isExtremity ? 1.25 : 1.0;
+
       this.scratchVec.Set(
-        impact.launchVelX * proximityBoost,
-        impact.launchVelY * (spec.bone === 'pelvis' || spec.bone === 'spine_02' ? 1.0 : 0.92),
-        impact.launchVelZ * proximityBoost,
+        impact.launchVelX * proximityScale,
+        impact.launchVelY * (spec.bone === 'pelvis' || spec.bone === 'spine_02' ? 1.0 : isExtremity ? 0.82 : 0.9),
+        impact.launchVelZ * proximityScale,
       );
       this.bodyInterface.SetLinearVelocity(id, this.scratchVec);
-      this.scratchVec.Set(impact.angVelX, impact.angVelY, impact.angVelZ);
+      this.scratchVec.Set(impact.angVelX * angScale, impact.angVelY * angScale, impact.angVelZ * angScale);
       this.bodyInterface.SetAngularVelocity(id, this.scratchVec);
 
       bodyIds.push(id);
@@ -2998,16 +3008,18 @@ export class JoltPhysicsWorld {
       cs.mPlaneAxis1 = planeAxis;
       cs.mPlaneAxis2 = planeAxis;
 
-      const swingMaxDeg = spec.swingLimitDeg
-        ? Math.max(10, Math.min(140, Math.max(Math.abs(spec.swingLimitDeg[0]), Math.abs(spec.swingLimitDeg[1]))))
-        : 45;
+      const swingMinDeg = spec.swingLimitDeg ? spec.swingLimitDeg[0] : -40;
+      const swingMaxDeg = spec.swingLimitDeg ? spec.swingLimitDeg[1] : 40;
+      const swingSpanDeg = Math.max(12, Math.min(135, (swingMaxDeg - swingMinDeg) * 0.5));
+      const isHingeLike = spec.bone.startsWith('calf_') || spec.bone.startsWith('lowerarm_');
       const twistMaxDeg = spec.twistLimitDeg
-        ? Math.max(5, Math.min(90, Math.max(Math.abs(spec.twistLimitDeg[0]), Math.abs(spec.twistLimitDeg[1]))))
-        : 30;
-      const swingRad = (swingMaxDeg * Math.PI) / 180;
+        ? Math.max(5, Math.min(75, Math.max(Math.abs(spec.twistLimitDeg[0]), Math.abs(spec.twistLimitDeg[1]))))
+        : 25;
+      const swingRad = (swingSpanDeg * Math.PI) / 180;
       const twistRad = (twistMaxDeg * Math.PI) / 180;
+      // Keep elbows/knees tighter laterally so they hinge naturally without sideways snapping.
       cs.mNormalHalfConeAngle = swingRad;
-      cs.mPlaneHalfConeAngle = swingRad * 0.8;
+      cs.mPlaneHalfConeAngle = isHingeLike ? Math.min(swingRad * 0.25, 0.28) : swingRad * 0.72;
       cs.mTwistMinAngle = -twistRad;
       cs.mTwistMaxAngle = twistRad;
 

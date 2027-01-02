@@ -13,17 +13,22 @@ import {
   PEDESTRIAN_RAGDOLL_TOTAL_MASS_KG,
 } from '../src/characters/pedestrianRagdoll';
 import {
+  CURB_RAMP_WIDTH_M,
   PEDESTRIAN_RAGDOLL_MIN_SPEED_MS,
+  PEDESTRIAN_WALK_CLIP_DURATION_S,
+  PEDESTRIAN_WALK_CLIP_STRIDE_M,
   PedestrianSimulation,
   buildCellSidewalkObstacles,
   computePedestrianImpactData,
   getCrosswalkOffsetFromCenter,
+  getGroundHeightAtXZ,
   getSidewalkExtent,
   getSidewalkLaneOffset,
   isCameraAbovePedestrianHeight,
   type PedestrianImpactData,
   type PedestrianVehicleBox,
 } from '../src/characters/pedestrianSimulation';
+import { computeWalkPlaybackRate } from '../src/characters/pedestrianSystem';
 import { JoltPhysicsWorld, BREAKABLE_PROP_SPECS } from '../src/physics/joltWorld';
 
 function activeGrid(cx0: number, cz0: number, radius: number): Set<string> {
@@ -223,6 +228,62 @@ describe('PedestrianSimulation (pure deterministic)', () => {
     expect(sim.getEntityById(ped.id)).toBeUndefined();
     expect(sim.getStats().active).toBe(0);
   });
+
+  it('keeps feet grounded across concrete sidewalk slabs, curb ramps, and asphalt', () => {
+    const swHalf = getSidewalkExtent(DEFAULT_CITY_CONFIG) * 0.5;
+    const swY = STREET_ELEVATION.sidewalkHeight;
+
+    // Everywhere inside concrete sidewalk slab stays strictly at sidewalkHeight (never sinks early).
+    expect(getGroundHeightAtXZ(0, 0, DEFAULT_CITY_CONFIG)).toBe(swY);
+    expect(getGroundHeightAtXZ(0, swHalf - 0.01, DEFAULT_CITY_CONFIG)).toBe(swY);
+    expect(getGroundHeightAtXZ(0, swHalf, DEFAULT_CITY_CONFIG)).toBe(swY);
+
+    // Mid curb ramp is strictly between asphalt (0.0) and sidewalkHeight (0.15).
+    const midRampY = getGroundHeightAtXZ(0, swHalf + CURB_RAMP_WIDTH_M * 0.5, DEFAULT_CITY_CONFIG);
+    expect(midRampY).toBeGreaterThan(0.01);
+    expect(midRampY).toBeLessThan(swY - 0.01);
+
+    // Roadway asphalt sits strictly at 0.0.
+    expect(getGroundHeightAtXZ(0, swHalf + CURB_RAMP_WIDTH_M + 0.1, DEFAULT_CITY_CONFIG)).toBe(0);
+    expect(getGroundHeightAtXZ(0, 19, DEFAULT_CITY_CONFIG)).toBe(0);
+  });
+
+  it('avoids prop oscillation via multi-lane look-ahead and excludes roadway parked cars from sidewalk obstacles', () => {
+    const obstacles = buildCellSidewalkObstacles(DEFAULT_CITY_CONFIG, 0, 0);
+    const swHalf = getSidewalkExtent(DEFAULT_CITY_CONFIG) * 0.5;
+    // Every sidewalk obstacle should lie inside the sidewalk band (not roadway parked cars).
+    for (const ob of obstacles) {
+      expect(Math.max(Math.abs(ob.x), Math.abs(ob.z))).toBeLessThanOrEqual(swHalf + 0.05);
+    }
+
+    const sim = new PedestrianSimulation(DEFAULT_CITY_CONFIG, {
+      maxCount: 2,
+      crossingProbability: 0,
+      idleProbability: 0,
+    });
+    sim.syncCells(activeGrid(0, 0, 1));
+    const ped = sim.debugSpawnAt(-5, getSidewalkLaneOffset(DEFAULT_CITY_CONFIG), 0, 1)!;
+    let flips = 0;
+    let prevDir = ped.dirSign;
+    for (let i = 0; i < 180; i++) {
+      sim.update(0, 2.0, 14, 0.05);
+      if (ped.dirSign !== prevDir) {
+        flips += 1;
+        prevDir = ped.dirSign;
+      }
+    }
+    // Smooth lane avoidance should prevent rapid back-and-forth ping-ponging.
+    expect(flips).toBeLessThanOrEqual(2);
+  });
+
+  it('matches Walk animation playback rate to measured GLB stride speed', () => {
+    const clipSpeed = PEDESTRIAN_WALK_CLIP_STRIDE_M / PEDESTRIAN_WALK_CLIP_DURATION_S;
+    expect(computeWalkPlaybackRate(clipSpeed)).toBeCloseTo(1.0, 3);
+    expect(computeWalkPlaybackRate(clipSpeed * 0.8)).toBeCloseTo(0.8, 3);
+    expect(computeWalkPlaybackRate(clipSpeed * 1.4)).toBeCloseTo(1.4, 3);
+    expect(computeWalkPlaybackRate(0)).toBe(0.55);
+    expect(computeWalkPlaybackRate(10)).toBe(1.85);
+  });
 });
 
 describe('PHYS_Pedestrian Jolt ragdoll integration', () => {
@@ -323,6 +384,45 @@ describe('PHYS_Pedestrian Jolt ragdoll integration', () => {
       });
       for (let i = 0; i < 45; i++) jolt.step(1 / 60, zeroInput);
       expect(jolt.getBrokenPropCount()).toBeGreaterThanOrEqual(1);
+    } finally {
+      jolt.dispose();
+    }
+  });
+
+  it('spawns ragdoll capsules above ground with differential limb follow-through transforms', async () => {
+    const jolt = await JoltPhysicsWorld.create(DEFAULT_CITY_CONFIG);
+    try {
+      const rootY = STREET_ELEVATION.sidewalkHeight;
+      expect(
+        jolt.spawnRagdoll(301, 19, rootY, 20, 0, {
+          impactPointY: rootY + 0.72,
+          launchVelX: 1.0,
+          launchVelY: 4.0,
+          launchVelZ: 12.0,
+          angVelX: -5.0,
+          angVelY: 0.6,
+          angVelZ: 0.8,
+        }),
+      ).toBe(true);
+
+      const pos = Array.from({ length: 15 }, () => new THREE.Vector3());
+      const quat = Array.from({ length: 15 }, () => new THREE.Quaternion());
+      expect(jolt.getRagdollBodyTransforms(301, pos, quat)).toBe(true);
+
+      // No capsule center may spawn penetrating below the sidewalk surface.
+      for (let i = 0; i < PEDESTRIAN_RAGDOLL_CONTRACT.length; i++) {
+        expect(pos[i].y).toBeGreaterThanOrEqual(rootY + PEDESTRIAN_RAGDOLL_CONTRACT[i].radiusM - 1e-4);
+      }
+
+      const startHeadY = pos[2].y;
+      const startHandZ = pos[5].z;
+      const zeroInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, reverse: false };
+      for (let i = 0; i < 20; i++) jolt.step(1 / 60, zeroInput);
+
+      expect(jolt.getRagdollBodyTransforms(301, pos, quat)).toBe(true);
+      // Limbs move forward and articulate (pelvis/torso and distal hand travel distinctly).
+      expect(pos[5].z).toBeGreaterThan(startHandZ + 0.5);
+      expect(Math.abs(pos[2].y - startHeadY)).toBeGreaterThan(0.05);
     } finally {
       jolt.dispose();
     }

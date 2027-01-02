@@ -145,6 +145,14 @@ export interface PedestrianEntity {
   fade: number;
   /** Distance from camera XZ on last tick. */
   cameraDistXZ: number;
+  /** Per-entity smooth lateral lane offset from cell center (m). */
+  laneOffset: number;
+  /** Desired lateral lane offset chosen by look-ahead obstacle avoidance (m). */
+  targetLaneOffset: number;
+  /** Bounded consecutive blocked-path retries before fallback route. */
+  avoidRetries: number;
+  /** Cooldown (s) preventing rapid back-and-forth reversals. */
+  reverseCooldown: number;
   /** Per-entity deterministic PRNG state. */
   rngState: number;
 }
@@ -158,6 +166,8 @@ export interface PedestrianSimStats {
   suppressedByHeight: boolean;
 }
 
+/** Sidewalk curb-ramp transition width just outside the concrete slab edge (m). */
+export const CURB_RAMP_WIDTH_M = 0.45;
 /** Pedestrian capsule radius (m) used for sidewalk and prop clearance. */
 export const PEDESTRIAN_RADIUS_M = 0.32;
 /** Pedestrian center-of-mass height above feet (m). */
@@ -166,6 +176,35 @@ export const PEDESTRIAN_COM_HEIGHT_M = 0.92;
 export const PEDESTRIAN_HEIGHT_M = 1.8;
 /** Minimum relative impact speed (m/s) required to knock a pedestrian into ragdoll. */
 export const PEDESTRIAN_RAGDOLL_MIN_SPEED_MS = 2.0;
+/** Measured full-cycle stride of `Walk` animation in `pedestrian_hero.glb` (m). */
+export const PEDESTRIAN_WALK_CLIP_STRIDE_M = 1.66;
+/** Duration of `Walk` clip in `pedestrian_hero.glb` (s). */
+export const PEDESTRIAN_WALK_CLIP_DURATION_S = 1.0;
+
+/**
+ * Exact shared ground elevation query matching `StreetscapeLibrary` and `JoltPhysicsWorld`:
+ *   - Concrete sidewalk slab (`max(|lx|, |lz|) <= swHalf`): `sidewalkHeight` (`0.15 m`)
+ *   - Curb ramp band (`swHalf .. swHalf + 0.45 m`): smoothstep `0.15 m -> 0.0 m`
+ *   - Asphalt roadway: `0.0 m`
+ */
+export function getGroundHeightAtXZ(
+  wx: number,
+  wz: number,
+  cityConfig: Pick<CityConfig, 'buildingSize' | 'streetWidth'>,
+): number {
+  const cellSize = getCellSize(cityConfig);
+  const swHalf = getSidewalkExtent(cityConfig) * 0.5;
+  const cx = Math.round(wx / cellSize);
+  const cz = Math.round(wz / cellSize);
+  const lx = Math.abs(wx - cx * cellSize);
+  const lz = Math.abs(wz - cz * cellSize);
+  const edgeDist = Math.max(lx, lz) - swHalf;
+  if (edgeDist <= 0) return STREET_ELEVATION.sidewalkHeight;
+  if (edgeDist >= CURB_RAMP_WIDTH_M) return STREET_ELEVATION.roadY;
+  const t = edgeDist / CURB_RAMP_WIDTH_M;
+  const smooth = t * t * (3 - 2 * t);
+  return STREET_ELEVATION.sidewalkHeight * (1 - smooth);
+}
 
 /** Max pedestrian slots considered per active cell. */
 const SLOTS_PER_CELL = 3;
@@ -384,16 +423,11 @@ export function buildCellSidewalkObstacles(
     out.push({
       x: cell.centerX + props.trees[i].x,
       z: cell.centerZ + props.trees[i].z,
-      radius: 0.55,
+      radius: 0.42,
     });
   }
-  for (let i = 0; i < props.parkedCars.length; i++) {
-    out.push({
-      x: cell.centerX + props.parkedCars[i].x,
-      z: cell.centerZ + props.parkedCars[i].z,
-      radius: 1.45,
-    });
-  }
+  // Note: parked cars sit 0.35m off the curb on the roadway and are intentionally
+  // excluded from sidewalk obstacle discs so they never block walking lanes.
   return out;
 }
 
@@ -493,6 +527,10 @@ export class PedestrianSimulation {
         ragdollActive: false,
         fade: 0,
         cameraDistXZ: 0,
+        laneOffset: this.laneOffset,
+        targetLaneOffset: this.laneOffset,
+        avoidRetries: 0,
+        reverseCooldown: 0,
         rngState: 1,
       });
     }
@@ -698,6 +736,10 @@ export class PedestrianSimulation {
           ped.ragdollActive = false;
           ped.fade = 1.0;
           ped.cameraDistXZ = Math.sqrt(dSq);
+          ped.laneOffset = this.laneOffset;
+          ped.targetLaneOffset = this.laneOffset;
+          ped.avoidRetries = 0;
+          ped.reverseCooldown = 0;
           this.updateHeadingForSidewalk(ped);
           this.spawnedSlots.add(sk);
           activeCount += 1;
@@ -795,7 +837,9 @@ export class PedestrianSimulation {
     }
     ped.side = nextSide;
     ped.dirSign = nextDir;
-    const snapAlong = cornerSign * this.laneOffset;
+    ped.laneOffset = this.laneOffset;
+    ped.targetLaneOffset = this.laneOffset;
+    ped.avoidRetries = 0;
     const cx = ped.cx * this.cellSize;
     const cz = ped.cz * this.cellSize;
     const clampedAlong = Math.max(-this.crossOffset, Math.min(this.crossOffset, nextDir > 0 ? -this.crossOffset : this.crossOffset));
@@ -807,8 +851,27 @@ export class PedestrianSimulation {
       ped.x = wp.x;
       ped.z = Math.max(cz - this.laneOffset, Math.min(cz + this.laneOffset, ped.z));
     }
-    void snapAlong;
     this.updateHeadingForSidewalk(ped);
+  }
+
+  /** Evaluates minimum clearance along a forward probe ray on a candidate sidewalk lane. */
+  private probeLaneClearance(
+    cellCenterX: number,
+    cellCenterZ: number,
+    side: PedestrianSide,
+    laneRadius: number,
+    currentAlong: number,
+    dirSign: 1 | -1,
+    obstacles: readonly PedestrianObstacle[],
+  ): number {
+    let minGap = Infinity;
+    for (let s = 0; s <= 3; s++) {
+      const probeAlong = currentAlong + dirSign * (0.45 * s + 0.35);
+      const wp = sidewalkPointToWorld(cellCenterX, cellCenterZ, side, laneRadius, probeAlong);
+      const gap = getMinClearanceFromObstacles(wp.x, wp.z, obstacles);
+      if (gap < minGap) minGap = gap;
+    }
+    return minGap;
   }
 
   /**
@@ -876,6 +939,7 @@ export class PedestrianSimulation {
       }
 
       if (ped.crossCooldown > 0) ped.crossCooldown = Math.max(0, ped.crossCooldown - dt);
+      if (ped.reverseCooldown > 0) ped.reverseCooldown = Math.max(0, ped.reverseCooldown - dt);
 
       if (ped.state === 'ragdoll') {
         ped.stateTimer -= dt;
@@ -927,9 +991,8 @@ export class PedestrianSimulation {
         }
         ped.x = nextX;
         ped.z = nextZ;
-        // Step cleanly off curb (0.15m) down to asphalt (0.0m) across crosswalk and back up.
-        const curbT = t < 0.12 ? t / 0.12 : t > 0.88 ? (1 - t) / 0.12 : 1.0;
-        ped.y = this.sidewalkY * (1 - curbT);
+        // Ground height strictly follows the actual sidewalk slab edge + 0.45m curb ramp.
+        ped.y = getGroundHeightAtXZ(ped.x, ped.z, this.cityConfig);
         ped.vy = 0;
 
         if (t >= 1) {
@@ -937,6 +1000,9 @@ export class PedestrianSimulation {
           ped.cz = ped.crossTargetCz;
           ped.cellKey = cellKey(ped.cx, ped.cz);
           ped.side = ped.crossTargetSide;
+          ped.laneOffset = this.laneOffset;
+          ped.targetLaneOffset = this.laneOffset;
+          ped.avoidRetries = 0;
           ped.y = this.sidewalkY;
           ped.crossCooldown = 8.0 + nextRng(ped) * 10.0;
           ped.state = 'walking';
@@ -948,38 +1014,93 @@ export class PedestrianSimulation {
         continue;
       }
 
-      // Walking along sidewalk lane.
+      // Walking along sidewalk lane with look-ahead multi-lane avoidance & bounded retries.
       const cellCenterX = ped.cx * this.cellSize;
       const cellCenterZ = ped.cz * this.cellSize;
       const moveSpeed = ped.baseWalkSpeed * speedScale;
       const isAlongX = ped.side === 0 || ped.side === 2;
+      const currentAlong = isAlongX ? ped.x - cellCenterX : ped.z - cellCenterZ;
       const step = ped.dirSign * moveSpeed * dt;
 
-      let candidateX = isAlongX ? ped.x + step : ped.x;
-      let candidateZ = isAlongX ? ped.z : ped.z + step;
+      const laneBuilding = this.bHalf + 0.48;
+      const laneCenter = this.laneOffset;
+      const laneCurb = this.swHalf - 0.48;
 
-      // Mild lateral steering around street props to keep pedestrians clear of poles/bins/trees.
       const obstacles = this.obstaclesByCell.get(ped.cellKey);
+      let blockedFallback = false;
       if (obstacles) {
-        const minGap = getMinClearanceFromObstacles(candidateX, candidateZ, obstacles);
-        if (minGap < 0.18) {
-          // Try nudging inward toward building-clear sidewalk edge, else reverse.
-          const inwardSign = ped.side === 0 || ped.side === 1 ? -1 : 1;
-          const nudged = this.laneOffset + inwardSign * 0.42;
-          const safeR = Math.max(this.bHalf + 0.48, Math.min(this.swHalf - 0.48, nudged));
-          if (isAlongX) {
-            candidateZ = cellCenterZ + (ped.side === 0 ? safeR : -safeR);
+        const curClear = this.probeLaneClearance(
+          cellCenterX,
+          cellCenterZ,
+          ped.side,
+          ped.laneOffset,
+          currentAlong,
+          ped.dirSign,
+          obstacles,
+        );
+        if (curClear < 0.22) {
+          // Evaluate all 3 sidewalk lanes and pick the one with the largest forward clearance.
+          const cBuild = this.probeLaneClearance(cellCenterX, cellCenterZ, ped.side, laneBuilding, currentAlong, ped.dirSign, obstacles);
+          const cMid = this.probeLaneClearance(cellCenterX, cellCenterZ, ped.side, laneCenter, currentAlong, ped.dirSign, obstacles);
+          const cCurb = this.probeLaneClearance(cellCenterX, cellCenterZ, ped.side, laneCurb, currentAlong, ped.dirSign, obstacles);
+          let bestLane = laneBuilding;
+          let bestClear = cBuild;
+          if (cMid > bestClear) {
+            bestLane = laneCenter;
+            bestClear = cMid;
+          }
+          if (cCurb > bestClear) {
+            bestLane = laneCurb;
+            bestClear = cCurb;
+          }
+
+          if (bestClear >= 0.08) {
+            ped.targetLaneOffset = bestLane;
+            ped.avoidRetries = Math.max(0, ped.avoidRetries - 1);
           } else {
-            candidateX = cellCenterX + (ped.side === 1 ? safeR : -safeR);
+            ped.avoidRetries += 1;
+            if (ped.avoidRetries >= 3) {
+              ped.avoidRetries = 0;
+              // Fallback route: prefer crossing if near a corner, else single cooldown-gated reverse.
+              const cornerSign: 1 | -1 = currentAlong >= 0 ? 1 : -1;
+              if (Math.abs(currentAlong) >= this.crossOffset - 3.0 && this.tryBeginCrossing(ped, cornerSign)) {
+                crossing += 1;
+                active += 1;
+                continue;
+              }
+              if (ped.reverseCooldown <= 0) {
+                ped.dirSign = ped.dirSign > 0 ? -1 : 1;
+                ped.reverseCooldown = 3.5;
+                ped.targetLaneOffset = laneBuilding;
+                this.updateHeadingForSidewalk(ped);
+              } else {
+                // Already reversed recently: switch to building-side lane and pause briefly.
+                ped.targetLaneOffset = laneBuilding;
+                ped.state = 'idle';
+                ped.stateTimer = 0.8;
+              }
+              blockedFallback = true;
+            }
           }
-          if (getMinClearanceFromObstacles(candidateX, candidateZ, obstacles) < 0.05) {
-            ped.dirSign = ped.dirSign > 0 ? -1 : 1;
-            this.updateHeadingForSidewalk(ped);
-            candidateX = ped.x;
-            candidateZ = ped.z;
+        } else {
+          // Gradually drift back toward the natural center lane when clear ahead.
+          const centerClear = this.probeLaneClearance(cellCenterX, cellCenterZ, ped.side, laneCenter, currentAlong, ped.dirSign, obstacles);
+          if (centerClear >= 0.35) {
+            ped.targetLaneOffset = laneCenter;
           }
+          ped.avoidRetries = 0;
         }
       }
+
+      // Smooth lateral lane transition clamped safely inside the concrete sidewalk slab.
+      const laneLerp = Math.min(1, dt * 3.8);
+      ped.laneOffset += (ped.targetLaneOffset - ped.laneOffset) * laneLerp;
+      ped.laneOffset = Math.max(laneBuilding, Math.min(laneCurb, ped.laneOffset));
+
+      const nextAlong = blockedFallback ? currentAlong : currentAlong + step;
+      const wpNext = sidewalkPointToWorld(cellCenterX, cellCenterZ, ped.side, ped.laneOffset, nextAlong);
+      const candidateX = wpNext.x;
+      const candidateZ = wpNext.z;
 
       if (dt > 1e-5) {
         ped.vx = (candidateX - ped.x) / dt;
@@ -987,7 +1108,7 @@ export class PedestrianSimulation {
       }
       ped.x = candidateX;
       ped.z = candidateZ;
-      ped.y = this.sidewalkY;
+      ped.y = getGroundHeightAtXZ(ped.x, ped.z, this.cityConfig);
       ped.vy = 0;
 
       // Check crosswalk corner reach.
@@ -1110,6 +1231,10 @@ export class PedestrianSimulation {
     ped.fade = 1.0;
     ped.tintIndex = ped.id % 8;
     ped.animPhase = 0;
+    ped.laneOffset = this.laneOffset;
+    ped.targetLaneOffset = this.laneOffset;
+    ped.avoidRetries = 0;
+    ped.reverseCooldown = 0;
     this.updateHeadingForSidewalk(ped);
     return ped;
   }
