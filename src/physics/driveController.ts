@@ -1193,6 +1193,12 @@ export class DriveModeController {
     return this.jolt?.lastStreamMs ?? 0;
   }
 
+  getJoltWorld(): JoltPhysicsWorld | null {
+    return this.active ? this.jolt : null;
+  }
+
+  onResetStreetProps: (() => void) | null = null;
+
   getPendingJoltItems(): number {
     return this.jolt?.getPendingColliderItems() ?? 0;
   }
@@ -1253,6 +1259,7 @@ export class DriveModeController {
     this.jolt?.resetDynamicProps();
     this.missingUidLogged.clear();
     this.propSink?.resetDisplacedProps();
+    this.onResetStreetProps?.();
   }
 
   getDynamicCounts() {

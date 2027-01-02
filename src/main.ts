@@ -43,6 +43,7 @@ import { DEFAULT_CITY_CONFIG, getCellSize } from './world/config';
 import { CityStreamer, dampForwardPriority, writeNoclipStreamVectors, type NoclipStreamVectors } from './world/cityStreamer';
 import { HorizonImpostorManager } from './world/horizonImpostors';
 import { EnvironmentalMotionSystem } from './world/environmentalMotion';
+import { PedestrianSystem } from './characters/pedestrianSystem';
 import { InfiniteGroundPlane } from './world/infiniteGround';
 import { refreshTextureAnisotropy, setAnisotropyHardwareMax } from './world/textureQuality';
 import { DriveModeController } from './physics/driveController';
@@ -360,6 +361,12 @@ environmentalMotion.update(camera.position.x, camera.position.y, camera.position
   updateEnvMotionUniforms(performance.now() * 0.001);
 };
 
+const pedestrianSystem = new PedestrianSystem(config);
+scene.add(pedestrianSystem.group);
+pedestrianSystem.syncCells(cityStreamer.getActiveCellKeys());
+pedestrianSystem.load();
+(window as unknown as Record<string, unknown>).__getPedestrianStats = () => pedestrianSystem.getStats();
+
 const horizonImpostors = new HorizonImpostorManager(config);
 let rebuiltSinceRender = false;
 scene.add(horizonImpostors.mesh);
@@ -389,6 +396,7 @@ if (useComposer()) {
 
 const flyCamera = new FlyCameraController(camera, renderer.domElement);
 const driveController = new DriveModeController(scene, camera, config, cityStreamer);
+driveController.onResetStreetProps = () => pedestrianSystem.resetRagdolls();
 const drivingHud = new DrivingHud();
 const timeOfDayController = new TimeOfDayController();
 const hudElement = document.getElementById('hud');
@@ -2507,9 +2515,12 @@ function animate(now: number): void {
   if (!seamFrozen) infiniteGround.update(focusPos.x, focusPos.z);
   if (!seamFrozen && chunksChanged) {
     environmentalMotion.syncCells(cityStreamer.getActiveCellKeys(), config);
+    pedestrianSystem.syncCells(cityStreamer.getActiveCellKeys());
   }
   updateEnvMotionUniforms(now * 0.001);
   environmentalMotion.update(focusPos.x, focusPos.y, focusPos.z, dt);
+  pedestrianSystem.setPhysicsWorld(driveController.getJoltWorld());
+  pedestrianSystem.update(focusPos.x, focusPos.y, focusPos.z, dt);
   const tImpostorStart = performance.now();
   if (!seamFrozen && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
     // Incremental cell-slot ring pool drains at most 17 KiB of estimated writes/frame,

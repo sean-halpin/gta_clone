@@ -174,6 +174,21 @@ export interface CityRuntimeConfig {
       farIntervalSec: number;
     };
   };
+  pedestrians: {
+    enabled: boolean;
+    maxCount: number;
+    spawnRadiusM: number;
+    despawnRadiusM: number;
+    maxCameraHeightM: number;
+    crossingProbability: number;
+    idleProbability: number;
+    walkSpeedScale: number;
+    lod1DistanceM: number;
+    lod2DistanceM: number;
+    maxRagdolls: number;
+    ragdollLifetimeSec: number;
+    ragdollPropBreakSpeedMs: number;
+  };
   skyDome: {
     enabled: boolean;
     zenithColor: string;
@@ -577,6 +592,21 @@ export function createDefaultCityConfig(): CityRuntimeConfig {
         midIntervalSec: 0.05,
         farIntervalSec: 0.25,
       },
+    },
+    pedestrians: {
+      enabled: true,
+      maxCount: 16,
+      spawnRadiusM: 68,
+      despawnRadiusM: 84,
+      maxCameraHeightM: 32,
+      crossingProbability: 0.35,
+      idleProbability: 0.2,
+      walkSpeedScale: 1.0,
+      lod1DistanceM: 22,
+      lod2DistanceM: 45,
+      maxRagdolls: 6,
+      ragdollLifetimeSec: 12,
+      ragdollPropBreakSpeedMs: 5.5,
     },
     skyDome: {
       enabled: true,

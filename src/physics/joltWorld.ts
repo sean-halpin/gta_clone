@@ -15,6 +15,14 @@ import {
   PLAYER_WHEEL_RADIUS,
   PLAYER_WHEEL_WIDTH,
 } from '../vehicle/playerCarSpec';
+import {
+  PEDESTRIAN_RAGDOLL_BODY_INDEX,
+  PEDESTRIAN_RAGDOLL_CONTRACT,
+} from '../characters/pedestrianRagdoll';
+import type {
+  PedestrianImpactData,
+  PedestrianVehicleBox,
+} from '../characters/pedestrianSimulation';
 
 export const LAYER_NON_MOVING = 0;
 export const LAYER_MOVING = 1;
@@ -452,6 +460,23 @@ export interface LiveBodyRecord {
   hz: number;
 }
 
+interface JoltRagdollInstance {
+  pedId: number;
+  groupId: number;
+  bodyIds: JoltNS.BodyID[];
+  constraints: JoltNS.Constraint[];
+  groupFilter: JoltNS.GroupFilterTable;
+  shapes: JoltNS.Shape[];
+}
+
+interface RagdollBreakRequest {
+  meta: BreakableStaticMeta;
+  speedMs: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
 interface ChunkColliderRecord {
   key: string;
   bodyIds: JoltNS.BodyID[];
@@ -558,6 +583,11 @@ export class JoltPhysicsWorld {
   readonly brokenLamps: DynamicPropRecord[];
   readonly brokenHydrants: DynamicPropRecord[];
   private readonly breakQueue: BreakableStaticMeta[] = [];
+  private readonly ragdollBreakQueue: RagdollBreakRequest[] = [];
+  private readonly ragdolls = new Map<number, JoltRagdollInstance>();
+  private readonly ragdollOrder: number[] = [];
+  private readonly ragdollBodyIdx = new Map<number, number>();
+  private nextRagdollGroupId = 100;
   private readonly impactEvents: ImpactEvent[] = [];
   private readonly preStepVel = new THREE.Vector3();
   private readonly preStepAngVel = new THREE.Vector3();
@@ -1028,8 +1058,27 @@ export class JoltPhysicsWorld {
         const idx2 = b2.GetID().GetIndex();
         const parked1 = this.parkedCarByBodyIdx.get(idx1);
         const parked2 = this.parkedCarByBodyIdx.get(idx2);
+        const ragdoll1 = this.ragdollBodyIdx.has(idx1);
+        const ragdoll2 = this.ragdollBodyIdx.has(idx2);
         const body1IsVehicle = idx1 === playerIdx || !!parked1;
         const body2IsVehicle = idx2 === playerIdx || !!parked2;
+
+        // Fast ragdoll bodies may break bins/hydrants through the existing breakable-prop system.
+        if (!isPersisted && CITY_CONFIG.driving.breakablePropsEnabled && (ragdoll1 || ragdoll2)) {
+          const otherIdx = ragdoll1 ? idx2 : idx1;
+          const meta = this.breakableByBodyIdx.get(otherIdx);
+          if (meta && this.ragdollBreakQueue.length < 16) {
+            const rv = ragdoll1 ? b1.GetLinearVelocity() : b2.GetLinearVelocity();
+            const rvx = rv.GetX(), rvy = rv.GetY(), rvz = rv.GetZ();
+            const rSpeed = Math.hypot(rvx, rvy, rvz);
+            const spec = BREAKABLE_PROP_SPECS[meta.kind];
+            const minRagdollBreakMs = CITY_CONFIG.pedestrians.ragdollPropBreakSpeedMs * spec.speedThresholdMult;
+            if (rSpeed >= minRagdollBreakMs) {
+              this.ragdollBreakQueue.push({ meta, speedMs: rSpeed, vx: rvx, vy: rvy, vz: rvz });
+            }
+          }
+        }
+
         if (!body1IsVehicle && !body2IsVehicle) return;
 
         const b2Pos = b2.GetPosition();
@@ -2050,6 +2099,9 @@ export class JoltPhysicsWorld {
       if (this.breakQueue.length > 0) {
         this.drainBreakQueue();
       }
+      if (this.ragdollBreakQueue.length > 0) {
+        this.drainRagdollBreakQueue();
+      }
 
       const jp = this.carBody.GetPosition();
       const jq = this.carBody.GetRotation();
@@ -2455,7 +2507,7 @@ export class JoltPhysicsWorld {
       this.destroyLiveBody(meta.bodyId);
 
       // Spawn dynamic tumbling prop inside its capped ring pool.
-      this.spawnBrokenProp(meta);
+      this.spawnBrokenProp(meta, this.preStepVel.x, this.preStepVel.y, this.preStepVel.z);
 
       // Moderate momentum bleed instead of 1-frame dead stop.
       const keep = Math.max(0.45, 1.0 - Math.min(0.55, spec.bleed * bleedScale));
@@ -2487,7 +2539,51 @@ export class JoltPhysicsWorld {
     }
   }
 
-  private spawnBrokenProp(meta: BreakableStaticMeta): void {
+  private drainRagdollBreakQueue(): void {
+    while (this.ragdollBreakQueue.length > 0) {
+      const req = this.ragdollBreakQueue.pop()!;
+      const { meta, speedMs, vx, vy, vz } = req;
+      if (this.brokenPropIds.has(meta.propKey)) continue;
+      const spec = BREAKABLE_PROP_SPECS[meta.kind];
+      const minBreakMs = CITY_CONFIG.pedestrians.ragdollPropBreakSpeedMs * spec.speedThresholdMult;
+      if (speedMs < minBreakMs) continue;
+
+      const cRec = this.chunks.get(meta.chunkKey);
+      if (!cRec) continue;
+
+      this.brokenPropIds.add(meta.propKey);
+      this.breakableByBodyIdx.delete(meta.bodyId.GetIndex());
+
+      const bodyKey = meta.bodyId.GetIndexAndSequenceNumber();
+      const bi = cRec.bodyIds.findIndex((id) => id.GetIndexAndSequenceNumber() === bodyKey);
+      if (bi >= 0) cRec.bodyIds.splice(bi, 1);
+      const mi = cRec.bodies.findIndex((b) => b.id.GetIndexAndSequenceNumber() === bodyKey);
+      if (mi >= 0) cRec.bodies.splice(mi, 1);
+      this.destroyLiveBody(meta.bodyId);
+
+      // Scale launch slightly lower than a 1.5t car hit while remaining visibly kinetic.
+      this.spawnBrokenProp(meta, vx * 0.72, vy * 0.5, vz * 0.72);
+      this.impactEvents.push({
+        kind: meta.kind,
+        intensity: Math.min(1, speedMs / 20),
+        localX: 0,
+        localY: 0,
+        localZ: 0,
+        inwardX: 0,
+        inwardY: 0,
+        inwardZ: 0,
+        closingSpeedKmh: 0,
+      });
+      this.debugDirty = true;
+    }
+  }
+
+  private spawnBrokenProp(
+    meta: BreakableStaticMeta,
+    impactVx = this.preStepVel.x,
+    impactVy = this.preStepVel.y,
+    impactVz = this.preStepVel.z,
+  ): void {
     const { Jolt } = this;
     const spec = BREAKABLE_PROP_SPECS[meta.kind];
     const pool = this.brokenPropsByKind[meta.kind];
@@ -2530,18 +2626,19 @@ export class JoltPhysicsWorld {
     Jolt.destroy(settings);
     if (boxSettings) Jolt.destroy(boxSettings);
 
-    // Apply topple impulse + angular launch kick from player velocity.
+    const impactSpeed = Math.hypot(impactVx, impactVy, impactVz);
+    // Apply topple impulse + angular launch kick from impacting velocity.
     this.scratchVec.Set(
-      this.preStepVel.x * spec.launchScale,
-      Math.max(spec.liftMin, this.preStepVel.length() * spec.liftSpeedScale),
-      this.preStepVel.z * spec.launchScale,
+      impactVx * spec.launchScale,
+      Math.max(spec.liftMin, impactSpeed * spec.liftSpeedScale),
+      impactVz * spec.launchScale,
     );
     this.bodyInterface.SetLinearVelocity(id, this.scratchVec);
-    // Perpendicular spin vector so tall poles shear & pivot naturally away from bumper.
+    // Perpendicular spin vector so tall poles shear & pivot naturally away from impact.
     this.scratchVec.Set(
-      this.preStepVel.z * spec.spinScale,
+      impactVz * spec.spinScale,
       (Math.random() - 0.5) * (isBox ? 2.2 : 1.4),
-      -this.preStepVel.x * spec.spinScale,
+      -impactVx * spec.spinScale,
     );
     this.bodyInterface.SetAngularVelocity(id, this.scratchVec);
 
@@ -2695,7 +2792,9 @@ export class JoltPhysicsWorld {
     }
     this.brokenPropIds.clear();
     this.breakQueue.length = 0;
+    this.ragdollBreakQueue.length = 0;
     this.impactEvents.length = 0;
+    this.clearRagdolls();
     // Street-prop reset restores parked cars; player-detached bodywork stays with the player car.
     this.clearAllDetachedPartBodies('parkedCar');
 
@@ -2764,6 +2863,248 @@ export class JoltPhysicsWorld {
     return true;
   }
 
+  /** Spawns a 15-body articulated `PHYS_Pedestrian` ragdoll driven by Jolt SwingTwist constraints. */
+  spawnRagdoll(
+    pedId: number,
+    rootX: number,
+    rootY: number,
+    rootZ: number,
+    yaw: number,
+    impact: Pick<
+      PedestrianImpactData,
+      'impactPointY' | 'launchVelX' | 'launchVelY' | 'launchVelZ' | 'angVelX' | 'angVelY' | 'angVelZ'
+    >,
+  ): boolean {
+    if (this.disposed) return false;
+    if (this.ragdolls.has(pedId)) this.removeRagdoll(pedId);
+
+    const maxRagdolls = Math.max(1, CITY_CONFIG.pedestrians.maxRagdolls);
+    while (this.ragdollOrder.length >= maxRagdolls) {
+      const oldest = this.ragdollOrder.shift()!;
+      this.removeRagdoll(oldest);
+    }
+
+    const { Jolt } = this;
+    const count = PEDESTRIAN_RAGDOLL_CONTRACT.length;
+    const groupFilter = new Jolt.GroupFilterTable(count);
+    const groupId = this.nextRagdollGroupId++;
+
+    // Disable self-collision between adjacent parent-child pairs and core torso/hip clusters.
+    for (let i = 0; i < count; i++) {
+      const spec = PEDESTRIAN_RAGDOLL_CONTRACT[i];
+      if (spec.parentBone) {
+        const pIdx = PEDESTRIAN_RAGDOLL_BODY_INDEX[spec.parentBone];
+        if (pIdx !== undefined) groupFilter.DisableCollision(i, pIdx);
+      }
+    }
+    const pelvisIdx = PEDESTRIAN_RAGDOLL_BODY_INDEX.pelvis;
+    const thighLIdx = PEDESTRIAN_RAGDOLL_BODY_INDEX.thigh_l;
+    const thighRIdx = PEDESTRIAN_RAGDOLL_BODY_INDEX.thigh_r;
+    if (thighLIdx !== undefined && thighRIdx !== undefined) {
+      groupFilter.DisableCollision(thighLIdx, thighRIdx);
+    }
+    if (pelvisIdx !== undefined && thighLIdx !== undefined) groupFilter.DisableCollision(pelvisIdx, thighLIdx);
+    if (pelvisIdx !== undefined && thighRIdx !== undefined) groupFilter.DisableCollision(pelvisIdx, thighRIdx);
+
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const bodyIds: JoltNS.BodyID[] = [];
+    const shapes: JoltNS.Shape[] = [];
+    const bodies: JoltNS.Body[] = [];
+    const constraints: JoltNS.Constraint[] = [];
+
+    const armRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI * 0.5);
+    const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    const tmpQuat = new THREE.Quaternion();
+
+    for (let i = 0; i < count; i++) {
+      const spec = PEDESTRIAN_RAGDOLL_CONTRACT[i];
+      const halfH = Math.max(0.02, spec.lengthM * 0.5);
+      const shape = new Jolt.CapsuleShape(halfH, spec.radiusM);
+      shapes.push(shape);
+
+      const ox = spec.restOffset[0];
+      const oy = spec.restOffset[1];
+      const oz = spec.restOffset[2];
+      const wx = rootX + ox * cosY + oz * sinY;
+      const wy = rootY + oy;
+      const wz = rootZ - ox * sinY + oz * cosY;
+
+      tmpQuat.copy(yawQuat);
+      if (spec.axis === 'x') tmpQuat.multiply(armRot);
+
+      const settings = new Jolt.BodyCreationSettings(
+        shape,
+        new Jolt.RVec3(wx, wy, wz),
+        new Jolt.Quat(tmpQuat.x, tmpQuat.y, tmpQuat.z, tmpQuat.w),
+        Jolt.EMotionType_Dynamic,
+        LAYER_MOVING,
+      );
+      settings.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
+      settings.mMassPropertiesOverride.mMass = spec.massKg;
+      settings.mFriction = 0.65;
+      settings.mRestitution = 0.12;
+      settings.mLinearDamping = 0.16;
+      settings.mAngularDamping = 0.35;
+      settings.mAllowSleeping = true;
+      settings.mCollisionGroup = new Jolt.CollisionGroup(groupFilter, groupId, i);
+
+      const body = this.bodyInterface.CreateBody(settings);
+      const id = body.GetID();
+      this.bodyInterface.AddBody(id, Jolt.EActivation_Activate);
+      Jolt.destroy(settings);
+
+      // Bias velocity slightly stronger near the impact height for whip/tumble realism.
+      const heightDiff = Math.abs(wy - impact.impactPointY);
+      const proximityBoost = 1.0 + Math.max(0, 0.45 - heightDiff * 0.45);
+      this.scratchVec.Set(
+        impact.launchVelX * proximityBoost,
+        impact.launchVelY * (spec.bone === 'pelvis' || spec.bone === 'spine_02' ? 1.0 : 0.92),
+        impact.launchVelZ * proximityBoost,
+      );
+      this.bodyInterface.SetLinearVelocity(id, this.scratchVec);
+      this.scratchVec.Set(impact.angVelX, impact.angVelY, impact.angVelZ);
+      this.bodyInterface.SetAngularVelocity(id, this.scratchVec);
+
+      bodyIds.push(id);
+      bodies.push(body);
+      this.ragdollBodyIdx.set(id.GetIndex(), pedId);
+    }
+
+    // Link child bodies to their parent with SwingTwist constraints matching glTF extras.physics.
+    for (let i = 0; i < count; i++) {
+      const spec = PEDESTRIAN_RAGDOLL_CONTRACT[i];
+      if (!spec.parentBone) continue;
+      const pIdx = PEDESTRIAN_RAGDOLL_BODY_INDEX[spec.parentBone];
+      if (pIdx === undefined) continue;
+
+      const jx = rootX + spec.jointOffset[0] * cosY + spec.jointOffset[2] * sinY;
+      const jy = rootY + spec.jointOffset[1];
+      const jz = rootZ - spec.jointOffset[0] * sinY + spec.jointOffset[2] * cosY;
+
+      const cs = new Jolt.SwingTwistConstraintSettings();
+      cs.mSpace = Jolt.EConstraintSpace_WorldSpace;
+      cs.mPosition1 = new Jolt.RVec3(jx, jy, jz);
+      cs.mPosition2 = new Jolt.RVec3(jx, jy, jz);
+
+      const twistAxis = spec.axis === 'x'
+        ? new Jolt.Vec3(cosY, 0, -sinY)
+        : new Jolt.Vec3(0, 1, 0);
+      const planeAxis = spec.axis === 'x'
+        ? new Jolt.Vec3(0, 1, 0)
+        : new Jolt.Vec3(cosY, 0, -sinY);
+      cs.mTwistAxis1 = twistAxis;
+      cs.mTwistAxis2 = twistAxis;
+      cs.mPlaneAxis1 = planeAxis;
+      cs.mPlaneAxis2 = planeAxis;
+
+      const swingMaxDeg = spec.swingLimitDeg
+        ? Math.max(10, Math.min(140, Math.max(Math.abs(spec.swingLimitDeg[0]), Math.abs(spec.swingLimitDeg[1]))))
+        : 45;
+      const twistMaxDeg = spec.twistLimitDeg
+        ? Math.max(5, Math.min(90, Math.max(Math.abs(spec.twistLimitDeg[0]), Math.abs(spec.twistLimitDeg[1]))))
+        : 30;
+      const swingRad = (swingMaxDeg * Math.PI) / 180;
+      const twistRad = (twistMaxDeg * Math.PI) / 180;
+      cs.mNormalHalfConeAngle = swingRad;
+      cs.mPlaneHalfConeAngle = swingRad * 0.8;
+      cs.mTwistMinAngle = -twistRad;
+      cs.mTwistMaxAngle = twistRad;
+
+      const constraint = cs.Create(bodies[pIdx], bodies[i]);
+      this.physicsSystem.AddConstraint(constraint);
+      constraints.push(constraint);
+      Jolt.destroy(cs);
+      Jolt.destroy(twistAxis);
+      Jolt.destroy(planeAxis);
+    }
+
+    this.ragdolls.set(pedId, { pedId, groupId, bodyIds, constraints, groupFilter, shapes });
+    this.ragdollOrder.push(pedId);
+    this.debugDirty = true;
+    return true;
+  }
+
+  /** Destroys an active ragdoll's constraints, bodies, and collision filter cleanly. */
+  removeRagdoll(pedId: number): boolean {
+    const inst = this.ragdolls.get(pedId);
+    if (!inst) return false;
+    this.ragdolls.delete(pedId);
+    const oi = this.ragdollOrder.indexOf(pedId);
+    if (oi >= 0) this.ragdollOrder.splice(oi, 1);
+
+    for (let i = 0; i < inst.constraints.length; i++) {
+      this.physicsSystem.RemoveConstraint(inst.constraints[i]);
+    }
+    for (let i = 0; i < inst.bodyIds.length; i++) {
+      const id = inst.bodyIds[i];
+      this.ragdollBodyIdx.delete(id.GetIndex());
+      this.bodyInterface.RemoveBody(id);
+      this.bodyInterface.DestroyBody(id);
+    }
+    this.debugDirty = true;
+    return true;
+  }
+
+  /** Destroys all active pedestrian ragdolls. */
+  clearRagdolls(): void {
+    const ids = [...this.ragdolls.keys()];
+    for (let i = 0; i < ids.length; i++) {
+      this.removeRagdoll(ids[i]);
+    }
+    this.ragdollOrder.length = 0;
+    this.ragdollBodyIdx.clear();
+    this.ragdollBreakQueue.length = 0;
+  }
+
+  getRagdollCount(): number {
+    return this.ragdolls.size;
+  }
+
+  /** Reads the pelvis world pose for a ragdoll (zero allocations). */
+  getRagdollRootPose(pedId: number, outPos: THREE.Vector3, outQuat: THREE.Quaternion): boolean {
+    const inst = this.ragdolls.get(pedId);
+    if (!inst || inst.bodyIds.length === 0) return false;
+    this.getBodyWorldTransform(inst.bodyIds[0], outPos, outQuat);
+    return true;
+  }
+
+  /** Reads world transforms for all 15 ragdoll bodies (zero allocations). */
+  getRagdollBodyTransforms(
+    pedId: number,
+    outPositions: THREE.Vector3[],
+    outQuaternions: THREE.Quaternion[],
+  ): boolean {
+    const inst = this.ragdolls.get(pedId);
+    if (!inst) return false;
+    for (let i = 0; i < inst.bodyIds.length; i++) {
+      this.getBodyWorldTransform(inst.bodyIds[i], outPositions[i], outQuaternions[i]);
+    }
+    return true;
+  }
+
+  /** Writes the live player coupe oriented box & velocity into `out` (zero allocations). */
+  getPlayerVehicleBox(out: PedestrianVehicleBox): void {
+    out.id = 'player';
+    out.x = this.currPos.x;
+    out.y = this.currPos.y;
+    out.z = this.currPos.z;
+    out.fwdX = this.tmpFwd.x;
+    out.fwdZ = this.tmpFwd.z;
+    out.rightX = this.tmpRight.x;
+    out.rightZ = this.tmpRight.z;
+    out.halfWidth = PLAYER_HULL_SIZE[0] * 0.5;
+    out.halfLength = PLAYER_HULL_SIZE[2] * 0.5;
+    out.vx = this.tmpVel.x;
+    out.vy = this.tmpVel.y;
+    out.vz = this.tmpVel.z;
+  }
+
+  /** Returns active ragdoll body count (15 per ragdoll). */
+  getRagdollBodyCount(): number {
+    return this.ragdollBodyIdx.size;
+  }
+
   getBodyWorldTransform(id: JoltNS.BodyID, outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
     const p = this.bodyInterface.GetPosition(id);
     const q = this.bodyInterface.GetRotation(id);
@@ -2788,6 +3129,7 @@ export class JoltPhysicsWorld {
       pool.length = 0;
     }
     this.clearAllDetachedPartBodies();
+    this.clearRagdolls();
     for (const rec of this.chunks.values()) {
       for (const id of rec.bodyIds) {
         this.bodyInterface.RemoveBody(id);
