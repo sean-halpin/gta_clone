@@ -124,7 +124,14 @@ export function setupEnvironment(
     Math.cos(SUN_ELEVATION_RAD) * Math.cos(SUN_AZIMUTH_RAD) * SUN_DISTANCE,
   );
 
-  const maxTexSize = renderer?.capabilities.maxTextureSize ?? 4096;
+  const rawMaxTexSize = renderer?.capabilities.maxTextureSize ?? 4096;
+  const shadowResOverride =
+    typeof window !== 'undefined'
+      ? Number(new URLSearchParams(window.location.search).get('shadowRes') ?? 0)
+      : 0;
+  // Cap runtime directional shadow map at 2048² by default (4× cheaper rebakes on M1 Pro while
+  // preserving the full aaa-extended 155–215 m fade span). Opt into 4096² with ?shadowRes=4096.
+  const maxTexSize = shadowResOverride === 4096 ? rawMaxTexSize : Math.min(2048, rawMaxTexSize);
   let activeShadowMode: ShadowMode = CITY_CONFIG.lighting.shadowMode;
   let activeMetrics = getShadowModeMetrics(activeShadowMode, maxTexSize);
 

@@ -1486,13 +1486,14 @@ export class StreetscapeLibrary {
       return paintColor(g, poleIron);
     };
     const makeVisor = (ly: number, dimHex: number) => {
-      const dimLens = new THREE.CylinderGeometry(0.078, 0.078, 0.014, 6);
-      dimLens.rotateX(Math.PI / 2);
-      dimLens.translate(0, ly, 2.286);
+      const bezel = new THREE.PlaneGeometry(0.22, 0.21);
+      bezel.translate(0, ly, 2.280);
+      const dimLens = new THREE.CircleGeometry(0.078, 6);
+      dimLens.translate(0, ly, 2.288);
       return [
-        // Recessed dark bezel pocket
-        paintColor(createBoxPart(0.22, 0.21, 0.02, 0, ly, 2.278), 0x101317),
-        // Subtle unlit tinted glass lens dome (covered cleanly when that state is lit)
+        // Recessed dark bezel pocket (front-facing quad: 2 tris vs 12)
+        paintColor(bezel, 0x101317),
+        // Subtle unlit tinted glass lens disc (6 tris vs 24)
         paintColor(dimLens, dimHex),
         // Top tunnel visor hood
         paintColor(createBoxPart(0.22, 0.028, 0.19, 0, ly + 0.095, 2.365), visorDark),
@@ -1501,16 +1502,21 @@ export class StreetscapeLibrary {
         paintColor(createBoxPart(0.024, 0.16, 0.14, 0.10, ly + 0.02, 2.34), visorDark),
       ];
     };
+    const makeFrontPlate = (w: number, h: number, tx: number, ty: number, tz: number, hex: number) => {
+      const g = new THREE.PlaneGeometry(w, h);
+      g.translate(tx, ty, tz);
+      return paintColor(g, hex);
+    };
     this.signalPoleGeometry = mergeBufferGeometries([
       // Flanged pedestal base collar & decorative ring
       paintColor(createCylinderPart(0.16, 0.18, 0.12, 6, 0, 0.06, 0), poleIron),
       paintColor(createCylinderPart(0.115, 0.15, 0.34, 6, 0, 0.29, 0), poleIron),
-      paintColor(createCylinderPart(0.125, 0.125, 0.04, 6, 0, 0.46, 0), 0x2e343b),
+      paintColor(createBoxPart(0.23, 0.04, 0.23, 0, 0.46, 0), 0x2e343b),
       // Main vertical pole shaft + finial cap
       paintColor(createCylinderPart(0.075, 0.105, 5.55, 6, 0, 2.775, 0), poleIron),
-      paintColor(createCylinderPart(0.04, 0.09, 0.09, 6, 0, 5.59, 0), poleIron),
+      paintColor(createCylinderPart(0.04, 0.09, 0.09, 5, 0, 5.59, 0), poleIron),
       // Mast-arm pole clamp collar + horizontal arm + diagonal gusset brace
-      paintColor(createCylinderPart(0.105, 0.105, 0.18, 6, 0, 5.36, 0), 0x2d333a),
+      paintColor(createBoxPart(0.19, 0.18, 0.19, 0, 5.36, 0), 0x2d333a),
       paintColor(createBoxPart(0.08, 0.08, 2.38, 0, 5.36, 1.18), poleIron),
       makeBrace(),
       // Mast-arm hanger clamp & drop bracket supporting the signal head cleanly
@@ -1521,22 +1527,22 @@ export class StreetscapeLibrary {
       paintColor(createBoxPart(0.44, 1.06, 0.036, 0, 4.78, 2.04), visorDark),
       // Compact NYC school-bus yellow 3-lens die-cast housing
       paintColor(createBoxPart(0.30, 0.90, 0.22, 0, 4.78, 2.16), housingYellow),
-      // Dark recessed front face plate
-      paintColor(createBoxPart(0.26, 0.84, 0.024, 0, 4.78, 2.266), 0x171b21),
+      // Dark recessed front face plate (front-facing quad: 2 tris vs 12)
+      makeFrontPlate(0.26, 0.84, 0, 4.78, 2.273, 0x171b21),
       ...makeVisor(lensRedY, 0x3b1514),
       ...makeVisor(lensAmberY, 0x3a2b0d),
       ...makeVisor(lensGreenY, 0x12321b),
       // Street-sign mounting clamp collars on the pole (blades clear the pole shaft!)
-      paintColor(createCylinderPart(0.102, 0.102, 0.11, 6, 0, 4.08, 0), 0x333940),
+      paintColor(createBoxPart(0.19, 0.11, 0.19, 0, 4.08, 0), 0x333940),
       paintColor(createBoxPart(0.18, 0.07, 0.07, 0.11, 4.08, 0), 0x333940),
-      paintColor(createCylinderPart(0.10, 0.10, 0.11, 6, 0, 4.54, 0), 0x333940),
+      paintColor(createBoxPart(0.19, 0.11, 0.19, 0, 4.54, 0), 0x333940),
       paintColor(createBoxPart(0.07, 0.07, 0.18, 0, 4.54, 0.11), 0x333940),
       // Pedestrian countdown signal box with pole clamp, rear mounting arm, and top hood visor
-      paintColor(createCylinderPart(0.115, 0.115, 0.14, 6, 0, 2.72, 0), 0x2d333a),
+      paintColor(createBoxPart(0.21, 0.14, 0.21, 0, 2.72, 0), 0x2d333a),
       paintColor(createBoxPart(0.06, 0.08, 0.16, 0, 2.72, 0.10), poleIron),
       paintColor(createBoxPart(0.28, 0.34, 0.18, 0, 2.72, 0.20), 0x1e2228),
       paintColor(createBoxPart(0.26, 0.03, 0.10, 0, 2.885, 0.30), visorDark),
-      paintColor(createBoxPart(0.24, 0.28, 0.016, 0, 2.72, 0.286), 0x0f1216),
+      makeFrontPlate(0.24, 0.28, 0, 2.72, 0.292, 0x0f1216),
     ]);
     // Readable NYC DOT dark-green street name blades + ONE WAY plaques offset CLEAR of the pole shaft.
     // Split each sign box into vertical textured sign faces (no UV bleed on top/bottom/end edges)

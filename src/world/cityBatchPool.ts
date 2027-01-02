@@ -1850,16 +1850,16 @@ export class CityBatchPool {
           group.name === 'entrance-metal' ||
           group.name.includes('-trim') ||
           group.name.includes('-wall');
-        const vFloor = isMajorShell ? 360_000 : 128_000;
-        const iFloor = isMajorShell ? 540_000 : 196_000;
+        const vFloor = isMajorShell ? 196_000 : 64_000;
+        const iFloor = isMajorShell ? 296_000 : 96_000;
         pool = new MergedPool(
           mKey,
           group.name,
           group.mat,
           group.castShadow,
           group.receiveShadow,
-          Math.max(vFloor, estV * 240),
-          Math.max(iFloor, estI * 240),
+          Math.max(vFloor, estV * 140),
+          Math.max(iFloor, estI * 140),
           this.uploads,
         );
         this.mergedPools.set(mKey, pool);
@@ -1879,7 +1879,7 @@ export class CityBatchPool {
         if (entry.isWindow) floor = entry.name.includes('storefront') ? 4096 : 32_768;
         else if (entry.name.startsWith('window-')) floor = 32_768;
         else if (entry.name.includes('ac-trim')) floor = 2048;
-        const cap = Math.max(floor, count * 220);
+        const cap = Math.max(floor, count * 135);
         pool = new InstancedPool(
           iKey,
           entry.name,
