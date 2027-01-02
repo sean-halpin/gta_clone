@@ -409,7 +409,7 @@ export function buildCellEnvironmentalChunk(
   const curb = halfBldg + STREET_ELEVATION.sidewalkWidth;
 
   // 1. Drifting street litter (subtle sidewalk/gutter scraps in both building and park cells).
-  const litterCount = cell.isPark ? 2 : 3;
+  const litterCount = cell.isPark ? 3 : 5;
   for (let i = 0; i < litterCount; i++) {
     const side = Math.floor(rand() * 4);
     const along = (rand() * 2 - 1) * (curb - 2.2);
@@ -420,8 +420,8 @@ export function buildCellEnvironmentalChunk(
     writer.pushLitterScrap(lx, swY + 0.08 + rand() * 0.14, lz, 0.16 + rand() * 0.08, hex, rand());
   }
 
-  // 2. Street-level manhole/grate steam vent on ~42% of cells (grounded at curb/roadway).
-  if (rand() < 0.42) {
+  // 2. Street-level manhole/grate steam vent on ~68% of cells (grounded at curb/roadway).
+  if (rand() < 0.68) {
     const side = Math.floor(rand() * 4);
     const along = (rand() * 2 - 1) * (curb - 4.5);
     const roadOffset = curb + 0.85;
@@ -431,10 +431,10 @@ export function buildCellEnvironmentalChunk(
       x: sx,
       y: STREET_ELEVATION.roadY + 0.06,
       z: sz,
-      height: 3.4 + rand() * 2.1,
-      baseRadius: 0.34,
-      maxRadius: 2.15 + rand() * 0.8,
-      opacity: 0.24 + rand() * 0.10,
+      height: 3.6 + rand() * 2.4,
+      baseRadius: 0.38,
+      maxRadius: 2.35 + rand() * 0.85,
+      opacity: 0.30 + rand() * 0.10,
       isRooftop: false,
       seed: rand(),
     });
@@ -508,7 +508,7 @@ export function buildCellEnvironmentalChunk(
   // 6. Bracketed swaying storefront banners anchored directly to masonry piers (strictly outward normal).
   const bannerCount = 2;
   for (let i = 0; i < bannerCount; i++) {
-    if (rand() > 0.68) continue;
+    if (rand() > 0.45) continue;
     const side = (i * 2 + Math.floor(rand() * 2)) % 4;
     const pierOffset = (Math.floor(rand() * 2) === 0 ? -1 : 1) * METRIC.bayWidth;
     const wallHalf = halfBldg + 0.02;

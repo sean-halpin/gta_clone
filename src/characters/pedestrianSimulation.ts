@@ -40,12 +40,12 @@ export interface PedestrianConfig {
 
 export const DEFAULT_PEDESTRIAN_SIM_CONFIG: PedestrianConfig = {
   enabled: true,
-  maxCount: 16,
-  spawnRadiusM: 68,
-  despawnRadiusM: 84,
+  maxCount: 28,
+  spawnRadiusM: 58,
+  despawnRadiusM: 78,
   maxCameraHeightM: 32,
-  crossingProbability: 0.35,
-  idleProbability: 0.2,
+  crossingProbability: 0.52,
+  idleProbability: 0.18,
   walkSpeedScale: 1.0,
   ragdollLifetimeSec: 12,
 };
@@ -207,7 +207,7 @@ export function getGroundHeightAtXZ(
 }
 
 /** Max pedestrian slots considered per active cell. */
-const SLOTS_PER_CELL = 3;
+const SLOTS_PER_CELL = 6;
 
 function nextRng(entity: PedestrianEntity): number {
   let x = entity.rngState | 0;
@@ -654,7 +654,7 @@ export class PedestrianSimulation {
     const spawnR = this.config.spawnRadiusM;
     const spawnRSq = spawnR * spawnR;
     // After the initial street populate, only spawn new pedestrians in the outer ring
-    // (>= 32m away) so they never pop into existence right beside a speeding car.
+    // (>= 34m away) so they never pop into existence right beside a speeding car.
     const minSpawnDistM = this.hasInitialSpawn ? Math.min(spawnR * 0.52, 34.0) : 0;
     const minSpawnDistSq = minSpawnDistM * minSpawnDistM;
     const centerCx = Math.round(camX / this.cellSize);
@@ -680,7 +680,7 @@ export class PedestrianSimulation {
 
           // Deterministic slot placement & probability gate.
           const existSample = hashCell(this.cityConfig.seed, cx, cz, 400 + slot);
-          if (existSample > 0.78) continue;
+          if (existSample > 0.90) continue;
 
           const sideSample = hashCell(this.cityConfig.seed, cx, cz, 420 + slot);
           const side = (Math.floor(sideSample * 4) % 4) as PedestrianSide;

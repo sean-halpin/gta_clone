@@ -148,22 +148,30 @@ export function createStyleSurfaceMaps(style: ArchitecturalStyle): StyleSurfaceM
         const colIdx = Math.floor(colPos);
         const colFrac = colPos - colIdx;
 
-        const isMortar = rowFrac < 0.055 || colFrac < 0.032;
-        const blockTint = (((rowIdx * 37 + colIdx * 17) % 11) - 5) * 2.2;
-        const speckle = noise * 22;
+        const isMortar = rowFrac < 0.052 || colFrac < 0.030;
+        const isBevel = !isMortar && (rowFrac < 0.095 || rowFrac > 0.96 || colFrac < 0.062 || colFrac > 0.972);
+        const blockHash = ((rowIdx * 37 + colIdx * 17) ^ (rowIdx * 7)) & 0xff;
+        const blockTint = ((blockHash % 13) - 6) * 2.6;
+        const warmShift = (((blockHash >> 3) % 7) - 3) * 1.4;
+        // Subtle vertical rainwater weathering streaking below horizontal mortar joints
+        const streakWave = Math.sin((u * 14.0 + (blockHash % 5) * 0.9) * Math.PI * 2) * 0.5 + 0.5;
+        const dripFade = Math.exp(-rowFrac * 3.8) * (0.4 + 0.6 * streakWave);
+        const stain = dripFade * 15.0 + (Math.sin(u * Math.PI * 2 * 3 + v * Math.PI * 2) * 4.5);
+        const microPit = (rand() - 0.5) * 24 + (noise > 0.36 ? -18 : 0);
 
         if (isMortar) {
-          albedoR = 148 + speckle * 0.5;
-          albedoG = 141 + speckle * 0.5;
-          albedoB = 130 + speckle * 0.5;
-          bump = 36;
-          rough = 238;
+          albedoR = 142 + noise * 14;
+          albedoG = 135 + noise * 14;
+          albedoB = 124 + noise * 13;
+          bump = 28 + noise * 12;
+          rough = 242;
         } else {
-          albedoR = 242 + blockTint + speckle * 0.6;
-          albedoG = 236 + blockTint + speckle * 0.6;
-          albedoB = 224 + blockTint + speckle * 0.6;
-          bump = 196 + noise * 28;
-          rough = 166 + noise * 18;
+          const edgeAO = isBevel ? -12 : 0;
+          albedoR = 242 + blockTint + warmShift - stain + microPit * 0.48 + edgeAO;
+          albedoG = 235 + blockTint + warmShift * 0.6 - stain * 1.04 + microPit * 0.48 + edgeAO;
+          albedoB = 222 + blockTint - warmShift * 0.3 - stain * 1.08 + microPit * 0.45 + edgeAO;
+          bump = (isBevel ? 158 : 204) + microPit * 1.15 - dripFade * 10;
+          rough = 170 + dripFade * 36 + (isBevel ? 22 : 0) + noise * 22;
         }
       } else if (style === 'art-deco') {
         const fluteWave = Math.sin(u * Math.PI * 2 * 16) * 0.5 + 0.5;
@@ -171,31 +179,39 @@ export function createStyleSurfaceMaps(style: ArchitecturalStyle): StyleSurfaceM
         const rowPos = v * rows;
         const rowIdx = Math.floor(rowPos);
         const rowFrac = rowPos - rowIdx;
-        const isJoint = rowFrac < 0.06;
-        const firingShift = (((rowIdx * 23) % 9) - 4) * 3.0;
+        const colIdx = Math.floor(u * 4 + (rowIdx % 2) * 0.5);
+        const isJoint = rowFrac < 0.055;
+        const tileHash = (rowIdx * 23 + colIdx * 11) & 0xff;
+        const firingShift = ((tileHash % 11) - 5) * 3.2;
+        const sootWave = Math.sin(u * Math.PI * 2 * 7 + (tileHash % 9) * 0.7) * 0.5 + 0.5;
+        const rainStreak = Math.exp(-rowFrac * 3.2) * sootWave * 14.0;
 
         if (isJoint) {
-          albedoR = 172 + noise * 12;
-          albedoG = 160 + noise * 12;
-          albedoB = 140 + noise * 12;
-          bump = 75;
-          rough = 225;
+          albedoR = 160 + noise * 14;
+          albedoG = 148 + noise * 14;
+          albedoB = 130 + noise * 12;
+          bump = 62 + noise * 10;
+          rough = 230;
         } else {
-          const rib = (fluteWave - 0.5) * 16;
-          albedoR = 238 + firingShift + rib + noise * 18;
-          albedoG = 228 + firingShift * 0.9 + rib * 0.8 + noise * 16;
-          albedoB = 208 + firingShift * 0.7 + rib * 0.6 + noise * 14;
-          bump = 150 + fluteWave * 75 + noise * 16;
-          rough = 158 + (1 - fluteWave) * 26 + noise * 14;
+          const rib = (fluteWave - 0.5) * 20;
+          albedoR = 238 + firingShift + rib - rainStreak + noise * 18;
+          albedoG = 227 + firingShift * 0.88 + rib * 0.82 - rainStreak * 1.05 + noise * 16;
+          albedoB = 207 + firingShift * 0.68 + rib * 0.64 - rainStreak * 1.1 + noise * 14;
+          bump = 144 + fluteWave * 86 + noise * 18;
+          rough = 154 + (1 - fluteWave) * 30 + rainStreak * 1.6 + noise * 18;
         }
       } else {
         const streak = Math.sin(u * Math.PI * 2 * 32) * 0.5 + 0.5;
-        const brushed = noise * 18 + (streak - 0.5) * 14;
-        albedoR = 212 + brushed;
-        albedoG = 218 + brushed;
-        albedoB = 224 + brushed;
-        bump = 128 + brushed * 1.4;
-        rough = 78 + (streak - 0.5) * 24 + noise * 16;
+        const panelU = (u * 2) % 1;
+        const panelV = (v * 2) % 1;
+        const isSeam = panelU < 0.018 || panelV < 0.018;
+        const brushed = noise * 18 + (streak - 0.5) * 16;
+        const mottle = Math.sin(u * Math.PI * 2 * 3) * Math.sin(v * Math.PI * 2 * 2) * 7;
+        albedoR = isSeam ? 152 : 212 + brushed + mottle;
+        albedoG = isSeam ? 158 : 218 + brushed + mottle;
+        albedoB = isSeam ? 166 : 225 + brushed + mottle;
+        bump = isSeam ? 72 : 128 + brushed * 1.5;
+        rough = isSeam ? 196 : 82 + (streak - 0.5) * 28 + noise * 18;
       }
 
       const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
@@ -218,7 +234,7 @@ export function createStyleSurfaceMaps(style: ArchitecturalStyle): StyleSurfaceM
     }
   }
 
-  const normalStrength = style === 'beaux-arts' ? 2.6 : style === 'art-deco' ? 2.1 : 1.0;
+  const normalStrength = style === 'beaux-arts' ? 3.1 : style === 'art-deco' ? 2.5 : 1.35;
 
   if (typeof document !== 'undefined') {
     const toCanvas = (data: Uint8Array<ArrayBuffer>): HTMLCanvasElement => {

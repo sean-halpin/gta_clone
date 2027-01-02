@@ -130,8 +130,8 @@ function buildMergedSkinnedLodTemplate(
   sharedMaterial.envMapIntensity = Math.max(0.95, Math.min(1.6, CITY_CONFIG.lighting.envMapIntensity * 1.15));
   sharedMaterial.roughness = Math.max(0.68, Math.min(0.85, sharedMaterial.roughness));
   sharedMaterial.metalness = Math.min(0.08, sharedMaterial.metalness);
-  sharedMaterial.emissive.setHex(0x1f242b);
-  sharedMaterial.emissiveIntensity = 0.08;
+  sharedMaterial.emissive.setHex(0x282e36);
+  sharedMaterial.emissiveIntensity = 0.14;
   sharedMaterial.needsUpdate = true;
 
   const normalizedGeos: THREE.BufferGeometry[] = [];

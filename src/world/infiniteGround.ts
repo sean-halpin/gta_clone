@@ -206,15 +206,16 @@ const GROUND_FRAGMENT_SHADER = /* glsl */ `
     padCol = mix(padCol, parkWater, inLawn * isFountainWater);
     padCol = mix(padCol, parkLawn, lawnQuad);
 
-    // NYC Sidewalk concrete speckle noise, subtle slab tinting, and 2.0m expansion joints.
+    // NYC Sidewalk concrete speckle noise, subtle slab tinting, wear mottling, and 2.0m expansion joints.
     if (isSidewalk > 0.01 && lawnQuad < 0.99 && nearDetailFade > 0.005) {
       vec2 slabId = floor(vWorldPos.xz * 0.5);
-      float slabVar = (gHash21(slabId * 1.37) - 0.5) * 0.075 * nearDetailFade;
-      float fineSpeck = (gHash21(floor(vWorldPos.xz * 14.0)) - 0.5) * 0.055 * microDetailFade;
-      float jointX = filteredPulseWave(vWorldPos.x * 0.5, fw.x * 0.5, 0.0, 0.025);
-      float jointZ = filteredPulseWave(vWorldPos.z * 0.5, fw.y * 0.5, 0.0, 0.025);
+      float slabVar = (gHash21(slabId * 1.37) - 0.5) * 0.095 * nearDetailFade;
+      float fineSpeck = (gHash21(floor(vWorldPos.xz * 14.0)) - 0.5) * 0.065 * microDetailFade;
+      float wearMottle = (gNoise2(vWorldPos.xz * 0.72) - 0.5) * 0.07 * nearDetailFade;
+      float jointX = filteredPulseWave(vWorldPos.x * 0.5, fw.x * 0.5, 0.0, 0.022);
+      float jointZ = filteredPulseWave(vWorldPos.z * 0.5, fw.y * 0.5, 0.0, 0.022);
       float jointMask = max(jointX, jointZ) * microDetailFade;
-      padCol *= (1.0 + slabVar + fineSpeck) * (1.0 - jointMask * 0.24);
+      padCol *= (1.0 + slabVar + fineSpeck + wearMottle) * (1.0 - jointMask * 0.22);
       // Warm-grey mineral bias on sidewalks (avoids sterile bluish concrete).
       padCol *= vec3(1.015, 1.0, 0.975);
     }

@@ -169,33 +169,43 @@ function createAsphaltMaps(): {
       }
     }
   });
-  // Stamp deterministic rectangular utility-cut tar patches & meandering crack seams onto albedo.
+  // Stamp deterministic weathered utility-cut tar patches & meandering crack seams onto albedo + height + roughness.
+  const patches: Array<[number, number, number, number, string]> = [
+    [64, 96, 86, 58, 'rgba(38, 39, 41, 0.62)'],
+    [290, 210, 112, 66, 'rgba(46, 46, 49, 0.54)'],
+    [152, 368, 72, 92, 'rgba(34, 35, 38, 0.64)'],
+  ];
+  const cracks: Array<Array<[number, number]>> = [];
+  for (let c = 0; c < 5; c++) {
+    let cx = Math.floor(rand() * size);
+    let cy = Math.floor(rand() * size);
+    const pts: Array<[number, number]> = [[cx, cy]];
+    for (let s = 0; s < 14; s++) {
+      cx += (rand() - 0.35) * 32;
+      cy += (rand() - 0.5) * 28;
+      pts.push([cx, cy]);
+    }
+    cracks.push(pts);
+  }
   const aCtx = albedoCanvas.getContext('2d');
   if (aCtx) {
-    const patches: Array<[number, number, number, number, string]> = [
-      [64, 96, 86, 58, 'rgba(34, 34, 36, 0.72)'],
-      [290, 210, 112, 66, 'rgba(42, 42, 44, 0.65)'],
-      [152, 368, 72, 92, 'rgba(30, 31, 33, 0.76)'],
-    ];
     for (const [px, py, pw, ph, fill] of patches) {
       aCtx.fillStyle = fill;
       aCtx.fillRect(px, py, pw, ph);
-      aCtx.strokeStyle = 'rgba(20, 20, 22, 0.85)';
-      aCtx.lineWidth = 3;
+      // Softly weathered tar-sealed perimeter seam
+      aCtx.strokeStyle = 'rgba(28, 29, 32, 0.34)';
+      aCtx.lineWidth = 2;
       aCtx.strokeRect(px, py, pw, ph);
+      aCtx.strokeStyle = 'rgba(56, 58, 61, 0.22)';
+      aCtx.lineWidth = 1;
+      aCtx.strokeRect(px + 1.5, py + 1.5, pw - 3, ph - 3);
     }
-    aCtx.strokeStyle = 'rgba(22, 22, 24, 0.72)';
-    aCtx.lineWidth = 2;
-    for (let c = 0; c < 4; c++) {
-      let cx = Math.floor(rand() * size);
-      let cy = Math.floor(rand() * size);
+    aCtx.strokeStyle = 'rgba(24, 24, 27, 0.36)';
+    aCtx.lineWidth = 1.25;
+    for (const pts of cracks) {
       aCtx.beginPath();
-      aCtx.moveTo(cx, cy);
-      for (let s = 0; s < 14; s++) {
-        cx += (rand() - 0.35) * 32;
-        cy += (rand() - 0.5) * 28;
-        aCtx.lineTo(cx, cy);
-      }
+      aCtx.moveTo(pts[0][0], pts[0][1]);
+      for (let s = 1; s < pts.length; s++) aCtx.lineTo(pts[s][0], pts[s][1]);
       aCtx.stroke();
     }
   }
@@ -203,16 +213,40 @@ function createAsphaltMaps(): {
   map.repeat.set(3, 3);
 
   const heightCanvas = makeCanvas((data) => {
-    for (let i = 0; i < size * size; i++) {
-      const v = Math.max(114, Math.min(142, Math.round(128 + (rand() - 0.5) * 22)));
-      const idx = i * 4;
-      data[idx] = v;
-      data[idx + 1] = v;
-      data[idx + 2] = v;
-      data[idx + 3] = 255;
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const cluster = Math.sin(u * Math.PI * 2 * 6) * Math.cos(v * Math.PI * 2 * 5) * 8;
+        const fine = (rand() - 0.5) * 28;
+        const h = Math.max(96, Math.min(164, Math.round(128 + cluster + fine)));
+        const idx = (y * size + x) * 4;
+        data[idx] = h;
+        data[idx + 1] = h;
+        data[idx + 2] = h;
+        data[idx + 3] = 255;
+      }
     }
   });
-  const normalMap = heightCanvasToNormalTexture(heightCanvas, 0.55);
+  const hCtx = heightCanvas.getContext('2d');
+  if (hCtx) {
+    for (const [px, py, pw, ph] of patches) {
+      hCtx.strokeStyle = 'rgb(96, 96, 96)';
+      hCtx.lineWidth = 2;
+      hCtx.strokeRect(px, py, pw, ph);
+      hCtx.fillStyle = 'rgba(138, 138, 138, 0.28)';
+      hCtx.fillRect(px + 2, py + 2, pw - 4, ph - 4);
+    }
+    hCtx.strokeStyle = 'rgb(92, 92, 92)';
+    hCtx.lineWidth = 1.25;
+    for (const pts of cracks) {
+      hCtx.beginPath();
+      hCtx.moveTo(pts[0][0], pts[0][1]);
+      for (let s = 1; s < pts.length; s++) hCtx.lineTo(pts[s][0], pts[s][1]);
+      hCtx.stroke();
+    }
+  }
+  const normalMap = heightCanvasToNormalTexture(heightCanvas, 1.05);
   normalMap.repeat.set(3, 3);
 
   const roughCanvas = makeCanvas((data) => {
@@ -230,9 +264,9 @@ function createAsphaltMaps(): {
           Math.max(0, Math.sin(u * Math.PI * 2 + 0.6) * Math.sin(v * Math.PI * 2 - 0.4)),
           1.6,
         );
-        const trackDrop = 0.12 * CITY_CONFIG.streetscape.tireTrackContrast;
-        let rough = 0.89 - track * trackDrop - dampPatch * 0.06 + (rand() - 0.5) * 0.06;
-        rough = Math.max(0.68, Math.min(0.95, rough));
+        const trackDrop = 0.14 * CITY_CONFIG.streetscape.tireTrackContrast;
+        let rough = 0.89 - track * trackDrop - dampPatch * 0.08 + (rand() - 0.5) * 0.08;
+        rough = Math.max(0.64, Math.min(0.95, rough));
         const byte = Math.round(rough * 255);
         const idx = (y * size + x) * 4;
         data[idx] = byte;
@@ -244,10 +278,10 @@ function createAsphaltMaps(): {
   });
   const rCtx = roughCanvas.getContext('2d');
   if (rCtx) {
-    rCtx.fillStyle = 'rgb(176, 176, 176)'; // smoother tar patches (~0.69 roughness)
-    rCtx.fillRect(64, 96, 86, 58);
-    rCtx.fillRect(290, 210, 112, 66);
-    rCtx.fillRect(152, 368, 72, 92);
+    rCtx.fillStyle = 'rgb(168, 168, 168)'; // smoother tar patches (~0.66 roughness)
+    for (const [px, py, pw, ph] of patches) {
+      rCtx.fillRect(px, py, pw, ph);
+    }
   }
   const roughnessMap = configureTexture(new THREE.CanvasTexture(roughCanvas), true, false);
   roughnessMap.repeat.set(3, 3);
@@ -335,40 +369,158 @@ function createLightPoolTexture(): THREE.Texture {
   return configureTexture(new THREE.CanvasTexture(canvas), false, true, 'hero');
 }
 
-/** Procedural weathered urban grey concrete sidewalk texture (#7d8187) with 2.0m x 2.0m expansion joints. */
-function createSidewalkTexture(): THREE.Texture {
+/** Procedural weathered urban NYC concrete sidewalk PBR maps (#7d8187) with expansion joints, aggregate, scuffs, and repair patches. */
+function createSidewalkMaps(): {
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  roughnessMap: THREE.Texture;
+} {
   if (typeof document === 'undefined') {
-    return makeFallbackTexture(32, [125, 129, 135, 255], true);
+    return {
+      map: makeFallbackTexture(32, [125, 129, 135, 255], true),
+      normalMap: makeFallbackTexture(32, [128, 128, 255, 255], false),
+      roughnessMap: makeFallbackTexture(32, [224, 224, 224, 255], false),
+    };
   }
 
-  const size = 256;
+  const size = 512;
   const rand = createSeededRandom(702);
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const img = ctx.createImageData(size, size);
-    const data = img.data;
+  const makeCanvas = (builder: (data: Uint8ClampedArray) => void) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const img = ctx.createImageData(size, size);
+      builder(img.data);
+      ctx.putImageData(img, 0, 0);
+    }
+    return canvas;
+  };
+
+  // Pre-build 2x2 slab tonal offsets inside one tile so adjacent slabs vary subtly without seams.
+  const slabTints = [0, -6, 5, -3];
+  const slabRough = [0, 14, -12, 8];
+
+  const albedoCanvas = makeCanvas((data) => {
     for (let y = 0; y < size; y++) {
-      const isRowJoint = y < 3 || y > size - 3;
+      const v = y / size;
+      const row = y < size * 0.5 ? 0 : 1;
+      const ly = (y % (size * 0.5)) / (size * 0.5);
+      const isRowJoint = ly < 0.016 || ly > 0.984;
+      const isRowEdgeWear = !isRowJoint && (ly < 0.045 || ly > 0.955);
       for (let x = 0; x < size; x++) {
-        const isColJoint = x < 3 || x > size - 3;
-        const grain = (rand() - 0.5) * 18;
-        const base = isRowJoint || isColJoint ? 76 : 125 + grain;
+        const u = x / size;
+        const col = x < size * 0.5 ? 0 : 1;
+        const lx = (x % (size * 0.5)) / (size * 0.5);
+        const isColJoint = lx < 0.016 || lx > 0.984;
+        const isColEdgeWear = !isColJoint && (lx < 0.045 || lx > 0.955);
+        const sIdx = row * 2 + col;
+        const grain = (rand() - 0.5) * 20;
+        const mottle = Math.sin(u * Math.PI * 2 * 2 + 0.4) * Math.cos(v * Math.PI * 2 * 2 - 0.5) * 6;
+        const isJoint = isRowJoint || isColJoint;
+        const edgeWear = isRowEdgeWear || isColEdgeWear ? -8 : 0;
+        const base = isJoint
+          ? 84 + grain * 0.35
+          : 127 + slabTints[sIdx] + grain * 0.72 + mottle + edgeWear;
         const idx = (y * size + x) * 4;
-        data[idx] = Math.round(Math.max(40, Math.min(200, base)));
-        data[idx + 1] = Math.round(Math.max(40, Math.min(200, base + 4)));
-        data[idx + 2] = Math.round(Math.max(40, Math.min(200, base + 10)));
+        data[idx] = Math.round(Math.max(50, Math.min(200, base + 1)));
+        data[idx + 1] = Math.round(Math.max(50, Math.min(200, base + 2)));
+        data[idx + 2] = Math.round(Math.max(50, Math.min(200, base + 4)));
         data[idx + 3] = 255;
       }
     }
-    ctx.putImageData(img, 0, 0);
+  });
+  // Stamp subtle realistic sidewalk scuffs, gum specks, and a small patched concrete repair.
+  const sCtx = albedoCanvas.getContext('2d');
+  if (sCtx) {
+    sCtx.fillStyle = 'rgba(148, 150, 152, 0.36)';
+    sCtx.fillRect(62, 312, 92, 68);
+    for (let i = 0; i < 18; i++) {
+      const gx = rand() * size;
+      const gy = rand() * size;
+      const gr = 2 + rand() * 8;
+      sCtx.fillStyle = `rgba(68, 70, 74, ${(0.08 + rand() * 0.14).toFixed(2)})`;
+      sCtx.beginPath();
+      sCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+      sCtx.fill();
+    }
+    // Hairline crack across one slab
+    sCtx.strokeStyle = 'rgba(66, 68, 72, 0.45)';
+    sCtx.lineWidth = 1.5;
+    sCtx.beginPath();
+    sCtx.moveTo(286, 64);
+    sCtx.lineTo(318, 108);
+    sCtx.lineTo(342, 134);
+    sCtx.lineTo(368, 186);
+    sCtx.stroke();
   }
 
-  const tex = configureTexture(new THREE.CanvasTexture(canvas), true, true);
-  tex.repeat.set(0.5, 0.5);
-  return tex;
+  const heightCanvas = makeCanvas((data) => {
+    for (let y = 0; y < size; y++) {
+      const ly = (y % (size * 0.5)) / (size * 0.5);
+      const isRowJoint = ly < 0.016 || ly > 0.984;
+      const isRowBevel = !isRowJoint && (ly < 0.036 || ly > 0.964);
+      for (let x = 0; x < size; x++) {
+        const lx = (x % (size * 0.5)) / (size * 0.5);
+        const isColJoint = lx < 0.016 || lx > 0.984;
+        const isColBevel = !isColJoint && (lx < 0.036 || lx > 0.964);
+        const isJoint = isRowJoint || isColJoint;
+        const isBevel = isRowBevel || isColBevel;
+        const h = isJoint
+          ? 52 + (rand() - 0.5) * 10
+          : (isBevel ? 106 : 142) + (rand() - 0.5) * 24;
+        const byte = Math.max(24, Math.min(220, Math.round(h)));
+        const idx = (y * size + x) * 4;
+        data[idx] = byte;
+        data[idx + 1] = byte;
+        data[idx + 2] = byte;
+        data[idx + 3] = 255;
+      }
+    }
+  });
+  const shCtx = heightCanvas.getContext('2d');
+  if (shCtx) {
+    shCtx.strokeStyle = 'rgb(76, 76, 76)';
+    shCtx.lineWidth = 2;
+    shCtx.beginPath();
+    shCtx.moveTo(286, 64);
+    shCtx.lineTo(318, 108);
+    shCtx.lineTo(342, 134);
+    shCtx.lineTo(368, 186);
+    shCtx.stroke();
+  }
+
+  const roughCanvas = makeCanvas((data) => {
+    for (let y = 0; y < size; y++) {
+      const row = y < size * 0.5 ? 0 : 1;
+      const ly = (y % (size * 0.5)) / (size * 0.5);
+      const isRowJoint = ly < 0.016 || ly > 0.984;
+      for (let x = 0; x < size; x++) {
+        const col = x < size * 0.5 ? 0 : 1;
+        const lx = (x % (size * 0.5)) / (size * 0.5);
+        const isColJoint = lx < 0.016 || lx > 0.984;
+        const sIdx = row * 2 + col;
+        const base = isRowJoint || isColJoint
+          ? 244
+          : 214 + slabRough[sIdx] + (rand() - 0.5) * 26;
+        const byte = Math.max(178, Math.min(248, Math.round(base)));
+        const idx = (y * size + x) * 4;
+        data[idx] = byte;
+        data[idx + 1] = byte;
+        data[idx + 2] = byte;
+        data[idx + 3] = 255;
+      }
+    }
+  });
+
+  const map = configureTexture(new THREE.CanvasTexture(albedoCanvas), true, true);
+  map.repeat.set(0.25, 0.25);
+  const normalMap = heightCanvasToNormalTexture(heightCanvas, 1.35);
+  normalMap.repeat.set(0.25, 0.25);
+  const roughnessMap = configureTexture(new THREE.CanvasTexture(roughCanvas), true, false);
+  roughnessMap.repeat.set(0.25, 0.25);
+  return { map, normalMap, roughnessMap };
 }
 
 /** Procedural NYC DOT dark-green street name blade + black-and-white ONE WAY arrow plaque (256x112). */
@@ -1066,7 +1218,7 @@ export class StreetscapeLibrary {
     this.sidewalkExtent = config.buildingSize + STREET_ELEVATION.sidewalkWidth * 2;
 
     const asphalt = createAsphaltMaps();
-    const sidewalkTex = createSidewalkTexture();
+    const sidewalk = createSidewalkMaps();
     const markingsTex = createRoadMarkingsTexture(cellSize, this.sidewalkExtent);
     const lightPoolTex = createLightPoolTexture();
     const contactShadowTex = createContactShadowTexture();
@@ -1078,7 +1230,9 @@ export class StreetscapeLibrary {
       asphalt.map,
       asphalt.normalMap,
       asphalt.roughnessMap,
-      sidewalkTex,
+      sidewalk.map,
+      sidewalk.normalMap,
+      sidewalk.roughnessMap,
       markingsTex,
       lightPoolTex,
       contactShadowTex,
@@ -1106,7 +1260,7 @@ export class StreetscapeLibrary {
       new THREE.MeshStandardMaterial({
         map: asphalt.map,
         normalMap: asphalt.normalMap,
-        normalScale: new THREE.Vector2(0.35, 0.35),
+        normalScale: new THREE.Vector2(0.62, 0.62),
         roughnessMap: asphalt.roughnessMap,
         roughness: 1.0 - CITY_CONFIG.ultraRealism.asphaltWetness * 0.08,
         metalness: 0.03,
@@ -1134,10 +1288,13 @@ export class StreetscapeLibrary {
     this.sidewalkMaterial = injectAnalyticNightLighting(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        map: sidewalkTex,
+        map: sidewalk.map,
+        normalMap: sidewalk.normalMap,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughnessMap: sidewalk.roughnessMap,
         vertexColors: true,
-        roughness: 0.88,
-        metalness: 0.04,
+        roughness: 1.0,
+        metalness: 0.03,
       }),
       { streetScale: 1.0, storefrontScale: 1.25 },
     );

@@ -97,7 +97,7 @@ export class ManhattanMaterialLibrary {
             color: p.wall,
             map: maps.map,
             normalMap: maps.normalMap,
-            normalScale: new THREE.Vector2(isIntl ? 0.35 : 0.8, isIntl ? 0.35 : 0.8),
+            normalScale: new THREE.Vector2(isIntl ? 0.45 : isArtDeco ? 0.95 : 1.0, isIntl ? 0.45 : isArtDeco ? 0.95 : 1.0),
             roughnessMap: maps.roughnessMap,
             roughness: 1.0, // Driven directly by roughnessMap (0.65–0.9 masonry, 0.25–0.4 metal)
             metalness: isIntl ? 0.55 : 0.04,
@@ -109,12 +109,12 @@ export class ManhattanMaterialLibrary {
         baseWall: injectAnalyticNightLighting(
           new THREE.MeshStandardMaterial({
             color: p.baseWall,
-            map: isBeaux ? maps.map : null,
-            normalMap: isBeaux ? maps.normalMap : null,
-            normalScale: new THREE.Vector2(isBeaux ? 0.95 : 0, isBeaux ? 0.95 : 0),
-            roughnessMap: isBeaux ? maps.roughnessMap : null,
-            roughness: isBeaux ? 1.0 : isArtDeco ? 0.25 : 0.35,
-            metalness: isArtDeco ? 0.2 : isIntl ? 0.65 : 0.05,
+            map: maps.map,
+            normalMap: maps.normalMap,
+            normalScale: new THREE.Vector2(isBeaux ? 1.15 : isArtDeco ? 0.62 : 0.42, isBeaux ? 1.15 : isArtDeco ? 0.62 : 0.42),
+            roughnessMap: maps.roughnessMap,
+            roughness: isBeaux ? 1.0 : isArtDeco ? 0.52 : 0.48,
+            metalness: isArtDeco ? 0.18 : isIntl ? 0.58 : 0.05,
             envMapIntensity: isArtDeco ? 0.75 : isIntl ? 0.85 : 0.6,
             vertexColors: true,
           }),

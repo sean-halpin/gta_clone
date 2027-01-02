@@ -110,7 +110,7 @@ describe('EnvironmentalMotionSystem', () => {
     const json = serializeCityConfig();
 
     resetCityConfig();
-    expect(CITY_CONFIG.environmentMotion.windStrength).toBe(0.55);
+    expect(CITY_CONFIG.environmentMotion.windStrength).toBe(0.65);
     expect(CITY_CONFIG.environmentMotion.bubble.nearRadiusM).toBe(30);
 
     const res = loadCityConfigFromJson(json);
