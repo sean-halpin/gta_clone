@@ -137,7 +137,7 @@
       "role": "hat/head attachment",
       "rest_position_gltf": [
         0.0,
-        1.795,
+        1.749,
         -0.006
       ]
     },
@@ -271,8 +271,8 @@
       "lod": 1,
       "file": "public/assets/characters/pedestrian_lod1.glb",
       "ratio": 0.46,
-      "triangles": 2466,
-      "vertices": 3059,
+      "triangles": 2467,
+      "vertices": 3060,
       "parts": [
         "SK_Ped_Body_LOD1",
         "SK_Ped_Head_LOD1",
@@ -296,8 +296,8 @@
       "lod": 2,
       "file": "public/assets/characters/pedestrian_lod2.glb",
       "ratio": 0.22,
-      "triangles": 1178,
-      "vertices": 2021,
+      "triangles": 1179,
+      "vertices": 2022,
       "parts": [
         "SK_Ped_Body_LOD2",
         "SK_Ped_Head_LOD2",
@@ -399,7 +399,7 @@
       ],
       "tail_gltf": [
         0.0,
-        1.52,
+        1.474,
         -0.0
       ]
     },
@@ -408,12 +408,12 @@
       "parent": "neck_01",
       "head_gltf": [
         0.0,
-        1.52,
+        1.474,
         -0.0
       ],
       "tail_gltf": [
         0.0,
-        1.76,
+        1.714,
         -0.0
       ]
     },
@@ -1224,7 +1224,7 @@
       "fps": 30,
       "duration_s": 2.0,
       "loop": false,
-      "description": "Driver-side entry: handle reach, step-in, settle into seat (2.0 s)",
+      "description": "Driver-side boarding (door open): sidestep, duck and slide in, hands to wheel, swing leg in, settle (2.0 s)",
       "ik_clamped_frames": 0
     },
     {
@@ -1244,7 +1244,7 @@
       "fps": 30,
       "duration_s": 2.0,
       "loop": false,
-      "description": "Seated-to-roadside egress, reverse boarding trajectory (2.0 s)",
+      "description": "Seated-to-roadside egress, reverse of the open-door boarding trajectory (2.0 s)",
       "ik_clamped_frames": 0
     },
     {
@@ -1294,8 +1294,8 @@
     "source_asset": "public/assets/cars/sports_coupe_hero.glb",
     "steering_wheel_pivot_gltf": [
       -0.36,
-      0.785,
-      0.31
+      0.905,
+      0.34
     ],
     "steering_wheel_radius_m": 0.172,
     "steering_column_axis_gltf": [
@@ -1304,20 +1304,22 @@
       -0.9272
     ],
     "steering_max_deg": 28.0,
+    "steering_hand_outward_clearance_m": 0.06,
+    "steering_hand_palm_along_m": 0.075,
     "seat_cushion_top_y_m": 0.445,
     "floor_top_y_m": 0.28,
     "roof_interior_min_y_m": 1.36,
     "driver_root_gltf": [
       -0.36,
-      -0.445,
-      -0.13
+      -0.39,
+      -0.08
     ],
     "outside_root_gltf": [
       -1.28,
       0.0,
       -0.4
     ],
-    "outside_yaw_deg": 90.0,
+    "outside_yaw_deg": 0.0,
     "entry_door_side": "negative-X (asset door_L)",
     "door_handle_gltf": [
       -0.88,
@@ -1326,47 +1328,49 @@
     ],
     "seated_frame_1": {
       "bounds_min": [
-        -0.6968,
+        -0.7293,
         0.2804,
-        -0.3944
+        -0.4312
       ],
       "bounds_max": [
-        -0.0259,
-        1.3392,
-        0.7517
+        0.0081,
+        1.331,
+        0.8967
       ],
-      "head_top_y": 1.3392,
-      "headroom_to_interior_roof_m": 0.0208,
+      "head_top_y": 1.331,
+      "headroom_to_interior_roof_m": 0.029,
       "pelvis_head_gltf": [
         -0.36,
-        0.495,
-        -0.13
+        0.55,
+        -0.08
       ],
       "hand_l_gltf": [
-        -0.255,
-        0.622,
-        0.059
+        -0.245,
+        0.772,
+        0.064
       ],
       "hand_r_gltf": [
-        -0.465,
-        0.622,
-        0.051
+        -0.475,
+        0.772,
+        0.056
       ],
       "foot_l_gltf": [
         -0.26,
         0.3879,
-        0.495
+        0.66
       ],
       "foot_r_gltf": [
         -0.46,
         0.3879,
-        0.515
+        0.66
       ]
     },
     "steering_grip": {
-      "max_palm_to_rim_error_m": 0.0,
-      "mean_palm_to_rim_error_m": 0.0,
+      "max_palm_center_to_grip_error_m": 0.0,
+      "mean_palm_center_to_grip_error_m": 0.0,
       "max_wrist_target_error_m": 0.0,
+      "outward_clearance_m": 0.06,
+      "palm_along_m": 0.075,
       "frames_tested": [
         1,
         10,
@@ -1384,26 +1388,26 @@
       "exit_start_to_sit_max_bone_delta_m": 0.0,
       "enter_start_bounds": {
         "min": [
-          -1.4404,
+          -1.634,
           0.0005,
-          -0.7824
+          -0.56
         ],
         "max": [
-          -1.045,
-          1.7982,
-          -0.0234
+          -0.9102,
+          1.752,
+          -0.165
         ]
       },
       "exit_end_bounds": {
         "min": [
-          -1.4404,
+          -1.634,
           0.0005,
-          -0.7824
+          -0.56
         ],
         "max": [
-          -1.045,
-          1.7982,
-          -0.0234
+          -0.9102,
+          1.752,
+          -0.165
         ]
       },
       "enter_start_root_gltf": [
@@ -1419,13 +1423,13 @@
     },
     "ragdoll_end": {
       "bounds_min": [
-        -1.1176,
+        -1.1038,
         0.0013,
-        -1.9537
+        -1.9384
       ],
       "bounds_max": [
         0.5279,
-        0.5477,
+        0.5763,
         -0.1031
       ],
       "root_head_gltf": [
@@ -1730,12 +1734,12 @@
     ],
     "max": [
       0.6199,
-      1.798,
+      1.752,
       0.235
     ],
     "size": [
       1.2399,
-      1.7975,
+      1.7515,
       0.395
     ]
   },
@@ -1750,12 +1754,12 @@
       {
         "name": "character height 1.74-1.86m",
         "passed": true,
-        "detail": "height=1.7980m"
+        "detail": "height=1.7520m"
       },
       {
         "name": "seated head clears coupe roofline",
         "passed": true,
-        "detail": "head top=1.339m, roof interior=1.36m"
+        "detail": "head top=1.331m, roof interior=1.36m"
       },
       {
         "name": "seated boots meet floor without sinking",
@@ -1765,22 +1769,22 @@
       {
         "name": "seated body inside cabin width",
         "passed": true,
-        "detail": "x range [-0.697, -0.026]m"
+        "detail": "x range [-0.729, 0.008]m"
       },
       {
         "name": "seated body inside cabin length",
         "passed": true,
-        "detail": "z range [-0.394, 0.752]m"
+        "detail": "z range [-0.431, 0.897]m"
       },
       {
         "name": "pelvis sits on sculpted seat cushion",
         "passed": true,
-        "detail": "pelvisY-cushionTop=0.050m"
+        "detail": "pelvisY-cushionTop=0.105m"
       },
       {
         "name": "steering hands grip wheel rim across +-28 deg",
         "passed": true,
-        "detail": "max palm-to-rim error=0.0000m"
+        "detail": "max palm-center-to-grip error=0.0000m"
       },
       {
         "name": "steering wrist IK reaches wheel targets",
@@ -1815,7 +1819,7 @@
       {
         "name": "ragdoll settles low on ground",
         "passed": true,
-        "detail": "bounds Y [0.001, 0.548]m"
+        "detail": "bounds Y [0.001, 0.576]m"
       },
       {
         "name": "IK targets reachable in authored key poses",

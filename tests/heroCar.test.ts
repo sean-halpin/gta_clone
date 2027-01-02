@@ -119,7 +119,7 @@ describe('Hero sport coupe GLB player vehicle', () => {
     const eye = computePlayerDriverEyeMeshLocal(1.4394);
     expect(eye[0]).toBeCloseTo(-0.36, 5);
     expect(eye[1]).toBeCloseTo(1.1394, 4);
-    expect(eye[2]).toBeCloseTo(-0.27, 5);
+    expect(eye[2]).toBeCloseTo(-0.24, 5);
   });
 
   it('falls back to the procedural player coupe in Node/headless environments and disposes cleanly', async () => {
@@ -174,8 +174,8 @@ describe('Hero sport coupe GLB player vehicle', () => {
       expect(info.steeringWheel.present).toBe(true);
       expect(info.steeringWheel.ratio).toBeCloseTo(CITY_CONFIG.driving.steeringWheelRatio, 5);
       expect(info.steeringWheel.pivotPos![0]).toBeCloseTo(-0.36, 4);
-      expect(info.steeringWheel.pivotPos![1]).toBeCloseTo(0.785 - 0.735, 4);
-      expect(info.steeringWheel.pivotPos![2]).toBeCloseTo(0.31, 4);
+      expect(info.steeringWheel.pivotPos![1]).toBeCloseTo(0.905 - 0.735, 4);
+      expect(info.steeringWheel.pivotPos![2]).toBeCloseTo(0.34, 4);
       expect(controller.carGroup.getObjectByName('player-steering-wheel-pivot')).toBeTruthy();
       expect(controller.carGroup.getObjectByName('player-steering-wheel-mesh')).toBeTruthy();
       expect(info.parts.length).toBeGreaterThanOrEqual(8);

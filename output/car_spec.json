@@ -19,8 +19,8 @@
   },
   "hero": {
     "file": "output/sports_coupe_hero.glb",
-    "total_vertices": 19803,
-    "total_triangles": 19668,
+    "total_vertices": 19763,
+    "total_triangles": 19612,
     "bounds_gltf_m": {
       "min": [
         -1.05,
@@ -71,13 +71,13 @@
     "steering_wheel_rig": {
       "pivot_blender": [
         -0.36,
-        -0.31,
-        0.785
+        -0.34,
+        0.905
       ],
       "pivot_gltf": [
         -0.36,
-        0.785,
-        0.31
+        0.905,
+        0.34
       ],
       "column_pitch_deg": 22.0,
       "pivot_rotation_euler_deg_blender": [
@@ -122,7 +122,7 @@
       },
       {
         "name": "chassis_dark_trim",
-        "vertices": 4040,
+        "vertices": 4048,
         "triangles": 3156,
         "materials": [
           "dark_trim"
@@ -138,8 +138,8 @@
       },
       {
         "name": "chassis_interior_dark",
-        "vertices": 2654,
-        "triangles": 3012,
+        "vertices": 2606,
+        "triangles": 2956,
         "materials": [
           "interior_dark"
         ]

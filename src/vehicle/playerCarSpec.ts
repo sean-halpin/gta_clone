@@ -95,11 +95,11 @@ export const PLAYER_WHEEL_REST_CENTERS: ReadonlyArray<readonly [number, number, 
   PLAYER_WHEEL_SPECS.map((spec) => [spec.x, spec.glbAnchorY, spec.z] as const);
 
 // Driver eye anchors derived from the GLB cabin layout (`output/car_spec.json` +
-// `scripts/generate_coupe.py`): LHD steering wheel centre at (-0.36, 0.785, 0.31)m,
+// `scripts/generate_coupe.py`): steering wheel centre at (-0.36, 0.905, 0.34)m,
 // roofline max Y = 1.4394m, seat/headrest around Z = -0.48m.
 export const PLAYER_DRIVER_STEERING_X = -0.36;
-export const PLAYER_DRIVER_STEERING_Y = 0.785;
-export const PLAYER_DRIVER_STEERING_Z = 0.31;
+export const PLAYER_DRIVER_STEERING_Y = 0.905;
+export const PLAYER_DRIVER_STEERING_Z = 0.34;
 export const PLAYER_DRIVER_ROOF_HEADROOM = 0.30;
 export const PLAYER_DRIVER_EYE_TO_WHEEL = 0.58;
 

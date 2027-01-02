@@ -214,10 +214,10 @@ export const PEDESTRIAN_ATLAS = {
 export const PEDESTRIAN_REST_POSE = {
   pose: 'A-pose',
   armAbductionDeg: 40.92,
-  heightM: 1.7975,
+  heightM: 1.752,
   boundsGltf: {
     min: [-0.6199, 0.0005, -0.16] as const,
-    max: [0.6199, 1.798, 0.235] as const,
+    max: [0.6199, 1.752, 0.235] as const,
   },
   units: 'meters',
   upAxis: '+Y',
@@ -227,45 +227,80 @@ export const PEDESTRIAN_REST_POSE = {
 
 /** Driver workspace + animation anchors in glTF car-local space. */
 export const PEDESTRIAN_DRIVER_FIT = {
-  steeringWheelPivotGltf: [-0.36, 0.785, 0.31] as const,
+  /** Raised, forward-set steering pivot (hero coupe cockpit revision: rim bottom clears the knees). */
+  steeringWheelPivotGltf: [-0.36, 0.905, 0.34] as const,
   steeringColumnPitchDeg: -68,
   steeringWheelRadiusM: 0.172,
+  /** Radial offset from the rim centerline to the palm center (rim tube + palm half-thickness). */
+  steeringHandOutwardClearanceM: 0.06,
+  /** Wrist-to-palm distance along the hand bone used by the grip solver. */
+  steeringHandPalmAlongM: 0.075,
   steeringMaxDeg: 28,
   seatCushionTopYM: 0.445,
   floorTopYM: 0.28,
   roofInteriorMinYM: 1.36,
-  /** Standing root while seated; hips sit 5 cm above the cushion top, torso reclined 19°. */
-  seatedRootGltf: [-0.36, -0.445, -0.13] as const,
-  /** Standing root outside the negative-X driver door (`door_L` hinge at X = -0.86). */
+  /**
+   * Seated root: the pelvis/butt compresses ~3 cm into the cushion foam so the hips sit
+   * 10.5 cm above the cushion top; torso reclined 25° and knees tucked under the raised wheel.
+   */
+  seatedRootGltf: [-0.36, -0.39, -0.08] as const,
+  /**
+   * Root outside the negative-X driver door (`door_L` hinge at X = -0.86), facing forward (+Z).
+   * `EnterCar` / `ExitCar` assume the door is already open; there is no handle grasp phase.
+   */
   outsideRootGltf: [-1.28, 0.0, -0.4] as const,
-  outsideYawDeg: 90,
+  outsideYawDeg: 0,
+  /** Door handle reference position (unchanged on the open door panel). */
   doorHandleGltf: [-0.88, 0.81, -0.46] as const,
   entryDoorSide: -1,
-  seatedHeadTopYM: 1.3392,
-  seatedHeadroomM: 0.0208,
+  seatedHeadTopYM: 1.331,
+  seatedHeadroomM: 0.029,
   /** Authored in-place locomotion speeds from stride / stance / duration. */
   walkSpeedMS: 1.31,
   runSpeedMS: 4.08,
   /** Seated mesh bounds at `SitCar` frame 1 (glTF car-local). */
-  seatedBoundsMinGltf: [-0.6968, 0.2804, -0.3944] as const,
-  seatedBoundsMaxGltf: [-0.0259, 1.3392, 0.7517] as const,
+  seatedBoundsMinGltf: [-0.7293, 0.2804, -0.4312] as const,
+  seatedBoundsMaxGltf: [0.0081, 1.331, 0.8967] as const,
 } as const;
 
+function steeringWheelPlanePoint(
+  side: 'L' | 'R',
+  angleDeg: number,
+  radiusM: number,
+): readonly [number, number, number] {
+  const s = side === 'L' ? 1 : -1;
+  const a = (angleDeg * Math.PI) / 180;
+  const localX = s * radiusM * Math.cos(a);
+  const localZ = -s * radiusM * Math.sin(a);
+  const theta = (PEDESTRIAN_DRIVER_FIT.steeringColumnPitchDeg * Math.PI) / 180;
+  const cosT = Math.cos(theta);
+  const sinT = Math.sin(theta);
+  const [px, py, pz] = PEDESTRIAN_DRIVER_FIT.steeringWheelPivotGltf;
+  return [px + localX, py - localZ * sinT, pz + localZ * cosT] as const;
+}
+
 /**
- * Grip centre on the hero coupe's steering rim for a given steering angle.
+ * Grip centre on the hero coupe's steering rim centerline for a given steering angle.
  * Matches the coupe's `steering_wheel_pivot` rotation (`-68°` about +X) and its local +Y column axis.
  */
 export function computePedestrianSteeringGrip(
   side: 'L' | 'R',
   angleDeg: number,
 ): readonly [number, number, number] {
-  const s = side === 'L' ? 1 : -1;
-  const a = (angleDeg * Math.PI) / 180;
-  const localX = s * PEDESTRIAN_DRIVER_FIT.steeringWheelRadiusM * Math.cos(a);
-  const localZ = -s * PEDESTRIAN_DRIVER_FIT.steeringWheelRadiusM * Math.sin(a);
-  const theta = (PEDESTRIAN_DRIVER_FIT.steeringColumnPitchDeg * Math.PI) / 180;
-  const cosT = Math.cos(theta);
-  const sinT = Math.sin(theta);
-  const [px, py, pz] = PEDESTRIAN_DRIVER_FIT.steeringWheelPivotGltf;
-  return [px + localX, py - localZ * sinT, pz + localZ * cosT] as const;
+  return steeringWheelPlanePoint(side, angleDeg, PEDESTRIAN_DRIVER_FIT.steeringWheelRadiusM);
+}
+
+/**
+ * Palm centre resting on the outer surface of the steering rim (radially offset by
+ * `steeringHandOutwardClearanceM`) so the palm/fingers wrap the torus without embedding in it.
+ */
+export function computePedestrianSteeringPalmCenter(
+  side: 'L' | 'R',
+  angleDeg: number,
+): readonly [number, number, number] {
+  return steeringWheelPlanePoint(
+    side,
+    angleDeg,
+    PEDESTRIAN_DRIVER_FIT.steeringWheelRadiusM + PEDESTRIAN_DRIVER_FIT.steeringHandOutwardClearanceM,
+  );
 }

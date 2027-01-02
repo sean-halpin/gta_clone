@@ -892,8 +892,8 @@ def build_separated_hood_boot_doors(mats, chassis_root, bm_trim, bm_glass_dummy=
 def build_engine_and_boot(bm_int, bm_trim, bm_chrome, bm_under):
     # --- A. BMW ENGINE BAY UNDER HOOD (y: -2.18..-0.84) ---
     # Recessed lower engine bay floor + firewall bulkhead + side inner fender aprons
-    add_box(bm_under, (0.0, -1.48, 0.30), (1.04, 1.18, 0.08))
-    add_box(bm_under, (0.0, -0.88, 0.56), (1.16, 0.10, 0.48))
+    add_box(bm_under, (0.0, -1.54, 0.30), (1.04, 1.10, 0.08))
+    add_box(bm_under, (0.0, -1.04, 0.56), (1.16, 0.10, 0.48))
     # Front radiator core support / slam panel (tucked cleanly beneath closed hood nose)
     add_box(bm_trim, (0.0, -2.08, 0.45), (1.06, 0.14, 0.14))
     add_box(bm_trim, (0.0, -2.06, 0.525), (0.98, 0.08, 0.026))
@@ -1474,7 +1474,7 @@ def add_sculpted_seat(bm_int, bm_trim, bm_chrome, sx, base_y, base_z,
 
     if is_front:
         # Side seat base trim + power adjustment bezel
-        add_rounded_box(bm_trim, (sx, base_y - 0.16, base_z - 0.075), (width * 0.94, pan_len * 0.88, 0.095), bevel_offset=0.014, segments=1)
+        add_rounded_box(bm_trim, (sx, base_y - 0.16, base_z - 0.095), (width * 0.94, pan_len * 0.88, 0.060), bevel_offset=0.012, segments=1)
         # Center seat cushion pan + rounded thigh support
         add_rounded_box(bm_int, (sx, base_y - 0.18, base_z), (width * 0.64, pan_len, 0.110), bevel_offset=0.028, segments=2)
         # Sculpted angled thigh side bolsters
@@ -1517,7 +1517,7 @@ def build_steering_wheel_rig(mats, chassis_root):
       - steering_wheel_pivot (Empty at hub center, tilted 22 deg up toward driver so local +Z is column spin axis)
       - steering_wheel_mesh  (child at (0,0,0), rim strictly in local X-Y plane, 100% matte interior_dark)
     """
-    sw_pos = (-0.36, -0.31, 0.785)
+    sw_pos = (-0.36, -0.34, 0.905)
     # In Blender (-Y forward, +Z up): local +Z initially points straight up (0,0,1).
     # Rotating by -(90 - 22) = -68 deg around +X tilts local +Z rearward (+Y, toward driver) pitched 22 deg up.
     sw_pitch_deg = 22.0
@@ -1569,18 +1569,16 @@ def build_steering_wheel_rig(mats, chassis_root):
 
 
 def build_interior(bm_int, bm_trim, bm_chrome, bm_under):
-    # Sealed cabin floor + continuous footwell extending far forward under the dash
-    add_box(bm_int, (0.0, 0.14, 0.25), (1.42, 1.98, 0.06))
-    # Full-width sealed interior firewall bulkhead closing engine bay completely (y = -0.80, z: 0.22..0.90)
-    add_box(bm_int, (0.0, -0.82, 0.56), (1.48, 0.10, 0.72))
-    # Angled toe-board / footwell slope bridging floorpan smoothly into firewall
-    add_box(bm_int, (0.0, -0.74, 0.36), (1.42, 0.28, 0.08), rot_euler=(math.radians(-32), 0.0, 0.0))
-    # Lower dashboard under-cowl & windshield-cowl seal closing gap above pedals/column
-    add_box(bm_int, (0.0, -0.66, 0.58), (1.44, 0.36, 0.06))
-    add_box(bm_under, (0.0, -0.80, 0.87), (1.46, 0.22, 0.08))
+    # Sealed cabin floor + deep footwell extending forward to the firewall (glTF z = 1.09m)
+    add_box(bm_int, (0.0, -0.02, 0.25), (1.42, 2.14, 0.06))
+    # Full-width sealed interior firewall bulkhead closing engine bay completely (glTF z = 0.95..1.05m)
+    add_box(bm_int, (0.0, -1.00, 0.56), (1.48, 0.10, 0.72))
+    # Slim under-cowl panel raised above the driver's shins, plus windshield-cowl seal
+    add_box(bm_int, (0.0, -0.735, 0.665), (1.44, 0.21, 0.05))
+    add_box(bm_under, (0.0, -0.85, 0.87), (1.46, 0.26, 0.08))
     # Side kick-panel bulkheads sealing left/right A-pillar footwell corners
     for side in (-1.0, 1.0):
-        add_box(bm_int, (side * 0.69, -0.66, 0.54), (0.08, 0.42, 0.62))
+        add_box(bm_int, (side * 0.69, -0.89, 0.54), (0.08, 0.26, 0.62))
 
     # Rear quarter interior side panels ONLY behind B-pillar (y >= 0.22) so open doorways are 100% clear!
     # Plus brushed metallic BMW door-sill scuff plates along the rocker entry!
@@ -1588,16 +1586,14 @@ def build_interior(bm_int, bm_trim, bm_chrome, bm_under):
         add_box(bm_int, (side * 0.67, 0.62, 0.50), (0.075, 0.72, 0.42))
         add_box(bm_chrome, (side * 0.72, -0.18, 0.285), (0.075, 0.68, 0.016))
 
-    # Sweeping rounded BMW driver-focused dashboard (no sharp brick edges!)
-    add_rounded_box(bm_int, (0.0, -0.59, 0.71), (1.38, 0.42, 0.25), bevel_offset=0.052, segments=2)
-    # Lower softly curved glovebox / knee bolster sweep
+    # Sweeping rounded BMW driver-focused dashboard raised for seated knee/thigh clearance (glTF y 0.68..0.87m)
+    add_rounded_box(bm_int, (0.0, -0.59, 0.785), (1.38, 0.40, 0.17), bevel_offset=0.040, segments=2)
+    # Lower softly curved glovebox sweep on the passenger side only (driver knee bolster removed for legroom)
     add_rounded_box(bm_int, (0.34, -0.60, 0.56), (0.64, 0.30, 0.19), rot_euler=(math.radians(16), 0.0, 0.0), bevel_offset=0.036, segments=1)
-    # Driver-side knee bolster closing gap under column
-    add_rounded_box(bm_int, (-0.36, -0.60, 0.56), (0.62, 0.30, 0.19), rot_euler=(math.radians(16), 0.0, 0.0), bevel_offset=0.032, segments=1)
-    # Instrument binnacle hood on FL driver side (-X = -0.36)
-    add_rounded_box(bm_trim, (-0.36, -0.52, 0.855), (0.34, 0.24, 0.105), bevel_offset=0.034, segments=2)
+    # Instrument binnacle hood on FL driver side (-X = -0.36), raised with the column
+    add_rounded_box(bm_trim, (-0.36, -0.56, 0.885), (0.34, 0.24, 0.105), bevel_offset=0.034, segments=2)
     # Sleek thin-bezel center iDrive infotainment screen & angled climate stack
-    add_rounded_box(bm_trim, (0.0, -0.52, 0.865), (0.25, 0.032, 0.125), rot_euler=(math.radians(-6), 0.0, math.radians(-5)), bevel_offset=0.008, segments=1)
+    add_rounded_box(bm_trim, (0.0, -0.52, 0.90), (0.25, 0.032, 0.125), rot_euler=(math.radians(-6), 0.0, math.radians(-5)), bevel_offset=0.008, segments=1)
     add_rounded_box(bm_trim, (0.0, -0.44, 0.675), (0.25, 0.14, 0.24), rot_euler=(math.radians(-18), 0.0, 0.0), bevel_offset=0.022, segments=1)
 
     # Rounded center console tunnel flowing cleanly between front seats
@@ -1612,7 +1608,7 @@ def build_interior(bm_int, bm_trim, bm_chrome, bm_under):
     add_rounded_box(bm_int, (0.0, 0.26, 0.598), (0.23, 0.40, 0.082), bevel_offset=0.024, segments=2)
 
     # Static matte steering column shroud (wheel itself lives in steering_wheel_pivot rig!)
-    add_cylinder_tube(bm_int, (-0.36, -0.35, 0.77), (-0.36, -0.58, 0.675), 0.044, 0.052, segs=10)
+    add_cylinder_tube(bm_int, (-0.36, -0.39, 0.885), (-0.36, -0.66, 0.775), 0.044, 0.052, segs=10)
 
     # Interior rear-view mirror suspended from upper windshield header
     add_cylinder_tube(bm_trim, (0.0, -0.18, 1.29), (0.0, -0.18, 1.225), 0.012, 0.010, segs=6)

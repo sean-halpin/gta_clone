@@ -22,6 +22,7 @@ import {
   PEDESTRIAN_SKELETON_NAME,
   PEDESTRIAN_SOCKETS,
   computePedestrianSteeringGrip,
+  computePedestrianSteeringPalmCenter,
   getPedestrianFingerBones,
 } from '../src/characters/pedestrianSpec';
 
@@ -437,6 +438,8 @@ interface PedestrianSpec {
   driver_fit: {
     steering_wheel_pivot_gltf: number[];
     steering_wheel_radius_m: number;
+    steering_hand_outward_clearance_m: number;
+    steering_hand_palm_along_m: number;
     steering_max_deg: number;
     seat_cushion_top_y_m: number;
     floor_top_y_m: number;
@@ -452,7 +455,12 @@ interface PedestrianSpec {
       foot_l_gltf: number[];
       foot_r_gltf: number[];
     };
-    steering_grip: { max_palm_to_rim_error_m: number; max_wrist_target_error_m: number };
+    steering_grip: {
+      max_palm_center_to_grip_error_m: number;
+      max_wrist_target_error_m: number;
+      outward_clearance_m: number;
+      palm_along_m: number;
+    };
     transitions: {
       enter_end_to_sit_max_bone_delta_m: number;
       exit_start_to_sit_max_bone_delta_m: number;
@@ -620,7 +628,7 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
         }
       }
     }
-    // LOD0 rest bounds: height 1.798m, width includes A-pose hands (~1.24m).
+    // LOD0 rest bounds: height 1.752m (HEAD_DROP 0.046m), width includes A-pose hands (~1.24m).
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -635,7 +643,7 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
       }
     }
     expect(minY).toBeCloseTo(0, 2);
-    expect(maxY).toBeGreaterThan(1.76);
+    expect(maxY).toBeGreaterThan(1.74);
     expect(maxY).toBeLessThan(1.84);
     expect(maxX - minX).toBeGreaterThan(1.15);
     expect(spec.rest_bounds_gltf.size[0]).toBeGreaterThan(1.15);
@@ -858,7 +866,7 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
     expect(pelvis.x).toBeCloseTo(seated.pelvis_head_gltf[0], 3);
     expect(pelvis.y).toBeCloseTo(seated.pelvis_head_gltf[1], 3);
     expect(pelvis.z).toBeCloseTo(seated.pelvis_head_gltf[2], 3);
-    expect(pelvis.y - PEDESTRIAN_DRIVER_FIT.seatCushionTopYM).toBeCloseTo(0.05, 2);
+    expect(pelvis.y - PEDESTRIAN_DRIVER_FIT.seatCushionTopYM).toBeCloseTo(0.105, 2);
     for (const [bone, expected] of [
       ['hand_l', seated.hand_l_gltf],
       ['hand_r', seated.hand_r_gltf],
@@ -877,7 +885,8 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
     expect(seated.bounds_min[0]).toBeGreaterThan(-0.78);
     expect(seated.bounds_max[0]).toBeLessThan(0.08);
     expect(seated.bounds_min[2]).toBeGreaterThan(-0.66);
-    expect(seated.bounds_max[2]).toBeLessThan(0.82);
+    expect(seated.bounds_max[2]).toBeLessThan(0.93);
+    expect(seated.bounds_max[2]).toBeGreaterThan(0.88);
     expect(PEDESTRIAN_DRIVER_FIT.seatedHeadTopYM).toBeCloseTo(seated.head_top_y, 3);
     expect(PEDESTRIAN_DRIVER_FIT.seatedHeadroomM).toBeCloseTo(seated.headroom_to_interior_roof_m, 3);
   });
@@ -886,7 +895,7 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
     const carNodes = carDoc.json.nodes ?? [];
     const pivotNode = carNodes.find((node) => node.name === 'steering_wheel_pivot');
     expect(pivotNode).toBeDefined();
-    expect(pivotNode!.translation).toEqual([-0.36000001430511475, 0.7850000262260437, 0.3100000023841858]);
+    expect(pivotNode!.translation).toEqual([-0.36000001430511475, 0.9049999713897705, 0.3400000035762787]);
     const pivotRot = new THREE.Quaternion(...(pivotNode!.rotation ?? [0, 0, 0, 1]));
     expect(pivotRot.x).toBeCloseTo(
       Math.sin((PEDESTRIAN_DRIVER_FIT.steeringColumnPitchDeg * Math.PI) / 360),
@@ -896,12 +905,15 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
       Math.cos((PEDESTRIAN_DRIVER_FIT.steeringColumnPitchDeg * Math.PI) / 360),
       4,
     );
-    expect(PEDESTRIAN_DRIVER_FIT.steeringWheelPivotGltf).toEqual([-0.36, 0.785, 0.31]);
+    expect(PEDESTRIAN_DRIVER_FIT.steeringWheelPivotGltf).toEqual([-0.36, 0.905, 0.34]);
     expect(PEDESTRIAN_DRIVER_FIT.steeringWheelPivotGltf[0]).toBeCloseTo(pivotNode!.translation![0], 4);
     expect(PEDESTRIAN_DRIVER_FIT.steeringWheelPivotGltf[1]).toBeCloseTo(pivotNode!.translation![1], 4);
     expect(PEDESTRIAN_DRIVER_FIT.steeringWheelPivotGltf[2]).toBeCloseTo(pivotNode!.translation![2], 4);
     expect(spec.driver_fit.steering_wheel_radius_m).toBe(PEDESTRIAN_DRIVER_FIT.steeringWheelRadiusM);
+    expect(spec.driver_fit.steering_hand_outward_clearance_m).toBe(PEDESTRIAN_DRIVER_FIT.steeringHandOutwardClearanceM);
+    expect(spec.driver_fit.steering_hand_palm_along_m).toBe(PEDESTRIAN_DRIVER_FIT.steeringHandPalmAlongM);
     expect(spec.driver_fit.steering_max_deg).toBe(PEDESTRIAN_DRIVER_FIT.steeringMaxDeg);
+    expect(PEDESTRIAN_DRIVER_FIT.outsideYawDeg).toBe(0);
 
     const rest = restPose(pedDoc);
     const localHandVec: Record<'L' | 'R', THREE.Vector3> = {
@@ -926,14 +938,20 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
         const handPos = nodeWorldPosition(pose, handName);
         const handQ = nodeWorldQuaternion(pose, handName);
         const handDir = localHandVec[side].clone().applyQuaternion(handQ).normalize();
-        const palm = handPos.addScaledVector(handDir, 0.075);
-        const grip = computePedestrianSteeringGrip(side, angle);
-        maxError = Math.max(maxError, palm.distanceTo(new THREE.Vector3(...grip)));
+        const palm = handPos.addScaledVector(handDir, PEDESTRIAN_DRIVER_FIT.steeringHandPalmAlongM);
+        const grip = new THREE.Vector3(...computePedestrianSteeringGrip(side, angle));
+        const palmCenter = new THREE.Vector3(...computePedestrianSteeringPalmCenter(side, angle));
+        maxError = Math.max(maxError, palm.distanceTo(palmCenter));
+        // Palm rests on the rim's outer surface, radially clear of the torus centerline.
+        expect(palm.distanceTo(grip)).toBeCloseTo(PEDESTRIAN_DRIVER_FIT.steeringHandOutwardClearanceM, 2);
+        expect(palmCenter.distanceTo(grip)).toBeCloseTo(PEDESTRIAN_DRIVER_FIT.steeringHandOutwardClearanceM, 3);
       }
     }
     expect(maxError).toBeLessThan(0.008);
-    expect(spec.driver_fit.steering_grip.max_palm_to_rim_error_m).toBeLessThan(0.01);
+    expect(spec.driver_fit.steering_grip.max_palm_center_to_grip_error_m).toBeLessThan(0.01);
     expect(spec.driver_fit.steering_grip.max_wrist_target_error_m).toBeLessThan(0.01);
+    expect(spec.driver_fit.steering_grip.outward_clearance_m).toBe(PEDESTRIAN_DRIVER_FIT.steeringHandOutwardClearanceM);
+    expect(spec.driver_fit.steering_grip.palm_along_m).toBe(PEDESTRIAN_DRIVER_FIT.steeringHandPalmAlongM);
   });
 
   it('hands off seamlessly EnterCar → SitCar → ExitCar and ends outside the driver door', () => {
@@ -953,7 +971,7 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
     const midEnter = samplePose(pedDoc, 'EnterCar', 1.0);
     const midRoot = nodeWorldPosition(midEnter, 'root');
     expect(midRoot.x).toBeGreaterThan(-1.15);
-    expect(midRoot.x).toBeLessThan(-0.75);
+    expect(midRoot.x).toBeLessThan(-0.70);
     expect(midRoot.y).toBeLessThan(-0.05);
     expect(spec.driver_fit.transitions.enter_end_to_sit_max_bone_delta_m).toBeLessThan(1e-4);
     expect(spec.driver_fit.transitions.exit_start_to_sit_max_bone_delta_m).toBeLessThan(1e-4);
@@ -965,7 +983,7 @@ describe('Convention-compliant GTA IV-style Blender pedestrian', () => {
     const duration = PEDESTRIAN_ACTION_DURATIONS_S.Ragdoll;
     const start = samplePose(pedDoc, 'Ragdoll', 0);
     const end = samplePose(pedDoc, 'Ragdoll', duration);
-    expect(nodeWorldPosition(start, 'head').y).toBeGreaterThan(1.5);
+    expect(nodeWorldPosition(start, 'head').y).toBeGreaterThan(1.4);
     expect(nodeWorldPosition(end, 'head').y).toBeLessThan(0.4);
     const rootEnd = nodeWorldPosition(end, 'root');
     expect(rootEnd.y).toBeLessThan(0.25);
