@@ -284,6 +284,35 @@ describe('PedestrianSimulation (pure deterministic)', () => {
     expect(computeWalkPlaybackRate(0)).toBe(0.55);
     expect(computeWalkPlaybackRate(10)).toBe(1.85);
   });
+
+  it('spawns new pedestrians after speeding strictly in the outer ring with smooth fade-in', () => {
+    const sim = new PedestrianSimulation(DEFAULT_CITY_CONFIG, {
+      maxCount: 16,
+      spawnRadiusM: 68,
+      despawnRadiusM: 84,
+    });
+    sim.syncCells(activeGrid(0, 0, 3));
+    sim.update(0, 2.0, 0, 0.016); // initial populate
+
+    // Speed far forward to (0, 2, 190) — all old pedestrians despawn, new ones must spawn in outer ring.
+    sim.syncCells(activeGrid(0, 5, 3));
+    sim.update(0, 2.0, 190, 0.016);
+
+    const spawned = sim.getEntities().filter((e) => e.active);
+    expect(spawned.length).toBeGreaterThan(0);
+    for (const p of spawned) {
+      const distXZ = Math.hypot(p.x - 0, p.z - 190);
+      expect(distXZ).toBeGreaterThanOrEqual(33.9);
+      expect(distXZ).toBeLessThanOrEqual(68.1);
+      expect(p.fade).toBeLessThan(1.0);
+    }
+
+    // Advance 0.6s -> all newly spawned pedestrians have smoothly eased in to fade === 1.0.
+    for (let i = 0; i < 15; i++) sim.update(0, 2.0, 190, 0.04);
+    for (const p of sim.getEntities().filter((e) => e.active)) {
+      expect(p.fade).toBeCloseTo(1.0, 3);
+    }
+  });
 });
 
 describe('PHYS_Pedestrian Jolt ragdoll integration', () => {

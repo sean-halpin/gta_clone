@@ -84,6 +84,9 @@ interface PedestrianVisualSlot {
   walkActions: [THREE.AnimationAction | null, THREE.AnimationAction | null, THREE.AnimationAction | null];
   ragdollActions: [THREE.AnimationAction | null, THREE.AnimationAction | null, THREE.AnimationAction | null];
   boneMaps: [Map<string, THREE.Bone>, Map<string, THREE.Bone>, Map<string, THREE.Bone>];
+  /** Rest local position & quaternion per bone per LOD so recycled ragdoll slots restore cleanly. */
+  boneRestPos: [Map<string, THREE.Vector3>, Map<string, THREE.Vector3>, Map<string, THREE.Vector3>];
+  boneRestQuat: [Map<string, THREE.Quaternion>, Map<string, THREE.Quaternion>, Map<string, THREE.Quaternion>];
   /** Precomputed inv(capsuleRestQuat) * boneRestWorldQuat per ragdoll body per LOD. */
   bodyToBoneQuats: [THREE.Quaternion[], THREE.Quaternion[], THREE.Quaternion[]];
   /** Monotonic timestamp (s) of the last AnimationMixer step for exact elapsed dt. */
@@ -304,12 +307,16 @@ export class PedestrianSystem {
       const cloned = cloneSkinned(tpl.scene) as THREE.Group;
       let mesh: THREE.SkinnedMesh | null = null;
       const boneMap = new Map<string, THREE.Bone>();
+      const boneRestPos = new Map<string, THREE.Vector3>();
+      const boneRestQuat = new Map<string, THREE.Quaternion>();
       cloned.traverse((o) => {
         if ((o as THREE.SkinnedMesh).isSkinnedMesh && !mesh) {
           mesh = o as THREE.SkinnedMesh;
         }
         if ((o as THREE.Bone).isBone) {
           boneMap.set(o.name, o as THREE.Bone);
+          boneRestPos.set(o.name, o.position.clone());
+          boneRestQuat.set(o.name, o.quaternion.clone());
         }
       });
       const mixer = new THREE.AnimationMixer(cloned);
@@ -349,7 +356,7 @@ export class PedestrianSystem {
         bodyToBoneQuats.push(bodyRest.clone().invert().multiply(boneRestWorld));
       }
 
-      return { group: cloned, mesh: mesh!, mixer, idleAction, walkAction, ragdollAction, boneMap, bodyToBoneQuats };
+      return { group: cloned, mesh: mesh!, mixer, idleAction, walkAction, ragdollAction, boneMap, boneRestPos, boneRestQuat, bodyToBoneQuats };
     };
 
     const l0 = buildLod(t0);
@@ -367,6 +374,8 @@ export class PedestrianSystem {
       walkActions: [l0.walkAction, l1.walkAction, l2.walkAction],
       ragdollActions: [l0.ragdollAction, l1.ragdollAction, l2.ragdollAction],
       boneMaps: [l0.boneMap, l1.boneMap, l2.boneMap],
+      boneRestPos: [l0.boneRestPos, l1.boneRestPos, l2.boneRestPos],
+      boneRestQuat: [l0.boneRestQuat, l1.boneRestQuat, l2.boneRestQuat],
       bodyToBoneQuats: [l0.bodyToBoneQuats, l1.bodyToBoneQuats, l2.bodyToBoneQuats],
       lastMixerUpdateSec: 0,
       activeLod: 0,
@@ -418,6 +427,47 @@ export class PedestrianSystem {
     }
   }
 
+  /**
+   * Restores every bone's local transform back to rest pose (critically restoring
+   * `pelvis.position.y = 0.94m` after ragdoll zeroing) and re-arms Idle/Walk actions
+   * so recycled slots can NEVER spawn T-posed or halfway underground.
+   */
+  private resetSlotPose(slot: PedestrianVisualSlot, desiredClip: 'idle' | 'walk' = 'idle', phaseSec = 0): void {
+    slot.root.quaternion.identity();
+    slot.root.scale.set(1, 1, 1);
+    for (let l = 0; l < 3; l++) {
+      const boneMap = slot.boneMaps[l];
+      const restPos = slot.boneRestPos[l];
+      const restQuat = slot.boneRestQuat[l];
+      for (const [name, bone] of boneMap) {
+        const p = restPos.get(name);
+        const q = restQuat.get(name);
+        if (p) bone.position.copy(p);
+        if (q) bone.quaternion.copy(q);
+      }
+      const idleAct = slot.idleActions[l];
+      const walkAct = slot.walkActions[l];
+      const ragAct = slot.ragdollActions[l];
+      if (ragAct) {
+        ragAct.stop();
+        ragAct.weight = 0;
+      }
+      if (idleAct) {
+        idleAct.enabled = true;
+        idleAct.play();
+        idleAct.weight = desiredClip === 'idle' ? 1 : 0;
+      }
+      if (walkAct) {
+        walkAct.enabled = true;
+        walkAct.play();
+        walkAct.weight = desiredClip === 'walk' ? 1 : 0;
+      }
+      slot.mixers[l].setTime(phaseSec);
+      slot.mixers[l].update(0);
+    }
+    slot.activeClip = desiredClip;
+  }
+
   private acquireSlot(ped: PedestrianEntity): PedestrianVisualSlot | null {
     const existing = this.slotByPedId.get(ped.id);
     if (existing) return existing;
@@ -426,14 +476,27 @@ export class PedestrianSystem {
       if (!slot.inUse) {
         slot.inUse = true;
         slot.pedId = ped.id;
-        slot.root.visible = true;
         slot.tintIndex = ped.tintIndex % this.tintMaterials.length;
         slot.lastMixerUpdateSec = this.clockSec;
+        const desiredClip: 'idle' | 'walk' = ped.state === 'idle' ? 'idle' : 'walk';
         const mat = this.tintMaterials[slot.tintIndex];
         for (let l = 0; l < 3; l++) {
           slot.skinnedMeshes[l].material = mat;
-          slot.mixers[l].setTime(ped.animPhase * 2.0);
         }
+        // Choose exact initial LOD before showing so there is no 1-frame LOD pop.
+        const initialLod = this.chooseLod(ped.cameraDistXZ, slot.activeLod);
+        if (initialLod !== slot.activeLod) {
+          slot.lodGroups[slot.activeLod].visible = false;
+          slot.activeLod = initialLod;
+          slot.lodGroups[initialLod].visible = true;
+        }
+        // Fully restore rest bone positions (fixes half-underground pelvis) & animation weights (fixes T-pose).
+        this.resetSlotPose(slot, desiredClip, ped.animPhase * 2.0);
+        slot.root.position.set(ped.x, ped.y, ped.z);
+        slot.root.rotation.set(0, ped.yaw, 0);
+        const s = Math.max(0.01, Math.min(1.0, ped.fade));
+        slot.root.scale.set(s, s, s);
+        slot.root.visible = true;
         this.slotByPedId.set(ped.id, slot);
         this.bubble.register(`ped-${ped.id}`, ped.x, ped.y, ped.z, 0.9);
         return slot;
@@ -448,7 +511,7 @@ export class PedestrianSystem {
     slot.inUse = false;
     slot.pedId = -1;
     slot.root.visible = false;
-    slot.activeClip = 'idle';
+    this.resetSlotPose(slot, 'idle', 0);
   }
 
   private chooseLod(distM: number, prev: PedestrianLodLevel): PedestrianLodLevel {
@@ -482,6 +545,7 @@ export class PedestrianSystem {
     // maps 1:1 from its Jolt capsule quaternion using the precomputed rest-pose offset.
     slot.root.position.set(pelvisPos.x, pelvisPos.y, pelvisPos.z);
     slot.root.quaternion.identity();
+    slot.root.scale.set(1, 1, 1);
     slot.root.updateMatrixWorld(true);
 
     const lodIdx = slot.activeLod;
@@ -510,9 +574,12 @@ export class PedestrianSystem {
     }
     const entities = this.simulation.getEntities();
     for (let i = 0; i < entities.length; i++) {
-      if (entities[i].active && entities[i].ragdollActive) {
-        entities[i].state = 'walking';
-        entities[i].ragdollActive = false;
+      const ped = entities[i];
+      if (ped.active && ped.ragdollActive) {
+        ped.state = 'walking';
+        ped.ragdollActive = false;
+        const slot = this.slotByPedId.get(ped.id);
+        if (slot) this.resetSlotPose(slot, 'walk', ped.animPhase * 2.0);
       }
     }
   }
@@ -611,14 +678,22 @@ export class PedestrianSystem {
       // Standing / walking / crossing pedestrian.
       slot.root.position.set(ped.x, ped.y, ped.z);
       slot.root.rotation.set(0, ped.yaw, 0);
+      const scaleFade = Math.max(0.01, Math.min(1.0, ped.fade));
+      slot.root.scale.set(scaleFade, scaleFade, scaleFade);
 
       const desiredClip: 'idle' | 'walk' = ped.state === 'idle' ? 'idle' : 'walk';
       const idleAct = slot.idleActions[nextLod];
       const walkAct = slot.walkActions[nextLod];
       if (desiredClip !== slot.activeClip) {
         slot.activeClip = desiredClip;
-        if (idleAct) idleAct.weight = desiredClip === 'idle' ? 1 : 0;
-        if (walkAct) walkAct.weight = desiredClip === 'walk' ? 1 : 0;
+        if (idleAct) {
+          idleAct.enabled = true;
+          idleAct.weight = desiredClip === 'idle' ? 1 : 0;
+        }
+        if (walkAct) {
+          walkAct.enabled = true;
+          walkAct.weight = desiredClip === 'walk' ? 1 : 0;
+        }
       }
       if (walkAct && desiredClip === 'walk') {
         const groundSpeedMs = Math.hypot(ped.vx, ped.vz);

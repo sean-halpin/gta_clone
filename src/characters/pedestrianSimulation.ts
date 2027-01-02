@@ -480,6 +480,7 @@ export class PedestrianSimulation {
   private lastCamX = 0;
   private lastCamZ = 0;
   private lastCamY = 2;
+  private hasInitialSpawn = false;
 
   constructor(cityConfig: CityConfig, config: Partial<PedestrianConfig> = {}) {
     this.cityConfig = cityConfig;
@@ -652,6 +653,10 @@ export class PedestrianSimulation {
 
     const spawnR = this.config.spawnRadiusM;
     const spawnRSq = spawnR * spawnR;
+    // After the initial street populate, only spawn new pedestrians in the outer ring
+    // (>= 32m away) so they never pop into existence right beside a speeding car.
+    const minSpawnDistM = this.hasInitialSpawn ? Math.min(spawnR * 0.52, 34.0) : 0;
+    const minSpawnDistSq = minSpawnDistM * minSpawnDistM;
     const centerCx = Math.round(camX / this.cellSize);
     const centerCz = Math.round(camZ / this.cellSize);
     const cellRadius = Math.ceil((spawnR + this.swHalf) / this.cellSize);
@@ -685,7 +690,7 @@ export class PedestrianSimulation {
 
           const wp = sidewalkPointToWorld(cellCenterX, cellCenterZ, side, this.laneOffset, along);
           const dSq = (wp.x - camX) * (wp.x - camX) + (wp.z - camZ) * (wp.z - camZ);
-          if (dSq > spawnRSq) continue;
+          if (dSq > spawnRSq || dSq < minSpawnDistSq) continue;
 
           // Keep clear of all sidewalk props and parked cars.
           if (getMinClearanceFromObstacles(wp.x, wp.z, obstacles) < 0.25) continue;
@@ -734,7 +739,8 @@ export class PedestrianSimulation {
           ped.tintIndex = seed % 8;
           ped.animPhase = nextRng(ped);
           ped.ragdollActive = false;
-          ped.fade = 1.0;
+          // Initial populate appears immediately; outer-ring respawns ease in smoothly.
+          ped.fade = this.hasInitialSpawn ? 0.05 : 1.0;
           ped.cameraDistXZ = Math.sqrt(dSq);
           ped.laneOffset = this.laneOffset;
           ped.targetLaneOffset = this.laneOffset;
@@ -746,6 +752,7 @@ export class PedestrianSimulation {
         }
       }
     }
+    this.hasInitialSpawn = true;
   }
 
   private updateHeadingForSidewalk(ped: PedestrianEntity): void {
@@ -940,6 +947,7 @@ export class PedestrianSimulation {
 
       if (ped.crossCooldown > 0) ped.crossCooldown = Math.max(0, ped.crossCooldown - dt);
       if (ped.reverseCooldown > 0) ped.reverseCooldown = Math.max(0, ped.reverseCooldown - dt);
+      if (ped.fade < 1.0) ped.fade = Math.min(1.0, ped.fade + dt * 2.2);
 
       if (ped.state === 'ragdoll') {
         ped.stateTimer -= dt;
@@ -1255,6 +1263,7 @@ export class PedestrianSimulation {
     this.lastCamX = 0;
     this.lastCamY = 2;
     this.lastCamZ = 0;
+    this.hasInitialSpawn = false;
     void this.lastCamX;
     void this.lastCamY;
     void this.lastCamZ;
