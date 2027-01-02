@@ -110,9 +110,9 @@ describe('analyticNightLighting', () => {
       {} as THREE.WebGLRenderer,
     );
     expect(fakeShader.vertexShader).toContain('transformed *= anShrink');
-    // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in default `legacy-warp`).
+    // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in `legacy-warp`).
     expect(fakeShader.fragmentShader).toContain('if ( uRigidLodFade > 0.5 )');
-    expect(fakeShader.fragmentShader).toContain('if ( anPropAlpha <= anPropIgn ) discard;');
+    expect(fakeShader.fragmentShader).toContain('if ( vlShouldDiscard( anPropAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
     mat.dispose();
   });
 
@@ -137,9 +137,9 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('smoothstep( 0.65, 1.0, anLodAlpha )');
     expect(fakeShader.fragmentShader).toContain('mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo )');
     expect(fakeShader.fragmentShader).toContain('mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha )');
-    // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in default `legacy-warp`).
+    // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in `legacy-warp`).
     expect(fakeShader.fragmentShader).toContain('if ( uRigidLodFade > 0.5 )');
-    expect(fakeShader.fragmentShader).toContain('if ( anCombinedAlpha <= anDetailIgn ) discard;');
+    expect(fakeShader.fragmentShader).toContain('if ( vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
     mat.dispose();
   });
 
@@ -301,8 +301,7 @@ describe('analyticNightLighting', () => {
     treeMat.onBeforeCompile(treeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
     expect(treeShader.vertexShader).toContain('if ( uRigidLodFade < 0.5 )');
     expect(treeShader.vertexShader).toContain('vTreeBlend = treeBlend;');
-    expect(treeShader.fragmentShader).toContain('vTreeImpostor < 0.5 && treeIgn < vTreeBlend');
-    expect(treeShader.fragmentShader).toContain('vTreeImpostor > 0.5 && treeIgn >= vTreeBlend');
+    expect(treeShader.fragmentShader).toContain('vlShouldDiscardComplement( vTreeBlend, vlInterleavedGradientNoise( gl_FragCoord.xy ), vTreeImpostor )');
     for (const d of [70, 76, 82, 88, 94, 125, 145, 170]) {
       const rigid = computeTreeLodState(d, 'aaa-rigid', 82, 14);
       expect(rigid.cardScale).toBe(1.0);
@@ -318,7 +317,7 @@ describe('analyticNightLighting', () => {
     carMat.onBeforeCompile(carShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
     expect(carShader.vertexShader).toContain('if ( uRigidLodFade < 0.5 )');
     expect(carShader.vertexShader).toContain('transformed *= carScale;');
-    expect(carShader.fragmentShader).toContain('if ( carAlpha <= carIgn ) discard;');
+    expect(carShader.fragmentShader).toContain('if ( vlShouldDiscard( carAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
 
     // 3. CORE_SHELL remains strictly discard-free.
     const coreMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {

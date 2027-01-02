@@ -2520,7 +2520,7 @@ function animate(now: number): void {
   updateEnvMotionUniforms(now * 0.001);
   environmentalMotion.update(focusPos.x, focusPos.y, focusPos.z, dt);
   pedestrianSystem.setPhysicsWorld(driveController.getJoltWorld());
-  pedestrianSystem.update(focusPos.x, focusPos.y, focusPos.z, dt);
+  pedestrianSystem.update(focusPos.x, focusPos.y, focusPos.z, dt, camera);
   const tImpostorStart = performance.now();
   if (!seamFrozen && horizonImpostors.needsRecenter(focusPos.x, focusPos.z)) {
     // Incremental cell-slot ring pool drains at most 17 KiB of estimated writes/frame,

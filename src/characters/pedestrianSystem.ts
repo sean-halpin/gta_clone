@@ -35,11 +35,20 @@ import {
   PEDESTRIAN_WALK_CLIP_DURATION_S,
   PEDESTRIAN_WALK_CLIP_STRIDE_M,
   PedestrianSimulation,
+  getGroundHeightAtXZ,
   type PedestrianEntity,
   type PedestrianImpactData,
   type PedestrianSimStats,
   type PedestrianVehicleBox,
 } from './pedestrianSimulation';
+import {
+  DEFAULT_FRUSTUM_MARGIN_RAD,
+  DEFAULT_LOD_CROSSFADE_DURATION_S,
+  VISUAL_LIFECYCLE_GLSL,
+  chooseLodTierWithHysteresis,
+  isPointInHorizontalFrustum,
+  type CameraFrustumCone,
+} from '../world/visualLifecycle';
 
 /**
  * Computes the exact `Walk` AnimationAction timeScale so footfalls match ground
@@ -62,7 +71,47 @@ const PEDESTRIAN_TINTS = [
   0xdcdad6, // Neutral ash
 ] as const;
 
-const LOD_HYSTERESIS_M = 3.0;
+const LOD_HYSTERESIS_M = 4.0;
+
+interface PedFadeUniforms {
+  uPedFade: { value: number };
+  uPedLodBlend: { value: number };
+  uPedLodIsIncoming: { value: number };
+}
+
+function attachPedestrianLifecycleShader(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const uniforms: PedFadeUniforms = {
+    uPedFade: { value: 1.0 },
+    uPedLodBlend: { value: 1.0 },
+    uPedLodIsIncoming: { value: 1.0 },
+  };
+  material.userData.pedLifecycleUniforms = uniforms;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uPedFade = uniforms.uPedFade;
+    shader.uniforms.uPedLodBlend = uniforms.uPedLodBlend;
+    shader.uniforms.uPedLodIsIncoming = uniforms.uPedLodIsIncoming;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uPedFade;
+uniform float uPedLodBlend;
+uniform float uPedLodIsIncoming;
+${VISUAL_LIFECYCLE_GLSL}`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+  float pedIgn = vlInterleavedGradientNoise( gl_FragCoord.xy );
+  if ( vlShouldDiscard( uPedFade, pedIgn ) ) discard;
+  if ( vlShouldDiscardComplement( uPedLodBlend, pedIgn, uPedLodIsIncoming ) ) discard;
+}
+#include <opaque_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => 'pedestrian-lifecycle-v1';
+  return material;
+}
 
 interface LoadedLodTemplate {
   lod: PedestrianLodLevel;
@@ -92,6 +141,12 @@ interface PedestrianVisualSlot {
   /** Monotonic timestamp (s) of the last AnimationMixer step for exact elapsed dt. */
   lastMixerUpdateSec: number;
   activeLod: PedestrianLodLevel;
+  /** Outgoing LOD during a complementary in-frustum cross-dissolve, or `-1` when settled. */
+  prevLod: PedestrianLodLevel | -1;
+  /** Cross-dissolve progress `[0..1]`; `1.0` = settled on `activeLod`. */
+  lodTransitionBlend: number;
+  /** Current spawn/despawn dither opacity `[0..1]` (no scaling!). */
+  fadeOpacity: number;
   activeClip: 'idle' | 'walk' | 'ragdoll';
   tintIndex: number;
   inUse: boolean;
@@ -132,6 +187,9 @@ function buildMergedSkinnedLodTemplate(
   sharedMaterial.metalness = Math.min(0.08, sharedMaterial.metalness);
   sharedMaterial.emissive.setHex(0x282e36);
   sharedMaterial.emissiveIntensity = 0.14;
+  sharedMaterial.transparent = false;
+  sharedMaterial.depthWrite = true;
+  attachPedestrianLifecycleShader(sharedMaterial);
   sharedMaterial.needsUpdate = true;
 
   const normalizedGeos: THREE.BufferGeometry[] = [];
@@ -228,15 +286,26 @@ export class PedestrianSystem {
   private readonly tmpLocalQuat = new THREE.Quaternion();
   private readonly tmpDesiredBoneWorldQuat = new THREE.Quaternion();
   private readonly tmpBoneOffset = new THREE.Vector3();
+  private readonly tmpCamDir = new THREE.Vector3();
+  private readonly camConeScratch: CameraFrustumCone = {
+    camX: 0,
+    camZ: 0,
+    fwdX: 0,
+    fwdZ: 1,
+    cosHalfFov: 0.5,
+  };
+  private hasCamCone = false;
   private clockSec = 0;
   private readonly ragdollBodyPos: THREE.Vector3[] = [];
   private readonly ragdollBodyQuat: THREE.Quaternion[] = [];
   private readonly lodCounts: [number, number, number] = [0, 0, 0];
 
+  private readonly cityConfig: CityConfig;
   private joltRef: JoltPhysicsWorld | null = null;
   private visibleDrawSlots = 0;
 
   constructor(cityConfig: CityConfig) {
+    this.cityConfig = cityConfig;
     this.group.name = 'pedestrian-crowd';
     this.simulation = new PedestrianSimulation(cityConfig, {
       enabled: CITY_CONFIG.pedestrians.enabled,
@@ -282,6 +351,7 @@ export class PedestrianSystem {
         this.tintMaterials = PEDESTRIAN_TINTS.map((hex) => {
           const mat = t0.material.clone();
           mat.color.setHex(hex);
+          attachPedestrianLifecycleShader(mat);
           return mat;
         });
 
@@ -364,7 +434,7 @@ export class PedestrianSystem {
     const l2 = buildLod(t2);
     this.group.add(root);
 
-    return {
+    const slot: PedestrianVisualSlot = {
       pedId: -1,
       root,
       lodGroups: [l0.group, l1.group, l2.group],
@@ -379,10 +449,33 @@ export class PedestrianSystem {
       bodyToBoneQuats: [l0.bodyToBoneQuats, l1.bodyToBoneQuats, l2.bodyToBoneQuats],
       lastMixerUpdateSec: 0,
       activeLod: 0,
+      prevLod: -1,
+      lodTransitionBlend: 1.0,
+      fadeOpacity: 1.0,
       activeClip: 'idle',
       tintIndex: 0,
       inUse: false,
     };
+
+    // Per-draw uniform binding without per-entity materials or extra shader programs.
+    for (let l = 0; l < 3; l++) {
+      const mesh = slot.skinnedMeshes[l];
+      const lodIndex = l as PedestrianLodLevel;
+      mesh.onBeforeRender = (_renderer, _scene, _camera, _geometry, mat) => {
+        const u = mat.userData?.pedLifecycleUniforms as PedFadeUniforms | undefined;
+        if (!u) return;
+        u.uPedFade.value = slot.fadeOpacity;
+        if (slot.prevLod !== -1 && slot.lodTransitionBlend < 0.999) {
+          u.uPedLodBlend.value = slot.lodTransitionBlend;
+          u.uPedLodIsIncoming.value = lodIndex === slot.activeLod ? 1.0 : 0.0;
+        } else {
+          u.uPedLodBlend.value = 1.0;
+          u.uPedLodIsIncoming.value = 1.0;
+        }
+      };
+    }
+
+    return slot;
   }
 
   /** Connects/disconnects the active JoltPhysicsWorld (called on Drive Mode toggle). */
@@ -485,17 +578,19 @@ export class PedestrianSystem {
         }
         // Choose exact initial LOD before showing so there is no 1-frame LOD pop.
         const initialLod = this.chooseLod(ped.cameraDistXZ, slot.activeLod);
-        if (initialLod !== slot.activeLod) {
-          slot.lodGroups[slot.activeLod].visible = false;
-          slot.activeLod = initialLod;
-          slot.lodGroups[initialLod].visible = true;
+        for (let l = 0; l < 3; l++) {
+          slot.lodGroups[l].visible = l === initialLod;
         }
+        slot.activeLod = initialLod;
+        slot.prevLod = -1;
+        slot.lodTransitionBlend = 1.0;
+        slot.fadeOpacity = Math.max(0.0, Math.min(1.0, ped.fade));
         // Fully restore rest bone positions (fixes half-underground pelvis) & animation weights (fixes T-pose).
         this.resetSlotPose(slot, desiredClip, ped.animPhase * 2.0);
         slot.root.position.set(ped.x, ped.y, ped.z);
         slot.root.rotation.set(0, ped.yaw, 0);
-        const s = Math.max(0.01, Math.min(1.0, ped.fade));
-        slot.root.scale.set(s, s, s);
+        // Never scale pedestrians on spawn/despawn: preserve rigid proportions & use GPU dither fade.
+        slot.root.scale.set(1, 1, 1);
         slot.root.visible = true;
         this.slotByPedId.set(ped.id, slot);
         this.bubble.register(`ped-${ped.id}`, ped.x, ped.y, ped.z, 0.9);
@@ -510,6 +605,9 @@ export class PedestrianSystem {
     this.bubble.unregister(`ped-${slot.pedId}`);
     slot.inUse = false;
     slot.pedId = -1;
+    slot.prevLod = -1;
+    slot.lodTransitionBlend = 1.0;
+    slot.fadeOpacity = 1.0;
     slot.root.visible = false;
     this.resetSlotPose(slot, 'idle', 0);
   }
@@ -517,19 +615,7 @@ export class PedestrianSystem {
   private chooseLod(distM: number, prev: PedestrianLodLevel): PedestrianLodLevel {
     const l1 = CITY_CONFIG.pedestrians.lod1DistanceM;
     const l2 = Math.max(l1 + 6, CITY_CONFIG.pedestrians.lod2DistanceM);
-    if (prev === 0) {
-      if (distM > l2 + LOD_HYSTERESIS_M) return 2;
-      if (distM > l1 + LOD_HYSTERESIS_M) return 1;
-      return 0;
-    }
-    if (prev === 1) {
-      if (distM < l1 - LOD_HYSTERESIS_M) return 0;
-      if (distM > l2 + LOD_HYSTERESIS_M) return 2;
-      return 1;
-    }
-    if (distM < l1 - LOD_HYSTERESIS_M) return 0;
-    if (distM < l2 - LOD_HYSTERESIS_M) return 1;
-    return 2;
+    return chooseLodTierWithHysteresis(distM, prev, l1, l2, LOD_HYSTERESIS_M);
   }
 
   private syncRagdollBones(slot: PedestrianVisualSlot, ped: PedestrianEntity): void {
@@ -538,12 +624,28 @@ export class PedestrianSystem {
     if (!jolt.getRagdollBodyTransforms(ped.id, this.ragdollBodyPos, this.ragdollBodyQuat)) return;
 
     // Update simulation entity root from pelvis so despawn/chunk checks track ragdoll travel.
+    // Apply a tiny visual safety lift if any limb capsule bottom still touches below ground.
     const pelvisPos = this.ragdollBodyPos[0];
-    this.simulation.syncRagdollRoot(ped.id, pelvisPos.x, pelvisPos.y - 0.94, pelvisPos.z);
+    let liftY = 0;
+    for (let i = 0; i < PEDESTRIAN_RAGDOLL_CONTRACT.length; i++) {
+      const spec = PEDESTRIAN_RAGDOLL_CONTRACT[i];
+      const halfH = Math.max(0.02, spec.lengthM * 0.5);
+      const bp = this.ragdollBodyPos[i];
+      const bq = this.ragdollBodyQuat[i];
+      const upY = 1 - 2 * (bq.x * bq.x + bq.z * bq.z);
+      const bottomY = bp.y - (Math.abs(upY) * halfH + spec.radiusM);
+      const groundY = getGroundHeightAtXZ(bp.x, bp.z, this.cityConfig);
+      if (bottomY < groundY) {
+        const pen = groundY - bottomY;
+        if (pen > liftY) liftY = pen;
+      }
+    }
+    const visualPelvisY = pelvisPos.y + liftY;
+    this.simulation.syncRagdollRoot(ped.id, pelvisPos.x, visualPelvisY - 0.94, pelvisPos.z);
 
     // Keep root position at pelvis with identity rotation; every ragdoll bone (including pelvis)
     // maps 1:1 from its Jolt capsule quaternion using the precomputed rest-pose offset.
-    slot.root.position.set(pelvisPos.x, pelvisPos.y, pelvisPos.z);
+    slot.root.position.set(pelvisPos.x, visualPelvisY, pelvisPos.z);
     slot.root.quaternion.identity();
     slot.root.scale.set(1, 1, 1);
     slot.root.updateMatrixWorld(true);
@@ -585,8 +687,42 @@ export class PedestrianSystem {
   }
 
   /** Per-frame update: simulation, vehicle impacts, Jolt ragdoll syncing, LODs, and mixers. */
-  update(camX: number, camY: number, camZ: number, dtSec: number): void {
+  update(camX: number, camY: number, camZ: number, dtSec: number, camera?: THREE.PerspectiveCamera): void {
     if (this.disposed) return;
+
+    // Update horizontal frustum cone so spawn/despawn/LOD transitions prefer off-screen.
+    if (camera) {
+      camera.getWorldDirection(this.tmpCamDir);
+      const len = Math.hypot(this.tmpCamDir.x, this.tmpCamDir.z);
+      if (len > 1e-4) {
+        const halfV = THREE.MathUtils.degToRad(camera.fov * 0.5);
+        const halfH = Math.atan(Math.tan(halfV) * Math.max(0.5, camera.aspect));
+        const cosHalfFov = Math.cos(Math.min(Math.PI * 0.49, halfH + DEFAULT_FRUSTUM_MARGIN_RAD));
+        const fx = this.tmpCamDir.x / len;
+        const fz = this.tmpCamDir.z / len;
+        this.camConeScratch.camX = camera.position.x;
+        this.camConeScratch.camZ = camera.position.z;
+        this.camConeScratch.fwdX = fx;
+        this.camConeScratch.fwdZ = fz;
+        this.camConeScratch.cosHalfFov = cosHalfFov;
+        this.hasCamCone = true;
+        this.simulation.setCameraFrustum(camera.position.x, camera.position.z, fx, fz, cosHalfFov);
+      } else {
+        this.hasCamCone = false;
+        this.simulation.clearCameraFrustum();
+      }
+    } else {
+      this.hasCamCone = false;
+      this.simulation.clearCameraFrustum();
+    }
+
+    // Feed live player vehicle box to crossing safety check BEFORE stepping simulation.
+    if (this.joltRef) {
+      this.joltRef.getPlayerVehicleBox(this.vehiclesScratch[0]);
+      this.simulation.setVehicles(this.vehiclesScratch);
+    } else {
+      this.simulation.setVehicles([]);
+    }
 
     this.despawnedIdsScratch.length = 0;
     this.simulation.update(camX, camY, camZ, dtSec, this.despawnedIdsScratch);
@@ -599,7 +735,6 @@ export class PedestrianSystem {
 
     // Check player car strikes against active pedestrians when driving.
     if (this.joltRef) {
-      this.joltRef.getPlayerVehicleBox(this.vehiclesScratch[0]);
       this.impactsScratch.length = 0;
       if (this.simulation.checkVehicleImpacts(this.vehiclesScratch, this.impactsScratch) > 0) {
         for (let i = 0; i < this.impactsScratch.length; i++) {
@@ -655,12 +790,43 @@ export class PedestrianSystem {
       if (!slot) continue;
 
       const nextLod = this.chooseLod(ped.cameraDistXZ, slot.activeLod);
+      const inFrustum = this.hasCamCone
+        ? isPointInHorizontalFrustum(ped.x, ped.z, this.camConeScratch, 1.2)
+        : false;
       if (nextLod !== slot.activeLod) {
-        slot.lodGroups[slot.activeLod].visible = false;
-        slot.activeLod = nextLod;
-        slot.lodGroups[nextLod].visible = true;
+        if (inFrustum) {
+          // Complementary GPU dither cross-dissolve (zero gaps, zero scale/morph pop).
+          if (slot.prevLod !== -1 && slot.prevLod !== nextLod) {
+            slot.lodGroups[slot.prevLod].visible = false;
+          }
+          slot.prevLod = slot.activeLod;
+          slot.activeLod = nextLod;
+          slot.lodTransitionBlend = 0.0;
+          slot.lodGroups[slot.prevLod].visible = true;
+          slot.lodGroups[slot.activeLod].visible = true;
+        } else {
+          // Off-screen LOD switches are instantaneous with zero crossfade cost.
+          if (slot.prevLod !== -1) {
+            slot.lodGroups[slot.prevLod].visible = false;
+            slot.prevLod = -1;
+          }
+          slot.lodGroups[slot.activeLod].visible = false;
+          slot.activeLod = nextLod;
+          slot.lodTransitionBlend = 1.0;
+          slot.lodGroups[nextLod].visible = true;
+        }
+      } else if (slot.prevLod !== -1) {
+        slot.lodTransitionBlend = inFrustum
+          ? Math.min(1.0, slot.lodTransitionBlend + Math.max(0, dtSec) / DEFAULT_LOD_CROSSFADE_DURATION_S)
+          : 1.0;
+        if (slot.lodTransitionBlend >= 0.999) {
+          slot.lodGroups[slot.prevLod].visible = false;
+          slot.prevLod = -1;
+          slot.lodTransitionBlend = 1.0;
+        }
       }
       this.lodCounts[nextLod] += 1;
+      slot.fadeOpacity = Math.max(0.0, Math.min(1.0, ped.fade));
 
       if (ped.ragdollActive && this.joltRef) {
         if (slot.activeClip !== 'ragdoll') {
@@ -675,11 +841,10 @@ export class PedestrianSystem {
         continue;
       }
 
-      // Standing / walking / crossing pedestrian.
+      // Standing / walking / crossing pedestrian (rigid scale = 1.0; dither handles fade).
       slot.root.position.set(ped.x, ped.y, ped.z);
       slot.root.rotation.set(0, ped.yaw, 0);
-      const scaleFade = Math.max(0.01, Math.min(1.0, ped.fade));
-      slot.root.scale.set(scaleFade, scaleFade, scaleFade);
+      slot.root.scale.set(1, 1, 1);
 
       const desiredClip: 'idle' | 'walk' = ped.state === 'idle' ? 'idle' : 'walk';
       const idleAct = slot.idleActions[nextLod];
@@ -707,6 +872,9 @@ export class PedestrianSystem {
         const stepDt = Math.max(dtSec, this.clockSec - slot.lastMixerUpdateSec);
         slot.lastMixerUpdateSec = this.clockSec;
         slot.mixers[nextLod].update(Math.min(0.2, stepDt));
+        if (slot.prevLod !== -1) {
+          slot.mixers[slot.prevLod].update(Math.min(0.2, stepDt));
+        }
       }
       visible += 1;
     }

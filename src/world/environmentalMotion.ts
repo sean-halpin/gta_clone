@@ -12,6 +12,7 @@ import { computeTierLayout } from './manhattan/ManhattanBuildingGenerator';
 import { METRIC, createSeededRandom } from './manhattan/types';
 import { hashCell } from './rng';
 import { STREET_ELEVATION } from './streetscape';
+import { VISUAL_LIFECYCLE_GLSL } from './visualLifecycle';
 
 /** Animation kinds stored in `aAnimData.x` for the unified opaque GPU shader. */
 export const ENV_ANIM_KIND = {
@@ -60,20 +61,29 @@ const MAX_OPAQUE_VERTS = 90000;
 const MAX_STEAM_PUFFS = 1200;
 const STEAM_PUFFS_PER_VENT = 5;
 
-const FLAG_COLORS = [
-  0xb22234, // Classic NYC crimson banner
-  0x1d3f72, // Civic navy blue
-  0x2c5e4f, // Heritage forest green
-  0xc9963b, // Warm gold/ochre
-  0x7a2b36, // Burgundy
+interface BannerPalette {
+  field: number;
+  border: number;
+  stripe: number;
+  accent: number;
+}
+
+const BANNER_PALETTES: readonly BannerPalette[] = [
+  { field: 0x1d365c, border: 0x13223b, stripe: 0xc2b69c, accent: 0xb58d3d }, // Lincoln Center navy & gold
+  { field: 0x7d232f, border: 0x54151e, stripe: 0xc9bfa8, accent: 0xc29b48 }, // Fifth Ave crimson & cream
+  { field: 0x244a3d, border: 0x173028, stripe: 0xc6bba4, accent: 0xb08a41 }, // Bryant Park forest & parchment
+  { field: 0x2e3540, border: 0x1e232b, stripe: 0xbab3a3, accent: 0xb5843a }, // Midtown slate & brass
+  { field: 0x5c2432, border: 0x3b1620, stripe: 0xc7bba6, accent: 0xc09b4a }, // Museum burgundy & ivory
 ];
 
+const FLAG_COLORS = BANNER_PALETTES.map((p) => p.field);
+
 const AWNING_COLORS = [
-  0x2b3d38, // Deep forest green
-  0x7c2e2a, // Classic burgundy
-  0x1f3652, // Navy canvas
-  0x3d3834, // Charcoal slate
-  0x6b4d2a, // Warm bronze tan
+  0x244239, // Deep forest green
+  0x702725, // Classic burgundy
+  0x1c314c, // Navy canvas
+  0x363432, // Charcoal slate
+  0x614626, // Warm bronze tan
 ];
 
 const LITTER_COLORS = [
@@ -269,7 +279,10 @@ class GeometryWriter {
     }
   }
 
-  /** Builds a flagpole + subdivided waving flag cloth pinned cleanly along the mast edge. */
+  /**
+   * Builds a well-mounted NYC banner bracket + subdivided folded fabric banner
+   * with classic border/stripe/emblem vertex-color design and restrained wind motion.
+   */
   pushFlagAssembly(
     baseX: number,
     baseY: number,
@@ -284,75 +297,184 @@ class GeometryWriter {
   ): void {
     const dirX = Math.cos(yaw);
     const dirZ = Math.sin(yaw);
+    const perpX = -dirZ;
+    const perpZ = dirX;
+    const palette =
+      BANNER_PALETTES.find((p) => p.field === hex) ??
+      BANNER_PALETTES[Math.floor(seed * BANNER_PALETTES.length) % BANNER_PALETTES.length];
+
     if (wallMounted) {
-      // Diagonal bracket strut anchored flush to the building wall at baseX/baseZ
-      this.pushBox(baseX + dirX * 0.22, baseY, baseZ + dirZ * 0.22, Math.abs(dirX) * 0.5 + 0.08, 0.08, Math.abs(dirZ) * 0.5 + 0.08, 0x2c3035, ENV_ANIM_KIND.STATIC, seed, baseX, baseY, baseZ);
-      this.pushBox(baseX + dirX * (poleHeight * 0.5), baseY + 0.06, baseZ + dirZ * (poleHeight * 0.5), Math.abs(dirX) * poleHeight + 0.05, 0.05, Math.abs(dirZ) * poleHeight + 0.05, 0x454b52, ENV_ANIM_KIND.STATIC, seed, baseX, baseY, baseZ);
-    } else {
-      // Vertical rooftop mast anchored cleanly on the roof slab
-      this.pushBox(baseX, baseY + 0.12, baseZ, 0.34, 0.24, 0.34, 0x35393e, ENV_ANIM_KIND.STATIC, seed, baseX, baseY, baseZ);
-      this.pushBox(baseX, baseY + poleHeight * 0.5, baseZ, 0.08, poleHeight, 0.08, 0x707780, ENV_ANIM_KIND.STATIC, seed, baseX, baseY, baseZ);
+      // Flush wrought-iron wall escutcheon plate + clean horizontal upper/lower crossbars
+      // with forged collars and finial caps (zero awkward diagonal pole).
+      const plateH = flagH + 0.34;
+      const topY = baseY + 0.04;
+      const botY = topY - flagH - 0.14;
+      const midY = (topY + botY) * 0.5;
+      const armLen = poleHeight * 0.88;
+      const axisX = Math.abs(dirX) > 0.5;
+
+      // Wall mounting plate
+      this.pushBox(baseX + dirX * 0.03, midY, baseZ + dirZ * 0.03, axisX ? 0.05 : 0.14, plateH, axisX ? 0.14 : 0.05, 0x22262b, ENV_ANIM_KIND.STATIC, seed, baseX, midY, baseZ);
+      // Forged wall collars
+      this.pushBox(baseX + dirX * 0.06, topY, baseZ + dirZ * 0.06, axisX ? 0.08 : 0.18, 0.12, axisX ? 0.18 : 0.08, 0x2e3338, ENV_ANIM_KIND.STATIC, seed, baseX, topY, baseZ);
+      this.pushBox(baseX + dirX * 0.06, botY, baseZ + dirZ * 0.06, axisX ? 0.08 : 0.18, 0.12, axisX ? 0.18 : 0.08, 0x2e3338, ENV_ANIM_KIND.STATIC, seed, baseX, botY, baseZ);
+      // Upper horizontal crossbar + finial cap
+      this.pushBox(baseX + dirX * (armLen * 0.5), topY, baseZ + dirZ * (armLen * 0.5), axisX ? armLen : 0.05, 0.05, axisX ? 0.05 : armLen, 0x353b42, ENV_ANIM_KIND.STATIC, seed, baseX, topY, baseZ);
+      this.pushBox(baseX + dirX * (armLen + 0.04), topY, baseZ + dirZ * (armLen + 0.04), 0.08, 0.08, 0.08, 0x8f7438, ENV_ANIM_KIND.STATIC, seed, baseX, topY, baseZ);
+      // Lower horizontal stabilizer rod + finial cap
+      this.pushBox(baseX + dirX * (armLen * 0.5), botY, baseZ + dirZ * (armLen * 0.5), axisX ? armLen : 0.04, 0.04, axisX ? 0.04 : armLen, 0x353b42, ENV_ANIM_KIND.STATIC, seed, baseX, botY, baseZ);
+      this.pushBox(baseX + dirX * (armLen + 0.03), botY, baseZ + dirZ * (armLen + 0.03), 0.065, 0.065, 0.065, 0x8f7438, ENV_ANIM_KIND.STATIC, seed, baseX, botY, baseZ);
+
+      // Subdivided vertical banner cloth with restrained folds + crisp NYC pattern.
+      const segsU = 6;
+      const segsV = 6;
+      const spanStart = 0.22;
+      const spanEnd = armLen - 0.08;
+      const anchorX = baseX + dirX * ((spanStart + spanEnd) * 0.5);
+      const anchorY = topY - 0.03;
+      const anchorZ = baseZ + dirZ * ((spanStart + spanEnd) * 0.5);
+
+      const sampleColor = (u: number, v: number): number => {
+        if (u < 0.14 || u > 0.86 || v < 0.08 || v > 0.92) return palette.border;
+        if ((v > 0.16 && v < 0.23) || (v > 0.77 && v < 0.84)) return palette.stripe;
+        const dx = (u - 0.5) * 1.1;
+        const dy = (v - 0.5) * 1.5;
+        if (Math.abs(dx) + Math.abs(dy) < 0.28) return palette.accent;
+        return palette.field;
+      };
+      const samplePt = (u: number, v: number): [number, number, number] => {
+        const d = spanStart + u * (spanEnd - spanStart);
+        const fold = Math.sin(u * Math.PI * 2.5) * 0.028 * Math.sin(v * Math.PI);
+        return [
+          baseX + dirX * d + perpX * fold,
+          anchorY - v * flagH,
+          baseZ + dirZ * d + perpZ * fold,
+        ];
+      };
+
+      for (let iu = 0; iu < segsU; iu++) {
+        const u0 = iu / segsU;
+        const u1 = (iu + 1) / segsU;
+        for (let iv = 0; iv < segsV; iv++) {
+          const v0 = iv / segsV;
+          const v1 = (iv + 1) / segsV;
+          const p00 = samplePt(u0, v0);
+          const p10 = samplePt(u1, v0);
+          const p11 = samplePt(u1, v1);
+          const p01 = samplePt(u0, v1);
+          const col = sampleColor((u0 + u1) * 0.5, (v0 + v1) * 0.5);
+          const sh0 = 0.96 - v0 * 0.10 + Math.sin(u0 * Math.PI * 2.5) * 0.06;
+          const sh1 = 0.96 - v1 * 0.10 + Math.sin(u1 * Math.PI * 2.5) * 0.06;
+          // Pinned gently along top and bottom bars (max sway in middle belly).
+          const w0 = Math.sin(v0 * Math.PI) * 0.55;
+          const w1 = Math.sin(v1 * Math.PI) * 0.55;
+          this.pushTri(p00[0], p00[1], p00[2], p10[0], p10[1], p10[2], p11[0], p11[1], p11[2], col, ENV_ANIM_KIND.FLAG, w0, w0, w1, seed, flagW, anchorX, anchorY, anchorZ, sh0, sh0, sh1);
+          this.pushTri(p00[0], p00[1], p00[2], p11[0], p11[1], p11[2], p01[0], p01[1], p01[2], col, ENV_ANIM_KIND.FLAG, w0, w1, w1, seed, flagW, anchorX, anchorY, anchorZ, sh0, sh1, sh1);
+        }
+      }
+      return;
     }
 
-    const segsX = 5;
-    const segsY = 2;
-    const anchorX = wallMounted ? baseX + dirX * poleHeight : baseX;
-    const anchorY = wallMounted ? baseY + 0.02 : baseY + poleHeight - flagH * 0.5;
-    const anchorZ = wallMounted ? baseZ + dirZ * poleHeight : baseZ;
+    // Rooftop flagpole: stepped cast-iron flange base, slender mast, brass finial ball, halyard collar.
+    this.pushBox(baseX, baseY + 0.09, baseZ, 0.44, 0.18, 0.44, 0x2c3036, ENV_ANIM_KIND.STATIC, seed, baseX, baseY, baseZ);
+    this.pushBox(baseX, baseY + 0.24, baseZ, 0.26, 0.14, 0.26, 0x3b4047, ENV_ANIM_KIND.STATIC, seed, baseX, baseY, baseZ);
+    this.pushBox(baseX, baseY + poleHeight * 0.5, baseZ, 0.075, poleHeight, 0.075, 0x737b85, ENV_ANIM_KIND.STATIC, seed, baseX, baseY, baseZ);
+    this.pushBox(baseX, baseY + poleHeight + 0.08, baseZ, 0.14, 0.14, 0.14, 0xb89444, ENV_ANIM_KIND.STATIC, seed, baseX, baseY + poleHeight, baseZ);
 
-    // Orient cloth streaming outward along (dirX, 0, dirZ)
+    const segsX = 6;
+    const segsY = 4;
+    const anchorX = baseX;
+    const anchorY = baseY + poleHeight - flagH * 0.54;
+    const anchorZ = baseZ;
+
+    // Classic designed tri-band rooftop flag pinned cleanly at mast (u = 0).
     for (let ix = 0; ix < segsX; ix++) {
       const u0 = ix / segsX;
       const u1 = (ix + 1) / segsX;
+      const um = (u0 + u1) * 0.5;
       for (let iy = 0; iy < segsY; iy++) {
         const v0 = iy / segsY;
         const v1 = (iy + 1) / segsY;
-        const y0 = wallMounted ? anchorY - u0 * flagH : anchorY + (v0 - 0.5) * flagH;
-        const y1 = wallMounted ? anchorY - u1 * flagH : anchorY + (v1 - 0.5) * flagH;
-        const p0x = wallMounted ? baseX + dirX * (poleHeight * 0.25 + v0 * (poleHeight * 0.72)) : anchorX + dirX * (u0 * flagW);
-        const p0z = wallMounted ? baseZ + dirZ * (poleHeight * 0.25 + v0 * (poleHeight * 0.72)) : anchorZ + dirZ * (u0 * flagW);
-        const p1x = wallMounted ? baseX + dirX * (poleHeight * 0.25 + v1 * (poleHeight * 0.72)) : anchorX + dirX * (u1 * flagW);
-        const p1z = wallMounted ? baseZ + dirZ * (poleHeight * 0.25 + v1 * (poleHeight * 0.72)) : anchorZ + dirZ * (u1 * flagW);
-
-        if (wallMounted) {
-          // Vertical banner pinned at top edge along horizontal pole
-          const x00 = baseX + dirX * (poleHeight * 0.25 + u0 * (poleHeight * 0.72));
-          const z00 = baseZ + dirZ * (poleHeight * 0.25 + u0 * (poleHeight * 0.72));
-          const x10 = baseX + dirX * (poleHeight * 0.25 + u1 * (poleHeight * 0.72));
-          const z10 = baseZ + dirZ * (poleHeight * 0.25 + u1 * (poleHeight * 0.72));
-          const by0 = anchorY - v0 * flagH;
-          const by1 = anchorY - v1 * flagH;
-          this.pushTri(x00, by0, z00, x10, by0, z10, x10, by1, z10, hex, ENV_ANIM_KIND.FLAG, v0, v0, v1, seed, flagW, anchorX, anchorY, anchorZ, 1.0 - v0 * 0.14, 1.0 - v0 * 0.14, 1.0 - v1 * 0.14);
-          this.pushTri(x00, by0, z00, x10, by1, z10, x00, by1, z00, hex, ENV_ANIM_KIND.FLAG, v0, v1, v1, seed, flagW, anchorX, anchorY, anchorZ, 1.0 - v0 * 0.14, 1.0 - v1 * 0.14, 1.0 - v1 * 0.14);
-        } else {
-          // Rooftop horizontal flag pinned at mast (u = 0)
-          const sh0 = 0.90 + u0 * 0.14;
-          const sh1 = 0.90 + u1 * 0.14;
-          this.pushTri(p0x, y0, p0z, p1x, y0, p1z, p1x, y1, p1z, hex, ENV_ANIM_KIND.FLAG, u0, u1, u1, seed, flagW, anchorX, anchorY, anchorZ, sh0, sh1, sh1);
-          this.pushTri(p0x, y0, p0z, p1x, y1, p1z, p0x, y1, p0z, hex, ENV_ANIM_KIND.FLAG, u0, u1, u0, seed, flagW, anchorX, anchorY, anchorZ, sh0, sh1, sh0);
-        }
+        const vm = (v0 + v1) * 0.5;
+        const f0 = Math.sin(u0 * Math.PI * 2.0) * 0.04 * u0;
+        const f1 = Math.sin(u1 * Math.PI * 2.0) * 0.04 * u1;
+        const y0 = anchorY + (v0 - 0.5) * flagH;
+        const y1 = anchorY + (v1 - 0.5) * flagH;
+        const p0x = anchorX + dirX * (u0 * flagW) + perpX * f0;
+        const p0z = anchorZ + dirZ * (u0 * flagW) + perpZ * f0;
+        const p1x = anchorX + dirX * (u1 * flagW) + perpX * f1;
+        const p1z = anchorZ + dirZ * (u1 * flagW) + perpZ * f1;
+        const col =
+          um < 0.34
+            ? palette.field
+            : um < 0.66
+              ? palette.stripe
+              : palette.accent;
+        const sh0 = 0.90 + u0 * 0.12 + (vm > 0.4 && vm < 0.6 ? 0.04 : 0);
+        const sh1 = 0.90 + u1 * 0.12 + (vm > 0.4 && vm < 0.6 ? 0.04 : 0);
+        this.pushTri(p0x, y0, p0z, p1x, y0, p1z, p1x, y1, p1z, col, ENV_ANIM_KIND.FLAG, u0, u1, u1, seed, flagW, anchorX, anchorY, anchorZ, sh0, sh1, sh1);
+        this.pushTri(p0x, y0, p0z, p1x, y1, p1z, p0x, y1, p0z, col, ENV_ANIM_KIND.FLAG, u0, u1, u0, seed, flagW, anchorX, anchorY, anchorZ, sh0, sh1, sh0);
       }
     }
   }
 
-  /** Builds a wrought-iron wall bracket with a gently swaying hanging storefront pennant/awning tab. */
+  /** Builds a sleek wrought-iron wall bracket with a bordered, folded hanging storefront pennant. */
   pushAwningValance(cx: number, topY: number, cz: number, length: number, dropH: number, outX: number, outZ: number, hex: number, seed: number): void {
-    // Horizontal wrought-iron mounting arm + bracket collar anchored flush to the building wall.
-    const armLen = length;
     const axisX = Math.abs(outZ) > 0.5;
-    const w = axisX ? 0.06 : armLen;
-    const d = axisX ? armLen : 0.06;
-    const midX = cx + outX * (armLen * 0.5);
-    const midZ = cz + outZ * (armLen * 0.5);
-    this.pushBox(midX, topY, midZ, w, 0.05, d, 0x262a2e, ENV_ANIM_KIND.STATIC, seed, cx, topY, cz);
-    this.pushBox(cx + outX * 0.04, topY - 0.04, cz + outZ * 0.04, axisX ? 0.14 : 0.08, 0.18, axisX ? 0.08 : 0.14, 0x262a2e, ENV_ANIM_KIND.STATIC, seed, cx, topY, cz);
-    // Hanging fabric pennant pinned along the iron bar (param = 0 top, 1 bottom).
-    const px0 = cx + outX * 0.14;
-    const pz0 = cz + outZ * 0.14;
-    const px1 = cx + outX * (armLen - 0.06);
-    const pz1 = cz + outZ * (armLen - 0.06);
-    this.pushTri(px0, topY - 0.03, pz0, px1, topY - 0.03, pz1, px1, topY - 0.03 - dropH, pz1, hex, ENV_ANIM_KIND.AWNING, 0, 0, 1, seed, armLen, cx, topY, cz, 1.0, 1.0, 0.78);
-    this.pushTri(px0, topY - 0.03, pz0, px1, topY - 0.03 - dropH, pz1, px0, topY - 0.03 - dropH, pz0, hex, ENV_ANIM_KIND.AWNING, 0, 1, 1, seed, armLen, cx, topY, cz, 1.0, 0.78, 0.78);
+    const w = axisX ? 0.05 : length;
+    const d = axisX ? length : 0.05;
+    const perpX = -outZ;
+    const perpZ = outX;
+    const midX = cx + outX * (length * 0.5);
+    const midZ = cz + outZ * (length * 0.5);
+    const palette =
+      BANNER_PALETTES.find((p) => p.field === hex) ??
+      BANNER_PALETTES[Math.floor(seed * BANNER_PALETTES.length) % BANNER_PALETTES.length];
+
+    // Forged wall plate, horizontal rod, and brass finial tip.
+    this.pushBox(cx + outX * 0.03, topY - 0.02, cz + outZ * 0.03, axisX ? 0.14 : 0.06, 0.22, axisX ? 0.06 : 0.14, 0x22262b, ENV_ANIM_KIND.STATIC, seed, cx, topY, cz);
+    this.pushBox(midX, topY, midZ, w, 0.045, d, 0x31363c, ENV_ANIM_KIND.STATIC, seed, cx, topY, cz);
+    this.pushBox(cx + outX * (length + 0.03), topY, cz + outZ * (length + 0.03), 0.07, 0.07, 0.07, 0x9c7f3f, ENV_ANIM_KIND.STATIC, seed, cx, topY, cz);
+
+    // Subdivided designed hanging pennant with vertical folds & gentle swallowtail notch.
+    const segsU = 4;
+    const segsV = 3;
+    const dStart = 0.14;
+    const dEnd = length - 0.07;
+    const pt = (u: number, v: number): [number, number, number] => {
+      const dist = dStart + u * (dEnd - dStart);
+      const notch = v > 0.7 ? (1 - Math.abs(u - 0.5) * 2) * 0.10 * ((v - 0.7) / 0.3) : 0;
+      const fold = Math.sin(u * Math.PI * 2.0) * 0.014 * v;
+      return [
+        cx + outX * dist + perpX * fold,
+        topY - 0.03 - v * dropH + notch,
+        cz + outZ * dist + perpZ * fold,
+      ];
+    };
+    for (let iu = 0; iu < segsU; iu++) {
+      const u0 = iu / segsU;
+      const u1 = (iu + 1) / segsU;
+      const um = (u0 + u1) * 0.5;
+      for (let iv = 0; iv < segsV; iv++) {
+        const v0 = iv / segsV;
+        const v1 = (iv + 1) / segsV;
+        const vm = (v0 + v1) * 0.5;
+        const col =
+          um < 0.25 || um > 0.75 || vm > 0.75
+            ? palette.border
+            : vm < 0.35
+              ? palette.stripe
+              : palette.field;
+        const p00 = pt(u0, v0);
+        const p10 = pt(u1, v0);
+        const p11 = pt(u1, v1);
+        const p01 = pt(u0, v1);
+        const sh0 = 0.98 - v0 * 0.12;
+        const sh1 = 0.98 - v1 * 0.12;
+        this.pushTri(p00[0], p00[1], p00[2], p10[0], p10[1], p10[2], p11[0], p11[1], p11[2], col, ENV_ANIM_KIND.AWNING, v0, v0, v1, seed, length, cx, topY, cz, sh0, sh0, sh1);
+        this.pushTri(p00[0], p00[1], p00[2], p11[0], p11[1], p11[2], p01[0], p01[1], p01[2], col, ENV_ANIM_KIND.AWNING, v0, v1, v1, seed, length, cx, topY, cz, sh0, sh1, sh1);
+      }
+    }
   }
 
   /** Builds one small folded-paper litter scrap drifting above the sidewalk/gutter. */
@@ -555,9 +677,11 @@ const OPAQUE_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
   varying float vFogDepth;
+  varying float vEnvAlpha;
 
   void main() {
     vColor = color;
+    vEnvAlpha = 1.0;
     vec3 pos = position;
     vec3 norm = normal;
 
@@ -571,18 +695,18 @@ const OPAQUE_VERTEX_SHADER = /* glsl */ `
     float nearMask = 1.0 - smoothstep(uNearRadius, uMidRadius, dist);
     float wind = max(0.05, uWindStrength);
 
-    // 1 = Fluttering flag cloth
+    // 1 = Fluttering flag / mounted banner cloth (restrained architectural ripple)
     if (kind > 0.5 && kind < 1.5) {
       if (uFlagsEnabled > 0.5 && activeMask > 0.001) {
         float phase = seed * 6.2831853;
         float gust = 0.65 + 0.35 * sin(uTime * 0.55 + phase * 1.7);
-        float w1 = sin(uTime * (5.2 + seed * 1.6) - param * 5.8 + phase);
-        float w2 = sin(uTime * (9.7 + seed * 2.1) - param * 10.5 + phase * 2.3) * nearMask;
-        float amp = param * param * (0.14 + 0.12 * wind) * gust * activeMask;
+        float w1 = sin(uTime * (4.2 + seed * 1.4) - param * 5.2 + phase);
+        float w2 = sin(uTime * (8.1 + seed * 1.8) - param * 9.0 + phase * 2.3) * nearMask;
+        float amp = param * param * (0.045 + 0.055 * wind) * gust * activeMask;
         vec2 perp = vec2(-uWindDir.y, uWindDir.x);
-        float disp = (w1 + 0.35 * w2) * amp;
+        float disp = (w1 + 0.30 * w2) * amp;
         pos.xz += perp * disp;
-        pos.y += sin(uTime * 3.8 - param * 3.0 + phase) * amp * 0.18;
+        pos.y += sin(uTime * 3.1 - param * 2.6 + phase) * amp * 0.12;
       }
     }
     // 2 = Swaying storefront awning valance
@@ -609,10 +733,12 @@ const OPAQUE_VERTEX_SHADER = /* glsl */ `
       norm.x = rn.x * cs - rn.y * sn;
       norm.z = rn.x * sn + rn.y * cs;
     }
-    // 4 = Drifting street litter
+    // 4 = Drifting street litter (full rigid silhouette with GPU dithered distance fade)
     else if (kind > 3.5 && kind < 4.5) {
-      float litterKeep = step(seed, uLitterDensity) * uLitterEnabled * (1.0 - smoothstep(uMidRadius * 0.75, uMidRadius, dist));
-      if (litterKeep < 0.5) {
+      float litterActive = step(seed, uLitterDensity) * uLitterEnabled;
+      float litterAlpha = litterActive * (1.0 - smoothstep(uMidRadius * 0.72, uMidRadius, dist));
+      vEnvAlpha = litterAlpha;
+      if (litterAlpha <= 0.001) {
         pos = aPivot;
       } else {
         float t = uTime * (0.38 + seed * 0.22) * (0.6 + 0.5 * wind) + seed * 6.2831853;
@@ -630,16 +756,18 @@ const OPAQUE_VERTEX_SHADER = /* glsl */ `
         // Gentle street-canyon eddy curl
         vec3 drift = vec3(
           sin(t * 0.9) * 1.35 + uWindDir.x * sin(t * 0.35) * 1.2,
-          abs(sin(t * 1.25)) * (0.28 + 0.25 * wind) * litterKeep,
+          abs(sin(t * 1.25)) * (0.28 + 0.25 * wind) * litterActive,
           cos(t * 0.75) * 1.35 + uWindDir.y * sin(t * 0.35) * 1.2
         );
         pos = aPivot + rel + drift;
       }
     }
-    // 5 = Soaring rooftop birds
+    // 5 = Soaring rooftop birds (full rigid silhouette with GPU dithered distance fade)
     else if (kind > 4.5 && kind < 5.5) {
-      float birdKeep = step(seed, uBirdDensity) * uBirdsEnabled * activeMask;
-      if (birdKeep < 0.01) {
+      float birdActive = step(seed, uBirdDensity) * uBirdsEnabled;
+      float birdAlpha = birdActive * activeMask;
+      vEnvAlpha = birdAlpha;
+      if (birdAlpha <= 0.001) {
         pos = aPivot;
       } else {
         float orbitSpeed = (0.14 + seed * 0.08) * (0.85 + 0.15 * wind);
@@ -679,8 +807,12 @@ const OPAQUE_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
   varying float vFogDepth;
+  varying float vEnvAlpha;
+
+  ${VISUAL_LIFECYCLE_GLSL}
 
   void main() {
+    if ( vlShouldDiscard( vEnvAlpha, vlInterleavedGradientNoise( gl_FragCoord.xy ) ) ) discard;
     vec3 n = normalize(gl_FrontFacing ? vWorldNormal : -vWorldNormal);
     float ndl = max(0.0, dot(n, normalize(uSunDir)));
     float hemi = 0.5 + 0.5 * n.y;

@@ -13,6 +13,7 @@ import {
   TREE_OUTER_FADE_INNER_M,
   TREE_OUTER_FADE_OUTER_M,
 } from '../world/lodTransitions';
+import { VISUAL_LIFECYCLE_GLSL } from '../world/visualLifecycle';
 
 /**
  * Shared chunk visibility uniform array (`vec4[64]` packing 256 chunk slots)
@@ -531,6 +532,7 @@ const FRAGMENT_PARS = /* glsl */ `
   varying float vAnalyticFogDepth;
   varying float vDetailArrival;
   ${BAYER_4X4_GLSL}
+  ${VISUAL_LIFECYCLE_GLSL}
   ${SHARED_HEIGHT_FOG_GLSL}
   ${ATMOSPHERE_FOG_GLSL}
   ${CITY_CLOUD_SHADOW_GLSL}
@@ -579,8 +581,7 @@ const RIGID_PROP_SHRINK_DISCARD_FRAGMENT = /* glsl */ `
       1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anPropFadeDist ),
       vDetailArrival
     );
-    float anPropIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-    if ( anPropAlpha <= anPropIgn ) discard;
+    if ( vlShouldDiscard( anPropAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
   }
 `;
 
@@ -630,8 +631,7 @@ const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
     float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
     if ( uRigidLodFade > 0.5 ) {
       float anCombinedAlpha = min( anLodAlpha, vDetailArrival );
-      float anDetailIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-      if ( anCombinedAlpha <= anDetailIgn ) discard;
+      if ( vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
       // Gently attenuate grazing highlights while dissolving in so bloom never flashes.
       outgoingLight *= mix( 0.72, 1.0, anCombinedAlpha );
     } else {
@@ -648,8 +648,8 @@ const TREE_EXTENDED_FADE_FRAGMENT = /* glsl */ `
     float anCamDist = length( vAnalyticWorldPos - uGameplayCameraPos );
     float anLodAlpha = 1.0 - smoothstep( ${TREE_OUTER_FADE_INNER_M.toFixed(1)}, ${TREE_OUTER_FADE_OUTER_M.toFixed(1)}, anCamDist );
     if ( uRigidLodFade > 0.5 ) {
-      float anDetailIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-      if ( anLodAlpha <= anDetailIgn ) discard;
+      float anCombinedAlpha = min( anLodAlpha, vDetailArrival );
+      if ( vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
     } else {
       float anFadeRadiance = mix( uDetailFadeBrightnessFloor, 1.0, smoothstep( 0.65, 1.0, anLodAlpha ) );
       vec3 anFadeAnchor = mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo );
@@ -725,10 +725,8 @@ const TREE_FRAGMENT_PARS = /* glsl */ `
 
 const TREE_RIGID_CROSSFADE_FRAGMENT = /* glsl */ `
   if ( uRigidLodFade > 0.5 && uTreeImpostorEnabled > 0.5 ) {
-    float treeIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
     // Complementary rigid screen-door cross-dissolve: zero gaps, zero double-darkened overlap, zero scale warp.
-    if ( vTreeImpostor < 0.5 && treeIgn < vTreeBlend ) discard;
-    if ( vTreeImpostor > 0.5 && treeIgn >= vTreeBlend ) discard;
+    if ( vlShouldDiscardComplement( vTreeBlend, vlInterleavedGradientNoise( gl_FragCoord.xy ), vTreeImpostor ) ) discard;
   }
 `;
 
