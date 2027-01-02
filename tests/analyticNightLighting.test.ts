@@ -112,7 +112,7 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.vertexShader).toContain('transformed *= anShrink');
     // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in `legacy-warp`).
     expect(fakeShader.fragmentShader).toContain('if ( uRigidLodFade > 0.5 )');
-    expect(fakeShader.fragmentShader).toContain('if ( vlShouldDiscard( anPropAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
+    expect(fakeShader.fragmentShader).toContain('if ( anPropAlpha < 0.999 && vlShouldDiscard( anPropAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
     mat.dispose();
   });
 
@@ -139,7 +139,7 @@ describe('analyticNightLighting', () => {
     expect(fakeShader.fragmentShader).toContain('mix( anFadeAnchor, outgoingLight * anFadeRadiance, anLodAlpha )');
     // Fragment discard is strictly gated behind `uRigidLodFade > 0.5` (inactive in `legacy-warp`).
     expect(fakeShader.fragmentShader).toContain('if ( uRigidLodFade > 0.5 )');
-    expect(fakeShader.fragmentShader).toContain('if ( vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
+    expect(fakeShader.fragmentShader).toContain('if ( anCombinedAlpha < 0.999 && vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
     mat.dispose();
   });
 
@@ -317,7 +317,7 @@ describe('analyticNightLighting', () => {
     carMat.onBeforeCompile(carShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
     expect(carShader.vertexShader).toContain('if ( uRigidLodFade < 0.5 )');
     expect(carShader.vertexShader).toContain('transformed *= carScale;');
-    expect(carShader.fragmentShader).toContain('if ( vlShouldDiscard( carAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
+    expect(carShader.fragmentShader).toContain('if ( carAlpha < 0.999 && vlShouldDiscard( carAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;');
 
     // 3. CORE_SHELL remains strictly discard-free.
     const coreMat = injectAnalyticNightLighting(new THREE.MeshStandardMaterial(), {

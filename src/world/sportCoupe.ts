@@ -974,7 +974,7 @@ export function createSportCoupeMaterial(): THREE.MeshStandardMaterial {
         `#include <color_fragment>
         if ( uRigidLodFade > 0.5 ) {
           float carAlpha = 1.0 - smoothstep( max( 20.0, uCarFadeDistance - 40.0 ), uCarFadeDistance, vCarOriginDist );
-          if ( vlShouldDiscard( carAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
+          if ( carAlpha < 0.999 && vlShouldDiscard( carAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
         }
         if ( vCarPart < 0.5 ) {
           // Rich metallic basecoat with subtle lower-rocker, wheel-arch & panel-seam crevice darkening.

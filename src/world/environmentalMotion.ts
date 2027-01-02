@@ -812,7 +812,7 @@ const OPAQUE_FRAGMENT_SHADER = /* glsl */ `
   ${VISUAL_LIFECYCLE_GLSL}
 
   void main() {
-    if ( vlShouldDiscard( vEnvAlpha, vlInterleavedGradientNoise( gl_FragCoord.xy ) ) ) discard;
+    if ( vEnvAlpha < 0.999 && vlShouldDiscard( vEnvAlpha, vlInterleavedGradientNoise( gl_FragCoord.xy ) ) ) discard;
     vec3 n = normalize(gl_FrontFacing ? vWorldNormal : -vWorldNormal);
     float ndl = max(0.0, dot(n, normalize(uSunDir)));
     float hemi = 0.5 + 0.5 * n.y;

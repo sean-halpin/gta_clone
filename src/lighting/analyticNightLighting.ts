@@ -581,7 +581,7 @@ const RIGID_PROP_SHRINK_DISCARD_FRAGMENT = /* glsl */ `
       1.0 - smoothstep( ${SMALL_PROP_FADE_INNER_M.toFixed(1)}, ${SMALL_PROP_FADE_OUTER_M.toFixed(1)}, anPropFadeDist ),
       vDetailArrival
     );
-    if ( vlShouldDiscard( anPropAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
+    if ( anPropAlpha < 0.999 && vlShouldDiscard( anPropAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
   }
 `;
 
@@ -631,7 +631,7 @@ const OPAQUE_DETAIL_FADE_FRAGMENT = /* glsl */ `
     float anLodAlpha = 1.0 - smoothstep( uDetailFadeNear, uDetailFadeFar, anCamDist );
     if ( uRigidLodFade > 0.5 ) {
       float anCombinedAlpha = min( anLodAlpha, vDetailArrival );
-      if ( vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
+      if ( anCombinedAlpha < 0.999 && vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
       // Gently attenuate grazing highlights while dissolving in so bloom never flashes.
       outgoingLight *= mix( 0.72, 1.0, anCombinedAlpha );
     } else {
@@ -649,7 +649,7 @@ const TREE_EXTENDED_FADE_FRAGMENT = /* glsl */ `
     float anLodAlpha = 1.0 - smoothstep( ${TREE_OUTER_FADE_INNER_M.toFixed(1)}, ${TREE_OUTER_FADE_OUTER_M.toFixed(1)}, anCamDist );
     if ( uRigidLodFade > 0.5 ) {
       float anCombinedAlpha = min( anLodAlpha, vDetailArrival );
-      if ( vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
+      if ( anCombinedAlpha < 0.999 && vlShouldDiscard( anCombinedAlpha, vlWorldThreshold( vAnalyticWorldPos ) ) ) discard;
     } else {
       float anFadeRadiance = mix( uDetailFadeBrightnessFloor, 1.0, smoothstep( 0.65, 1.0, anLodAlpha ) );
       vec3 anFadeAnchor = mix( uAnDetailFadeColor, diffuseColor.rgb, uAnDetailFadeUseAlbedo );
@@ -724,7 +724,7 @@ const TREE_FRAGMENT_PARS = /* glsl */ `
 `;
 
 const TREE_RIGID_CROSSFADE_FRAGMENT = /* glsl */ `
-  if ( uRigidLodFade > 0.5 && uTreeImpostorEnabled > 0.5 ) {
+  if ( uRigidLodFade > 0.5 && uTreeImpostorEnabled > 0.5 && vTreeBlend > 0.001 && vTreeBlend < 0.999 ) {
     // Complementary rigid screen-door cross-dissolve: zero gaps, zero double-darkened overlap, zero scale warp.
     if ( vlShouldDiscardComplement( vTreeBlend, vlInterleavedGradientNoise( gl_FragCoord.xy ), vTreeImpostor ) ) discard;
   }

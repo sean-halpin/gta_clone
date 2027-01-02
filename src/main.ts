@@ -147,11 +147,14 @@ environment.updateShadowTarget(camera.position.x, camera.position.z);
 renderer.info.autoReset = false;
 const sceneRenderStats = { calls: 0, triangles: 0 };
 
-// Dedicated 4× MSAA render target strictly for the initial 3D scene pass (unlocks alphaToCoverage
-// on foliage cards). Resolves directly into the `samples: 0` composer readBuffer before bloom so
-// no bloom or post-FX targets pay MSAA bandwidth overhead.
+// Dedicated MSAA render target for the initial 3D scene pass.
+// Capped at 0× (single-sample HalfFloat) by default: 4× MSAA over 1.1M+ tris with
+// dither/alpha-test foliage pushed Apple M1 Pro driving FPS down to ~31–41 FPS.
+// Override with `?msaa=2` or `?msaa=4` when profiling quality vs fill-rate.
+const requestedMsaa = Number(new URLSearchParams(window.location.search).get('msaa') ?? 0);
+const clampedRequestedMsaa = requestedMsaa === 4 ? 4 : requestedMsaa === 2 ? 2 : 0;
 const sceneMsaaSamples = renderer.capabilities.isWebGL2
-  ? Math.min(4, renderer.capabilities.maxSamples || 0)
+  ? Math.min(clampedRequestedMsaa, renderer.capabilities.maxSamples || 0)
   : 0;
 const initialDrawSize = renderer.getDrawingBufferSize(new THREE.Vector2());
 const sceneMsaaTarget = new THREE.WebGLRenderTarget(

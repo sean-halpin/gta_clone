@@ -79,7 +79,7 @@ export class ManhattanMaterialLibrary {
         envMapIntensity: 0.6,
         vertexColors: true,
       }),
-      { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true, distanceFade: true },
+      { streetScale: 0.0, storefrontScale: 0.0, isBuildingFacade: true },
     );
 
     for (const style of ARCHITECTURAL_STYLES) {
@@ -204,7 +204,7 @@ export class ManhattanMaterialLibrary {
             envMapIntensity: 0.9,
             vertexColors: true,
           }),
-          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true, distanceFade: true },
+          { streetScale: 0.9, storefrontScale: 1.0, isBuildingFacade: true },
         ),
         roof: sharedRoof,
         wood: sharedWood,

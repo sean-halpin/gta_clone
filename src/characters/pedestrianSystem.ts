@@ -102,9 +102,11 @@ ${VISUAL_LIFECYCLE_GLSL}`,
       .replace(
         '#include <opaque_fragment>',
         `{
-  float pedIgn = vlInterleavedGradientNoise( gl_FragCoord.xy );
-  if ( vlShouldDiscard( uPedFade, pedIgn ) ) discard;
-  if ( vlShouldDiscardComplement( uPedLodBlend, pedIgn, uPedLodIsIncoming ) ) discard;
+  if ( uPedFade < 0.999 || ( uPedLodBlend > 0.001 && uPedLodBlend < 0.999 ) ) {
+    float pedIgn = vlInterleavedGradientNoise( gl_FragCoord.xy );
+    if ( vlShouldDiscard( uPedFade, pedIgn ) ) discard;
+    if ( vlShouldDiscardComplement( uPedLodBlend, pedIgn, uPedLodIsIncoming ) ) discard;
+  }
 }
 #include <opaque_fragment>`,
       );

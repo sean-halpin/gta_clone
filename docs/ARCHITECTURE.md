@@ -13,7 +13,7 @@ For current metrics and historical notes see [STATUS.md](STATUS.md). For workflo
 | Renderer | WebGL2 `THREE.WebGLRenderer({ antialias: true, stencil: false, preserveDrawingBuffer: false })` | `src/main.ts` |
 | Color Space / Tone Mapping | Linear HDR scene targets (`HalfFloatType`) → `ACESFilmicToneMapping` + sRGB OETF + `32³` 3D LUT in single final pass | `src/main.ts`, `src/rendering/colorGrading.ts` |
 | DPR & Pixel Budget | `MAX_PIXEL_RATIO = 1.5`, `MAX_RENDER_PIXEL_BUDGET = 2,500,000` physical px; `adaptiveDpr: true` (`1.0–1.5`, smoothed hysteresis, suspended during flyby/recording) | `src/rendering/pixelBudget.ts`, `src/config/cityConfig.ts` |
-| Scene-Only MSAA | Dedicated `SceneMsaaTarget` (`HalfFloatType`, `depthBuffer: true`, `stencilBuffer: false`, up to `4×` MSAA on WebGL2) blitted into `samples: 0` composer buffer before bloom | `src/main.ts` |
+| Scene-Only MSAA | Dedicated `SceneMsaaTarget` (`HalfFloatType`, `depthBuffer: true`, `stencilBuffer: false`, default `0×` for 60+ FPS on Metal TBDR; override via `?msaa=2` or `?msaa=4`) rendering directly into `samples: 0` composer buffer when `0×` | `src/main.ts` |
 | Adaptive Camera `near` | Base `0.5 m` (clamped `0.1–1.0 m`, Driver View `0.065 m`); smoothly lifts to `3.0 m` between `40–280 m` altitude for 24-bit depth precision | `src/camera/cameraNear.ts` |
 | Shader Program Budget | `PROGRAM_COUNT_BUDGET = 50` (recent verified runs: `45–47`) | `src/debug/perfProfiler.ts` |
 | Draw Call Cap | Target `<= 150` total scene calls (recent verified runs: `82–110` peak) | `AGENTS.md`, `src/debug/perfProfiler.ts` |
@@ -63,7 +63,7 @@ For current metrics and historical notes see [STATUS.md](STATUS.md). For workflo
 
 ### Atmosphere & Post-Processing
 Exact `EffectComposer` pass order (`src/main.ts`):
-1. **`SceneMsaaRenderPass`** — renders full 3D scene into `SceneMsaaTarget` (up to `4×` MSAA, `HalfFloatType`) and blits color directly to `samples: 0` `readBuffer` while recording `sceneRenderStats`.
+1. **`SceneMsaaRenderPass`** — renders full 3D scene into `SceneMsaaTarget` (default `0×` bypassing blit directly into `readBuffer`; `?msaa=2`/`4` enables MSAA resolve) while recording `sceneRenderStats`.
 2. **`UnrealBloomPass`** — half-resolution (`bloom.halfResolution: true`, restrained preset thresholds `0.94–0.96` / strengths `0.24–0.34`), with all 5 separable blur passes collapsed into a single `KERNEL_RADIUS = 11` shader program (zero-padded weights) to save 4 programs. Its existing high-pass filter applies a 4-tap Karis-weighted average and soft-knee luminance clamp (`min(v, 3.6)`) to suppress single-pixel HDR fireflies with zero extra passes or programs.
 3. **`ColorGradingPass`** — merged final fullscreen pass executing `ACESFilmicToneMapping` + exposure, sRGB OETF transfer, and display-domain `32³` `Data3DTexture` LUT grading (parametric Lift/Gamma/Gain/OKLab fallback or `.cube` override).
 - **Atmospheric Sky & Clouds (`src/scene/atmosphericSky.ts`):** Reusable `192×108` half-float Sky-View LUT (zero-elevation row drives directional city fog) + double-buffered `512×512` volumetric cloud layer rendered across `cloudSliceDivisor: '16'` slices per snapshot. Sky dome draws last among opaque geometry (`renderOrder = 1000`, `depthWrite: false`, `LessEqualDepth`) with additive instanced lens flare at `1001`.
